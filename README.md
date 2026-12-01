@@ -13,7 +13,23 @@ Claude Code skills for rebuilding a project, or building a new one, with a fleet
 - `skills/dev-build`: runs the master agent on that spec, following overhaul-build without salvage or quarantine.
 - `skills/devping`: puts a project on the owner's Discord as one card edited in place; owner-important events (blocked on the owner, work stopped, cycle done) show on it, routine progress never does.
 
-Install: copy the folders in `skills/` into `~/.claude/skills/` (or say "dev-setup" in Claude Code and it does it).
+## Quick start (Windows)
+
+Open PowerShell (Start menu, type `PowerShell`, press Enter), paste this line and press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/theguyjmp/ai-dev-guide/main/install.ps1 | iex
+```
+
+It installs what is missing (Git, Python, the GitHub CLI, Claude Code), signs you in to GitHub, installs these skills,
+then opens Claude Code in `Documents\AppDevelopment` and starts `dev-setup`. dev-setup asks for your first project's
+name, creates its folder and walks you into `dev-prep`. Pasting the line again is safe: finished steps are skipped.
+
+Later: open PowerShell, `cd` to the project folder and run `claude`. `/remote-control` lets you follow the session
+from your phone. To stop permission prompts, start it with `claude --dangerously-skip-permissions` instead (Claude then
+runs every command without asking).
+
+Other systems: copy the folders in `skills/` into `~/.claude/skills/`, open Claude Code and say "dev-setup".
 
 The path for a new project: `dev-setup` (tools, sign-in, skills, rules, folder) -> `dev-prep` (feature map) ->
 `dev-plan` (audited spec, repo, dashboard) -> `dev-build` (M0 and the risk slice) -> `fleet-train` for the build

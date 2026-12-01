@@ -7,6 +7,9 @@ description: Set up a computer and a new project for agent development from zero
 
 **Skills check (once a day, first step):** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It prints one line and checks the ai-dev-guide repo at most once a day; every later call that day only reads its note, so do not run it again in this session. If it says UPDATED, re-read this SKILL.md before going on. If the script is missing or fails, carry on.
 
+On Windows the one-line installer (`install.ps1` at the repo root, see the README) does steps 1 to 3 before this chat
+opens and starts it in `<Documents>/AppDevelopment`: check each, say it is done, and go on.
+
 You get a new person and a new project ready, then hand them to dev-prep, dev-plan and dev-build. Talk in plain, friendly English: the owner may never have used Git or a terminal. One step at a time. Before each step that changes the computer, say in one line what it does. If a step is already done, say so and skip it. Never repeat a finished step on a rerun.
 
 ## Step 1. Git
@@ -26,8 +29,8 @@ You get a new person and a new project ready, then hand them to dev-prep, dev-pl
 1. Run `gh --version`. If it is missing, install the GitHub CLI: Windows `winget install --id GitHub.cli -e`, macOS `brew install gh`, Linux from https://cli.github.com.
 2. Run `gh auth status`. If they are signed in, skip to step 3.
 3. If they have no GitHub account, send them to https://github.com/signup and wait.
-4. Sign-in needs their browser, so ask the owner to type this in the chat box and follow the prompts (choose GitHub.com, HTTPS, and log in with the web browser):
-   `! gh auth login --web`
+4. Sign-in needs their browser and a real terminal, so ask the owner to open a second PowerShell (or Terminal) window, run this, follow the prompts and say done:
+   `gh auth login --hostname github.com --git-protocol https --web`
    Then run `gh auth status` to confirm.
 5. Run `gh auth setup-git` so Git uses that sign-in.
 6. Set the commit name and email when they are empty (`git config --global user.name` and `user.email`). Use the GitHub login and the private no-reply address: `gh api user --jq '.id, .login'`, then `<id>+<login>@users.noreply.github.com`. Never put their real email anywhere.
@@ -72,7 +75,7 @@ Write the block below into the owner's global agent file: ~/.claude/CLAUDE.md fo
 1. Say: "Next we'll work out everything your app should do." Invoke dev-prep with the project folder as PROJECT. dev-prep asks its own questions and ends by asking whether to keep brainstorming or start planning.
 2. When they choose planning, dev-prep invokes dev-plan. dev-plan runs on its own and ends by asking whether to start the build.
 3. The build must run from a chat opened on the project folder, so builders can work in parallel and the chat stays small. When they say yes, tell them:
-   - Open the Claude desktop app, choose **Code**, start a new chat in **Local** mode (not cloud), and click the folder icon to pick `<Documents>/AppDevelopment/<name>`.
+   - Open a new terminal window (PowerShell on Windows) and run `cd "<Documents>/AppDevelopment/<name>"`, then `claude`.
    - Type `/dev-build` there.
 4. Tip for later, in one line: `/remote-control` lets them watch the build from their phone.
 5. When the build phase runs many agents at once, dev-build hands it to fleet-train (merge first, verified behind,

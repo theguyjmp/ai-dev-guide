@@ -1,7 +1,8 @@
 """Keep the installed ai-dev-guide skills current, checking the repo at most once a day.
 
 Prints one line. The day's result is stored in ~/.claude/skills/.ai-dev-guide-check.json, so every
-later call that day costs no network and no git. --force checks now (dev-setup's install step).
+later call that day costs no network and no git. --force checks now and reinstalls every repo skill even when the
+version is unchanged (dev-setup's install step and install.ps1), so a missing or damaged skill folder is restored.
 """
 import datetime, json, os, shutil, subprocess, sys, tempfile
 
@@ -43,7 +44,7 @@ def main():
         print("skills: " + state["result"])
         return
     old = state.get("sha")
-    if old == remote:
+    if old == remote and "--force" not in sys.argv:
         state.update(date=today, result="up to date at " + remote[:7])
         save(state)
         print("skills: " + state["result"])
@@ -65,8 +66,11 @@ def main():
         return
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    state.update(date=today, sha=remote,
-                 result="UPDATED " + (old or "unknown")[:7] + " -> " + remote[:7] + " (" + ", ".join(names) + "); re-read the SKILL.md you are running")
+    if old == remote:
+        result = "reinstalled at " + remote[:7] + " (" + ", ".join(names) + ")"
+    else:
+        result = "UPDATED " + (old or "unknown")[:7] + " -> " + remote[:7] + " (" + ", ".join(names) + "); re-read the SKILL.md you are running"
+    state.update(date=today, sha=remote, result=result)
     save(state)
     print("skills: " + state["result"])
 
