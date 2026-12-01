@@ -37,12 +37,13 @@
         [pscustomobject]@{ Ok = ($LASTEXITCODE -eq 0); Text = (@($out) -join "`n").Trim() }
     }
 
-    # Installers change PATH in the registry, not in this window: re-read it, keeping this window's own entries.
+    # Installers change PATH in the registry, not in this window: add the registry entries this window lacks,
+    # after this window's own entries so their order still wins.
     function Update-SessionPath {
         $seen = @{}
         $parts = New-Object System.Collections.Generic.List[string]
-        $sources = @([Environment]::GetEnvironmentVariable('Path', 'Machine'),
-                     [Environment]::GetEnvironmentVariable('Path', 'User'), $env:Path)
+        $sources = @($env:Path, [Environment]::GetEnvironmentVariable('Path', 'Machine'),
+                     [Environment]::GetEnvironmentVariable('Path', 'User'))
         foreach ($source in $sources) {
             if (-not $source) { continue }
             foreach ($p in $source -split ';') {
@@ -93,8 +94,9 @@
             throw "winget is missing. Install 'App Installer' from the Microsoft Store (or run Windows Update), then paste the line again."
         }
         Write-Note "Installing $Label. If Windows asks whether to allow changes, click Yes."
+        # Out-Host: winget shows its progress and its output never joins the path this function returns.
         # winget's exit code is not trusted (it fails on 'already installed'); finding the tool afterwards decides.
-        & winget install --id $WingetId -e --source winget --accept-package-agreements --accept-source-agreements --silent
+        & winget install --id $WingetId -e --source winget --accept-package-agreements --accept-source-agreements --silent | Out-Host
         $wingetCode = $LASTEXITCODE
         $path = Find-Tool $Name $Places
         if (-not ($path -and (& $Works $path))) {
