@@ -215,6 +215,24 @@ One script is the only push path; cloud and local writers run the same one.
 7. `INTEG_FULL=1` (or a full gate on the native box) is the strict check for the rare push that must be judged first.
 A writer never waits for the verifier; its next work bases on the trunk's head.
 
+## The writer's checks equal the gate's (rule, owner 12-02: "this should NEVER happen")
+A red the writer's own checks could have caught must never reach the trunk: there it costs a bisect round per halving
+on the slowest machine and holds every lane. Each check the full gate runs that a push can change runs in the writer's
+checks too, at every scope:
+- Whole-tree scans run in full in every scope, fast too: every ratchet AND every structural tree scan (a project's whole
+  scan module, not only tests named `*_only_shrink`). The step that finds the scan packages refuses when it finds none,
+  and refuses when its filter ran no test: a pattern that matched nothing (12-01: one stray backspace byte in it) let
+  every land skip the scans in silence for eight hours.
+- Plan validation runs when any file it reads changes, the tests included, not only on a spec edit (12-02: two
+  test-only cleanups moved each row's entry call into a shared kit helper, the entry check could no longer see it,
+  and the trunk held).
+- A check that can only go red after the push (a row marked proven later, a generated stub left behind) is the
+  writer's brief instead: the builder deletes its row's plan marker when it builds the row.
+- The manager's own fix-forwards go through the same push script. A push with nothing past the trunk is refused with
+  no receipt (12-02: a hand-made push recorded a receipt naming the trunk's own tip; it shadowed a real one and the
+  verifier reverted ten pushes as unrecorded).
+- Every hold ends with two changes: the fix-forward, and the change that makes the writer's check catch that class.
+
 ## Cloud writers
 - A session claims one listed task by pushing a unique commit to a new ref (a second push is refused), works from
   the published base, and pushes WIP plus a short HANDOFF often so another session resumes.
@@ -438,6 +456,12 @@ gates run it natively.
 - Probe with the probed sha's own rows and tests: the candidate's rows at an older sha "reproduced" a red falsely.
 - A build that refuses a test target, or a shard that ran 0 tests, is no verdict, not a mass failure.
 - A push already reverted is never taken again as a dependent (the second revert conflicted into a hold).
+- The verifier keeps its speculative verdicts on disk (keyed by tree and test list): three restarts in one night each
+  threw away an hour of judged bisect gates. Restart it after a harness change or an unhold, never to "speed it up".
+- Read a red's own message before bisecting: "No such file" in a test that reads sources by path is a moved file, not
+  a regression, and is fixed in minutes; the bisect to name it took four hours.
+- A follow-up push never rescues an earlier red one: the verifier judges every prefix. Fix a bad push by relanding the
+  whole corrected change as one push.
 - Writers compare against the trunk commit they rebased onto; a lagging remote ref blamed them for others' work.
 - Strip CR from test lists printed on Windows, and refuse a filter that matches no test: both passed in silence.
 - Every long-running process has a watchdog, including the scheduled collector; restarts open no window.
