@@ -229,8 +229,9 @@ checks too, at every scope:
 - Plan validation runs when any file it reads changes, the tests included, not only on a spec edit (12-02: two
   test-only cleanups moved each row's entry call into a shared kit helper, the entry check could no longer see it,
   and the trunk held).
-- A check that can only go red after the push (a row marked proven later, a generated stub left behind) is the
-  writer's brief instead: the builder deletes its row's plan marker when it builds the row.
+- A check that can only go red after the push (a row marked proven later) belongs to the step that causes it: the
+  verifier's proven commit deletes the proven rows' plan markers itself. A brief rule alone failed ten times in one
+  day; builders cannot see a red that appears only after the verifier marks their row proven.
 - The manager's own fix-forwards go through the same push script. A push with nothing past the trunk is refused with
   no receipt (12-02: a hand-made push recorded a receipt naming the trunk's own tip; it shadowed a real one and the
   verifier reverted ten pushes as unrecorded).
