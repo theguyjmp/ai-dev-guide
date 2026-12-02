@@ -223,6 +223,9 @@ checks too, at every scope:
   scan module, not only tests named `*_only_shrink`). The step that finds the scan packages refuses when it finds none,
   and refuses when its filter ran no test: a pattern that matched nothing (12-01: one stray backspace byte in it) let
   every land skip the scans in silence for eight hours.
+- Acceptance or integration test files that read the product's own sources (a test that opens files under the
+  crates or packages to check structure) are tree scans too: every fast push runs them, outside any cap on how
+  many affected tests it runs (12-02: a capped selection skipped one, and an edit in another package held the trunk).
 - Plan validation runs when any file it reads changes, the tests included, not only on a spec edit (12-02: two
   test-only cleanups moved each row's entry call into a shared kit helper, the entry check could no longer see it,
   and the trunk held).
