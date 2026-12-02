@@ -459,6 +459,9 @@ gates run it natively.
 - Probe with the probed sha's own rows and tests: the candidate's rows at an older sha "reproduced" a red falsely.
 - A build that refuses a test target, or a shard that ran 0 tests, is no verdict, not a mass failure.
 - A push already reverted is never taken again as a dependent (the second revert conflicted into a hold).
+- While a red sits below the head, the verifier's round gates the head first, once: a later push often fixed the red
+  forward, and a green head lands every push at once. Bisecting only below the first red spent a morning naming
+  culprits of reds already fixed, and holding on reverts it could not make.
 - The verifier keeps its speculative verdicts on disk (keyed by tree and test list): three restarts in one night each
   threw away an hour of judged bisect gates. Restart it after a harness change or an unhold, never to "speed it up".
 - Read a red's own message before bisecting: "No such file" in a test that reads sources by path is a moved file, not
