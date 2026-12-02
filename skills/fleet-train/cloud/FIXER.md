@@ -16,7 +16,9 @@ and reverts what fails (fleet-train CYCLE.md).
    harness-cloud, which lists only claimable tasks (class check passed, prerequisites landed, footprint overlapping
    nothing in flight; a task not listed is never yours to take): a unique commit pushed to `cloud/fix-claim-<task>`.
    It checks out `fix/cloud-<task>` from the base, or from `cloud/wip-fix-<task>` merged with the base. `NO TASK`:
-   stop and report it. `MERGE CONFLICT`: resolve, commit.
+   stop and report it. `MERGE CONFLICT`: resolve, commit. If the task's brief names an area plan, edit only the
+   paths it gives you (`owns`); for anything outside them push a one-line need to `cloud/area-need-<task>` and let
+   the area's manager re-plan (CYCLE.md "Shared areas"), never edit another member's files.
    Read the task `git show origin/harness-cloud:fix-tasks/<task>.md`, why an earlier branch came back
    `git show origin/harness-cloud:fix-rejects/<task>.md` (fix that first) and `HANDOFF-fix-<task>.md` if resuming.
 3. Recheck the packet on your branch: grep the WHOLE module group for the class, not only the cited lines (cite

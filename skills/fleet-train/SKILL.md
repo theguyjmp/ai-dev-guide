@@ -77,6 +77,7 @@ Each rule is enforced in code; the incident behind it is in CHANGELOG.md.
 | A codebase grown without these checks reaches 0 duplicates before any builder starts | workflows/cleanup.js, a semantic duplicate review, targeted refactors |
 | At most 3 kernel rows and 6 rows per module in flight, no two with overlapping declared files; rows unblocking 8+ others skip the module cap; priority rows go first | `claim`, state/priority.json |
 | A clean-up task is claimable only when its prerequisites landed and its footprint overlaps nothing in flight; a task whose push the base holds releases its claim at once; the gate packet leases first | `task_loader.py` listing |
+| Tasks that need the same area get an area manager first: it plans who owns which files and the land order, workers run in parallel on their slices and send needs outside them back to it (CYCLE.md "Shared areas") | the loader's areas, the coordinator lane |
 | A row whose deps are pushed but not yet verified starts from the trunk's head | the project's claim base |
 | Every long-running loop survives exceptions, re-execs when its source changes and still parses, and reads events tolerantly | the verifier loop, `read_events` |
 | Freeze a working harness: one tested change at a time, a dated backup, revert if the verified rate drops | the manager |

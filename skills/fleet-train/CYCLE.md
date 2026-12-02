@@ -88,6 +88,25 @@ sections); then measure (the last section) before changing the cycle itself.
 - Parallel fixers on shared modules collided until this existed; worktrees stop file clobbering, not semantic
   collisions.
 
+## Shared areas: an area manager (rule, owner 12-01)
+When several tasks need the same area, they neither queue behind each other nor run unordered: the area gets a
+manager agent that organizes the work and hands it back out, fast but in order.
+- Area: the open tasks whose footprints overlap, transitively (two or more). The task loader computes it; its id is
+  `area-<lead task>`, the lead being the first member in plan order.
+- An area with no current plan lists one coordinator task. The coordinator (its own lane and routine) reads the
+  members' rows and the code, edits no product code, and pushes one plan: per member the paths it owns and the
+  members it lands after. A shared seam goes to one member, which lands first. Members not yet started wait for the
+  plan; members already working keep working.
+- The task loader stays the only scheduler: it reads the plan as each member's footprint (`owns`) and extra
+  prerequisites (`after`). Members with disjoint `owns` start at once; members that share files land in the planned
+  order. Order matters at landing: a revert takes every later push on the same files, and more than three of them
+  is a hold.
+- A worker that needs a file outside its `owns` does not edit it: it pushes a one-line need (`cloud/area-need-<task>`)
+  and the loader lists the coordinator again; the new plan replaces the old. A plan is current while it names every
+  open member and no need is newer than it.
+- Why: VOIDCAD 12-01. Serial leases left 26 of 31 packets idle behind 5 in flight; a full fan-out with no order
+  risks revert cascades on shared files. The manager is the middle: parallel work, ordered landing.
+
 ## Task loader (shipped: `scripts/task_loader.py`)
 The fix-by-class check and the footprint listing above, as pure functions over a plan file, with tests
 (tests/test_task_loader.py). The plan is Markdown data the loader reads, three tables found by their headers:
