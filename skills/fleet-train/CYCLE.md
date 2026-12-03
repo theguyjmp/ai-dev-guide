@@ -232,6 +232,15 @@ checks too, at every scope:
 - A check that can only go red after the push (a row marked proven later) belongs to the step that causes it: the
   verifier's proven commit deletes the proven rows' plan markers itself. A brief rule alone failed ten times in one
   day; builders cannot see a red that appears only after the verifier marks their row proven.
+- The rows a writer's checks treat as built are the gate's: its own, the proven ones, AND every row whose build is on
+  the trunk but not yet verified (the gate's own landing-rows rule, published to cloud sessions with the bundle).
+  12-03: with 26 builds waiting, every other push skipped their tests; a fix that broke one passed its checks and the
+  full gate went red on it in one second.
+- Checks only the trunk's tip can judge run at landing, serially, against that tip, and send back only that push:
+  the duplicate review (a writer's review cannot see a concurrent push's helpers; it is also not repeatable) and the
+  file-size cap (12-02: two pushes each under it took one file over it together).
+- A new rule enters the gate only after a dry run against the trunk's tip finds nothing already landed (12-02: a
+  name-copy check flagged seven homonyms written before it existed and turned a full run red on arrival).
 - The manager's own fix-forwards go through the same push script. A push with nothing past the trunk is refused with
   no receipt (12-02: a hand-made push recorded a receipt naming the trunk's own tip; it shadowed a real one and the
   verifier reverted ten pushes as unrecorded).
@@ -478,3 +487,17 @@ gates run it natively.
   too.
 - Merge first, verify behind beat per-change full checks and batch checks. A hosted CI matrix per change was not run
   (estimated ~250-350 runner minutes per change at this suite size: included monthly minutes cover about 10).
+- The proven marks follow the green ref, not the verifier process: on every start the verifier marks proven the rows
+  the green ref holds that are still planned (12-02: a restart between the green move and the proven commit left 13
+  approved rows planned; 14 hours later one of them turned the gate red).
+- A fix-forward names the stop it answers and lands through it; the verifier lifts the stop once the head with the
+  fix is green. Unholding by hand races a verifier that re-stops from memory within minutes.
+- A stop carries the red's own text. Three stops that named only a stage cost an hour each to rediscover.
+- The slowest single test is the critical path of every run: find it per run, and fix the test, not the gate. 12-03:
+  a property test ran a 12-step solve per case (two cases, ~8 min each) and its desk re-check held the end of every
+  run; one solve covering both values halved it.
+- A builder that changes shared behaviour outside its row (12-03: a mold row changed undo for every document) turns
+  other rows' tests red. A file-list fence on build pushes would have bounced 41 of 50 legitimate builds (rows'
+  file lists are narrow, and the duplicate rule moves helpers to their owners): measure a fence before enabling it.
+- Measure the reds before redesigning for them: none of one day's six red runs was a native-OS-only failure, so moving
+  the native box behind the gate would have prevented none of them.
