@@ -22,7 +22,7 @@
   <!-- C flaky -->
   <rect x="70" y="206" width="300" height="56" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
   <text x="220" y="230" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Flaky test</text>
-  <text x="220" y="248" text-anchor="middle" font-size="11" fill="#57606a">set aside with a fix task; nobody's fault</text>
+  <text x="220" y="248" text-anchor="middle" font-size="11" fill="#57606a">set aside; a fixer agent gets a task</text>
 
   <!-- D find cause -->
   <rect x="610" y="206" width="300" height="56" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
@@ -38,13 +38,16 @@
   <!-- E undo, F pause -->
   <rect x="535" y="322" width="210" height="56" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
   <text x="640" y="346" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Undo that change</text>
-  <text x="640" y="364" text-anchor="middle" font-size="11" fill="#57606a">its agent is told why</text>
+  <text x="640" y="364" text-anchor="middle" font-size="11" fill="#57606a">its builder agent is told why</text>
   <rect x="775" y="322" width="210" height="56" rx="8" fill="#ffebe9" stroke="#cf222e"/>
   <text x="880" y="346" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Approvals pause</text>
-  <text x="880" y="364" text-anchor="middle" font-size="11" fill="#57606a">over 3 broken; manager fixes</text>
+  <text x="880" y="364" text-anchor="middle" font-size="11" fill="#57606a">over 3 broken: the manager chat fixes it</text>
 
   <!-- G approve -->
   <line x1="640" y1="378" x2="640" y2="406" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
   <rect x="510" y="410" width="260" height="44" rx="8" fill="#dafbe1" stroke="#1a7f37"/>
   <text x="640" y="437" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Next run approves all waiting</text>
+  <text x="24" y="40" font-size="12" font-weight="700" fill="#0969da">ALL AUTOMATIC</text>
+  <text x="24" y="56" font-size="11" fill="#57606a">scripts on your PC, no AI,</text>
+  <text x="24" y="70" font-size="11" fill="#57606a">until a box names someone</text>
 </svg>

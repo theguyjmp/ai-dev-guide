@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 280" width="1300" height="280" role="img" aria-label="A new project runs dev-setup, dev-prep, dev-plan, dev-build, then fleet-train; an existing project runs overhaul-check, overhaul-plan, overhaul-build, then fleet-train and overhaul-difference; each box says who does the work; devping reports throughout" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1300" height="280" rx="12" fill="#ffffff"/>
+
+  <g font-size="12" font-weight="700" fill="#57606a">
+    <text x="24" y="66">NEW</text><text x="24" y="82">PROJECT</text>
+    <text x="24" y="186">EXISTING</text><text x="24" y="202">PROJECT</text>
+  </g>
+
+  <g fill="#f6f8fa" stroke="#d0d7de">
+    <rect x="110" y="40" width="160" height="72" rx="8"/>
+    <rect x="310" y="40" width="160" height="72" rx="8"/>
+    <rect x="510" y="40" width="160" height="72" rx="8"/>
+    <rect x="710" y="40" width="160" height="72" rx="8"/>
+    <rect x="110" y="160" width="160" height="72" rx="8"/>
+    <rect x="310" y="160" width="160" height="72" rx="8"/>
+    <rect x="510" y="160" width="160" height="72" rx="8"/>
+    <rect x="1110" y="160" width="170" height="72" rx="8"/>
+  </g>
+  <rect x="910" y="100" width="170" height="72" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+
+  <g text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">
+    <text x="190" y="63">dev-setup</text>
+    <text x="390" y="63">dev-prep</text>
+    <text x="590" y="63">dev-plan</text>
+    <text x="790" y="63">dev-build</text>
+    <text x="190" y="183">overhaul-check</text>
+    <text x="390" y="183">overhaul-plan</text>
+    <text x="590" y="183">overhaul-build</text>
+    <text x="995" y="123">fleet-train</text>
+    <text x="1195" y="183">overhaul-difference</text>
+  </g>
+  <g text-anchor="middle" font-size="11" fill="#57606a">
+    <text x="190" y="80">tools, sign-in, folder</text>
+    <text x="390" y="80">feature map</text>
+    <text x="590" y="80">audited spec, repo</text>
+    <text x="790" y="80">first slice that works</text>
+    <text x="190" y="200">verdict + scorecard</text>
+    <text x="390" y="200">rebuild spec</text>
+    <text x="590" y="200">first slice that works</text>
+    <text x="995" y="140">the many-agent build</text>
+    <text x="1195" y="200">new vs old, measured</text>
+  </g>
+  <g text-anchor="middle" font-size="11" font-weight="600" fill="#0969da">
+    <text x="190" y="100">you + Claude</text>
+    <text x="390" y="100">you answer questions</text>
+    <text x="590" y="100">Claude writes, you OK it</text>
+    <text x="790" y="100">one Claude builds</text>
+    <text x="190" y="220">Claude measures</text>
+    <text x="390" y="220">Claude writes, you OK it</text>
+    <text x="590" y="220">one Claude builds</text>
+    <text x="995" y="160">agents + manager chat</text>
+    <text x="1195" y="220">Claude measures</text>
+  </g>
+
+  <g stroke="#57606a" stroke-width="1.5" fill="none" marker-end="url(#a)">
+    <line x1="272" y1="76" x2="306" y2="76"/>
+    <line x1="472" y1="76" x2="506" y2="76"/>
+    <line x1="672" y1="76" x2="706" y2="76"/>
+    <line x1="272" y1="196" x2="306" y2="196"/>
+    <line x1="472" y1="196" x2="506" y2="196"/>
+    <path d="M872,76 H890 V122 H906"/>
+    <path d="M672,196 H890 V150 H906"/>
+    <path d="M1082,136 H1195 V156"/>
+  </g>
+
+  <rect x="110" y="248" width="1170" height="22" rx="6" fill="#fff8c5" stroke="#d4a72c"/>
+  <text x="695" y="263" text-anchor="middle" font-size="11" fill="#1f2328">devping: one dashboard card for you the whole way (progress, rate, anything that needs you)</text>
+</svg>

@@ -1,70 +1,63 @@
-# How the dev cycle and harness work
+# How the dev cycle works
 
-How VOIDCAD gets built by a fleet of AI agents, as it runs today (December 2026).
+What happens when you run the setup command and build a project with these skills, and who does each part.
 
-## The parts
+## Who is involved
 
-| Part | What it is |
-|---|---|
-| **Spec** | Everything to build, one row per function: what it does, its tests, what it needs first (`spec/FUNCTIONS.md`). Roadmap items not yet split into rows wait in `spec/ROADMAP.md`. |
-| **Agents** | Short-lived Claude sessions in the cloud. Planners turn roadmap items into rows. Builders build one row. Fixers do one clean-up task. |
-| **Task lists** | What agents may claim. Plan list: roadmap parts. Build list: rows whose prerequisites are done. Fix list: clean-up tasks from the harness's `notes/CLEANUP-BY-CLASS.md`. |
-| **cloud-base** | The copy of the trunk agents start from. Refreshed every few minutes. |
-| **Collect** | The harness job on the desk, every 5 minutes. It hands out the task lists, reviews each finished push and lands it on the trunk. |
-| **integ** | The trunk. Landed work, not yet approved. |
-| **Approval runner** | Runs the full test suite on integ, approves what passes, finds and undoes a bad change. |
-| **verified** | Approved work. Only this counts as done. |
-| **Manager** | One Claude chat on the desk. Checks everything every 15 minutes and fixes what is stuck. |
+| Who | What they are | What they do |
+|---|---|---|
+| **You** | The owner | Decide what to build, answer questions, approve plans and anything that cannot be undone. |
+| **Claude, in your chat** | One Claude session you talk to | Runs each skill: sets up, asks questions, writes the plan, builds the first slice. In the build phase it becomes the **manager chat**. |
+| **AI agents** | Short Claude sessions in the cloud | Planners turn roadmap items into rows. Builders build one row each. Fixers do one clean-up task each. |
+| **Automatic scripts** | The harness: Python on your PC, no AI | List ready work, land finished work, run every test, approve or undo, update the dashboard. |
+| **Dashboard** | One Discord card (devping) | Shows progress, rate and anything that needs you. |
 
-## The big picture
+## The path through the skills
 
-![Pipeline: spec, task lists, cloud agents, collect, integ, approval runner, verified](img/pipeline.svg)
+![The skills in order for a new project and for an existing one, and who does each](img/project-path.svg)
 
-Agents never push to the trunk themselves: collect, on the desk, reviews each push and lands it.
+A new project starts with `dev-setup` (one line in PowerShell, see the README). An existing codebase starts with
+`overhaul-check`. Both end in `fleet-train`, the phase where many agents build at once.
+
+## The build phase: who does what
+
+![The build cycle in lanes: you, AI agents, automatic scripts, manager chat](img/pipeline.svg)
+
+Agents never put work on the trunk themselves. They push their branch with proof that their checks passed; the
+automatic scripts review it and land it.
 
 ## One row, start to finish
 
-![One row: planned, ready, claimed, built, pushed, landed, approved](img/row-lifecycle.svg)
+![One row: planned, ready, claimed, built, pushed, landed, approved, with who does each step](img/row-lifecycle.svg)
 
-A row is ready only when every row it depends on is approved. The tests are written before the code and fail
-until the row is built.
+A row is ready only when every row it depends on is approved. Its tests are written before its code and fail until
+it is built.
 
 ## What gets checked, and when
 
-| Stage | Who runs it | Checks |
+| Stage | Done by | Checks |
 |---|---|---|
-| **Own checks** | The agent, before it pushes | A second AI looks for duplicate code (twice). Static rules: one owner per job, size caps, no new rule debt. Strict lint. Unit tests of the touched code, then again with every landed row counted as done. Whole-code scans. The tests the change can affect. |
-| **Landing review** | Collect, on the desk | Size limits. Spec limits. The duplicate review's result. A Windows compile of any platform code touched. |
-| **Full test run** | The approval runner | Every test of every built row, about 6,500. Split across 24 cloud test helpers plus the desk's Windows worker. About 35 minutes. |
+| **Own checks** | The builder agent, before it pushes | A second AI looks for duplicate code. Static rules: one owner per job, size caps, no new rule debt. Strict lint. Unit tests of the touched code. Whole-code scans. The tests the change can affect. |
+| **Landing review** | Automatic, when the push arrives | The proof matches the change. Size and spec limits. Anything the project adds (VOIDCAD adds a Windows compile). |
+| **Full test run** | Automatic, behind the trunk | Every test of every built row, split across many cloud test helpers so it takes about half an hour. |
 
 ## When a full test run fails
 
-![What happens when a full test run fails](img/failed-run.svg)
+![What happens when a full test run fails, and who acts](img/failed-run.svg)
 
-Agents keep working and landing while approvals are paused. Their work waits on integ and is approved in one
-batch once a run passes.
-
-## Who decides what
-
-| Who | Decides |
-|---|---|
-| Owner | What to build, the look, trade-offs, anything that cannot be undone. |
-| Planner agents | How a roadmap item splits into rows. Decisions go in `spec/DECISIONS.md`. |
-| Builder and fixer agents | How one row or task is built, inside the spec. |
-| Manager | Keeps the pipeline moving. Every fix also gets a check that stops the same problem coming back. |
+Agents keep working while approvals are paused. Their work waits on the trunk and is approved in one batch once a run
+passes.
 
 ## Accounts
 
-Cloud agents run on one of four Claude accounts. At 95% of its weekly use, the harness moves to the next account by
-itself. The dashboard shows each account's usage and reset time.
+The cloud agents can run on several Claude accounts. When one reaches 95% of its weekly use, the scripts move to the
+next by themselves. The dashboard shows each account's usage and when it resets.
 
-## Known gaps (being fixed)
+## Where the details are
 
-An audit on 12-06 found rules the spec requires that no check enforces yet:
+- `skills/fleet-train/CYCLE.md`: the build phase in full (trunk, verifier, writer checks, rules learned the hard way).
+- `skills/fleet-train/CHANGELOG.md`: each change and the incident behind it.
+- Each skill's `SKILL.md`: what it asks you and what it produces.
 
-- **No app for people yet.** All work so far is the engine and its commands. A new Studio, rebuilding the original
-  Studio's layout, is being set up as its own track.
-- **The owner's 70 feedback patterns** are cited by choice, not required.
-- **Every command's basics** (clear refusals, exact undo, permission checks) are tested only where a row chose to.
-
-Full list: `notes/AUDIT-REQUIRED-VS-ENFORCED-2026-12-06.md` in the harness repo.
+VOIDCAD is the project these skills are proven on. Fixes land in its own copy of the harness first and are copied
+back here; that copy can run a few days ahead.
