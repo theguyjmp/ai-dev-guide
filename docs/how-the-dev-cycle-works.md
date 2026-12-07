@@ -7,8 +7,8 @@ What happens when you run the setup command and build a project with these skill
 | Who | What they are | What they do |
 |---|---|---|
 | **You** | The owner | Decide what to build, answer questions, approve plans and anything that cannot be undone. |
-| **Claude, in your chat** | One Claude session you talk to | Runs each skill: sets up, asks questions, writes the plan, builds the first slice. In the build phase it becomes the **manager chat**. |
-| **AI agents** | Short Claude sessions in the cloud | Planners turn roadmap items into rows. Builders build one row each. Fixers do one clean-up task each. |
+| **Claude, in your chat** | The one Claude session you talk to | Runs each skill: sets up, asks questions, writes the plan, builds the first slice. In the build phase it is the **manager chat**: it turns what you say into roadmap items, rulings and tasks, and tells you what changed. |
+| **AI agents** | Short Claude sessions in the cloud | Planners turn roadmap items into rows. Builders build one row each. Fixers do one clean-up task each. You never talk to them: they take their work from the task lists. |
 | **Automatic scripts** | The harness: Python on your PC, no AI | List ready work, land finished work, run every test, approve or undo, update the dashboard. |
 | **Dashboard** | One Discord card (devping) | Shows progress, rate and anything that needs you. |
 
