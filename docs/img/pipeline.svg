@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 310" width="1300" height="310" role="img" aria-label="Work flows from the spec to task lists, to cloud agents, to the desk's collect job, onto integ, through the approval runner, and into verified; a failing change is undone on integ" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1300" height="310" rx="12" fill="#ffffff"/>
+
+  <!-- owner -->
+  <rect x="39" y="22" width="130" height="40" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="104" y="47" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">Owner</text>
+  <line x1="104" y1="62" x2="104" y2="126" stroke="#57606a" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="97" y="112" text-anchor="end" font-size="11" fill="#57606a">decides</text>
+
+  <!-- planner loop: agents back to spec -->
+  <path d="M468,128 V92 H150 V126" fill="none" stroke="#57606a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="309" y="85" text-anchor="middle" font-size="11" fill="#57606a">planners add rows</text>
+
+  <!-- main row of boxes -->
+  <g fill="#f6f8fa" stroke="#d0d7de">
+    <rect x="39" y="130" width="130" height="56" rx="8"/>
+    <rect x="221" y="130" width="130" height="56" rx="8"/>
+    <rect x="403" y="130" width="130" height="56" rx="8"/>
+    <rect x="585" y="130" width="130" height="56" rx="8"/>
+    <rect x="767" y="130" width="130" height="56" rx="8"/>
+    <rect x="949" y="130" width="130" height="56" rx="8"/>
+  </g>
+  <rect x="1131" y="130" width="130" height="56" rx="8" fill="#dafbe1" stroke="#1a7f37"/>
+
+  <g text-anchor="middle" font-size="14" font-weight="600" fill="#1f2328">
+    <text x="104" y="155">Spec</text>
+    <text x="286" y="155">Task lists</text>
+    <text x="468" y="155">Cloud agents</text>
+    <text x="650" y="155">Collect</text>
+    <text x="832" y="155">integ</text>
+    <text x="1014" y="155">Approval runner</text>
+    <text x="1196" y="155">verified</text>
+  </g>
+  <g text-anchor="middle" font-size="11" fill="#57606a">
+    <text x="104" y="173">rows to build</text>
+    <text x="286" y="173">plan · build · fix</text>
+    <text x="468" y="173">build, own checks</text>
+    <text x="650" y="173">desk, every 5 min</text>
+    <text x="832" y="173">landed</text>
+    <text x="1014" y="173">full test suite</text>
+    <text x="1196" y="173">approved = done</text>
+  </g>
+
+  <!-- arrows between boxes -->
+  <g stroke="#57606a" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="171" y1="158" x2="217" y2="158"/>
+    <line x1="353" y1="158" x2="399" y2="158"/>
+    <line x1="535" y1="158" x2="581" y2="158"/>
+    <line x1="717" y1="158" x2="763" y2="158"/>
+    <line x1="899" y1="158" x2="945" y2="158"/>
+  </g>
+  <line x1="1081" y1="158" x2="1127" y2="158" stroke="#1a7f37" stroke-width="1.5" marker-end="url(#g)"/>
+  <g text-anchor="middle" font-size="11" fill="#57606a">
+    <text x="195" y="150">ready</text>
+    <text x="377" y="150">claim</text>
+    <text x="559" y="150">push</text>
+    <text x="741" y="150">land</text>
+    <text x="923" y="150">test</text>
+  </g>
+  <text x="1105" y="150" text-anchor="middle" font-size="11" fill="#1a7f37">pass</text>
+
+  <!-- failure loop -->
+  <line x1="1014" y1="188" x2="1014" y2="236" stroke="#cf222e" stroke-width="1.5" marker-end="url(#r)"/>
+  <text x="1022" y="216" font-size="11" fill="#cf222e">fail</text>
+  <rect x="949" y="240" width="130" height="50" rx="8" fill="#ffebe9" stroke="#cf222e"/>
+  <text x="1014" y="261" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2328">Find the cause</text>
+  <text x="1014" y="278" text-anchor="middle" font-size="11" fill="#57606a">and undo it</text>
+  <path d="M947,265 H832 V190" fill="none" stroke="#cf222e" stroke-width="1.5" marker-end="url(#r)"/>
+  <text x="890" y="258" text-anchor="middle" font-size="11" fill="#cf222e">undone</text>
+</svg>

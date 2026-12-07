@@ -18,61 +18,16 @@ How VOIDCAD gets built by a fleet of AI agents, as it runs today (December 2026)
 
 ## The big picture
 
-```
-  +-------+     +---------+     +----------+     +-------------+
-  | Owner | --> |  Spec   | --> |  Task    | --> |   Agents    |
-  +-------+     +---------+     |  lists   |     | plan, build,|
-                     ^          +----------+     |     fix     |
-                     |               ^           +-------------+
-                     |               |                  |
-                planners add    collect writes          | push a branch
-                   rows          the lists              | after own checks
-                                     |                  v
-                                +-------------------------------+
-                                | Collect (desk, every 5 min)   |
-                                | landing review, then land     |
-                                +-------------------------------+
-                                                 |
-                                                 v
-                                          +-------------+
-                                          |    integ    |
-                                          |  (landed)   |
-                                          +-------------+
-                                                 |
-                                                 v
-                                     +-----------------------+
-                                     |   Approval runner     |
-                                     |   full test suite     |
-                                     +-----------------------+
-                                       pass |          | fail
-                                            v          v
-                                  +-------------+   +--------------------------+
-                                  |  verified   |   | find the bad change,     |
-                                  | (approved)  |   | undo it on integ, tell   |
-                                  +-------------+   | its agent why            |
-                                                    +--------------------------+
-```
+![Pipeline: spec, task lists, cloud agents, collect, integ, approval runner, verified](img/pipeline.svg)
+
+Agents never push to the trunk themselves: collect, on the desk, reviews each push and lands it.
 
 ## One row, start to finish
 
-```
- 1. Planned       A planner writes the row and its tests. The tests fail on purpose: nothing is built yet.
-        |
- 2. Ready         Every row it depends on is approved. Collect puts it on the build list.
-        |
- 3. Claimed       One builder claims it. No other agent can take it.
-        |
- 4. Built         The builder works on cloud-base and runs its own checks (below) until they pass.
-        |         Blocked twice on the same thing: the row is parked with the reason, and listed again
-        |         by itself when that blocker is gone.
-        |
- 5. Pushed        The builder pushes its branch and the proof its checks passed.
-        |
- 6. Landed        Collect re-checks the proof, runs the landing review, and puts it on integ.
-        |
- 7. Approved      The next full test run passes. The row is marked proven and counts toward the total.
-                  If the run fails because of this row, the row is undone and goes back to step 3.
-```
+![One row: planned, ready, claimed, built, pushed, landed, approved](img/row-lifecycle.svg)
+
+A row is ready only when every row it depends on is approved. The tests are written before the code and fail
+until the row is built.
 
 ## What gets checked, and when
 
@@ -84,26 +39,7 @@ How VOIDCAD gets built by a fleet of AI agents, as it runs today (December 2026)
 
 ## When a full test run fails
 
-```
- Full run fails
-      |
-      v
- Each failing test is run again alone.
-      |
-      +-- passes alone ---------> flaky: set aside with a fix task. Not anyone's fault.
-      |
-      +-- fails alone
-             |
-             v
- Find which change caused it. Each round tests either the newest version (maybe a later
- change already fixed it) or an older one (to narrow it down). The two alternate.
-      |
-      +-- cause found ----------> undo that change on integ. Its agent gets the reason.
-      |                           The next run approves everything waiting.
-      |
-      +-- more than 3 tests broken and no change to blame
-                                  approvals pause. The manager fixes it by hand.
-```
+![What happens when a full test run fails](img/failed-run.svg)
 
 Agents keep working and landing while approvals are paused. Their work waits on integ and is approved in one
 batch once a run passes.
