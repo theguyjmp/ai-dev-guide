@@ -4,104 +4,130 @@ How VOIDCAD gets built by a fleet of AI agents, as it runs today (December 2026)
 
 ## The parts
 
-| Part | What it is | Where it lives |
-|---|---|---|
-| **Spec** | The list of everything to build. Each function is one row: what it does, its tests, what it needs first. | `spec/FUNCTIONS.md` in the product repo |
-| **Agents** | Short-lived Claude sessions in the cloud. Planners write rows, builders build one row each, fixers do clean-up tasks. | Cloud routines on your Claude accounts |
-| **Harness** | The Python program on the desk that hands out work, checks it, lands it and keeps score. | `D:\voidcad\harness` (repo `voidcad-harness`) |
-| **Integ** | The trunk. Every finished piece lands here first, after its own checks. | `integ` branch |
-| **Verified** | What has passed the full test run. Only this counts as done. | `verified` branch |
-| **Approval runner** | Runs the full test suite on integ, approves the good changes and undoes a bad one. | A loop on the desk, split across cloud test helpers and the desk's Windows worker |
-| **Manager** | One Claude chat on the desk that checks everything every 15 minutes and fixes what is stuck. | This chat |
-| **Dashboard** | One Discord card with progress, rate, agents, approvals and account usage. | devping |
+| Part | What it is |
+|---|---|
+| **Spec** | Everything to build, one row per function: what it does, its tests, what it needs first (`spec/FUNCTIONS.md`). Roadmap items not yet split into rows wait in `spec/ROADMAP.md`. |
+| **Agents** | Short-lived Claude sessions in the cloud. Planners turn roadmap items into rows. Builders build one row. Fixers do one clean-up task. |
+| **Task lists** | What agents may claim. Plan list: roadmap parts. Build list: rows whose prerequisites are done. Fix list: clean-up tasks from the harness's `notes/CLEANUP-BY-CLASS.md`. |
+| **cloud-base** | The copy of the trunk agents start from. Refreshed every few minutes. |
+| **Collect** | The harness job on the desk, every 5 minutes. It hands out the task lists, reviews each finished push and lands it on the trunk. |
+| **integ** | The trunk. Landed work, not yet approved. |
+| **Approval runner** | Runs the full test suite on integ, approves what passes, finds and undoes a bad change. |
+| **verified** | Approved work. Only this counts as done. |
+| **Manager** | One Claude chat on the desk. Checks everything every 15 minutes and fixes what is stuck. |
 
 ## The big picture
 
-```mermaid
-flowchart LR
-    Owner([Owner]) -->|ideas, rulings| Spec[Spec<br/>rows to build]
-    Spec --> Planners[Planner agents<br/>split roadmap items<br/>into rows + tests]
-    Planners -->|new rows| Spec
-    Spec -->|ready rows| Lists[Task lists<br/>build / fix / plan]
-    Lists --> Builders[Builder agents<br/>one row each]
-    Lists --> Fixers[Fixer agents<br/>clean-up tasks]
-    Builders -->|push + own checks| Integ[(integ<br/>landed, not yet approved)]
-    Fixers -->|push + own checks| Integ
-    Integ --> Runner[Approval runner<br/>full test suite]
-    Runner -->|pass| Verified[(verified<br/>approved = done)]
-    Runner -->|fail| Undo[Find the bad change<br/>and undo it]
-    Undo --> Integ
-    Verified --> Dash[Dashboard]
-    Manager([Manager chat<br/>every 15 min]) -.watches and unsticks.-> Runner
-    Manager -.-> Lists
+```
+  +-------+     +---------+     +----------+     +-------------+
+  | Owner | --> |  Spec   | --> |  Task    | --> |   Agents    |
+  +-------+     +---------+     |  lists   |     | plan, build,|
+                     ^          +----------+     |     fix     |
+                     |               ^           +-------------+
+                     |               |                  |
+                planners add    collect writes          | push a branch
+                   rows          the lists              | after own checks
+                                     |                  v
+                                +-------------------------------+
+                                | Collect (desk, every 5 min)   |
+                                | landing review, then land     |
+                                +-------------------------------+
+                                                 |
+                                                 v
+                                          +-------------+
+                                          |    integ    |
+                                          |  (landed)   |
+                                          +-------------+
+                                                 |
+                                                 v
+                                     +-----------------------+
+                                     |   Approval runner     |
+                                     |   full test suite     |
+                                     +-----------------------+
+                                       pass |          | fail
+                                            v          v
+                                  +-------------+   +--------------------------+
+                                  |  verified   |   | find the bad change,     |
+                                  | (approved)  |   | undo it on integ, tell   |
+                                  +-------------+   | its agent why            |
+                                                    +--------------------------+
 ```
 
-## The life of one piece of work
+## One row, start to finish
 
-```mermaid
-flowchart TD
-    A[Row is planned<br/>tests written, failing on purpose] --> B{Everything it needs<br/>already approved?}
-    B -- no --> W[Waits]
-    W --> B
-    B -- yes --> C[Listed for builders]
-    C --> D[A builder claims it<br/>nobody else can]
-    D --> E[Builds it on the latest trunk]
-    E --> F[Its own checks]
-    F -- red --> E
-    F -- stuck twice on the same blocker --> P[Parked, with the reason]
-    P -->|blocker gone: listed again| C
-    F -- green --> G[Landing review]
-    G -- refused --> E
-    G -- ok --> H[Lands on integ]
-    H --> I[Full test run]
-    I -- pass --> J[Approved and marked done]
-    I -- fail, this change is the cause --> K[Undone, back to a builder<br/>with the reason]
-    K --> C
+```
+ 1. Planned       A planner writes the row and its tests. The tests fail on purpose: nothing is built yet.
+        |
+ 2. Ready         Every row it depends on is approved. Collect puts it on the build list.
+        |
+ 3. Claimed       One builder claims it. No other agent can take it.
+        |
+ 4. Built         The builder works on cloud-base and runs its own checks (below) until they pass.
+        |         Blocked twice on the same thing: the row is parked with the reason, and listed again
+        |         by itself when that blocker is gone.
+        |
+ 5. Pushed        The builder pushes its branch and the proof its checks passed.
+        |
+ 6. Landed        Collect re-checks the proof, runs the landing review, and puts it on integ.
+        |
+ 7. Approved      The next full test run passes. The row is marked proven and counts toward the total.
+                  If the run fails because of this row, the row is undone and goes back to step 3.
 ```
 
 ## What gets checked, and when
 
-| Stage | Checks | Time |
+| Stage | Who runs it | Checks |
 |---|---|---|
-| **Builder's own checks** (before a push) | A second AI reviews for duplicate code (twice). Static rules: one owner per job, size caps, no new rule debt. Strict lint. Unit tests of the touched code. Unit tests again with every landed piece counted as done. Whole-code scans. The tests the change can affect. | 15 to 60 min |
-| **Landing review** (when it reaches the desk) | Size limits, spec limits, duplicate review, Windows compile of the platform code it touched. | Minutes |
-| **Full test run** (approval) | Every test of every built row, about 6,500 tests. Split across about 24 cloud test helpers and the desk's Windows worker. | About 35 min |
+| **Own checks** | The agent, before it pushes | A second AI looks for duplicate code (twice). Static rules: one owner per job, size caps, no new rule debt. Strict lint. Unit tests of the touched code, then again with every landed row counted as done. Whole-code scans. The tests the change can affect. |
+| **Landing review** | Collect, on the desk | Size limits. Spec limits. The duplicate review's result. A Windows compile of any platform code touched. |
+| **Full test run** | The approval runner | Every test of every built row, about 6,500. Split across 24 cloud test helpers plus the desk's Windows worker. About 35 minutes. |
 
-## When something breaks
+## When a full test run fails
 
-```mermaid
-flowchart TD
-    R[Full test run fails] --> Q{Did the newest version<br/>already fix it?}
-    Q -- yes --> OK[Approve everything]
-    Q -- no --> N[Narrow down: re-test older versions,<br/>alternating with the newest one]
-    N --> X[Bad change found]
-    X --> U[Undo it automatically.<br/>Its builder gets the reason.]
-    U --> OK2[Next run passes, everything waiting is approved]
-    N -- cannot tell --> H[Pause approvals.<br/>Manager fixes it by hand.]
+```
+ Full run fails
+      |
+      v
+ Each failing test is run again alone.
+      |
+      +-- passes alone ---------> flaky: set aside with a fix task. Not anyone's fault.
+      |
+      +-- fails alone
+             |
+             v
+ Find which change caused it. Each round tests either the newest version (maybe a later
+ change already fixed it) or an older one (to narrow it down). The two alternate.
+      |
+      +-- cause found ----------> undo that change on integ. Its agent gets the reason.
+      |                           The next run approves everything waiting.
+      |
+      +-- more than 3 tests broken and no change to blame
+                                  approvals pause. The manager fixes it by hand.
 ```
 
-Agents keep working and landing while approvals are paused. Their work waits on integ and is approved in one batch
-when the run passes again.
+Agents keep working and landing while approvals are paused. Their work waits on integ and is approved in one
+batch once a run passes.
 
 ## Who decides what
 
-- **Owner:** what to build, the look, the trade-offs, anything irreversible.
-- **Planner agents:** how a roadmap item splits into rows, with decisions recorded in `spec/DECISIONS.md`.
-- **Builder and fixer agents:** how one row or task is built, inside the spec.
-- **Manager chat:** keeps the pipeline moving and fixes stalls. Every fix also gets a check that stops the same kind of
-  problem coming back.
+| Who | Decides |
+|---|---|
+| Owner | What to build, the look, trade-offs, anything that cannot be undone. |
+| Planner agents | How a roadmap item splits into rows. Decisions go in `spec/DECISIONS.md`. |
+| Builder and fixer agents | How one row or task is built, inside the spec. |
+| Manager | Keeps the pipeline moving. Every fix also gets a check that stops the same problem coming back. |
 
 ## Accounts
 
-The cloud agents run on one of four Claude accounts. When it reaches 95% of its weekly use, the harness moves to the
-next one by itself. The dashboard shows each account's usage and when it resets.
+Cloud agents run on one of four Claude accounts. At 95% of its weekly use, the harness moves to the next account by
+itself. The dashboard shows each account's usage and reset time.
 
 ## Known gaps (being fixed)
 
-An audit on 12-06 found rules the spec requires that no check enforces yet. The main ones:
+An audit on 12-06 found rules the spec requires that no check enforces yet:
 
-- **No app for people yet.** All work so far is the engine and its commands. A new Studio app, rebuilding the layout
-  of the original Studio, is being set up as its own track.
+- **No app for people yet.** All work so far is the engine and its commands. A new Studio, rebuilding the original
+  Studio's layout, is being set up as its own track.
 - **The owner's 70 feedback patterns** are cited by choice, not required.
 - **Every command's basics** (clear refusals, exact undo, permission checks) are tested only where a row chose to.
 
