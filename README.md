@@ -13,6 +13,8 @@ Claude Code skills for rebuilding a project, or building a new one, with a fleet
 - `skills/dev-build`: runs the master agent on that spec, following overhaul-build without salvage or quarantine.
 - `skills/devping`: puts a project on the owner's Discord as one card edited in place; owner-important events (blocked on the owner, work stopped, cycle done) show on it, routine progress never does.
 
+How the dev cycle and harness work, with charts: [docs/how-the-dev-cycle-works.md](docs/how-the-dev-cycle-works.md)
+
 ## Quick start (Windows)
 
 Open PowerShell (Start menu, type `PowerShell`, press Enter), paste this line and press Enter:
