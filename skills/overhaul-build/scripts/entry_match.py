@@ -247,6 +247,9 @@ def cross_problems(repo, rows, flabel, waits_on):
     waits_on(id) is the set of rows whose real behaviour the row's build waits for, transitively."""
     problems = []
     entries = [(r.get("id", "?"), *tokens(r.get("entry", ""))) for r in rows]
+    owners = {}  # one entry may be several rows' (a verb a later row extends): waiting on any of them is enough
+    for oid, _, parts in entries:
+        owners.setdefault(tuple(parts or ()), set()).add(oid)
     for r in rows:
         calls, uses, _ = read_calls(repo, r)
         if not calls:
@@ -255,6 +258,8 @@ def cross_problems(repo, rows, flabel, waits_on):
         for oid, kind, parts in entries:
             if oid == mine or oid in before or not kind or not parts or parts == own:  # same entry: not a cross call
                 continue
+            if owners[tuple(parts)] & before:  # another row of that entry is waited on (VOIDCAD 12-08: R4527c waited
+                continue  # on R4515d's variable.measured and was refused for R4517f, which extends that verb)
             ok, _ = matches(kind, calls, parts, uses)
             if ok:
                 problems.append(f"{flabel}:{r.get('line', '?')}: {mine} acceptance drives {oid}'s entry "
