@@ -216,7 +216,8 @@ class Trunk:
                 out.no_verdict.append(sha)
                 return out
             if verdict:
-                self.move_verified(sha)
+                if self.move_verified(sha):
+                    self._event("verified", sha=sha, pushes=size, waiting=len(pushes))  # beat_alarms.scaling reads it
                 out.verified = sha
                 return out
             if size == 1 and r.kind == "lane":

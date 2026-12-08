@@ -51,3 +51,27 @@ def origin_behind(git_out) -> list:
         return []
     return [f"ORIGIN-BEHIND origin main is {out} commits behind the train's main: `git push origin main` in the repo "
             "and read why the train's push failed"]
+
+
+SCALE_PER_SESSION = 0.3  # verified pushes per running session-hour
+SCALE_STALL_H = 1.0
+
+
+def scaling(trunk_events: list, sessions: int, now: float, hours: float = 6.0) -> list:
+    """SCALING when the line is slower than its agents (CYCLE.md "Measure before claiming speed")."""
+    t0 = now - hours * 3600
+    ev = [e for e in trunk_events if e.get("t", 0) >= t0]
+    verified = [e for e in ev if e.get("event") == "verified"]
+    pushed = sum(1 for e in ev if e.get("event") == "push")
+    if not pushed:
+        return []
+    done = sum(e.get("pushes", 0) for e in verified)
+    marks = [t0, *sorted(e["t"] for e in verified), now]
+    stall = max(b - a for a, b in zip(marks, marks[1:])) / 3600
+    rate = done / hours / max(sessions, 1)
+    if rate >= SCALE_PER_SESSION and stall <= SCALE_STALL_H:
+        return []
+    return [f"SCALING {done} of {pushed} pushes verified in {hours:g} h with {sessions} sessions ({rate:.2f} per "
+            f"session-hour), longest stretch without a verified move {stall:.1f} h: find the design cause (one shared "
+            "approval line, shared files, waits between systems, plan supply) and fix it or bring it to the owner; "
+            "never only the stall in front of you"]

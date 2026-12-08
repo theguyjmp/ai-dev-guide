@@ -425,6 +425,16 @@ gates run it natively.
   measured rate rose.
 - Report only measured rates. An estimate is labelled as one; a claimed speedup without a before and after is not
   reported.
+- Every manager beat reads the rate against the agents, not only "is anything stuck": `fleet_beat.py` raises SCALING
+  (beat_alarms.scaling, from trunk.py's push and verified events) when verified pushes per running session-hour fall
+  under 0.3, or `verified` stands still over an hour while pushes wait. The manager names the design cause and fixes
+  it, or brings the structural fix to the owner; patching the stall in front of it is not an answer. VOIDCAD 12-07:
+  39 sessions, 2 pushes verified in 6 h, 74% of tasks waiting, about 10 h of stalls in a day, and every beat had
+  fixed the stall in front of it.
+- The causes, most common first: one shared approval line (one red anywhere stalls every system: give each system
+  its own line and plan files over one core line that owns the shared code, with the duplicate check still over the
+  whole tree); supply (tasks parked on rulings or on other tasks: count them every beat); waits between systems
+  (a dependency on a row not yet verified costs a full approval per level).
 - The owner's card (the devping skill, one message edited in place) shows these numbers with progress over the WHOLE
   platform: every planned row, roadmap rows not moved into the plan yet and any separate track, each counted once.
   Counting only the current plan read 91% while far less was done. It survives re-planning: done counts the plan's
@@ -445,6 +455,17 @@ gates run it natively.
 - Not yet measured: merge-first fixes per hour over a full day, batch-first bisecting, the native run's cycle time.
 
 ## Lessons (these replace older guidance; never append a contradiction)
+- A ruling reaches the builder or it does not exist: the build brief carries every DECISIONS line naming its row,
+  and a task parked for a ruling lists again when a ruling naming it lands. 63 rows waited up to five days on
+  rulings their builders never saw (VOIDCAD 12-07).
+- A roadmap item planned as lettered rows (R3922a..r) is planned: listing it again parked 61 plan tasks as
+  "already done" and left planners 2 real tasks. Plan one roadmap item per task so planners scale to the agents.
+- Every planned row gets an independent audit before builders see it (the push reviewer's `plan` kind): its line
+  does what its roadmap item and rulings ask, its test fails without the behaviour, its entry is public.
+- A writer runs every test that names a file it changed (tests reading sources through a kit helper, not only
+  CARGO_MANIFEST_DIR scans): 296 such files were never selected and one held the line for hours.
+- A gate shard runs only on a kit holding the verifier's harness version: a worker 17 minutes behind failed good
+  work on a rule already fixed.
 - Fix by class: an audit's 75th instance of one defect as its own packet is the work list's fault, not the
   pipeline's. Gate first, then sweep every instance.
 - Shared append points were the measured cause of most send-backs; generate lists, never hand-edit them.
