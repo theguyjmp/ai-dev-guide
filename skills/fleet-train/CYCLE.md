@@ -431,6 +431,13 @@ gates run it natively.
   it, or brings the structural fix to the owner; patching the stall in front of it is not an answer. VOIDCAD 12-07:
   39 sessions, 2 pushes verified in 6 h, 74% of tasks waiting, about 10 h of stalls in a day, and every beat had
   fixed the stall in front of it.
+- Before naming any cause, look for lost work. A rate far below what the agents should reach (VOIDCAD 12-08: about
+  1%) means work is thrown away, not moving slowly. Follow one real task from claim to code to check to push to
+  landing, and find where it stops. `fleet_beat.py` raises LOST-WORK (beat_alarms.lost_work) when over a fifth of a
+  lane's sessions end with nothing landed and no reason. Every session must end landed, sent back with a reason, or
+  counted as silent; an end with no record is a bug to fix first. VOIDCAD 12-08: 80% of build sessions finished and
+  passed their checks, but the lane's own id pattern never read their branches back. Each row was built again two
+  hours later, for days, while every beat picked a cause from the list below.
 - The causes, most common first: one shared approval line (one red anywhere stalls every system: give each system
   its own line and plan files over one core line that owns the shared code, with the duplicate check still over the
   whole tree); supply (tasks parked on rulings or on other tasks: count them every beat); waits between systems
@@ -455,6 +462,18 @@ gates run it natively.
 - Not yet measured: merge-first fixes per hour over a full day, batch-first bisecting, the native run's cycle time.
 
 ## Lessons (these replace older guidance; never append a contradiction)
+- One id rule, one owner: every pattern that reads a task or row id (lane branches, claims, dependencies, carried
+  rows, dashboards) uses the planner's one id definition, never its own copy. A lane that lists a task its own
+  branch reader cannot name fails loudly (`cloud.collect_lane`), so a new id shape is never silently dropped.
+  VOIDCAD 12-08: ids grew from R4520a to R5614zb and R5721b1; the dependency reader was fixed on 12-06, but three other
+  copies were not, and the build lane lost 94 of 475 rows.
+- Pushes wait while the verifier reverts (`trunk.py` reverting.json; a marker older than 15 min is a dead revert's),
+  and a revert that loses its swap is made again on the new head. VOIDCAD 12-08: a revert lost its swap 5 times in a
+  row to pushes landing every 15 s, and the red head was gated again for 30 min.
+- Every check of a candidate runs while its tests run, never after them: the verifier reviews each live gate's
+  prefix (the duplicate review) as soon as the gate starts. VOIDCAD 12-08: the review ran only for gates on the
+  desk, the shard workers' gates never were, so each review waited for a 43-minute gate (7-15 min more per gate; a
+  duplicate found at the end threw the whole gate away).
 - A ruling reaches the builder or it does not exist: the build brief carries every DECISIONS line naming its row,
   and a task parked for a ruling lists again when a ruling naming it lands. 63 rows waited up to five days on
   rulings their builders never saw (VOIDCAD 12-07).

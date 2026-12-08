@@ -4,7 +4,7 @@ unrecorded commits, and verifier rounds (longest green prefix, a red push isolat
 Usage: py -3 tests/test_trunk.py"""
 from __future__ import annotations
 
-import subprocess, sys, tempfile
+import json, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -124,6 +124,32 @@ with tempfile.TemporaryDirectory() as d:
     check("a hold stops lane pushes", t.push(h, s, log_for(t, s, h))[0] == tk.HELD)
     t.unhold("fixed")
     check("unhold lets pushes through", t.push(h, s, log_for(t, s, h))[0] == tk.PUSHED)
+
+    # pushes wait while a revert runs, and a revert that loses its swap tries again (VOIDCAD 12-08: a revert lost its
+    # swap 5 times in a row to pushes landing every 15 s)
+    s = t.rev("integ")
+    marker = st / "reverting.json"
+    marker.write_text(json.dumps({"specs": ["x"], "t": time.time()}), encoding="utf-8")
+    w = commit(repo, "w.txt", "w\n", s)
+    check("a lane push waits (HELD) while a revert is in progress", t.push(w, s, log_for(t, s, w))[0] == tk.HELD)
+    marker.write_text(json.dumps({"specs": ["x"], "t": time.time() - tk.REVERT_STALE - 1}), encoding="utf-8")
+    check("a revert marker past REVERT_STALE is a dead revert's: pushes go on",
+          t.push(w, s, log_for(t, s, w))[0] == tk.PUSHED)
+    marker.unlink()
+    seen, real_cas = [], t.cas
+
+    def cas_losing_once(ref, new, old):
+        if ref == tk.TRUNK:
+            seen.append(marker.exists())
+            if len(seen) == 1:
+                return False
+        return real_cas(ref, new, old)
+    t.cas = cas_losing_once
+    undo = t.revert([w], "red")
+    t.cas = real_cas
+    check("a revert that loses its swap is made again on the head and lands; pushes waited throughout",
+          bool(undo) and t.rev("integ") == undo and seen == [True, True] and not marker.exists()
+          and "w.txt" not in git(repo, "ls-tree", "--name-only", "integ"), (undo, seen))
 
     ci, mirror = Path(d) / "ci.git", Path(d) / "mirror.git"
     for r in (ci, mirror):

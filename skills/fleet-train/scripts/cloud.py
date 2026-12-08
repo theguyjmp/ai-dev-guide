@@ -544,13 +544,17 @@ def lane_publish(lane: Lane, tasks: list) -> None:
 def collect_lane(lane: Lane, hd: dict, st: dict) -> dict:
     """Queue stamped branches, salvage unstamped, unlisted and rejected ones, release silent or finished claims, and
     publish the lane (lane_publish). Caller holds the cloud lock."""
-    out = {"queued": [], "salvaged": [], "landed": [], "released": []}
+    out = {"queued": [], "salvaged": [], "landed": [], "released": [], "silent": []}
     if lane_heads(lane):
         h.git("fetch", "-q", "origin", f"+refs/heads/{lane.branch}*:refs/remotes/origin/{lane.branch}*", check=False)
     queue, freed = {q["row"]: q for q in h.load("queue.json", [])}, set()
     claims = {n[len(lane.claim):]: sha for n, sha in hd.items() if n.startswith(lane.claim)}
     lane_left_queue(lane, st, queue, hd, out, freed)
     todo = lane.todo(st)  # after: a task that just landed is no longer open
+    if unread := sorted(t for t in todo if not lane.task_re.fullmatch(t)):
+        # VOIDCAD 12-08: rows named R5614zb were built, checked and pushed, but the lane's own id pattern never read
+        # their branches back, so each was built again after LANE_TTL, for days (80% of the sessions)
+        raise ValueError(f"{lane.kind} lists tasks its own branches cannot name: {', '.join(unread[:10])}")
     lane_pushed(lane, st, todo, out, freed)
     queued = st[lane.state]
     for n, sha in hd.items():  # WIP that main already holds would only do its task twice
@@ -564,6 +568,8 @@ def collect_lane(lane: Lane, hd: dict, st: dict) -> dict:
         if task in freed or (task not in queued and (task not in todo or silent)):
             drop_ref(f"refs/heads/cloud/{lane.claim}{task}", sha)
             out["released"].append(task)
+            if silent and task in todo and task not in freed:  # the session ended with nothing pushed: lost work
+                out["silent"].append(task)
     live = {p for p in claims if p not in out["released"]}
     tasks = lane.order(p for p in todo if p not in queued)
     lane_publish(lane, tasks)

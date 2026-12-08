@@ -100,7 +100,7 @@ except Exception:
     base = []
 if base:
     alarms.append(f"MAIN-RED {len(base)} unit tests red on main (unit-baseline.json): brief a fix agent (clean-start/clean-submit)")
-alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev)
+alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
 _tev = h.ST / "trunk-events.jsonl"  # trunk.py's push and verified events (merge-first projects)
 if _tev.exists():

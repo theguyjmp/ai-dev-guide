@@ -75,3 +75,23 @@ def scaling(trunk_events: list, sessions: int, now: float, hours: float = 6.0) -
             f"session-hour), longest stretch without a verified move {stall:.1f} h: find the design cause (one shared "
             "approval line, shared files, waits between systems, plan supply) and fix it or bring it to the owner; "
             "never only the stall in front of you"]
+
+
+LOST_SHARE = 0.2  # sessions ending silent over all ended sessions of a lane
+
+
+def lost_work(ev: list, now: float, hours: float = 6.0) -> list:
+    """LOST-WORK when over LOST_SHARE of a lane's sessions ended with nothing landed and no reason (cloud.py collect's
+    `silent`): VOIDCAD 12-08, 80% of build sessions finished and passed their checks, but their rows' branches were
+    never read back, and for days the rate alarms only said "slow". Counts what collect queued, sent back and released
+    silent in the window, per lane (cloud_<lane state> events)."""
+    t0, ends = now - hours * 3600, {}
+    for e in ev:
+        if e.get("ts", 0) >= t0 and str(e.get("event", "")).startswith("cloud_") and "silent" in e:
+            n = ends.setdefault(e["event"][6:], [0, 0, 0])
+            for i, k in enumerate(("queued", "salvaged", "silent")):
+                n[i] += len(e.get(k) or ())
+    lost = {k: n for k, n in ends.items() if n[2] > LOST_SHARE * sum(n)}
+    return [f"LOST-WORK {k}: {n[2]} of {sum(n)} sessions in {hours:g} h ended with nothing landed and no reason "
+            f"({n[0]} landed, {n[1]} sent back): follow one of those tasks from claim to check to push to landing and "
+            "find where its work is lost, before any other bottleneck fix" for k, n in sorted(lost.items())]

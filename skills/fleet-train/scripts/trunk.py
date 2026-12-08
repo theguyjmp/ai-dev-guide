@@ -17,6 +17,7 @@ TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
 PUSHED, REFUSED, HELD, RECHECK, RACE = 0, 1, 3, 4, 5
 PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECHECK", RACE: "RACE"}
 MAX_PUSHES = 32
+REVERT_TRIES, REVERT_STALE = 5, 900  # a revert's swap attempts; seconds after which a revert marker is a dead one's
 
 
 @dataclass(frozen=True)
@@ -117,11 +118,21 @@ class Trunk:
             return False
         return self.cas(MAIN, head, main)
 
+    def reverting(self) -> dict:
+        """The revert in progress ({specs, t}), {} when none or older than REVERT_STALE (a dead revert's)."""
+        try:
+            busy = json.loads((self.state / "reverting.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return busy if time.time() - busy.get("t", 0) < REVERT_STALE else {}
+
     def push(self, sha: str, base: str, log: str, kind: str = "lane", name: str = "", rows: tuple = (),
              reverts: tuple = (), selection: str = "") -> tuple:
         """(code, message). The log's first line is `CHECKED <sha> <patch-id>` and its last `GATES OK`."""
         if (why := self.hold()) and kind == "lane":
             return HELD, why
+        if kind == "lane" and (busy := self.reverting()):
+            return HELD, f"a revert of {busy['specs']} is in progress: push again once it lands"
         lines = [l for l in log.splitlines() if l.strip()]
         head = lines[0].split() if lines else []
         if len(head) != 3 or head[0] != "CHECKED" or lines[-1].strip() != "GATES OK":
@@ -170,7 +181,23 @@ class Trunk:
         return self.ancestor(sha, self.rev(TRUNK)) and self.cas(VERIFIED, sha, old)
 
     def revert(self, specs: list, reason: str) -> str:
-        """One recorded revert of `specs` (shas or `base..tip`, oldest first) on the head; "" and a hold on failure."""
+        """One recorded revert of `specs` (shas or `base..tip`, oldest first) on the head; "" and a hold on failure.
+        Lane pushes wait while it runs (reverting), and a lost swap is tried again on the new head: VOIDCAD 12-08, a
+        revert lost its swap 5 times in a row to pushes landing every 15 s, and the red head was gated again."""
+        marker = self.state / "reverting.json"
+        marker.write_text(json.dumps({"specs": specs, "t": time.time()}), encoding="utf-8")
+        try:
+            for _ in range(REVERT_TRIES):
+                if (new := self._revert_once(specs, reason)) is not None:
+                    return new
+            (self.state / "hold.txt").write_text(f"revert of {specs} lost its swap {REVERT_TRIES} times\n",
+                                                 encoding="utf-8")
+            return ""
+        finally:
+            marker.unlink(missing_ok=True)
+
+    def _revert_once(self, specs: list, reason: str) -> str | None:
+        """The revert on the head now: its sha, "" (and a hold) when it cannot be made, None when the swap was lost."""
         head, who = self.rev(TRUNK), ("-c", "user.name=verifier", "-c", "user.email=verifier@example.invalid")
         with tempfile.TemporaryDirectory() as d:
             wt = Path(d) / "wt"
@@ -188,7 +215,7 @@ class Trunk:
         pid = self.patch_id(head, new)
         self._record(Receipt(f"revert@{new[:12]}", head, new, "revert", reason, (), pid, "", tuple(specs), time.time()))
         if not self.cas(TRUNK, new, head):
-            return ""
+            return None
         self.follow_main()
         with open(self.state / "reverted.jsonl", "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps({"reverted": specs, "reason": reason, "revert_sha": new}) + "\n")
