@@ -1,13 +1,15 @@
-"""Keep the installed ai-dev-guide skills current, checking the repo at most once a day.
+"""Keep the installed ai-dev-guide skills and subagents current, checking the repo at most once a day.
 
 Prints one line. The day's result is stored in ~/.claude/skills/.ai-dev-guide-check.json, so every
 later call that day costs no network and no git. --force checks now and reinstalls every repo skill even when the
 version is unchanged (dev-setup's install step and install.ps1), so a missing or damaged skill folder is restored.
+The repo's agents/*.md (Claude Code subagents: search, grep, audit) install into ~/.claude/agents the same way.
 """
 import datetime, json, os, shutil, subprocess, sys, tempfile
 
 REPO = "https://github.com/theguyjmp/ai-dev-guide.git"
 SKILLS = os.path.join(os.path.expanduser("~"), ".claude", "skills")
+AGENTS = os.path.join(os.path.expanduser("~"), ".claude", "agents")
 STAMP = os.path.join(SKILLS, ".ai-dev-guide-check.json")
 
 
@@ -59,6 +61,12 @@ def main():
             dst = os.path.join(SKILLS, n)
             shutil.rmtree(dst, ignore_errors=True)
             shutil.copytree(os.path.join(src, n), dst)
+        agents = os.path.join(tmp, "agents")
+        os.makedirs(AGENTS, exist_ok=True)
+        for n in sorted(os.listdir(agents)) if os.path.isdir(agents) else []:
+            # Replace each repo subagent file; the owner's own agent files are kept.
+            if n.endswith(".md"):
+                shutil.copyfile(os.path.join(agents, n), os.path.join(AGENTS, n))
     except (OSError, subprocess.SubprocessError) as e:
         state.update(date=today, result="update failed (" + type(e).__name__ + "), using installed skills")
         save(state)
