@@ -529,8 +529,12 @@ def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
                 ping(cfg, p, al)
         quiet_ok = s.quiet_ok and s.health != "red"
         if not quiet_ok and chat_ts and now - chat_ts > p.idle_min * 60:
-            send_alert(st, Alert("chat-idle", "the project chat has been quiet for %d min: it has stopped or is "
-                                              "waiting on you." % ((now - chat_ts) // 60)), now)
+            # quiet while the card is red: nobody is handling a stop, so the owner is @-mentioned (owner 12-09: ping
+            # for what needs me, not for what the project chat is already fixing)
+            idle = Alert("chat-idle", "the project chat has been quiet for %d min: it has stopped or is waiting on you."
+                         % ((now - chat_ts) // 60), urgent=s.health == "red")
+            if send_alert(st, idle, now) and idle.urgent:
+                ping(cfg, p, idle)
     refresh(cfg, p, st, card(p, st, s, chat_ts, now), now)
     if p.publish_cmd and not DRY:
         subprocess.Popen(p.publish_cmd, shell=True, cwd=p.dir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

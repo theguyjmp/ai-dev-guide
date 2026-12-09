@@ -53,9 +53,11 @@ The webhook comes only from `config.json` or `--webhook`; there is no default. E
   owner (a decision, credentials, a payment), work stopped, money or data at risk, the cycle done. It shows on the
   card as "last alert" for 6 hours. The same key shows again at most once per `--cooldown` minutes (default 30);
   at most 4 alerts per project per hour, the rest are held back and counted on the card.
-- Add `--urgent` when the owner must act within the hour (work stopped for everyone, the machine down, data at
-  risk). The alert then also posts one message of its own that @-mentions the owner, and only the owner, so their
-  phone pings: the card alone is silent. It needs `devping setup --owner-id <numeric Discord user id>` (Developer
+- Add `--urgent` only when the OWNER must act within the hour: something only they can do (a sign-in, a payment,
+  a decision), or data at risk. Never for a problem the project chat is already fixing (owner 12-09: "why is it
+  notifying me about dumb things that you should be handling?"). devping itself pings when the card is red AND
+  the project chat has gone quiet: then nobody is handling the stop. An urgent alert also posts one message of
+  its own that @-mentions the owner, and only the owner, so their phone pings: the card alone is silent. It needs `devping setup --owner-id <numeric Discord user id>` (Developer
   Mode, right-click your name, Copy User ID; a name will not work). Owner 12-09: "if something is that urgent,
   you should @ me in discord", after a restart stopped a build desk for 9.5 hours with only the card saying so.
 - `devping note <Name> "<short line>"` for anything else worth seeing: a standing line on the card.

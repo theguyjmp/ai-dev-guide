@@ -53,5 +53,32 @@ try:
 except SystemExit:
     refused = True
 check("setup refuses a name in place of the numeric user id", refused)
+
+# devping's own escalation: the card red AND the project chat quiet past its idle limit pings the owner (nobody is
+# handling the stop); quiet while green, or red while the chat works, does not
+chat = HOME / "chat"
+chat.mkdir()
+(chat / "s.jsonl").write_text("{}\n", encoding="utf-8")
+os.utime(chat / "s.jsonl", (1, 1))
+cfg = json.loads((HOME / "config.json").read_text(encoding="utf-8"))
+cfg["owner_id"] = "424429632717324308"
+(HOME / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+(HOME / "stats.py").write_text("import json, sys\nprint(json.dumps({'health': sys.argv[1]}))\n", encoding="utf-8")
+
+
+def stats(health: str) -> str:
+    """A stats adapter command whose card is `health`."""
+    return '"%s" "%s" %s' % (sys.executable, HOME / "stats.py", health)
+
+
+for health in ("red", "green"):
+    run("add", "P" + health, "--dir", str(HOME), "--chat-dir", str(chat), "--stats-cmd", stats(health), "--idle-min", "1")
+    cfg = json.loads((HOME / "config.json").read_text(encoding="utf-8"))
+    cfg["projects"]["P" + health]["cycle_ts"] = 1.0
+    (HOME / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+red, green = (pings(run("tick", "P" + h, "--dry")) for h in ("red", "green"))
+check("the card red and the project chat quiet: the owner is pinged (nobody is handling the stop)",
+      len(red) == 1 and "project chat has been quiet" in red[0]["payload"]["content"], red)
+check("the chat quiet while the card is green: no ping (owner 12-09: not for what is already handled)", green == [], green)
 print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
 sys.exit(1 if FAILS else 0)
