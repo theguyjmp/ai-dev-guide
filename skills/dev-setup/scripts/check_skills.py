@@ -27,6 +27,26 @@ def save(state):
         json.dump(state, f)
 
 
+def install_dir(src, dst):
+    """Replace the installed folder dst with src, never leaving it empty or half-copied: the new copy is staged beside
+    it and swapped in. When dst cannot be moved (a running process holds it), the new copy is written over it instead.
+    12-09: rmtree then copytree emptied overhaul-build when the copy hit a folder rmtree could not remove, and the
+    harness that imports its scripts stopped."""
+    new, old = dst + ".new", dst + ".old"
+    for d in (new, old):
+        shutil.rmtree(d, ignore_errors=True)
+    shutil.copytree(src, new)
+    try:
+        if os.path.exists(dst):
+            os.replace(dst, old)
+        os.replace(new, dst)
+    except OSError:
+        shutil.copytree(new, dst, dirs_exist_ok=True)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+
+
 def git(*args, cwd=None):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120, check=True).stdout
 
@@ -58,9 +78,7 @@ def main():
         names = sorted(n for n in os.listdir(src) if os.path.isfile(os.path.join(src, n, "SKILL.md")))
         for n in names:
             # Replace each repo skill whole; skill folders the owner has that are not in the repo are kept.
-            dst = os.path.join(SKILLS, n)
-            shutil.rmtree(dst, ignore_errors=True)
-            shutil.copytree(os.path.join(src, n), dst)
+            install_dir(os.path.join(src, n), os.path.join(SKILLS, n))
         agents = os.path.join(tmp, "agents")
         os.makedirs(AGENTS, exist_ok=True)
         for n in sorted(os.listdir(agents)) if os.path.isdir(agents) else []:
