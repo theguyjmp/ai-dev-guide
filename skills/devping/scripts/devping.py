@@ -132,6 +132,7 @@ class Alert:
     key: str
     text: str
     cooldown_min: float = 120.0
+    urgent: bool = False  # also @-mentions the owner in a message of its own (setup --owner-id)
 
 
 def _items(d: dict, key: str, kind: type = dict) -> list:
@@ -202,7 +203,8 @@ class Stats:
             links=tuple(Link(_text(x.get("name"), "link name", True), _text(x.get("url"), "link url", True))
                         for x in _items(d, "links")),
             alerts=tuple(Alert(_text(x.get("key"), "alert key", True), _text(x.get("text"), "alert text", True),
-                               _number(x, "cooldown_min", 120.0)) for x in _items(d, "alerts")),
+                               _number(x, "cooldown_min", 120.0), _flag(x, "urgent", False))
+                         for x in _items(d, "alerts")),
             quiet_ok=_flag(d, "quiet_ok", False))
 
     @classmethod
@@ -255,6 +257,7 @@ class Config:
     webhook: str = ""
     bot_token: str = ""
     channel_id: str = ""
+    owner_id: str = ""  # the owner's numeric Discord user id: an urgent alert @-mentions it
     projects: dict[str, Project] = field(default_factory=dict)
     raw: dict = field(default_factory=dict)
 
@@ -463,6 +466,15 @@ def refresh(cfg: Config, p: Project, st: CardState, payload: dict, now: float) -
     st.stale = keep[-50:]
 
 
+def ping(cfg: Config, p: Project, al: Alert) -> None:
+    """An urgent alert's own message, @-mentioning the owner (owner 12-09: "if something is that urgent, you should @
+    me in discord"; a Windows Update restart had stopped the desk for 9.5 h and only the card said so). Only the
+    owner can be pinged (allowed_mentions), and only when setup --owner-id set who that is."""
+    if cfg.owner_id:
+        post(cfg.hook(p), {"content": "<@%s> **%s**: %s" % (cfg.owner_id, p.name, al.text),
+                           "allowed_mentions": {"users": [cfg.owner_id]}})
+
+
 def send_alert(st: CardState, al: Alert, now: float) -> bool:
     """Record an alert for the card's 'last alert' line; False when its key is in cooldown or the hourly cap is hit."""
     if now - st.keys.get(al.key, 0) < al.cooldown_min * 60:
@@ -513,7 +525,8 @@ def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
     chat_ts = chat_activity(p.chat_dir)
     if p.active and now - p.cycle_ts > GRACE_S:
         for al in s.alerts:
-            send_alert(st, al, now)
+            if send_alert(st, al, now) and al.urgent:
+                ping(cfg, p, al)
         quiet_ok = s.quiet_ok and s.health != "red"
         if not quiet_ok and chat_ts and now - chat_ts > p.idle_min * 60:
             send_alert(st, Alert("chat-idle", "the project chat has been quiet for %d min: it has stopped or is "
@@ -538,9 +551,12 @@ def run_one(cfg: Config, p: Project, a: argparse.Namespace) -> bool:
                 st.keys = {}
             elif a.cmd == "note":
                 st.note = a.text.strip()
-            elif a.cmd == "alert" and not send_alert(st, Alert(a.key or "chat:" + a.text[:40], a.text, a.cooldown),
-                                                     now):
-                print("held back: same key within its cooldown, or the hourly cap")
+            elif a.cmd == "alert":
+                al = Alert(a.key or "chat:" + a.text[:40], a.text, a.cooldown, a.urgent)
+                if not send_alert(st, al, now):
+                    print("held back: same key within its cooldown, or the hourly cap")
+                elif al.urgent:
+                    ping(cfg, p, al)
             tick(cfg, p, st, now)
             return True
         except Exception as e:  # one project's failure must not stop the others; the log keeps it
@@ -573,11 +589,13 @@ def schedule_help() -> str:
 
 
 def setup(cfg: Config, a: argparse.Namespace) -> int:
-    for k in ("webhook", "bot_token", "channel_id"):
+    for k in ("webhook", "bot_token", "channel_id", "owner_id"):
         if getattr(a, k):
             setattr(cfg, k, getattr(a, k).strip())
     if cfg.webhook and not cfg.webhook.startswith("https://"):
         sys.exit("the webhook must be an https:// URL")
+    if cfg.owner_id and not cfg.owner_id.isdigit():
+        sys.exit("--owner-id is the numeric Discord user id (Developer Mode, right-click your name, Copy User ID)")
     cfg.save()
     state_dir().mkdir(parents=True, exist_ok=True)
     print("config: %s (webhook %s; channel read %s)" % (
@@ -620,6 +638,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--webhook", default="", help="Discord channel webhook URL (the default channel)")
     s.add_argument("--bot-token", default="", help="optional: a bot token to see other people's messages")
     s.add_argument("--channel-id", default="", help="optional: the channel the bot reads")
+    s.add_argument("--owner-id", default="", help="the owner's numeric Discord user id: urgent alerts @-mention it")
     s = sub.add_parser("add", help="register or update a project")
     s.add_argument("name")
     s.add_argument("--dir", default="", help="the project folder (default: here)")
@@ -636,6 +655,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("text")
     s.add_argument("--key", default="", help="stable dedup key (default: the text's start)")
     s.add_argument("--cooldown", type=float, default=30.0, help="minutes before the same key may show again")
+    s.add_argument("--urgent", action="store_true", help="also @-mention the owner in a message of its own")
     s = sub.add_parser("note", parents=[common], help="quiet line on the card")
     s.add_argument("name")
     s.add_argument("text")

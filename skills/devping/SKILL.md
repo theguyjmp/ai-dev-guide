@@ -53,6 +53,11 @@ The webhook comes only from `config.json` or `--webhook`; there is no default. E
   owner (a decision, credentials, a payment), work stopped, money or data at risk, the cycle done. It shows on the
   card as "last alert" for 6 hours. The same key shows again at most once per `--cooldown` minutes (default 30);
   at most 4 alerts per project per hour, the rest are held back and counted on the card.
+- Add `--urgent` when the owner must act within the hour (work stopped for everyone, the machine down, data at
+  risk). The alert then also posts one message of its own that @-mentions the owner, and only the owner, so their
+  phone pings: the card alone is silent. It needs `devping setup --owner-id <numeric Discord user id>` (Developer
+  Mode, right-click your name, Copy User ID; a name will not work). Owner 12-09: "if something is that urgent,
+  you should @ me in discord", after a restart stopped a build desk for 9.5 hours with only the card saying so.
 - `devping note <Name> "<short line>"` for anything else worth seeing: a standing line on the card.
   `note <Name> ""` clears it.
 - Routine progress never becomes an alert: the card already shows it. One card per project, edited in place;
@@ -80,7 +85,7 @@ fast (under 60 s; killed at 180 s) and windowless. Every key is optional; unknow
 - `tiles`: `[name, value]` pairs; when present they replace `fields`, each as one full-width Discord field (up to
   23, plus "Last edited"), and the description keeps only the progress bar, the note and the last alert.
 - `alerts`: what the adapter sees as owner-important; recorded on the card with the same dedup, cooldown and cap
-  as `devping alert`.
+  as `devping alert`. `"urgent": true` on one also @-mentions the owner, as `alert --urgent` does.
 - `quiet_ok`: true lets the chat sit idle without the alarm; devping ignores it while health is red.
 - Output that breaks the contract, a crash or a timeout shows as a red card with the reason.
 
