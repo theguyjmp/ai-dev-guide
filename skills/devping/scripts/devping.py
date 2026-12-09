@@ -381,7 +381,7 @@ def rel(ts: float) -> str:
 
 
 def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dict:
-    """The card embed. With tiles: progress bar, note and last alert, then one full-width field per tile."""
+    """The card embed. With tiles: progress bar, one line per tile, note, last alert and last edited."""
     health = s.health if p.active else "grey"
     head = s.headline or ("Cycle running" if p.active else "Cycle stopped")
     lines = []
@@ -410,10 +410,11 @@ def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dic
     lines.append("-# last edited <t:%d:R>" % int(now))
     embed = {"title": ("%s %s — %s" % (ICONS[health], p.name, head))[:256], "color": COLORS[health]}
     if s.tiles:
-        kept = lines[:1] + [x for x in lines[1:] if x.startswith(("-# last alert", "📝"))]
+        # one line per tile, its name in bold before its value (owner 12-09: "each item must be on its own row not 2
+        # rows"; a Discord field puts its name and value on two)
+        kept = lines[:1] + ["**%s:** %s" % (k, " ".join(v.split()) or "-") for k, v in s.tiles[:23]]
+        kept += [x for x in lines[1:] if x.startswith(("-# last alert", "📝", "-# last edited"))]
         embed["description"] = "\n".join(kept)[:4000]
-        embed["fields"] = ([{"name": k[:256], "value": v[:1024] or "-", "inline": False} for k, v in s.tiles[:23]]
-                           + [{"name": "Last edited", "value": "<t:%d:R>" % int(now), "inline": False}])
     else:
         embed["description"] = "\n".join(lines)[:4000]
     return {"content": "", "allowed_mentions": {"parse": []}, "embeds": [embed]}
