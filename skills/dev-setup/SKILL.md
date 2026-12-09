@@ -55,7 +55,7 @@ Write the block below into the owner's global agent file: ~/.claude/CLAUDE.md fo
 - Keep tool output small: tail or grep logs, never print whole files, logs or diffs.
 - If the same task fails a review twice, stop and change the approach. Never run a third identical attempt.
 - Building sessions run Sonnet with Opus as advisor (`claude --model sonnet --advisor opus`): Opus steps in before a plan locks, when the same error shows up twice, and before calling it done.
-- Delegate every repo search and test run to the Haiku subagents (search maps the repo, grep finds call sites, audit checks the diff in its own worktree) to keep the main context small.
+- Use the Haiku subagents for repo searches and test runs whenever they keep the main context small (search maps the repo, grep finds call sites, audit checks the diff in its own worktree); forcing every lookup onto them costs more for no gain.
 - Catch stuck agents (waiting and waking over and over). Save their work, stop them, start a fresh one.
 - Keep a state file current so a long chat can be compacted without losing anything. Compaction is automatic: don't ask me to run it.
 - Turn on prompt caching for any app code that calls an AI model repeatedly.
