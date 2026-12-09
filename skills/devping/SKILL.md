@@ -84,8 +84,9 @@ fast (under 60 s; killed at 180 s) and windowless. Every key is optional; unknow
 - `progress`: two whole numbers, `0 <= done <= total`, or `null` when unknown.
 - `fields`: the first 12 show as a compact two-column table (`short`, when given, replaces the name there; bold is
   stripped); a value holding a Discord time like `<t:1700000000:R>` goes on the card's time line instead.
-- `tiles`: `[name, value]` pairs; when present they replace `fields`, each as one full-width Discord field (up to
-  23, plus "Last edited"), and the description keeps only the progress bar, the note and the last alert.
+- `tiles`: `[name, value]` pairs; when present they replace `fields` and show as one code block, one aligned row
+  each (up to 23; names cut at 14 characters; bold and backticks stripped). Keep a row under about 55 characters
+  so it does not wrap on a phone. The description keeps only the progress bar, the note and the last alert.
 - `alerts`: what the adapter sees as owner-important; recorded on the card with the same dedup, cooldown and cap
   as `devping alert`. `"urgent": true` on one also @-mentions the owner, as `alert --urgent` does.
 - `quiet_ok`: true lets the chat sit idle without the alarm; devping ignores it while health is red.

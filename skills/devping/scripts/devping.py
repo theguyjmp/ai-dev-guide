@@ -47,6 +47,8 @@ GRACE_S = 15 * 60
 BURY = 3
 REPOST_IDLE_S = 30 * 60
 LAST_ALERT_SHOWN_S = 6 * 3600
+TILE_NAME_W = 14             # a tile name's column on the card, at most (longer names are cut)
+MAX_TILES = 23               # tiles shown on the card, at most
 ADAPTER_TIMEOUT_S = 180
 STALE_LOCK_S = 300
 LOCK_WAIT_S = 240
@@ -380,8 +382,18 @@ def rel(ts: float) -> str:
     return "<t:%d:R>" % int(ts) if ts else "never"
 
 
+def tile_block(tiles: tuple[tuple[str, str], ...]) -> str:
+    """The tiles as one code block, one row each: the names in a padded column, the values after them, markdown
+    stripped (a code block shows it raw) and line breaks joined; the adapter's own spacing stays, so its columns
+    line up. Owner 12-09: aligned and better spaced, each item on its own row."""
+    rows = [(k[:TILE_NAME_W], re.sub(r"\*\*|__|`", "", re.sub(r"\s*\n\s*", " ", v.strip())) or "-")
+            for k, v in tiles[:MAX_TILES]]
+    width = max(len(k) for k, _ in rows)
+    return "```\n%s\n```" % "\n".join("%-*s  %s" % (width, k, v) for k, v in rows)
+
+
 def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dict:
-    """The card embed. With tiles: progress bar, one line per tile, note, last alert and last edited."""
+    """The card embed. With tiles: progress bar, the tiles' code block, note, last alert and last edited."""
     health = s.health if p.active else "grey"
     head = s.headline or ("Cycle running" if p.active else "Cycle stopped")
     lines = []
@@ -410,9 +422,7 @@ def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dic
     lines.append("-# last edited <t:%d:R>" % int(now))
     embed = {"title": ("%s %s — %s" % (ICONS[health], p.name, head))[:256], "color": COLORS[health]}
     if s.tiles:
-        # one line per tile, its name in bold before its value (owner 12-09: "each item must be on its own row not 2
-        # rows"; a Discord field puts its name and value on two)
-        kept = lines[:1] + ["**%s:** %s" % (k, " ".join(v.split()) or "-") for k, v in s.tiles[:23]]
+        kept = lines[:1] + [tile_block(s.tiles)]
         kept += [x for x in lines[1:] if x.startswith(("-# last alert", "📝", "-# last edited"))]
         embed["description"] = "\n".join(kept)[:4000]
     else:
