@@ -78,7 +78,8 @@ fast (under 60 s; killed at 180 s) and windowless. Every key is optional; unknow
 ```json
 {"health": "green|amber|red", "headline": "...", "progress": [done, total],
  "fields": [{"name": "...", "value": "...", "inline": true, "short": "..."}], "links": [{"name": "...", "url": "..."}],
- "tiles": [["name", "value"]], "alerts": [{"key": "...", "text": "...", "cooldown_min": 120}], "quiet_ok": false}
+ "tiles": [["name", "value"]], "lines": ["..."], "alerts": [{"key": "...", "text": "...", "cooldown_min": 120}],
+ "quiet_ok": false}
 ```
 
 - `progress`: two whole numbers, `0 <= done <= total`, or `null` when unknown.
@@ -87,6 +88,8 @@ fast (under 60 s; killed at 180 s) and windowless. Every key is optional; unknow
 - `tiles`: `[name, value]` pairs; when present they replace `fields` and show as one code block, one aligned row
   each (up to 23; names cut at 14 characters; bold and backticks stripped). Keep a row under about 55 characters
   so it does not wrap on a phone. The description keeps only the progress bar, the note and the last alert.
+- `lines`: markdown lines shown under the tiles' code block (up to 12), for rows that read better outside it, such
+  as usage bars.
 - `alerts`: what the adapter sees as owner-important; recorded on the card with the same dedup, cooldown and cap
   as `devping alert`. `"urgent": true` on one also @-mentions the owner, as `alert --urgent` does.
 - `quiet_ok`: true lets the chat sit idle without the alarm; devping ignores it while health is red.

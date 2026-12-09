@@ -39,5 +39,14 @@ desc = card["embeds"][0]["description"]
 check("the card: progress bar, then the tiles' block, then last edited",
       desc.split("\n")[0].startswith("`") and "```\nDone  50%\n```" in desc and desc.endswith("<t:1000:R>"), desc)
 
+st = devping.Stats.parse({"tiles": [["Done", "50%"]], "lines": ["**a** `■□` 5%", "b  c"]})
+desc = devping.card(p, devping.CardState(), st, 0.0, 1000.0)["embeds"][0]["description"]
+check("lines show under the tiles' block, as markdown", "```\nDone  50%\n```\n**a** `■□` 5%\nb c\n" in desc, desc)
+try:
+    devping.Stats.parse({"lines": [1]})
+    check("a line that is not text breaks the contract", False)
+except devping.ContractError as e:
+    check("a line that is not text breaks the contract", "lines must be a list of texts" in str(e), str(e))
+
 print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
 sys.exit(1 if FAILS else 0)
