@@ -20,7 +20,7 @@ TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
 PUSHED, REFUSED, HELD, RECHECK, RACE = 0, 1, 3, 4, 5
 PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECHECK", RACE: "RACE"}
 MAX_PUSHES = 32
-REVERT_TRIES, REVERT_STALE = 5, 900  # a revert's swap attempts; seconds after which a revert marker is a dead one's
+REVERT_TRIES, REVERT_STALE = 5, 900  # swap attempts; seconds before a revert marker is dead
 REVERT_POLL = float(os.environ.get("HARNESS_REVERT_POLL", "15"))  # seconds between looks at a revert
 
 
@@ -67,7 +67,7 @@ class Trunk:
         return subprocess.run(["git", "-C", str(self.repo), "merge-base", "--is-ancestor", a, b]).returncode == 0
 
     def cas(self, ref: str, new: str, old: str) -> bool:
-        """Compare-and-swap: moves refs/heads/<ref> only while it still holds `old`."""
+        """Moves refs/heads/<ref> only while it holds `old`."""
         r = subprocess.run(["git", "-C", str(self.repo), "update-ref", f"refs/heads/{ref}", new, old or "0" * 40],
                            capture_output=True, text=True)
         return r.returncode == 0
@@ -93,7 +93,7 @@ class Trunk:
         return p.read_text(encoding="utf-8").strip() if p.exists() else ""
 
     def mirror(self, plan: list) -> list:
-        """Fast-forward each remote's refs; returns the failures (a lag the next mirror heals)."""
+        """Fast-forwards each remote's refs; returns the failures."""
         bad = []
         for remote, refs in plan:
             pairs = [(r.split(":", 1) + [""])[:2] for r in refs]  # "integ" or "integ:refs/trunk/integ" (no CI trigger)
@@ -113,7 +113,7 @@ class Trunk:
             f.write(json.dumps({"event": kind, "t": time.time(), **kw}) + "\n")
 
     def follow_main(self) -> bool:
-        """`main` fast-forwards to the trunk; a lost swap is lag the next move heals, never a hold."""
+        """`main` fast-forwards to the trunk; a lost swap is lag, never a hold."""
         head, main = self.rev(TRUNK), self.rev(MAIN)
         if not head or head == main:
             return True
@@ -166,7 +166,7 @@ class Trunk:
         return PUSHED, r.id
 
     def pushes(self) -> tuple:
-        """([(sha, Receipt)] after `verified`, [unrecorded shas]); a receipt sits on its push's tip."""
+        """([(sha, Receipt)] after `verified`, [unrecorded shas])."""
         v, head = self.rev(VERIFIED), self.rev(TRUNK)
         shas = self.git("rev-list", "--first-parent", "--reverse", f"{v}..{head}" if v else head).split() if head else []
         recs, out, bad, pending = self.receipts(), [], [], []
@@ -192,8 +192,8 @@ class Trunk:
         return self.ancestor(sha, self.rev(TRUNK)) and self.cas(VERIFIED, sha, old)
 
     def revert(self, specs: list, reason: str) -> str:
-        """One recorded revert of `specs` (shas or `base..tip`, oldest first) on the head; "" and a hold on failure.
-        Lane pushes wait while it runs, and a lost swap is tried again on the new head."""
+        """One recorded revert of `specs` (shas or `base..tip`, oldest first); "" and a hold on failure. Lane pushes
+        wait while it runs; a lost swap is tried again."""
         marker = self.state / "reverting.json"
         marker.write_text(json.dumps({"specs": specs, "t": time.time(), "pid": os.getpid()}), encoding="utf-8")
         try:
@@ -207,7 +207,7 @@ class Trunk:
             marker.unlink(missing_ok=True)
 
     def _revert_once(self, specs: list, reason: str) -> str | None:
-        """The revert on the head now: its sha, "" (and a hold) when it cannot be made, None when the swap was lost."""
+        """The revert's sha; "" (and a hold) when it cannot be made, None when the swap was lost."""
         head, who = self.rev(TRUNK), ("-c", "user.name=verifier", "-c", "user.email=verifier@example.invalid")
         with tempfile.TemporaryDirectory() as d:
             wt = Path(d) / "wt"
@@ -232,8 +232,8 @@ class Trunk:
         return new
 
     def verify(self, gate: Callable[[str], bool | None], max_pushes: int = MAX_PUSHES) -> Round:
-        """Unrecorded commits are reverted first; then closed prefixes of n, n/2 ... pushes, longest first: `verified`
-        takes the longest green, a red single push is reverted. gate(sha): True, False or None (no verdict)."""
+        """Reverts unrecorded commits first; then gates closed prefixes n, n/2 ... longest first: `verified` takes the
+        longest green, a red single push is reverted. gate(sha): True, False or None (no verdict)."""
         if why := self.hold():
             return Round(held=why)
         pushes, bad = self.pushes()
@@ -264,13 +264,13 @@ class Trunk:
 
 
 def closed(pushes: list, size: int) -> bool:
-    """False when a push in the first `size` is undone by a revert after them (half a revert pair proves nothing)."""
+    """False when a push in the first `size` is undone by a revert after them."""
     undone = {spec.split("..")[-1] for _, r in pushes[size:] if r.kind == "revert" for spec in r.reverts}
     return not undone & {s for s, _ in pushes[:size]}
 
 
 def mirror_plan(home: Path) -> list:
-    """[(remote, refs)]: harness.toml `[trunk] mirrors = [{remote, refs}]`, the one place naming where refs go."""
+    """[(remote, refs)] from harness.toml `[trunk] mirrors`."""
     p = Path(home) / "harness.toml"
     if p.exists():
         import tomllib

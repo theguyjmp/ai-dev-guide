@@ -264,6 +264,8 @@ TABLE = {
     "BEAT-TIMEOUT": HARNESS_FIX,
     "TRAIN-PID": Manager("stop this project's train once by its own pid; the next beat starts it with a pid file"),
     "DESK-DOWN": Manager("the desk gives no verdict (desk_error reasons): bring back its ssh and toolchain; batches wait"),
+    "LOST-WORK": Manager("sessions end with nothing landed and no reason: trace one task from claim to check to push to "
+                         "landing (CYCLE.md Measure), find where its work is lost and fix that first"),
     "SCALING": Manager("the line is slower than its agents (CYCLE.md Measure): name the design cause and fix it or "
                        "bring the structural fix to the owner"),
     "TRAIN-KILLABLE": Manager("restart the train with the quoted full path between batches (never mid-land)"),

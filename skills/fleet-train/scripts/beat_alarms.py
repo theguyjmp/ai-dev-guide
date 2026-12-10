@@ -77,14 +77,11 @@ def scaling(trunk_events: list, sessions: int, now: float, hours: float = 6.0) -
             "never only the stall in front of you"]
 
 
-LOST_SHARE = 0.2  # sessions ending silent over all ended sessions of a lane
+LOST_SHARE = 0.2
 
 
 def lost_work(ev: list, now: float, hours: float = 6.0) -> list:
-    """LOST-WORK when over LOST_SHARE of a lane's sessions ended with nothing landed and no reason (cloud.py collect's
-    `silent`): VOIDCAD 12-08, 80% of build sessions finished and passed their checks, but their rows' branches were
-    never read back, and for days the rate alarms only said "slow". Counts what collect queued, sent back and released
-    silent in the window, per lane (cloud_<lane state> events)."""
+    """LOST-WORK when over LOST_SHARE of a lane's sessions ended silent (cloud_<lane state> events in the window)."""
     t0, ends = now - hours * 3600, {}
     for e in ev:
         if e.get("ts", 0) >= t0 and str(e.get("event", "")).startswith("cloud_") and "silent" in e:
