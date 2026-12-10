@@ -106,7 +106,7 @@ def test_every_path_offloads():
     check("probe bisect runs on the desk", bad == qs[1] and {o for o, _ in OPS} == {"tests"} and not LOCAL, bad, OPS)
     setup()
     REPLIES.append({"red": {T[2]: "tail"}})
-    red = quarantine.main_red(h, T[:3])
+    red, _ = quarantine.main_baseline(h, T[:3])
     check("run_alone (quarantine's main baseline) on the desk", red == {T[2]: "tail"} and OPS[0][0] == "alone"
           and not LOCAL, red, OPS)
 

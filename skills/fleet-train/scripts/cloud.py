@@ -543,7 +543,8 @@ def lane_publish(lane: Lane, tasks: list) -> None:
 
 def collect_lane(lane: Lane, hd: dict, st: dict) -> dict:
     """Queue stamped branches, salvage unstamped, unlisted and rejected ones, release silent or finished claims, and
-    publish the lane (lane_publish). Caller holds the cloud lock."""
+    publish the lane (lane_publish). Caller holds the cloud lock, which each lane marks as making progress."""
+    h.beat("cloud")
     out = {"queued": [], "salvaged": [], "landed": [], "released": [], "silent": []}
     if lane_heads(lane):
         h.git("fetch", "-q", "origin", f"+refs/heads/{lane.branch}*:refs/remotes/origin/{lane.branch}*", check=False)

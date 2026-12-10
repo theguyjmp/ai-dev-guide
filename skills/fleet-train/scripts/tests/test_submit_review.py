@@ -62,5 +62,15 @@ with tempfile.TemporaryDirectory() as d:
     h.batch_review = down
     h.cmd_submit(ns)
     check("reviewer down: queued (pick-time review still guards)", [q["row"] for q in h.load("queue.json", [])] == ["R1"])
+prose = ('Checked `pub fn run() { walk(x) }` against {the owners}; one double:\n```json\n'
+         '{"duplicates": [{"kind": "fn", "file": "crates/a/src/lib.rs", "fn": "run", "existing": "walk"}]}\n```')
+check("review: a verdict after code braces in the answer's prose is read (VOIDCAD 12-09: 23 of 1,066 answers failed a "
+      "first-brace-to-last-brace parse)", h.review_verdict(prose)["duplicates"][0]["fn"] == "run"
+      and h.review_verdict('{"duplicates": []}') == {"duplicates": []})
+try:
+    h.review_verdict("no verdict {here}")
+    check("review: an answer with no verdict raises (fail-closed)", False)
+except ValueError:
+    check("review: an answer with no verdict raises (fail-closed)", True)
 print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
 sys.exit(1 if FAILS else 0)

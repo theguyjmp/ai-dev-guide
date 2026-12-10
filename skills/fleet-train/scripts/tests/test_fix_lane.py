@@ -6,7 +6,7 @@ with the reason, silent claims recycle, landed tasks leave fix-tasks.txt. Temp r
 """
 from __future__ import annotations
 
-import os, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
@@ -181,6 +181,11 @@ with tempfile.TemporaryDirectory() as d:
           and remote(origin, "refs/heads/cloud/fix-claim-CU-102") is not None, out)
     check("fix_status: CU-103 claimable again, CU-102 queued", st["fix_status"]["claimable"] == ["CU-103"]
           and st["fix_status"]["queued"] == ["CU-102"], st["fix_status"])
+
+    with h.lock("cloud"):  # a lane's pass marks the held lock as progress (the watchdog's no-progress clock)
+        os.utime(h.ST / "cloud.lock", (1, 1))
+        cloud.collect_lane(FIX, cloud.heads(), st)
+        check("collect_lane beats the cloud lock", time.time() - (h.ST / "cloud.lock").stat().st_mtime < 60)
 
     old = git(repo, "commit-tree", "main^{tree}", "-p", "main", "-m", "claim fix CU-103 old", env=OLD)
     git(repo, "push", "-q", "-f", "origin", f"{old}:refs/heads/cloud/fix-claim-CU-103")

@@ -144,15 +144,19 @@ The fix-by-class check and the footprint listing above, as pure functions over a
 - Ships as a tested reference to build on (the minimum cycle below runs on these alone):
   `trunk.py` (receipts, the CAS push with its exit codes, `main` following the trunk, unrecorded commits reverted
   first, a verifier round over closed prefixes n, n/2, ... that moves `verified` to the longest green and reverts an
-  isolated red push, holds); `gate_sha.py` (the duplicate review and the full gate on one sha against
-  `verified`: exit 0 green, 1 red, 2 no verdict); `push.sh` and `verify_loop.sh` (steps 2 and 3); `task_loader.py` (the class check and footprint listing); `keepalive.py` (the watchdog).
+  isolated red push, holds; pushes wait while a revert runs, `wait-revert`, and a revert record whose writer is gone
+  holds nothing); `gate_sha.py` (the duplicate review and the full gate on one sha against
+  `verified`: exit 0 green, 1 red, 2 no verdict); `push.sh` (waits out a revert and pushes again; `PUSH_CHECKED=1` reuses passed checks) and `verify_loop.sh` (steps 2 and 3); `task_loader.py` (the class check and footprint listing); `keepalive.py` (the watchdog).
 - Specified here, built per project when the minimum cycle is too slow or too narrow, one module each with typed
   records: the gate scope (every test in the tree but unbuilt rows'; the shipped `gate_tests` still selects proven
   rows' tests only: widen it first); blame and true dependents before a revert (`trunk.py` reverts only an isolated
   single push; `own_ranges` takes one cumulative range); the writer floor's base (`finish.py` compares with
   `origin/main`: point it at the trunk commit it rebased onto); the cloud land script and the collector's evidence
   replay (the shipped `collect` still queues into the retired train: replace that step); sharding, the native run
-  behind and the shared build cache.
+  behind and the shared build cache; and the rules the Lessons and the sections below mark "specified": a receipt
+  that records the rule which made its checks, blame from a red's own evidence, the collector's live accounting, the
+  landing compile, a watchdog that stops a long job only after no progress and restarts on a request file,
+  and selection read from git objects.
 - Retired: `harness.py train --loop` and its queue. Create `state/train.off` so the heartbeat never restarts it.
 
 ## The minimum cycle, step by step
@@ -165,8 +169,10 @@ HARNESS_HOME set. On Windows use `py -3`; elsewhere `python3`.
    writer checks (`FINISH_NO_SUBMIT=1 finish.py`, last line `GATES OK`), writes the check log as
    `CHECKED <sha> <patch-id>` + the checks, calls `trunk.py push` and `trunk.py mirror` (harness.toml `[trunk]
    mirrors`: which remote gets which refs, e.g. a CI host `main` only; default origin, all three).
-   Exit 0 PUSHED, 1 REFUSED, 3 HELD, 4 RECHECK (run the checks again), 5 RACE (run it again; the receipt stays valid
-   while the patch-id is unchanged).
+   Exit 0 PUSHED, 1 REFUSED, 3 HELD (a hold waits for the manager), 4 RECHECK, 5 RACE. The script itself handles the
+   three that need no person, up to 6 tries: RACE rebases and pushes again with the same receipt (valid while the
+   patch-id is unchanged), RECHECK runs the checks again, and a push held by a verifier revert waits for it. Run it
+   again after an exit 3 or 5 as `PUSH_CHECKED=1 bash $S/push.sh ...` to reuse checks that passed.
 3. Verifier loop: `bash $S/verify_loop.sh`, started detached by the watchdog. Each round runs `trunk.py verify`
    with `gate_sha.py` as the gate (the duplicate review of `verified..sha`, then `harness.gate`, with every baseline
    taken at `verified`: under merge first `main` may already hold the candidate, so a baseline at `main` would hide
@@ -194,11 +200,16 @@ One script is the only push path; cloud and local writers run the same one.
 1. Clean tree; rebase onto `integ` (a conflict refuses); refuse unformatted files (formatter `--check` with the
    workspace's own edition).
 2. Selection: the touched packages and their reverse-dependency closure; the push's own test files; the affected
-   acceptance and property tests (capped at a fixed count of files the full gate also runs; files only the writer
-   runs are never capped); the never-run list (tests of rows not built yet, tests red on this host at `verified` for
+   acceptance and property tests: every one of the pushed rows' own modules, uncapped, plus the other affected tests
+   the full gate also runs up to a fixed count (ranked by closeness to the touched files); files only the writer runs
+   and every tree scan are never capped (12-09: a cap of 100 left out two route tests ranked 189th and 229th of 377, the
+   check passed, the gate went red and `verified` stood still about 2 h; uncapping the module's tests costs about 60%
+   more tests per push, run in parallel on the sessions); the never-run list (tests of rows not built yet, tests red on this host at `verified` for
    environment reasons, budget tests: the verifier judges the last two). One function owns "what the full gate runs"
    and both sides read it.
-3. The checks, cheapest first, all compared against the trunk commit it rebased onto (never a lagging remote ref):
+3. The checks, cheapest first (the seconds-long shape checks of row ids, commit subjects, plan caps and word caps ahead
+   of every stage that takes minutes), all compared against the trunk commit it rebased onto (never a lagging remote
+   ref):
    LLM duplicate self-review of added functions TWICE (each must print `"duplicates": []`); static quality (rules
    gate, size caps, owner copies, cycles, plan validation, shrink-only lists never growing); the own test files (one
    test-runner call per build target, and every file must match a test: a filter matching nothing fails); unit
@@ -209,7 +220,16 @@ One script is the only push path; cloud and local writers run the same one.
    moved: rebase, push).
 5. Receipt validity after a race: a clean rebase whose patch-id is unchanged keeps the receipt valid (the full gate
    judges every candidate whole anyway; only files the writer alone runs are run again). A changed patch-id is
-   RECHECK: the writer runs its checks again.
+   RECHECK: the writer runs its checks again. A push held by a revert waits for it and pushes again, rebased; a passed
+   check log outlives an interrupted push (`PUSH_CHECKED=1`): only an unchanged patch whose checks all passed is reused
+   (12-09: a held push would have thrown away 90 minutes of checks).
+   A receipt is judged by the rule that lands it, not only by the rule that made it (specified: `trunk.py` records no
+   rule). The check records the harness revision and host that made it; landing recomputes what its own, current rule
+   requires of the push (the selection with no cap room) and sends back only a push whose receipt, made under an older
+   rule, left one of those tests out; a harness revision this clone does not know is never older. A cloud land run
+   extracts the current harness afresh every round, so a sent-back round runs the rule the landing applies (12-10:
+   a lane extracted its bundle 2.5 min before the uncapped module rule was published, its capped check skipped two
+   tests, the landing took the receipt, the gate went red and a hold followed).
 6. A writer may revert a red the verifier has not reached: the push names the reverted push ids and why, each must
    be a lane push not yet reverted and fully undone by this push, and it is recorded as a verifier revert.
 7. `INTEG_FULL=1` (or a full gate on the native box) is the strict check for the rare push that must be judged first.
@@ -219,8 +239,11 @@ A writer never waits for the verifier; its next work bases on the trunk's head.
 A red the writer's own checks could have caught must never reach the trunk: there it costs a bisect round per halving
 on the slowest machine and holds every lane. Each check the full gate runs that a push can change runs in the writer's
 checks too, at every scope:
-- Whole-tree scans run in full in every scope, fast too: every ratchet AND every structural tree scan (a project's whole
-  scan module, not only tests named `*_only_shrink`). The step that finds the scan packages refuses when it finds none,
+- Whole-tree scans run in full in every scope, fast too, for any change at all (a scan can read the spec or the tests):
+  every ratchet AND every structural tree scan (a project's whole scan module, not only tests named `*_only_shrink`).
+  One rule decides what a scan is, by what the test reads: a path rooted at the repo root through any name the test
+  kit uses for it (12-10: a test walking `ROOT/crates` through the entry kit, with no `CARGO_MANIFEST_DIR` in it, was
+  no scan to the old rule; a doc edit passed its checks and turned the gate red). The step that finds the scan packages refuses when it finds none,
   and refuses when its filter ran no test: a pattern that matched nothing (12-01: one stray backspace byte in it) let
   every land skip the scans in silence for eight hours.
 - Acceptance or integration test files that read the product's own sources (a test that opens files under the
@@ -241,7 +264,9 @@ checks too, at every scope:
   file-size cap (12-02: two pushes each under it took one file over it together).
 - A new rule enters the gate only after a dry run against the trunk's tip finds nothing already landed (12-02: a
   name-copy check flagged seven homonyms written before it existed and turned a full run red on arrival).
-- The manager's own fix-forwards go through the same push script. A push with nothing past the trunk is refused with
+- The manager's own fix-forwards and reverts go through the same push script, never a second tool beside a running
+  verifier (12-09: a hand revert run beside it hit the verifier's index lock and left out a push it
+  needed, so it did not compile: a hold that stood 4 h 56 min until a fix-forward had passed every check). A push with nothing past the trunk is refused with
   no receipt (12-02: a hand-made push recorded a receipt naming the trunk's own tip; it shadowed a real one and the
   verifier reverted ten pushes as unrecorded).
 - Every hold ends with two changes: the fix-forward, and the change that makes the writer's check catch that class.
@@ -252,7 +277,7 @@ checks too, at every scope:
 - Its brief is generated per task: the packet text, its class and gate, its status, and every numbered owner ruling
   that names it.
 - To land, the session runs a generated land script in the background: the harness bundle and quality scripts from
-  the kit branch, the trunk set to the published base, then the same push script. On `PUSHED` it pushes its branch
+  the kit branch (extracted afresh in every round), the trunk set to the published base, then the same push script. On `PUSHED` it pushes its branch
   plus an evidence commit (`check.json` = {base, head, selection}, `finish.log`, `ROWS`), then waits for the outcome
   note (landed, or sent back: rebase onto the new base and land again, at most 3 rounds).
 - The collector (every 5 min, git only, nothing built) replays the push with that evidence: the evidence must name
@@ -262,6 +287,22 @@ checks too, at every scope:
   the base holds its push (Claiming); the task is done, and its WIP ref dropped, once `verified` holds it and no
   revert undid it.
 - Pausing stops new claims; it never throws away claimed work that is still landing.
+- The collector's accounting (specified; the shipped `collect` has none of it): it reads origin's claim refs and a
+  build's evidence live, never the snapshot of a pass that runs an hour (12-09: the session starter read that status,
+  so waves of 46 builders for 46 tasks and 21 planners for 7 fired again, and 15 of 40 build send-backs read "no
+  evidence" from the pass's own snapshot); a task with a pushed branch is never counted silent, whatever it waits
+  for (20 waiting builds were counted lost and fed a false "accounts out" alarm); a build's commits carried in from
+  other rows are dropped at landing, replayed onto the fork point (6 of 71 build ends in 6 h were "carries other
+  rows"); a push rebased past another push's removal of an item it depends on (a dependency's public item, or any
+  item of its own crate) compiles the touched crates before it lands, additions compile nothing, each compile logs its
+  seconds (12-09: compiling on every public change ran 46 times in 3 h, added 41 min to collect and caught nothing;
+  the removal rule exists because a clean same-patch-id rebase over a moved `pub mod` cost the verifier an hour of
+  bisecting).
+- Rows and rulings (specified): a row whose code the base already holds lands a proof, an empty commit whose subject
+  names it after a prefix (`prove: <row> ...`), never a park (12-09: 13 such rows, built inside other pushes, were
+  named by no receipt, so nothing proved them and their dependents stood for days); a ruling that names any row of a
+  parked task unparks it, and a fix packet it names too; an already-done park clears when its task closes (one pass
+  closed 23 plan and 7 build parks).
 - Build these two on `trunk.py` (the shipped `cloud.py collect` still queues a stamped branch into the retired
   train: replace that call, keep its claim, WIP and release handling):
   ```
@@ -329,7 +370,9 @@ checks too, at every scope:
    which reads as red and would revert an innocent push.
 4. Judging a red, one routine for every route: known-red dropped; every failing test re-run alone at the candidate
    (green alone = flaky: quarantined with a fix request, nothing reverted, no hold); red alone at `verified` too =
-   pre-existing, healed by quarantine; a test red when every suspect push is documentation no code reads is no
+   pre-existing, healed by quarantine (a test whose exe did not build at the base is no verdict: never quarantined,
+   left to blame; 12-09: two such tests tipped the quarantine cap into a hold for a human, where blame would have
+   reverted the culprit); a test red when every suspect push is documentation no code reads is no
    push's. A re-run alone killed by its time cap is never red and never a pass: when it caps at `verified` too it
    is pre-existing slow (quarantined with a fix request in the slow-tests class, the rest of the verdict stands);
    when it caps only at the candidate the round is no verdict (nothing moves, nothing is reverted). Shipped:
@@ -348,6 +391,9 @@ checks too, at every scope:
 - A runner claims shard k with a unique commit on `gate-claim/<id>-<k>`, builds and runs exactly as the gate does
   (every failure re-run alone), and answers with `gate-result/<id>-<k>`: `{fails, tests, head, times, build_secs}`.
   `gate-done/<id>` closes it. Runners serve detached until idle 45 min, and warm the newest gate's build when idle.
+  A claim with no result is released for another runner after a late limit (30 min: cold build plus run), and after
+  half of it once that shard is the only one left unanswered: the approval waits on it alone (12-09: four gates in a
+  row each waited about 30 min on one straggler after every other shard had answered).
 - In parallel the native box (or several registered native workers) runs every non-test stage plus the OS-only
   tests, re-runs every cloud failure (the cloud can pass a test, never forgive one), and takes unclaimed or late
   shards. A native shard that did not build falls back to another worker once per worker; red only after every
@@ -357,7 +403,12 @@ checks too, at every scope:
   verdict: never a pass, never a fail. No verdict falls back to the one-box gate.
 
 ## Red: blame, revert, record
-- Order (the train's leaves): blame by assert entry, blame by file, then a probe at each push's own sha. Reverted
+- Order (the train's leaves): blame by assert entry, blame by file, then a probe at each push's own sha. Before any
+  bisect, hold or probe, blame from the red's own evidence (specified: `trunk.py` only bisects): the source paths a
+  failing test's message names, the files a compiler's errors point at, the row a plan finding names: each goes to
+  the last suspect push that changed that file or line, and only that push is reverted (12-09: a tree-scan panic
+  printed the culprit's file and the verifier held anyway; a build red's error file made it bisect n=6, 3, 1, a full
+  gate a level; one plan-row finding reverted 8 pushes, four plan parts four times each). Reverted
   pushes and reverts are never suspects, and a documentation push is never a test's culprit (stages still can be).
 - A probe reproduces a red only by the same stage or one of the same tests red AT the probed sha, gated with that
   sha's own rows and test files.
@@ -403,16 +454,34 @@ gates run it natively.
 ## Operations
 - A lock whose holder process is positively gone is dead at once (a failed probe is no evidence; probed at most every
   5 s), an age limit catches a hung holder, and the takeover moves the file aside and puts it back if it changed
-  since read (`harness.lock`). Storing the holder's start time beside its pid also catches a reused pid.
+  since read (`harness.lock`). Storing the holder's start time beside its pid also catches a reused pid. A taker that
+  fails to write its holder line removes the lock file: an empty lock reads as a young holder, and one blocked every
+  session start for about 30 min with 46 builds waiting (12-09). A long holder marks progress
+  on its lock (`harness.beat` touches it; its mtime is the last progress; the shipped `collect` beats once per lane
+  pass, a collector that lands one by one beats at each landing).
 - A watchdog every 5 min restarts the verifier, the native verifier and the collector when gone, detached (never as
   an agent shell's child), by pid file, with no visible window (on Windows a hidden-window process start; a console
   that pops up on the owner's screen is a defect). It never starts the retired train. It also guards disk: prune
   stale targets below a free-space floor, an owner alarm below a lower one. Shipped: `keepalive.py` (an unknown
-  probe is no evidence: it restarts only what is positively gone). Schedule it windowless:
+  probe is no evidence: it restarts only what is positively gone). Specified, not shipped: it stops a long job (the
+  collector) only after a long time with no progress mark (60 min, well clear of any landing: a lock-age limit of
+  45 min stopped two passes that were slow, not hung, one landing a 2 h backlog, one landing alone taking a 16 min
+  compile plus a 12.6 min review; no new pass starts while one runs, so a hang costs at most the limit), and a manager restarts or stops a harness process by
+  dropping a request file the watchdog owns (`restart-<name>`, `stop-<name>`), because a manager's shell cannot stop a
+  task run by another session; a restart waits while a revert is in progress (12-09: one cut a revert short and its
+  push stayed on the trunk for another gate). Schedule it windowless:
   Windows `schtasks /Create /SC MINUTE /MO 5 /TN <project>-keepalive /TR "\"<pythonw.exe>\" \"<scripts>\keepalive.py\" --home \"<home>\""`
   (pythonw has no console); POSIX `*/5 * * * * python3 <scripts>/keepalive.py --home <home>` in crontab.
 - Every background job an agent starts (a land run, a gate, a loop) is windowless and detached the same way, with its
   output in a file the agent tails; never a visible console, never a child of the agent's shell.
+- Every build target of every slot, gate and landing hangs off one root set by one setting, so the whole hot set can
+  move to a fast drive in one change. A hard disk was the limit of one project's desk (12-10: 0% idle, a link step and
+  an index regeneration each over 30 min). Selection never reads the working tree of a slow disk: one project's
+  tree-scan selection took 442 s per push on a hard disk and 3.8 s reading git blobs in one stream, same result
+  (a rule with its measurement: the fix was not landed when this was written).
+- Before calling a build hung, look for its link step and the disk queue (12-10: a "stuck" release build was the
+  linker on a saturated disk); a cargo step needs a bounded wait that fails loudly naming the stage (no CPU progress
+  for 20 min), never an unbounded one.
 - Feature flags are state files read each cycle (sharding, bisecting rounds, native run): delete one to turn it off
   without a restart.
 - A script cannot create cloud sessions; it can wake a pool the owner created once.
@@ -467,16 +536,19 @@ gates run it natively.
   branch reader cannot name fails loudly (`cloud.collect_lane`), so a new id shape is never silently dropped.
   VOIDCAD 12-08: ids grew from R4520a to R5614zb and R5721b1; the dependency reader was fixed on 12-06, but three other
   copies were not, and the build lane lost 94 of 475 rows.
-- Pushes wait while the verifier reverts (`trunk.py` reverting.json; a marker older than 15 min is a dead revert's),
-  and a revert that loses its swap is made again on the new head. VOIDCAD 12-08: a revert lost its swap 5 times in a
-  row to pushes landing every 15 s, and the red head was gated again for 30 min.
+- Pushes wait while the verifier reverts (`trunk.py` reverting.json; a marker older than 15 min, or whose writer
+  is gone, is a dead revert's and holds nothing), a push that passed its checks waits for the revert and pushes
+  again instead of checking again, and a revert that loses its swap is made again on the new head. VOIDCAD 12-08: a
+  revert lost its swap 5 times in a row to pushes landing every 15 s, and the red head was gated again for 30 min.
+  12-09: a verifier restarted mid-revert left its marker and every push waited out 15 minutes for a revert that
+  would never land.
 - Every check of a candidate runs while its tests run, never after them: the verifier reviews each live gate's
   prefix (the duplicate review) as soon as the gate starts. VOIDCAD 12-08: the review ran only for gates on the
   desk, the shard workers' gates never were, so each review waited for a 43-minute gate (7-15 min more per gate; a
   duplicate found at the end threw the whole gate away).
 - A ruling reaches the builder or it does not exist: the build brief carries every DECISIONS line naming its row,
-  and a task parked for a ruling lists again when a ruling naming it lands. 63 rows waited up to five days on
-  rulings their builders never saw (VOIDCAD 12-07).
+  and a task parked for a ruling lists again when a ruling naming it, or any row of it, lands. 63 rows waited up to
+  five days on rulings their builders never saw (VOIDCAD 12-07).
 - A roadmap item planned as lettered rows (R3922a..r) is planned: listing it again parked 61 plan tasks as
   "already done" and left planners 2 real tasks. Plan one roadmap item per task so planners scale to the agents.
 - Every planned row gets an independent audit before builders see it (the push reviewer's `plan` kind): its line
@@ -513,9 +585,11 @@ gates run it natively.
   forward, and a green head lands every push at once. Bisecting only below the first red spent a morning naming
   culprits of reds already fixed, and holding on reverts it could not make.
 - The verifier keeps its speculative verdicts on disk (keyed by tree and test list): three restarts in one night each
-  threw away an hour of judged bisect gates. Restart it after a harness change or an unhold, never to "speed it up".
+  threw away an hour of judged bisect gates. Restart it after a harness change or an unhold, never to "speed it up",
+  never mid-gate and never while it reverts (a restart at the wrong moment left a review red on the trunk for
+  another gate).
 - Read a red's own message before bisecting: "No such file" in a test that reads sources by path is a moved file, not
-  a regression, and is fixed in minutes; the bisect to name it took four hours.
+  a regression, and is fixed in minutes; the bisect to name it took four hours. Blame the paths it names first (Red).
 - A follow-up push never rescues an earlier red one: the verifier judges every prefix. Fix a bad push by relanding the
   whole corrected change as one push.
 - Writers compare against the trunk commit they rebased onto; a lagging remote ref blamed them for others' work.
@@ -541,3 +615,18 @@ gates run it natively.
   file lists are narrow, and the duplicate rule moves helpers to their owners): measure a fence before enabling it.
 - Measure the reds before redesigning for them: none of one day's six red runs was a native-OS-only failure, so moving
   the native box behind the gate would have prevented none of them.
+- Never edit a script a running job is reading: sh reads a script as it runs, so a push still in its checks takes the
+  new lines mid-way. Land a change to a check script only when no push is running it.
+- Run the seconds-long shape checks first: row ids, commit-subject shape, plan caps, word caps. VOIDCAD 12-10: a push
+  was refused at its static step twice, once on a plan cap and once on a word cap, the first after about 70 minutes
+  of index regeneration and review on a hard disk. A commit subject that starts with a row id reads as that row's build, so a fix commit
+  names the row after a prefix (`doc: ... (R4504 fix-forward)`); one named `R4504 fix-forward: ...` was refused after
+  its checks had passed (an hour on a warm cache, hours on the tries before).
+- A check command that cannot run is a failure, never a pass: a project's check commands named another user's folder,
+  so its entry lint never ran and a plan comparison read "can't open file" on both sides and agreed (found by accident
+  12-10). Resolve script locations in one function and fail the check when its command cannot start.
+- Every hold pays the full writer checks for its fix-forward on one box (12-10: a fix-forward's checks took about 4 h
+  of a 4 h 56 min hold, with no landing meanwhile), so pause every other build there, helpers' included, while a
+  hold's fix compiles, and keep its passed checks if the push is interrupted (`PUSH_CHECKED=1`).
+- One task has one lane: a fix packet and a roadmap row for the same work were both claimable and ran in two lanes
+  (12-10: CU-172 and R5627). When a plan folds one into the other, retire the old id in the same change.

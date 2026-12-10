@@ -53,14 +53,8 @@ def on_main(h, test: str) -> bool:
     return h.git("cat-file", "-e", f"{h.BASE_REF}:{test.split('::')[0]}", check=False).returncode == 0
 
 
-def main_red(h, tests) -> dict:
-    """{test: failure tail} of the tests red alone on main, cached per main sha."""
-    proven, unbuilt = main_baseline(h, tests)
-    return {**proven, **unbuilt}
-
-
 def main_baseline(h, tests) -> tuple:
-    """({test: tail} red alone on main, unbuilt there: never cached)."""
+    """({test: tail} red alone on main, {test: tail} unbuilt there: no verdict, never cached)."""
     sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
     cache = h.load(BASELINE, {})
     if cache.get("sha") != sha:
@@ -84,10 +78,9 @@ def main_baseline(h, tests) -> tuple:
 class Healed:
     """What one heal quarantined; falsy: nothing."""
     proven: frozenset = frozenset()
-    unbuilt: frozenset = frozenset()
 
     def __bool__(self) -> bool:
-        return bool(self.proven or self.unbuilt)
+        return bool(self.proven)
 
     def covers(self, fails) -> bool:
         """All failures proven main-red."""
@@ -95,11 +88,11 @@ class Healed:
 
 
 def heal(h, merged: list, rows: dict, fails, ids) -> Healed:
-    """Quarantine unowned failing tests (`ids`: landing rows) red alone on main. MainBroken past CAP."""
+    """Quarantine unowned failing tests (`ids`: landing rows) red alone on main. MainBroken past CAP. Unbuilt on main:
+    no verdict, left to blame."""
     cand = [t for t in unowned(fails, rows, ids) if on_main(h, t)]
     known = h.known_red()
-    proven, unbuilt = main_baseline(h, [t for t in cand if t not in known])
-    red = {**proven, **unbuilt}
+    red, _ = main_baseline(h, [t for t in cand if t not in known])
     if not red:
         return Healed()
     if len(known) + len(red) > CAP:
@@ -118,7 +111,7 @@ def heal(h, merged: list, rows: dict, fails, ids) -> Healed:
     for t, tail in red.items():
         write_request(h, t, tail, sha)
         h.event("quarantine", test=t, sha=sha, request=request_path(h, t).name)
-    return Healed(frozenset(proven), frozenset(unbuilt))
+    return Healed(frozenset(red))
 
 
 def slow(h, tests: dict, sha: str) -> None:
@@ -173,9 +166,9 @@ def release(h) -> list:
     due = [t for t in sorted(known) if h.now() - checks.get(t, 0) >= RECHECK_SECS]
     if not due:
         return []
-    red = main_red(h, due)
+    red, unbuilt = main_baseline(h, due)
     checks.update({t: h.now() for t in due})
-    green = [t for t in due if t not in red]
+    green = [t for t in due if t not in red and t not in unbuilt]
     with h.lock("state"):
         kr = h.load(KNOWN, {})
         for t in green:

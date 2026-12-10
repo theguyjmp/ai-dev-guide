@@ -95,7 +95,7 @@ class Heal(Fixture):
         self.assertIn("keep every assertion", req.read_text(encoding="utf-8"))
         self.assertIn("quarantine", self.events())
         n = len(self.runs)
-        Q.main_red(h, [RED])
+        Q.main_baseline(h, [RED])
         self.assertEqual(len(self.runs), n, "verdicts are cached per main sha")
 
     def regated(self, red, gates, **main):
@@ -112,10 +112,13 @@ class Heal(Fixture):
         self.assertIn(("probe", (OTHER,)), self.log)
         self.assertFalse(landed)
 
-    def test_unbuilt_on_main_is_no_proof_and_regates(self):
-        landed = self.regated({RED: h.BUILD_FAILED + "extern location missing"}, [[RED], []])
-        self.assertIn(RED, h.known_red())
-        self.assertEqual(len(landed), 2)
+    def test_unbuilt_on_main_is_no_verdict_never_quarantined_and_left_to_blame(self):
+        self.main("a" * 40, {RED: h.BUILD_FAILED + "extern location missing"})
+        landed = self.batch([[RED]] * 3)
+        self.assertNotIn(RED, h.known_red(), "an exe that did not build on main proves nothing")
+        self.assertNotIn("quarantine", self.events())
+        self.assertIn(("probe", (RED,)), self.log, "the failure stands for blame")
+        self.assertFalse(landed)
 
     def test_main_moved_past_the_gated_tree_regates(self):
         self.assertEqual(len(self.regated({RED: "red on main"}, [[RED], []], moved=True)), 2)
@@ -149,9 +152,10 @@ class Heal(Fixture):
 
     def test_build_failure_is_not_cached(self):
         self.main("b" * 40, {OTHER: h.BUILD_FAILED + "extern location for sha2 does not exist"})
-        self.assertIn(OTHER, Q.main_red(h, [OTHER]))
+        red, unbuilt = Q.main_baseline(h, [OTHER])
+        self.assertEqual((red, list(unbuilt)), ({}, [OTHER]), "unbuilt is reported apart, never as red")
         self.main("b" * 40, {})
-        self.assertEqual(Q.main_red(h, [OTHER]), {}, "a test build failure is rerun, never cached red")
+        self.assertEqual(Q.main_baseline(h, [OTHER]), ({}, {}), "a test build failure is rerun, never cached red")
 
     def test_green_on_main_bisects_as_before(self):
         self.batch([[OTHER]] * 3)

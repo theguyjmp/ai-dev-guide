@@ -4,7 +4,7 @@ unrecorded commits, and verifier rounds (longest green prefix, a red push isolat
 Usage: py -3 tests/test_trunk.py"""
 from __future__ import annotations
 
-import json, subprocess, sys, tempfile, time
+import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -135,6 +135,23 @@ with tempfile.TemporaryDirectory() as d:
     marker.write_text(json.dumps({"specs": ["x"], "t": time.time() - tk.REVERT_STALE - 1}), encoding="utf-8")
     check("a revert marker past REVERT_STALE is a dead revert's: pushes go on",
           t.push(w, s, log_for(t, s, w))[0] == tk.PUSHED)
+    sleeps = []
+
+    def lands_after_two_looks(_poll):  # the revert lands while the push waits
+        sleeps.append(1)
+        if len(sleeps) == 2:
+            marker.unlink()
+    marker.write_text(json.dumps({"specs": ["x"], "t": time.time(), "pid": os.getpid()}), encoding="utf-8")
+    check("wait_revert waits out a revert and says go", t.wait_revert(sleep=lands_after_two_looks) and len(sleeps) == 2)
+    marker.write_text(json.dumps({"specs": ["x"], "t": time.time(), "pid": os.getpid()}), encoding="utf-8")
+    (st / "hold.txt").write_text("held", encoding="utf-8")
+    check("wait_revert leaves a hold to the manager: it does not wait", not t.wait_revert(sleep=lambda _p: 1 / 0))
+    t.unhold("test")
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    marker.write_text(json.dumps({"specs": ["x"], "t": time.time(), "pid": gone.pid}), encoding="utf-8")
+    check("a revert record whose writer is gone holds no push (VOIDCAD 12-09: a restarted verifier's marker held "
+          "every push 15 min)", not t.reverting() and t.wait_revert(sleep=lambda _p: 1 / 0))
     marker.unlink()
     seen, real_cas = [], t.cas
 

@@ -1,15 +1,15 @@
 """Windows lock and reject-reason fixes from a node pilot: a lock is released only by the process that holds it (a
 train_error cleanup had deleted another process's live state lock) and is broken at once when its holder process is
 gone (a waiter once sat hours behind a killed holder), a PermissionError on a lock file being deleted is contention,
-not a crash, a lock timeout names the holder, CargoSlots retries os.replace while a reader holds the file, and a
-unit-red reject reason ends with the failing tests' names (a 6000-char tail had cut them off).
-Temp state only.
+not a crash, a taker that fails to name itself leaves no lock, beat marks a holder's progress, a lock timeout names
+the holder, CargoSlots retries os.replace while a reader holds the file, and a unit-red reject reason ends with the
+failing tests' names (a 6000-char tail had cut them off). Temp state only.
 
   py -3 tests/test_windows_locks.py
 """
 from __future__ import annotations
 
-import os, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile, time
 from pathlib import Path
 from unittest import mock
 
@@ -97,6 +97,33 @@ def test_permission_error_is_contention():
             check("PermissionError on open is retried", calls == [1])
 
 
+def test_failed_taker_leaves_no_lock():
+    p = h.ST / "failed.lock"
+
+    def boom(*_a):
+        raise OSError(5, "disk")
+
+    with mock.patch.object(h.os, "write", boom):
+        try:
+            with h.lock("failed", wait=1):
+                check("a taker that cannot name itself holds nothing", False)
+        except OSError:
+            check("a taker whose holder write fails removes its lock file (12-09: an empty lock blocked starts)", not p.exists())
+    with h.lock("failed", wait=1):
+        check("the lock is free after a failed taker", h.lock_holder("failed") == str(os.getpid()))
+
+
+def test_beat_marks_progress():
+    p = h.ST / "cloud.lock"
+    p.write_text(str(os.getpid()), encoding="utf-8")
+    os.utime(p, (1, 1))
+    h.beat("cloud")
+    check("beat: the held lock's mtime is now (a watchdog reads progress from it)", time.time() - p.stat().st_mtime < 5)
+    p.unlink()
+    h.beat("cloud")
+    check("beat: no lock is no error, and makes none", not p.exists())
+
+
 def test_cargo_replace_retry():
     slots = cargo_slots.CargoSlots(lambda pid, start: True, path=TMP / "slots.json")
     real, calls = os.replace, []
@@ -120,7 +147,8 @@ def test_unit_red_log_names_tests():
 
 
 for t in (test_release_only_own, test_timeout_names_holder, test_dead_holder_breaks_at_once, test_unknown_holder_stays_held,
-          test_permission_error_is_contention, test_cargo_replace_retry, test_unit_red_log_names_tests):
+          test_permission_error_is_contention, test_failed_taker_leaves_no_lock, test_beat_marks_progress,
+          test_cargo_replace_retry, test_unit_red_log_names_tests):
     t()
 print(f"{len(FAILS)} failed" if FAILS else "all passed")
 sys.exit(1 if FAILS else 0)

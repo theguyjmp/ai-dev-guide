@@ -173,14 +173,12 @@ def _break_dead(p: Path, stale: float, probe: bool = True) -> bool:
 
 @contextmanager
 def lock(name: str, wait: float = 600):
+    """A taker whose write of its pid fails removes the file: an empty lock reads as a young holder."""
     p = ST / f"{name}.lock"
     t0, probed = now(), None
     while True:
         try:
             fd = os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            break
         except (FileExistsError, PermissionError):  # Windows: the holder's unlink is pending
             probe = probed is None or now() - probed >= LOCK_PROBE_SECS
             probed = now() if probe else probed
@@ -189,10 +187,28 @@ def lock(name: str, wait: float = 600):
             if now() - t0 > wait:
                 raise TimeoutError(f"{name} lock held by pid {lock_holder(name) or '?'} for over {wait:.0f}s")
             time.sleep(0.5)
+            continue
+        try:
+            try:
+                os.write(fd, str(os.getpid()).encode())
+            finally:
+                os.close(fd)
+        except BaseException:
+            p.unlink(missing_ok=True)
+            raise
+        break
     try:
         yield
     finally:
         release_lock(name)
+
+
+def beat(name: str) -> None:
+    """Marks the holder of state/<name>.lock as making progress: its mtime."""
+    try:
+        os.utime(ST / f"{name}.lock")
+    except FileNotFoundError:
+        pass
 
 
 def load(name, default):
@@ -1643,6 +1659,19 @@ def review_prompt(added: list) -> str:
     return REVIEW_PROMPT.format(added=chr(10).join(added[:REVIEW_MAX_FNS])) if added else ""
 
 
+def review_verdict(answer: str) -> dict:
+    """The first JSON object in the reviewer's answer holding "duplicates"; braces before it (quoted code) are skipped."""
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r"\{", answer):
+        try:
+            obj, _ = decoder.raw_decode(answer, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and "duplicates" in obj:
+            return obj
+    raise ValueError("no JSON verdict in the reviewer's answer: " + answer[-200:])
+
+
 def batch_review(merged, cwd=None, base="main") -> list:
     """Headless reviewer over the functions this batch adds, fail-CLOSED: an empty or unparseable answer is retried
     once, then ReviewUnavailable defers the batch. Builders run it as `self-review --slot N`."""
@@ -1657,10 +1686,7 @@ def batch_review(merged, cwd=None, base="main") -> list:
                     "--dangerously-skip-permissions"], cwd=cwd, check=False, timeout=1500,
                    stdin=review_prompt(added))
             res = json.loads(r.stdout).get("result", "")
-            m = re.search(r"\{.*\}", res, re.S)
-            if not m:
-                raise ValueError("no JSON object in the reviewer's answer: " + res[-200:])
-            dups = json.loads(m.group(0)).get("duplicates", [])
+            dups = review_verdict(res).get("duplicates", [])
             dups = [d for d in dups if isinstance(d, dict) and d.get("file") and d.get("fn")]
             event("review", added=len(added), duplicates=len(dups), secs=round(now() - t0), attempt=attempt)
             return dups

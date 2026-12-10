@@ -36,8 +36,10 @@ whose footprint overlaps nothing in flight and whose prerequisites landed.
 - `scripts/trunk.py` (tested reference, CYCLE.md "The minimum cycle"): receipts, the compare-and-swap push (exit 0
   PUSHED, 1 REFUSED, 3 HELD, 4 RECHECK, 5 RACE), `main` following the trunk, `verify` (one verifier round: unrecorded
   commits reverted first, `verified` moved to the longest green prefix, an isolated red push reverted), `status`,
-  `unhold`. `scripts/gate_sha.py <sha>`: the duplicate review and full gate on one sha against `verified`.
-  `scripts/push.sh` (the writer's only push path) and `scripts/verify_loop.sh` (the verifier loop).
+  `unhold`, `wait-revert` (a push held by a verifier revert waits for it; a revert record whose writer is gone holds
+  nothing). `scripts/gate_sha.py <sha>`: the duplicate review and full gate on one sha against `verified`.
+  `scripts/push.sh` (the writer's only push path: it waits out a revert and pushes again, and `PUSH_CHECKED=1` reuses
+  checks that passed) and `scripts/verify_loop.sh` (the verifier loop).
 - `scripts/task_loader.py`: the fix-by-class check and the footprint listing (`--check` over a plan, `--state` for the
   claimable list and the claims to release). `scripts/keepalive.py`: the windowless watchdog.
 - `workflows/builders.js`: Claude Code Workflow, N worker loops, each spawning a FRESH builder agent per row (args:
@@ -65,8 +67,8 @@ Each rule is enforced in code; the incident behind it is in CHANGELOG.md.
 | Rows that each add or edit their own spec rows, bullets or Cargo `[[test]]` entries never conflict: those files merge unit by unit; one key changed differently on both sides stays a conflict for that key only. Line-set .txt files merge as sets; counted `<key> <count>` entries merge three-way by count | `keyed_merge.py` (`merge=keyed`), `lineset_merge.py` (`merge=lineset`), registered by `ensure_merge_drivers`; another clone runs `git config merge.keyed.driver "py -3 <scripts>/keyed_merge.py %O %A %B %L %P"` once |
 | Shrink-only lists only shrink: `path count` lines in tracked .txt files (merge=lineset), one assert helper every such gate test calls (real <= listed, unlisted 0; never `==`), each test named `*only_shrink*` and printing its tightened list between `--- tightened <path> ---` and `--- end tightened ---`. After a green gate the verifier runs `[profile] shrink_cmd` on the proven tree and lowers every printed list in its bookkeeping push | `tighten_shrink_lists` (events shrink_lists_tightened / shrink_lists_error; off while `shrink_cmd` is "") |
 | Rerun before blaming: a failed test reruns alone; perf-budget failures go to state/perf-debt.jsonl; stale fixture locks are cleared and rerun once; one parser reads every cargo format and keeps a crashed binary that named no test by its selector | `gate()`, `unit_flaky`, scripts/cargo_failures.py |
-| One known-red rule, read by writer and verifier: a failing test no push owns runs alone on main; red there, it is quarantined (accept-known-red + a fix request) and skipped. When every failure is proven red alone on main (a test not built on main is no proof), the verdict stands. A failing test whose file is not on main is the push's own | `known_red_tests()`, `quarantine.py` (heal, `Healed.covers`, `on_main`) |
-| Blame by assert entry, then by file, then a probe at each push's own sha (each push blamed on its own `base..sha`, never a cumulative range: to build, `own_ranges` takes one range today). A probe reproduces only the same stage or test red at the probed sha with that sha's own rows | `blame_entries`, `blame_by_file`, CYCLE.md "Red" |
+| One known-red rule, read by writer and verifier: a failing test no push owns runs alone on main; red there, it is quarantined (accept-known-red + a fix request) and skipped. When every failure is proven red alone on main (a test not built on main is no proof: it is never quarantined and stays a failure for blame), the verdict stands. A failing test whose file is not on main is the push's own | `known_red_tests()`, `quarantine.py` (heal, `Healed.covers`, `on_main`) |
+| Blame by assert entry, then by file, then (specified) from the red's own evidence (paths a failure names), then a probe at each push's own sha (each push blamed on its own `base..sha`, never a cumulative range: to build, `own_ranges` takes one range today). A probe reproduces only the same stage or test red at the probed sha with that sha's own rows | `blame_entries`, `blame_by_file`, CYCLE.md "Red" |
 | No verdict is never a pass or a fail: a native-box job that is down, late, on another head, an env failure, a build refusing a target, a shard with 0 tests or a short census | `desk.job`, CYCLE.md census |
 | No gate without the stack's required env | `[profile] require_env` (rust on Windows: ProgramFiles(x86), which Git Bash drops) |
 | Quality has no switch. Every claim carries `must_also_before_commit` (index search and ARCHITECTURE owners first; dup_blocks, dup_literals, shape_check, check_cycles, strict lint). The gate adds the owner guard (allowlist stays EMPTY) and the size gate; the duplicate review rejects a copy of an existing owner under any name; the pre-push hook refuses a push to main whose commit fails the quality check | claim JSON, `owner_copies`, `oversized_files` (HARNESS_FILE_LINES 500, tests 600), `batch_review`, `scripts/pre-push.hook` |
@@ -77,7 +79,7 @@ Each rule is enforced in code; the incident behind it is in CHANGELOG.md.
 | A codebase grown without these checks reaches 0 duplicates before any builder starts | workflows/cleanup.js, a semantic duplicate review, targeted refactors |
 | At most 3 kernel rows and 6 rows per module in flight, no two with overlapping declared files; rows unblocking 8+ others skip the module cap; priority rows go first | `claim`, state/priority.json |
 | A clean-up task is claimable only when its prerequisites landed and its footprint overlaps nothing in flight; a task whose push the base holds releases its claim at once; the gate packet leases first | `task_loader.py` listing |
-| The writer's checks run every check of the full gate a push can change, at every scope: every tree scan (a scan step that finds or runs nothing refuses), plan validation on any file it reads, tests included; the manager's fix-forwards use the same push script, and a push with nothing past the trunk is refused | CYCLE.md "The writer's checks equal the gate's" |
+| The writer's checks run every check of the full gate a push can change, at every scope: every tree scan, for any change (a scan step that finds or runs nothing refuses), plan validation on any file it reads, tests included, and (specified: the shipped writer floor selects no tests) every affected test of the pushed rows' own modules uncapped; the manager's fix-forwards use the same push script, and a push with nothing past the trunk is refused | CYCLE.md "The writer's checks equal the gate's" |
 | The verifier's speculative verdicts survive its restart | the verifier's verdict store |
 | Tasks that need the same area get an area manager first: it plans who owns which files and the land order, workers run in parallel on their slices and send needs outside them back to it (CYCLE.md "Shared areas") | the loader's areas, the coordinator lane |
 | A row whose deps are pushed but not yet verified starts from the trunk's head | the project's claim base |
@@ -142,7 +144,7 @@ Each rule is enforced in code; the incident behind it is in CHANGELOG.md.
   sessions would both win). Sessions push `cloud/wip-<row>` + `HANDOFF-<row>.md` often so another session or
   account resumes (`cloud/HANDOFF-ACCOUNT.md`). `collect` (every 5 min) expires claims silent for HARNESS_CLOUD_TTL
   (2 h) and tops assignments up to HARNESS_CLOUD_TARGET (40). Never stop `collect` while sessions work: it refreshes
-  `cloud-base`, and sessions would build on a stale base.
+  `cloud-base`, and sessions would build on a stale base (a pass is stopped only after a long time with no progress mark: CYCLE.md Operations).
 - Planners (`PLANNER.md`; add a `plan` Lane to `cloud.LANES`, the shipped one lists only `fix`) turn roadmap rows into planned rows; fixers (`FIXER.md`) take clean-up packets (one per
   problem class and module group) from `fix-tasks.txt`. Both claim with `claim_task.sh <kind>`; one `Lane` type
   carries every task lane. Only listed tasks are claimable: `task_loader.py` lists a task when its class check
@@ -171,6 +173,12 @@ Each rule is enforced in code; the incident behind it is in CHANGELOG.md.
   review unavailable or a worker idle while work waits is fixed in that same beat, never watched (VOIDCAD 11-27: a
   hold nobody read stopped every fixer for 7 h, ~30 h without a verified move).
   Scale with several routines on staggered minutes, never by firing runs by hand.
+- The plan file (owner 12-08): the project keeps `notes/MANAGER-PLAN.md` with the owner's goal, the open items in
+  order, and the land queue with its order constraints (what lands before what, and why). Every beat reads it first and
+  moves the top open item one concrete step (start it, delegate it, land it or measure it), then records that step
+  there with the local clock time read from the system, never guessed. A beat that only watches has failed.
+- A manager restarts or stops a harness process by dropping a request file the watchdog owns (specified: CYCLE.md Operations),
+  never mid-gate and never while a revert runs; manual lands and reverts go through the one push script.
 - The owner's Discord card: the devping skill (one message edited in place; only owner-important events show on it:
   blocked on the owner, work stopped, money or data at risk, cycle done). Its stats adapter counts the WHOLE platform and survives re-planning
   (CYCLE.md "Measure"); `fleet_beat.py` sends ESCALATE items through it when HARNESS_PROJECT names the project.

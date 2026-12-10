@@ -48,7 +48,7 @@ Write the block below into the owner's global agent file: ~/.claude/CLAUDE.md fo
 - Before building anything, search the project for something that already does it and extend that. Never build a second version.
 - Keep the code clean, organized and indexed so agents don't waste context searching.
 - Prove it works: run the app, click through the change, take screenshots. Add a test for every bug fixed.
-- Keep replies to a few short lines. Long details go in a file.
+- Keep replies to a few short lines of plain words, no jargon. Long details go in a file. Give times from the system clock in my local 12-hour time.
 - Don't stop to ask me which option. Pick your recommendation, note why, keep going. Ask only before spending money, deleting, publishing or changing an account.
 - Keep sub-agents short: one goal each, about 100 steps, then hand back. Start a fresh one for the next part.
 - Give agents call limits, checks and an order of work, never deadlines or time limits.
@@ -59,7 +59,9 @@ Write the block below into the owner's global agent file: ~/.claude/CLAUDE.md fo
 - Catch stuck agents (waiting and waking over and over). Save their work, stop them, start a fresh one.
 - Keep a state file current so a long chat can be compacted without losing anything. Compaction is automatic: don't ask me to run it.
 - Turn on prompt caching for any app code that calls an AI model repeatedly.
-- Close programs only by process ID, never by name.
+- Close programs only by process ID, never by name. Never open a visible window on my screen: start background jobs hidden, in your own shell.
+- Never use `git stash` (all worktrees share one stash list); commit the work instead.
+- Every failure gets the fix that stops its whole class in the same change, not only the instance. Manual lands and reverts go through the project's one push script.
 - Ask for every permission a project will need in one paste at its start (dev-setup permissions.py), never one at a time mid-build.
 <!-- ai-dev-guide rules: end -->
 ```

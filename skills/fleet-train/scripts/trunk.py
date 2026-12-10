@@ -4,6 +4,7 @@
     py -3 trunk.py verify --gate-cmd "<cmd; {sha} is replaced; exit 0 green, 1 red, other no verdict>"
     py -3 trunk.py status
     py -3 trunk.py unhold --why "<fix>"
+    py -3 trunk.py wait-revert   waits out a revert; exit 3 when held
     py -3 trunk.py mirror        each remote of harness.toml [trunk] mirrors gets its refs (default: origin, all three)
 """
 from __future__ import annotations
@@ -13,11 +14,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from keepalive import alive
+
 TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
 PUSHED, REFUSED, HELD, RECHECK, RACE = 0, 1, 3, 4, 5
 PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECHECK", RACE: "RACE"}
 MAX_PUSHES = 32
 REVERT_TRIES, REVERT_STALE = 5, 900  # a revert's swap attempts; seconds after which a revert marker is a dead one's
+REVERT_POLL = float(os.environ.get("HARNESS_REVERT_POLL", "15"))  # seconds between looks at a revert
 
 
 @dataclass(frozen=True)
@@ -119,12 +123,19 @@ class Trunk:
         return self.cas(MAIN, head, main)
 
     def reverting(self) -> dict:
-        """The revert in progress ({specs, t}), {} when none or older than REVERT_STALE (a dead revert's)."""
+        """The revert in progress ({specs, t, pid}); {} when none, stale or its writer is gone."""
         try:
             busy = json.loads((self.state / "reverting.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return busy if time.time() - busy.get("t", 0) < REVERT_STALE else {}
+        gone = busy.get("pid") and alive(busy["pid"]) is False
+        return {} if gone or time.time() - busy.get("t", 0) >= REVERT_STALE else busy
+
+    def wait_revert(self, poll: float = REVERT_POLL, sleep=time.sleep) -> bool:
+        """Waits out a revert; True once pushes may go on, False when held."""
+        while self.reverting() and not self.hold():
+            sleep(poll)
+        return not self.hold()
 
     def push(self, sha: str, base: str, log: str, kind: str = "lane", name: str = "", rows: tuple = (),
              reverts: tuple = (), selection: str = "") -> tuple:
@@ -182,10 +193,9 @@ class Trunk:
 
     def revert(self, specs: list, reason: str) -> str:
         """One recorded revert of `specs` (shas or `base..tip`, oldest first) on the head; "" and a hold on failure.
-        Lane pushes wait while it runs (reverting), and a lost swap is tried again on the new head: VOIDCAD 12-08, a
-        revert lost its swap 5 times in a row to pushes landing every 15 s, and the red head was gated again."""
+        Lane pushes wait while it runs, and a lost swap is tried again on the new head."""
         marker = self.state / "reverting.json"
-        marker.write_text(json.dumps({"specs": specs, "t": time.time()}), encoding="utf-8")
+        marker.write_text(json.dumps({"specs": specs, "t": time.time(), "pid": os.getpid()}), encoding="utf-8")
         try:
             for _ in range(REVERT_TRIES):
                 if (new := self._revert_once(specs, reason)) is not None:
@@ -290,6 +300,7 @@ def main(argv=None) -> int:
     sp.add_parser("verify").add_argument("--gate-cmd", required=True)
     sp.add_parser("status")
     sp.add_parser("unhold").add_argument("--why", required=True)
+    sp.add_parser("wait-revert")
     sp.add_parser("mirror")
     a = ap.parse_args(argv)
     t = Trunk(a.repo, a.state)
@@ -297,6 +308,8 @@ def main(argv=None) -> int:
         bad = t.mirror(mirror_plan(Path(os.environ.get("HARNESS_HOME", "."))))
         print("\n".join(f"MIRROR LAG {b}" for b in bad) or "MIRRORED")
         return 1 if bad else 0
+    if a.cmd == "wait-revert":
+        return 0 if t.wait_revert() else HELD
     if a.cmd == "push":
         code, msg = t.push(a.sha, a.base, Path(a.log).read_text(encoding="utf-8"), a.kind, a.name, tuple(a.rows))
         print(f"{PUSH_CODES[code]} {msg}")

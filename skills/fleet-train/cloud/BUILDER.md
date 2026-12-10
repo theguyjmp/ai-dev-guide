@@ -27,6 +27,9 @@ Every Bash call: `cd <repo root> && source /opt/harness/env.sh && ...` (the shel
    `tests` (add `--release` if a debug run takes over 3 min). Then strict clippy for each crate you touched:
    `cargo clippy -q -p <crate> --all-targets -- -D warnings -D clippy::too_many_lines -D clippy::unwrap_used -D clippy::cognitive_complexity`.
    Do NOT run the whole workspace test suite: the verifier's sharded full gate does that.
+   **Already built:** if the row's code is already on `origin/cloud-base` (another row's push carried it) and its tests
+   pass there unchanged, land a proof, never a park: `git commit --allow-empty -m "prove: <row> (code already on
+   cloud-base)"`, then step 8. The verifier runs the row's tests and marks it proven, which frees its dependents.
 6. **Rules.** Never edit the status column of spec/FUNCTIONS.md; never edit or weaken acceptance tests of other rows;
    edit this row's own test only if it contradicts the row's spec text, and say why in the commit message. Never
    hand-edit a shared list (test manifest, test group root, index, generated table): add your own files and let the
