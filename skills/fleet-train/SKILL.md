@@ -178,7 +178,8 @@ Each rule is enforced in code; the incident behind it is in CHANGELOG.md.
   moves the top open item one concrete step (start it, delegate it, land it or measure it), then records that step
   there with the local clock time read from the system, never guessed. A beat that only watches has failed.
 - A manager restarts or stops a harness process by dropping a request file the watchdog owns (specified: CYCLE.md Operations),
-  never mid-gate and never while a revert runs; manual lands and reverts go through the one push script.
+  only between approval runs, never mid-pass and never while a revert runs; a harness change deploys the same way,
+  after an independent audit (CYCLE.md Lessons); manual lands and reverts go through the one push script.
 - The owner's Discord card: the devping skill (one message edited in place; only owner-important events show on it:
   blocked on the owner, work stopped, money or data at risk, cycle done). Its stats adapter counts the WHOLE platform and survives re-planning
   (CYCLE.md "Measure"); `fleet_beat.py` sends ESCALATE items through it when HARNESS_PROJECT names the project.
