@@ -540,11 +540,25 @@ def test_block(text, name):
 
 
 GREEN_WITH = re.compile(r"\bgreen\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*)", re.I)
+COMMENT_MARK = re.compile(r"^\s*(?:#|//[!/]?)")
+
+
+def head_comment(text):
+    """The comment lines that open a test file (Rust `//!`, Python `#` and a module docstring), markers removed."""
+    out = []
+    for ln in text.lstrip("\ufeff").splitlines():
+        if COMMENT_MARK.match(ln):
+            out.append(COMMENT_MARK.sub("", ln))
+        elif ln.strip() and not out and ln.strip().startswith(('"""', "\'\'\'")):
+            out.append(ln.strip().strip("\"'"))
+        elif ln.strip():
+            break
+    return " ".join(out)
 
 
 def check_deferred_green(rows, repo, problems, flabel, waits_on):
-    """A row whose acceptance test says it goes green with a later row, and that row waits on this one: the builder
-    cannot land the row alone (land.py has no deferred path), so the verdict belongs in the later row's test (VOIDCAD
+    """A row whose acceptance test (its head comment or its own comments) says it goes green with a later row that
+    waits on it cannot land alone (land.py has no deferred path): the verdict belongs in the later row's test (VOIDCAD
     12-12: R4515a/b/c green with R4515h)."""
     ids = {bare(r["id"]) for r in rows}
     for r in rows:
@@ -554,8 +568,7 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on):
                 text = (repo / path.split("::")[0]).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            block = test_block(text, name)
-            flat = " ".join(re.sub(r"^\s*(?:#|//)+", "", ln) for ln in block.splitlines())
+            flat = " ".join([head_comment(text)] + [COMMENT_MARK.sub("", ln) for ln in test_block(text, name).splitlines()])
             for named in dict.fromkeys(GREEN_WITH.findall(flat)):
                 if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
                     problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, which "

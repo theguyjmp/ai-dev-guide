@@ -651,6 +651,10 @@ class DeferredGreen(Base):
         self.assertEqual(self.check("# goes green with F002", mine_deps="F002", deps_of_later="-"), [])
         self.assertEqual(self.check("# goes green with F009"), [])
 
+    def test_the_file_head_comment_counts(self):
+        p = self.check("//! Drives `voidcad do`.\n//! Green with F002 (the precedent): F001 wires the seam.\n")
+        self.only(p, "F001: acceptance test_a goes green only with F002")
+
     def test_a_stub_dep_is_not_a_wait(self):
         repo = self.stub_repo({"tests/acceptance/t.py": "# goes green with F002\ndef test_a():\n    pass\n"})
         rows = [dict(self.row("F001"), tests=[("tests/acceptance/t.py", "test_a")]), self.row("F002", "F001", "stub")]
