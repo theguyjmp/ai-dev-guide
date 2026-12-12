@@ -98,6 +98,8 @@ complete within 1 hour", then "get multiple teams of managers and sub agents eac
 - A batch closes after an hour, or when every row is settled (proven or rolled out). Rows still in flight carry over
   into the next batch and count against its size; a row is in exactly one open batch. A held row, or one no longer
   ready, is rolled out with its reason (event `batch_rolled`) and waits for a later batch; it never holds this one.
+  An open batch with fewer active rows (not rolled, not proven) than its size tops up from its team's ready rows on
+  every admission, in rank order (event `batch_topped`); carried rows are never cut and `opened` does not change.
 - One owner of the state: `scripts/batch.py` (state/batch.json). `harness.frontier` is the one reader that admits
   and cuts, before a claim or a cloud assign takes a row (the `frontier` command also prints progress, under the
   same lock). It cuts from the rows the caller can claim (cloud: deps proven on its base): a row it cannot take
