@@ -627,7 +627,7 @@ class StubsAndNeeds(Base):
         self.assertTrue(self.has(p, "F003: stub file missing", "src/report_missing.py"), p)
 
 
-SHARED = "# test_a goes green with F002\ndef test_a():\n    pass\ndef test_b():\n    pass\n"
+SHARED = "# test_a goes green with F002\n\nimport os\n\n\ndef test_a():\n    pass\ndef test_b():\n    pass\n"
 
 
 class DeferredGreen(Base):
