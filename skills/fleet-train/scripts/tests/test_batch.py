@@ -30,6 +30,9 @@ class Fixture(unittest.TestCase):
         (h.HOME / "harness.toml").write_text(TOML, encoding="utf-8")
         self.addCleanup((h.HOME / "harness.toml").unlink)
 
+    def current(self):
+        return h.load(B.FILE, {}).get("teams", {})
+
     def switch(self, text=""):
         (h.ST / B.FLAG).write_text(text, encoding="utf-8")
 
@@ -42,22 +45,23 @@ class Fixture(unittest.TestCase):
 
 class Config(Fixture):
     def test_off_without_the_switch_lists_everything(self):
-        self.assertIsNone(B.on(h))
         self.assertEqual(sorted(self.front(spec(a=["R1", "R2", "R3"]))), ["R1", "R2", "R3"])
+        self.assertEqual(B.parse_switch(None), None)
 
     def test_switch_names_the_teams(self):
-        self.switch("design, core")
-        self.assertEqual(B.on(h), ["design", "core"])
-        self.switch()
-        self.assertEqual(B.on(h), [])
-        self.assertEqual(B.team_names(h, []), ("core", "design"))
+        cfg = B.Config.read(h.harness_toml()["batch"])
+        self.assertEqual(B.parse_switch("design, core"), ["design", "core"])
+        self.assertEqual(B.parse_switch(""), [])
+        self.assertEqual(cfg.names([]), ("core", "design"))
+        self.assertEqual(cfg.names(["design"]), ("design",))
 
     def test_team_of_module_falls_back_to_the_default(self):
-        self.assertEqual((B.team_of(h, "ui"), B.team_of(h, "net")), ("design", "core"))
+        cfg = B.Config.read(h.harness_toml()["batch"])
+        self.assertEqual((cfg.team_of("ui"), cfg.team_of("net")), ("design", "core"))
 
     def test_size_is_a_hundredth_of_the_spec_when_unset(self):
-        (h.HOME / "harness.toml").write_text("[batch]\n", encoding="utf-8")
-        self.assertEqual((B.size(h, {str(i): 0 for i in range(250)}), B.size(h, {"a": 0})), (2, 1))
+        cfg = B.Config.read({})
+        self.assertEqual((cfg.limit(250), cfg.limit(1), B.Config.read({"size": 5}).limit(250)), (2, 1, 5))
 
 
 class Batches(Fixture):
@@ -73,32 +77,34 @@ class Batches(Fixture):
 
     def test_batch_stays_open_until_due_then_replaced(self):
         self.switch()
-        rows = spec(net=["R1", "R2", "R3", "R4"])
-        self.front(rows)
-        pool = lambda **k: B.Pool(("core",), lambda r: "core", **{"tasks": ("R3", "R4"), "flying": frozenset(),
-                                                                  "done": frozenset(), "held": frozenset(), **k})
-        t0 = B.current(h)["core"]["opened"]
-        B.admit(h, pool(tasks=("R1", "R2", "R3", "R4")), lambda: ["R1", "R2", "R3", "R4"], 2, t0 + HOUR - 1)
-        self.assertEqual(B.current(h)["core"]["rows"], ["R1", "R2"])
-        B.admit(h, pool(), lambda: ["R3", "R4"], 2, t0 + HOUR)
-        self.assertEqual((B.current(h)["core"]["n"], B.current(h)["core"]["rows"]), (2, ["R3", "R4"]))
+        self.front(spec(net=["R1", "R2", "R3", "R4"]))
+        t0 = self.current()["core"]["opened"]
+        cfg = B.Config.read({"size": 2})
+        pool = B.Pool(("core",), lambda r: "core", ("R1", "R2", "R3", "R4"), frozenset(), frozenset(), frozenset())
+        teams = self.current()
+        B.admit(teams, pool, ["R1", "R2", "R3", "R4"], cfg, 2, t0 + HOUR - 1)
+        self.assertEqual(teams["core"]["rows"], ["R1", "R2"])
+        B.admit(teams, pool, ["R3", "R4"], cfg, 2, t0 + HOUR)
+        self.assertEqual((teams["core"]["n"], teams["core"]["rows"]), (2, ["R3", "R4"]))
 
     def test_settled_batch_is_replaced_before_the_hour(self):
         self.switch()
         rows = spec(net=["R1", "R2", "R3"])
         self.front(rows)
-        rows["R1"]["status"] = rows["R2"]["status"] = "proven"
+        rows["R1"]["status"] = "proven"
+        rows["R2"]["status"] = "deferred"
         self.assertEqual(self.front(rows), ["R3"])
-        self.assertEqual(B.current(h)["core"]["n"], 2)
+        self.assertEqual(self.current()["core"]["n"], 2)
 
     def test_rows_in_flight_carry_over_and_count_against_the_size(self):
         self.switch()
         rows = spec(net=["R1", "R2", "R3", "R4"])
         self.front(rows)
-        t0 = B.current(h)["core"]["opened"]
+        t0 = self.current()["core"]["opened"]
         pool = B.Pool(("core",), lambda r: "core", ("R3", "R4"), frozenset({"R2"}), frozenset({"R1"}), frozenset())
-        B.admit(h, pool, lambda: ["R3", "R4"], 2, t0 + HOUR)
-        self.assertEqual(B.current(h)["core"]["rows"], ["R2", "R3"])
+        teams = self.current()
+        B.admit(teams, pool, ["R3", "R4"], B.Config.read({}), 2, t0 + HOUR)
+        self.assertEqual(teams["core"]["rows"], ["R2", "R3"])
 
     def test_held_and_unready_rows_roll_out_with_their_reason(self):
         self.switch()
@@ -110,36 +116,47 @@ class Batches(Fixture):
         self.assertEqual(self.front(rows), ["R9"])  # everything settled: the next batch opens at once
         self.assertEqual({e["row"]: e["reason"] for e in self.events("batch_rolled")},
                          {"R1": "held", "R2": "not ready"})
-        self.assertEqual(B.current(h)["core"]["rows"], ["R9"])
+        self.assertEqual(self.current()["core"]["rows"], ["R9"])
 
     def test_a_row_in_flight_never_rolls_out(self):
         self.switch()
         rows = spec(net=["R1", "R2"])
         self.front(rows)
         self.front(rows, claims={"1": {"row": "R1"}}, queue=[{"row": "R2"}])
-        self.assertEqual(B.current(h)["core"]["rolled"], {})
+        self.assertEqual(self.current()["core"]["rolled"], {})
+
+    def test_a_row_waiting_on_a_busy_file_keeps_its_batch_place(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3"])
+        rows["R2"]["file_list"] = ["R1.rs"]  # R2 shares a file with the claimed R1
+        self.assertEqual(self.front(rows), ["R1", "R2"])
+        busy = self.front(rows, claims={"1": {"row": "R1"}})
+        self.assertEqual(busy, [])  # R2 waits on R1's file; R3 is outside the batch
+        self.assertEqual(self.current()["core"]["rolled"], {})
+        self.assertEqual(self.front(rows, queue=[{"row": "R1"}]), ["R2"])
+        self.assertEqual(self.current()["core"]["rows"], ["R1", "R2"])
 
     def test_team_with_nothing_to_admit_keeps_its_batch(self):
         self.switch()
         rows = spec(net=["R1"])
         self.front(rows)
-        before = B.current(h)
+        before = self.current()
         rows["R1"]["status"] = "proven"
         self.assertEqual(self.front(rows), [])
-        self.assertEqual(B.current(h), before)
+        self.assertEqual(self.current(), before)
 
     def test_priority_order_ranks_the_admission(self):
         self.switch()
         h.save("priority.json", ["R3"])
         self.assertEqual(self.front(spec(net=["R1", "R2", "R3"]))[0], "R3")
-        self.assertEqual(B.current(h)["core"]["rows"][0], "R3")
+        self.assertEqual(self.current()["core"]["rows"][0], "R3")
 
-    def test_progress_counts_proven_rows_per_open_batch(self):
+    def test_progress_counts_settled_rows_per_open_batch(self):
         self.switch()
         rows = spec(net=["R1", "R2"], ui=["U1"])
         self.front(rows)
         rows["R1"]["status"] = "proven"
-        got = {p.team: (p.n, p.done, p.total) for p in B.progress(h, rows)}
+        got = {p.team: (p.n, p.done, p.total) for p in B.progress(self.current(), h.settled(rows), h.now())}
         self.assertEqual(got, {"core": (1, 1, 2), "design": (1, 0, 1)})
 
 

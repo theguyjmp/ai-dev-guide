@@ -295,45 +295,63 @@ MODULE_CAP = {"kernel": 3}
 DEFAULT_CAP = 6
 
 
+def settled(rows) -> set:
+    return {r for r, v in rows.items() if v["status"] in SETTLED}
+
+
 def held_rows() -> set:
     """Rows a ruling holds back from builders (state/held-rows.txt)."""
     p = ST / "held-rows.txt"
     return set(p.read_text(encoding="utf-8").split()) if p.exists() else set()
 
 
-def frontier(rows, claims, queue, attempts):
+SETTLED = ("proven", "deferred")  # statuses a row never leaves: nothing left to build
+
+
+def ready_rows(rows, claims, queue, attempts) -> list:
+    """Rows startable by dependencies alone (not settled, held or in flight), best first."""
     busy = {c["row"] for c in claims.values()} | landing_ids(queue) | held_rows()
-    # Only claims count against the module cap and file overlap (counting queued rows starved builders); the batch
-    # pick handles queued-vs-new overlap.
-    building = {c["row"] for c in claims.values()}
-    inflight = {}
-    busy_files = set()
-    for i in building:
-        if i in rows:
-            inflight[rows[i]["module"]] = inflight.get(rows[i]["module"], 0) + 1
-            busy_files |= set(rows[i]["file_list"])
-    out = []
-    b = blockers(rows)
-    pri = set(load("priority.json", []))
-    for r in rows.values():
-        if r["status"] in ("proven", "deferred") or r["id"] in busy:
-            continue
-        if r["id"] in pri:
-            pass
-        elif b[r["id"]] < 8 and inflight.get(r["module"], 0) >= MODULE_CAP.get(r["module"], DEFAULT_CAP):
-            continue  # too many of this module in flight: shared files conflict
-        if r["id"] not in pri and set(r["file_list"]) & busy_files:
-            continue
-        queued = {q["row"] for q in queue}
-        if all(rows[d]["status"] == "proven" or d in queued for d in r["deps"]):
-            out.append(r["id"])
-    b = blockers(rows)
     queued = {q["row"] for q in queue}
+    b, pri = blockers(rows), load("priority.json", [])
+    out = [r["id"] for r in rows.values() if r["status"] not in SETTLED and r["id"] not in busy
+           and all(rows[d]["status"] == "proven" or d in queued for d in r["deps"])]
     stacked = lambda i: sum(1 for d in rows[i]["deps"] if d in queued)
-    pri = load("priority.json", [])
     out.sort(key=lambda i: (i not in pri, attempts.get(i, 0) >= 3, stacked(i) > 0, -b[i], attempts.get(i, 0), i))
-    if (switch := batch.on(sys.modules[__name__])) is not None:  # hourly batches: only the open batches' rows
-        out = batch.restrict(sys.modules[__name__], rows, out, claims, queue, switch)
+    return out
+
+
+def batch_cut(rows, ready, claims, queue) -> list:
+    """`ready` cut to the open hourly batches' rows (all of it when batches are off). Admission sees every ready row,
+    so a row the footprint check delays keeps its batch place."""
+    switch = batch.parse_switch((ST / batch.FLAG).read_text(encoding="utf-8") if (ST / batch.FLAG).exists() else None)
+    if switch is None:
+        return ready
+    cfg, teams = batch.Config.read(harness_toml().get("batch", {})), load(batch.FILE, {}).get("teams", {})
+    pool = batch.Pool(cfg.names(switch), lambda r: cfg.team_of(rows[r]["module"]), tuple(ready),
+                      frozenset({c["row"] for c in claims.values()} | {q["row"] for q in queue}),
+                      frozenset(settled(rows)), frozenset(held_rows()))
+    if events := batch.admit(teams, pool, ready, cfg, cfg.limit(len(rows)), now()):
+        save(batch.FILE, {"teams": teams})
+        for kind, fields in events:
+            event(kind, **fields)
+    allowed = batch.listed(teams, pool.names)
+    return [r for r in ready if r in allowed]
+
+
+def frontier(rows, claims, queue, attempts):
+    """Ready rows in the open batches, within the module cap and clear of files in flight."""
+    inflight, busy_files = {}, set()
+    for i in {c["row"] for c in claims.values()} & rows.keys():  # only claims count against the cap and overlap
+        inflight[rows[i]["module"]] = inflight.get(rows[i]["module"], 0) + 1
+        busy_files |= set(rows[i]["file_list"])
+    b, pri = blockers(rows), set(load("priority.json", []))
+    out = []
+    for i in batch_cut(rows, ready_rows(rows, claims, queue, attempts), claims, queue):
+        if i in pri:
+            out.append(i)
+        elif not (b[i] < 8 and inflight.get(rows[i]["module"], 0) >= MODULE_CAP.get(rows[i]["module"], DEFAULT_CAP)
+                  or set(rows[i]["file_list"]) & busy_files):
+            out.append(i)
     return out
 
 
@@ -405,7 +423,7 @@ def cmd_frontier(a):
     for r in rows.values():
         c[r["status"]] = c.get(r["status"], 0) + 1
     print(json.dumps({"frontier": len(f), "top": f[:20], "claimed": len(claims), "queued": len(queue), "status": c,
-                      "batches": [p._asdict() for p in batch.progress(sys.modules[__name__], rows)]}))
+                      "batches": [p._asdict() for p in batch.progress(load(batch.FILE, {}).get("teams", {}), settled(rows), now())]}))
 
 
 CLOUD_SLOT0 = int(os.environ.get("HARNESS_CLOUD_SLOT0", "1000"))  # cloud.py slots: expired by `cloud.py collect`, never by CLAIM_TTL
