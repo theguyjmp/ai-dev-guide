@@ -8,6 +8,8 @@ CLI: some call in the named tests must have positional string arguments (from th
 match the grammar, with or without the program name. A non-literal argument matches one placeholder or word.
 HTTP: some call must hold a string matching the route (`<id>` matches one path segment; a `?query` may follow) and,
 for a method other than GET, the method as a string literal.
+Studio entry `ui: studio <surface-id>` (`gui:` is not checked): some named test of a spec file (spec_ts.py) calls
+`surface("<surface-id>")`, a double-quoted literal in code; a comment does not count.
 Rust acceptance tests (`tests/acceptance/<f>.rs::<fn>`, read by rust_src.py, best effort): a call is any call, macro
 call or array literal in the named `fn`s, and a `.arg(..)`/`.args([..])` chain counts as one argument list, so
 `run_cli(&dir, &["cart", "add", "MUG1", "2"])` and `Command::new(bin).arg("cart").arg("add")` both match. A CLI row's
@@ -22,13 +24,19 @@ import re
 
 import rust_src  # beside this script
 import rust_tests  # beside this script: which group root builds a grouped test file
+import spec_ts  # beside this script: the one reader of Studio spec files
 
 HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 ANY = object()  # a call argument that is not a string literal
 
 
+class Surface(str):
+    """The id in a `surface("<id>")` call of a spec test: the only kind of call a spec file yields."""
+
+
 def tokens(entry):
-    """(kind, tokens) of an entry cell; kind is cli, http or '' (not checkable)."""
+    """(kind, tokens) of an entry cell; kind is cli, http, lib, studio (tokens: the surface id) or '' (not
+    checkable)."""
     text = re.sub(r"\([^)]*\)\s*$", "", entry.strip().strip("`")).strip()
     m = re.match(r"(cli|http|ui|gui|lib)\s*:\s*", text, re.I)
     kind = m.group(1).lower() if m else ""
@@ -36,6 +44,8 @@ def tokens(entry):
     parts = re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", text)
     if not kind:
         kind = "http" if parts and parts[0].upper() in HTTP_METHODS else "cli"
+    if kind == "ui" and len(parts) == 2 and parts[0] == "studio":
+        return "studio", parts[1:]
     return (kind if kind in ("cli", "http", "lib") else ""), parts
 
 
@@ -149,7 +159,14 @@ def lib_ok(calls, parts, uses=()):
     return False, ""
 
 
+def studio_ok(calls, parts):
+    return any(isinstance(c, Surface) and c == parts[0] for c in calls), ""
+
+
 def matches(kind, calls, parts, uses=()):
+    if kind == "studio":
+        return studio_ok(calls, parts)
+    calls = [c for c in calls if not isinstance(c, Surface)]
     if kind == "lib":
         return lib_ok(calls, parts, uses)
     return (cli_ok if kind == "cli" else http_ok)(calls, parts)
@@ -169,6 +186,9 @@ def read_calls(repo, r):
         try:
             text = (repo / path).read_text(encoding="utf-8", errors="replace")
         except OSError:
+            continue
+        if spec_ts.is_spec(path):
+            calls += [Surface(s) for name in names for s in spec_ts.literals(text, name, "surface")]
             continue
         if path.endswith(".rs"):
             toks = rust_src.tokens(text)
@@ -258,7 +278,9 @@ def cross_problems(repo, rows, flabel, waits_on):
         mine, before, own = r.get("id", "?"), waits_on(r.get("id", "?")), tokens(r.get("entry", ""))[1]
         seen = set()  # one line per entry: the fix is the same for every owner of it
         for oid, kind, parts in entries:
-            if oid == mine or oid in before or not kind or not parts or parts == own or tuple(parts) in seen:
+            # a surface mounts inside the app frame: a spec test calling another row's surface() waits on nothing
+            if kind in ("", "studio") or oid == mine or oid in before or not parts or parts == own \
+                    or tuple(parts) in seen:
                 continue  # same entry as the row's own: not a cross call
             created = {owners[tuple(parts)][0]} | (proven & set(owners[tuple(parts)]))
             if created & before:  # the entry's creator (or a proven owner) is waited on (the project, 12-08:

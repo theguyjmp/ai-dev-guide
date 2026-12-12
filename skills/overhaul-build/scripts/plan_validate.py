@@ -27,6 +27,10 @@ overhaul.toml [commands] must hold test, acceptance (with a `{test}` placeholder
   and entry_lint. A ruff lint must select E501 (or E) and the strict set E W F I B UP SIM RUF ARG A ANN201 PLR0915,
   in the command or the ruff config (ruff.toml, .ruff.toml or pyproject.toml [tool.ruff]). Python acceptance tests
   need a shared tests/conftest.py. A clippy lint must hold `-D warnings` and `--all-targets` (or `--tests`).
+Studio rows (acceptance `studio/<pkg>/e2e/<stem>.spec.ts::test_<stem>_<words>`, <stem> = the id lower-cased with `.`
+  as `_`, so RS54.12a is rs54_12a): the test is a `test("<name>", ...)` call (spec_ts.py reads it), each cited P id
+  must be a `holds("Pnn")` call in its block (a comment does not count), and the row has no property file and needs no
+  conftest.
 Rust plans: each .rs acceptance or property file is a root Cargo.toml `[[test]]` whose name is the file stem
   (`{stem}` in the commands), a test is a `#[test] fn`, and a .rs stub calls `todo!()` or `unimplemented!()`.
 
@@ -91,6 +95,7 @@ import drive  # beside this script: parse_needs, the one reading of the needs ce
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
 import entry_match  # beside this script
 import rust_src  # beside this script
+import spec_ts  # beside this script: the one reader of Studio spec files (*.spec.ts)
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 
@@ -114,7 +119,7 @@ WRITE_ROUTE = re.compile(r"\b(POST|PUT|PATCH|DELETE)\b")
 SERIAL = re.compile(r"single[- ]threaded|serial", re.I)
 RUFF_STRICT = ("E", "W", "F", "I", "B", "UP", "SIM", "RUF", "ARG", "A", "ANN201", "PLR0915")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-ACCEPT = re.compile(r"^tests/acceptance/[\w./-]+\.(py|rs)(::[A-Za-z_]\w*)+$")
+ACCEPT = re.compile(rf"^(?:tests/acceptance/[\w./-]+\.(?:py|rs)|{spec_ts.PATH_RE})(::[A-Za-z_]\w*)+$")
 OWNER_LINE = re.compile(r"^[\s>*-]*\**\s*(forbidden[ _-]types|why[ _-]new|capability)\s*\**\s*:\s*(.*)$", re.I)
 NO_ENTRY = {"", "-", "--", "none", "n/a", "na", "tbd", "todo", "?"}
 SEPARATOR = re.compile(r"^:?-+:?$")
@@ -417,11 +422,13 @@ def check_rows(rows, mods, repo, problems, flabel):
             continue
         items = [bare(x) for x in r["acceptance"].split(";")]
         if not any(items):
-            problems.append(f"{where}: no acceptance (want tests/acceptance/<f>.py::<test>)")
+            problems.append(f"{where}: no acceptance (want tests/acceptance/<f>.py::<test> or "
+                            "studio/<pkg>/e2e/<stem>.spec.ts::<test>)")
         for item in filter(None, items):
             parts = item.split("::")
             if not ACCEPT.match(item) or ".." in parts[0].split("/"):
-                problems.append(f"{where}: malformed acceptance {item!r} (want tests/acceptance/<f>.py::<test>)")
+                problems.append(f"{where}: malformed acceptance {item!r} (want tests/acceptance/<f>.py::<test> "
+                                f"or studio/<pkg>/e2e/<stem>.spec.ts::<test>)")
                 continue
             src = repo / parts[0]
             if not src.is_file():
@@ -431,6 +438,15 @@ def check_rows(rows, mods, repo, problems, flabel):
                     r["tests"].append((item, parts[-1]))
                 else:
                     problems.append(f"{where}: {parts[0]} has no #[test] fn {parts[-1]}")
+            elif spec_ts.is_spec(parts[0]):
+                text = src.read_text(encoding="utf-8", errors="replace")
+                bad = spec_ts.name_problem(rid, parts[0], parts[-1])
+                if parts[-1] not in spec_ts.tests(text):
+                    problems.append(f"{where}: {parts[0]} has no test(\"{parts[-1]}\", ...)")
+                elif bad:
+                    problems.append(f"{where}: {bad}")
+                else:
+                    r["tests"].append((item, parts[-1]))
             elif not re.search(rf"^[ \t]*(?:async[ \t]+)?def[ \t]+{re.escape(parts[-1])}[ \t]*\(",
                                src.read_text(encoding="utf-8", errors="replace"), re.M):
                 problems.append(f"{where}: {parts[0]} has no def {parts[-1]}")
@@ -438,6 +454,11 @@ def check_rows(rows, mods, repo, problems, flabel):
                 r["tests"].append((item, parts[-1]))
     for cyc in find_cycles(graph):
         problems.append(f"{flabel}: dependency cycle {' -> '.join(cyc)}")
+
+
+def spec_row(r):
+    """A Studio spec row: its acceptance names a *.spec.ts test. It has no property file and needs no conftest."""
+    return any(spec_ts.is_spec(bare(x).split("::")[0]) for x in r["acceptance"].split(";"))
 
 
 def row_deps(r):
@@ -524,9 +545,11 @@ MAX_PHASE_SIZE = 40
 TEST_ITEM = re.compile(r"^\s*(?:#\[|@|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s)")
 
 
-def test_block(text, name):
-    """The source of test `name` (a Python def or a Rust fn) with the comment, decorator and attribute lines just
-    above it, up to the next test item; '' if absent."""
+def test_block(text, name, path=""):
+    """The source of test `name` (a Python def, a Rust fn or, for a spec path, a `test("<name>", ...)` call) with the
+    comment, decorator and attribute lines just above it, up to the next test item; '' if absent."""
+    if spec_ts.is_spec(path):
+        return spec_ts.block(text, name)
     lines = text.splitlines()
     at = next((i for i, ln in enumerate(lines)
                if re.match(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s+{re.escape(name)}\s*[(<]", ln)), None)
@@ -543,7 +566,7 @@ def test_block(text, name):
 
 # "goes green with R", "(green with R", a sentence opening "Green with R": never "stays green with R"
 GREEN_WITH = re.compile(r"(?:\b(?:goes|go|turns|turn|becomes|become)\s+|(?:^|[.;:(])\s*)"
-                        r"green\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*)", re.I | re.M)
+                        r"green\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*(?:\.\d\w*)*)", re.I | re.M)
 COMMENT = re.compile(r"(?:^\s*|\s)(?://[!/]?|#)(.*)$")
 
 
@@ -590,7 +613,7 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
                 continue
             alone = sharing[path.split("::")[0]] == {mine}
             head = head_comment(text) if alone else ""
-            flat = head + "\n" + comment_text(test_block(text, name).splitlines())
+            flat = head + "\n" + comment_text(test_block(text, name, path.split("::")[0]).splitlines())
             for named in dict.fromkeys(GREEN_WITH.findall(flat)):
                 if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
                     problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, "
@@ -638,13 +661,23 @@ def check_project_rules(rows, cfg, paths, repo, problems, flabel):
         cited = [i for i in ids if i in pats]
         if not cited or not r.get("tests"):
             continue
-        blocks = []
+        blocks, held = [], set()
         for item, name in r["tests"]:
-            src = repo / item.split("::")[0]
-            blocks.append(test_block(src.read_text(encoding="utf-8", errors="replace"), name) if src.is_file() else "")
+            rel = item.split("::")[0]
+            src = repo / rel
+            text = src.read_text(encoding="utf-8", errors="replace") if src.is_file() else ""
+            if spec_ts.is_spec(rel):  # a spec row proves a pattern by a call, never by a comment or a name
+                held.update(spec_ts.literals(text, name, "holds"))
+            else:
+                blocks.append(test_block(text, name, rel))
         text = "\n".join(blocks)
         for rid in cited:
-            if not re.search(rf"(?<![A-Za-z0-9]){re.escape(rid)}(?![0-9])", text, re.I):
+            if rid in held:
+                continue
+            if spec_row(r):
+                problems.append(f"{where}: pattern {rid} is not proven in its spec: the named test must call "
+                                f'holds("{rid}") in code (a comment or the test name does not count)')
+            elif not re.search(rf"(?<![A-Za-z0-9]){re.escape(rid)}(?![0-9])", text, re.I):
                 problems.append(f"{where}: pattern {rid} does not appear in its acceptance test (name it in the "
                                 "test's name or a comment on the test that proves it)")
 
@@ -1315,7 +1348,7 @@ def check_property(rows, cfg, repo, problems, flabel):
             check_property_rust(rows, repo, problems, flabel)
         return
     for r in rows:
-        if not ID.match(r["rid"]):
+        if not ID.match(r["rid"]) or spec_row(r):
             continue
         rel, where = anchors.property_file(r["rid"]), f"{flabel}:{r['line']} {r['rid']}"
         n = given_tests(repo / rel) if (repo / rel).is_file() else None
@@ -1332,7 +1365,7 @@ def check_property(rows, cfg, repo, problems, flabel):
 def check_property_rust(rows, repo, problems, flabel):
     targets = cargo_test_targets(repo)
     for r in rows:
-        if not ID.match(r["rid"]):
+        if not ID.match(r["rid"]) or spec_row(r):
             continue
         rel, where = anchors.property_file(r["rid"], ".rs"), f"{flabel}:{r['line']} {r['rid']}"
         n = proptest_tests(repo / rel) if (repo / rel).is_file() else None
@@ -1541,8 +1574,8 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
             check_lint_green(repo, cmd["lint"], problems)
 
     accepted = [bare(x).split("::")[0] for r in rows for x in r["acceptance"].split(";") if bare(x)]
-    rust_only = bool(accepted) and all(f.endswith(".rs") for f in accepted)
-    if (repo / "tests" / "acceptance").is_dir() and not rust_only and not (repo / "tests" / "conftest.py").is_file():
+    python = not accepted or any(f.endswith(".py") for f in accepted)  # conftest is a Python test file's fixture home
+    if (repo / "tests" / "acceptance").is_dir() and python and not (repo / "tests" / "conftest.py").is_file():
         problems.append("tests/conftest.py: missing; scaffold the shared fixtures there, once, for every test file")
     for k in ("cycles", "entry_lint", "literals", "shape"):
         if k in cmd:
