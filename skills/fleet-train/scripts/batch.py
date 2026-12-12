@@ -1,5 +1,5 @@
 """Hourly batches (CYCLE.md): rules over {team: {n, rows, opened, rolled}}; no I/O, `admit` updates the record.
-A batch whose rows are all proven or rolled (even all rolled) is due at once; progress counts active rows."""
+A batch holds at most `size` ACTIVE rows (not rolled); `rank` is a plain list here, so no laziness to keep."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -82,7 +82,7 @@ def pick_rows(team: str, pool: Pool, ranked: list, limit: int, old: tuple = ()) 
 
 
 def top_up(rec: dict, team: str, pool: Pool, ranked: list, limit: int) -> list:
-    """Fill free slots (rows neither rolled nor settled) from the team's ready rows; the events."""
+    """Fill free slots (size less the active rows) with ready rows not held, done or already recorded; the events."""
     active = sum(r not in rec["rolled"] and r not in pool.done for r in rec["rows"])
     open_rows = [r for r in ranked if pool.team_of(r) == team and r not in pool.held and r not in pool.done
                  and r not in rec["rows"]]

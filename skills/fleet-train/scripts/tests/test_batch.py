@@ -184,6 +184,15 @@ class Batches(Fixture):
         pool = B.Pool(("core",), lambda r: "core", ("R4",), frozenset(), frozenset({"R4"}), frozenset())
         self.assertEqual(B.top_up(teams["core"], "core", pool, ["R4"], 5), [], "a done row is no candidate")
 
+    def test_a_rolled_rows_slot_is_refilled_so_the_batch_keeps_size_active_rows(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3", "R4"])
+        self.front(rows)
+        (h.ST / "held-rows.txt").write_text("R1\n", encoding="utf-8")
+        self.assertEqual(self.front(rows), ["R2", "R3"])
+        rec = self.current()["core"]
+        self.assertEqual((rec["rows"], len(rec["rows"]) - len(rec["rolled"])), (["R1", "R2", "R3"], 2))
+
     def test_held_and_unready_rows_roll_out_with_their_reason(self):
         self.switch()
         rows = spec(net=["R1", "R2"])
