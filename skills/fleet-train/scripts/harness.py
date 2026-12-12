@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from queue import SimpleQueue
 
-import cargo_failures as cf, desk, quarantine, rules_gate, rules_langs
+import batch, cargo_failures as cf, desk, quarantine, rules_gate, rules_langs
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -332,6 +332,8 @@ def frontier(rows, claims, queue, attempts):
     stacked = lambda i: sum(1 for d in rows[i]["deps"] if d in queued)
     pri = load("priority.json", [])
     out.sort(key=lambda i: (i not in pri, attempts.get(i, 0) >= 3, stacked(i) > 0, -b[i], attempts.get(i, 0), i))
+    if (switch := batch.on(sys.modules[__name__])) is not None:  # hourly batches: only the open batches' rows
+        out = batch.restrict(sys.modules[__name__], rows, out, claims, queue, switch)
     return out
 
 
@@ -395,13 +397,15 @@ def reexec_argv() -> list:
 
 
 def cmd_frontier(a):
-    rows = main_spec()
-    claims, queue, attempts = load("claims.json", {}), load("queue.json", []), load("attempts.json", {})
-    f = frontier(rows, claims, queue, attempts)
+    with lock("state"):  # frontier may open a batch
+        rows = main_spec()
+        claims, queue, attempts = load("claims.json", {}), load("queue.json", []), load("attempts.json", {})
+        f = frontier(rows, claims, queue, attempts)
     c = {}
     for r in rows.values():
         c[r["status"]] = c.get(r["status"], 0) + 1
-    print(json.dumps({"frontier": len(f), "top": f[:20], "claimed": len(claims), "queued": len(queue), "status": c}))
+    print(json.dumps({"frontier": len(f), "top": f[:20], "claimed": len(claims), "queued": len(queue), "status": c,
+                      "batches": [p._asdict() for p in batch.progress(sys.modules[__name__], rows)]}))
 
 
 CLOUD_SLOT0 = int(os.environ.get("HARNESS_CLOUD_SLOT0", "1000"))  # cloud.py slots: expired by `cloud.py collect`, never by CLAIM_TTL
@@ -653,11 +657,16 @@ def derive_unit_one(unit: str, template: str) -> str:
     return ""
 
 
+def harness_toml() -> dict:
+    """The project's harness.toml, {} when it has none."""
+    if not (HOME / "harness.toml").exists():
+        return {}
+    import tomllib
+    return tomllib.loads((HOME / "harness.toml").read_text(encoding="utf-8"))
+
+
 def load_profile() -> tuple:
-    cfg = {}
-    if (HOME / "harness.toml").exists():
-        import tomllib
-        cfg = tomllib.loads((HOME / "harness.toml").read_text(encoding="utf-8"))
+    cfg = harness_toml()
     name = os.environ.get("HARNESS_STACK") or cfg.get("stack") or "rust"
     if name not in STACKS:
         sys.exit(f"HARNESS_STACK={name}: known stacks are {', '.join(STACKS)}")

@@ -54,6 +54,13 @@ def test_total_counts_whole_platform_once():
     assert total.whole == 7
 
 
+def test_roadmap_row_planned_as_lettered_parts_is_closed():
+    plan = se.plan_index(se.table_rows(PLAN + "| R01a | core | planned | - |\n| R01b | core | planned | - |\n"))
+    total = se.platform_total(plan, se.table_rows(ROADMAP), se.moved_marker("spec/FUNCTIONS.md"))
+    assert total == se.Total(planned=5, roadmap_open=1, track=2), "R01 is planned as R01a/R01b; R03 is still open"
+    assert not se.planned_as_parts("R0", plan), "R0 is a prefix of R01a, not its parent"
+
+
 def test_replan_keeps_landed_work():
     plan = se.plan_index(se.table_rows(PLAN))
     units = se.work_units(plan)

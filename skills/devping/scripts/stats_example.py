@@ -74,12 +74,17 @@ def moved_marker(plan_file: str) -> re.Pattern:
     return re.compile(r"\bmoved to %s\b" % re.escape(stem), re.I)
 
 
+def planned_as_parts(rid: str, plan: dict) -> bool:
+    """True when the plan holds the lettered parts of `rid` (R10a, R10b ...): the item is planned under other ids."""
+    return any(p != rid and p.startswith(rid) and p[len(rid):].isalpha() and p[len(rid):].islower() for p in plan)
+
+
 def platform_total(plan: dict, roadmap_rows: list[dict[str, str]], moved: re.Pattern) -> Total:
-    """The whole platform, each row once: the plan, the roadmap rows not in it yet, and the separate track."""
+    """The whole platform, each row once: the plan, the roadmap rows still open, and the separate track."""
     open_ids, track_ids = set(), set()
     for r in roadmap_rows:
         rid = clean_id(r.get("id", ""))
-        if not rid or rid in plan:
+        if not rid or rid in plan or planned_as_parts(rid, plan):
             continue
         if "track" in r:
             track_ids.add(rid)

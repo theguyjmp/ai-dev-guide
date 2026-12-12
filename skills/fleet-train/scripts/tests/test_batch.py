@@ -1,0 +1,147 @@
+"""Hourly batches (batch.py): admission, carry-over, roll-out, the team split and the frontier's gate."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+TMP = Path(tempfile.mkdtemp(prefix="fleet-batch-"))
+os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / "repo"), "HARNESS_WT": str(TMP / "wt")})
+sys.path.insert(0, str(HERE))
+import batch as B  # noqa: E402
+import harness as h  # noqa: E402
+
+HOUR = 3600.0
+TOML = '[batch]\nsize = 2\nhours = 1.0\ndefault = "core"\n[batch.teams]\ndesign = ["ui"]\n'
+
+
+def spec(**mods):
+    """{row: row dict}; mods maps a module to its row ids (all planned, no deps)."""
+    return {r: {"id": r, "status": "planned", "deps": [], "module": m, "file_list": [f"{r}.rs"]}
+            for m, ids in mods.items() for r in ids}
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        h.ST.mkdir(parents=True, exist_ok=True)
+        for f in (B.FILE, B.FLAG, "held-rows.txt", "events.jsonl", "priority.json"):
+            (h.ST / f).unlink(missing_ok=True)
+        (h.HOME / "harness.toml").write_text(TOML, encoding="utf-8")
+        self.addCleanup((h.HOME / "harness.toml").unlink)
+
+    def switch(self, text=""):
+        (h.ST / B.FLAG).write_text(text, encoding="utf-8")
+
+    def front(self, rows, claims=None, queue=None):
+        return h.frontier(rows, claims or {}, queue or [], {})
+
+    def events(self, kind):
+        return [e for e in h.read_events() if e["event"] == kind]
+
+
+class Config(Fixture):
+    def test_off_without_the_switch_lists_everything(self):
+        self.assertIsNone(B.on(h))
+        self.assertEqual(sorted(self.front(spec(a=["R1", "R2", "R3"]))), ["R1", "R2", "R3"])
+
+    def test_switch_names_the_teams(self):
+        self.switch("design, core")
+        self.assertEqual(B.on(h), ["design", "core"])
+        self.switch()
+        self.assertEqual(B.on(h), [])
+        self.assertEqual(B.team_names(h, []), ("core", "design"))
+
+    def test_team_of_module_falls_back_to_the_default(self):
+        self.assertEqual((B.team_of(h, "ui"), B.team_of(h, "net")), ("design", "core"))
+
+    def test_size_is_a_hundredth_of_the_spec_when_unset(self):
+        (h.HOME / "harness.toml").write_text("[batch]\n", encoding="utf-8")
+        self.assertEqual((B.size(h, {str(i): 0 for i in range(250)}), B.size(h, {"a": 0})), (2, 1))
+
+
+class Batches(Fixture):
+    def test_one_batch_per_team_of_size_rows(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3"], ui=["U1", "U2", "U3"])
+        self.assertEqual(self.front(rows), ["R1", "R2", "U1", "U2"])
+        self.assertEqual([e["team"] for e in self.events("batch_opened")], ["core", "design"])
+
+    def test_only_the_switched_teams_run(self):
+        self.switch("design")
+        self.assertEqual(self.front(spec(net=["R1"], ui=["U1"])), ["U1"])
+
+    def test_batch_stays_open_until_due_then_replaced(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3", "R4"])
+        self.front(rows)
+        pool = lambda **k: B.Pool(("core",), lambda r: "core", **{"tasks": ("R3", "R4"), "flying": frozenset(),
+                                                                  "done": frozenset(), "held": frozenset(), **k})
+        t0 = B.current(h)["core"]["opened"]
+        B.admit(h, pool(tasks=("R1", "R2", "R3", "R4")), lambda: ["R1", "R2", "R3", "R4"], 2, t0 + HOUR - 1)
+        self.assertEqual(B.current(h)["core"]["rows"], ["R1", "R2"])
+        B.admit(h, pool(), lambda: ["R3", "R4"], 2, t0 + HOUR)
+        self.assertEqual((B.current(h)["core"]["n"], B.current(h)["core"]["rows"]), (2, ["R3", "R4"]))
+
+    def test_settled_batch_is_replaced_before_the_hour(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3"])
+        self.front(rows)
+        rows["R1"]["status"] = rows["R2"]["status"] = "proven"
+        self.assertEqual(self.front(rows), ["R3"])
+        self.assertEqual(B.current(h)["core"]["n"], 2)
+
+    def test_rows_in_flight_carry_over_and_count_against_the_size(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3", "R4"])
+        self.front(rows)
+        t0 = B.current(h)["core"]["opened"]
+        pool = B.Pool(("core",), lambda r: "core", ("R3", "R4"), frozenset({"R2"}), frozenset({"R1"}), frozenset())
+        B.admit(h, pool, lambda: ["R3", "R4"], 2, t0 + HOUR)
+        self.assertEqual(B.current(h)["core"]["rows"], ["R2", "R3"])
+
+    def test_held_and_unready_rows_roll_out_with_their_reason(self):
+        self.switch()
+        rows = spec(net=["R1", "R2"])
+        self.front(rows)
+        (h.ST / "held-rows.txt").write_text("R1\n", encoding="utf-8")
+        rows["R2"]["deps"] = ["R9"]  # no longer ready
+        rows["R9"] = {"id": "R9", "status": "planned", "deps": [], "module": "z", "file_list": []}
+        self.assertEqual(self.front(rows), ["R9"])  # everything settled: the next batch opens at once
+        self.assertEqual({e["row"]: e["reason"] for e in self.events("batch_rolled")},
+                         {"R1": "held", "R2": "not ready"})
+        self.assertEqual(B.current(h)["core"]["rows"], ["R9"])
+
+    def test_a_row_in_flight_never_rolls_out(self):
+        self.switch()
+        rows = spec(net=["R1", "R2"])
+        self.front(rows)
+        self.front(rows, claims={"1": {"row": "R1"}}, queue=[{"row": "R2"}])
+        self.assertEqual(B.current(h)["core"]["rolled"], {})
+
+    def test_team_with_nothing_to_admit_keeps_its_batch(self):
+        self.switch()
+        rows = spec(net=["R1"])
+        self.front(rows)
+        before = B.current(h)
+        rows["R1"]["status"] = "proven"
+        self.assertEqual(self.front(rows), [])
+        self.assertEqual(B.current(h), before)
+
+    def test_priority_order_ranks_the_admission(self):
+        self.switch()
+        h.save("priority.json", ["R3"])
+        self.assertEqual(self.front(spec(net=["R1", "R2", "R3"]))[0], "R3")
+        self.assertEqual(B.current(h)["core"]["rows"][0], "R3")
+
+    def test_progress_counts_proven_rows_per_open_batch(self):
+        self.switch()
+        rows = spec(net=["R1", "R2"], ui=["U1"])
+        self.front(rows)
+        rows["R1"]["status"] = "proven"
+        got = {p.team: (p.n, p.done, p.total) for p in B.progress(h, rows)}
+        self.assertEqual(got, {"core": (1, 1, 2), "design": (1, 0, 1)})
+
+
+if __name__ == "__main__":
+    unittest.main()

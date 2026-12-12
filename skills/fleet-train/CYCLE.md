@@ -88,6 +88,26 @@ sections); then measure (the last section) before changing the cycle itself.
 - Parallel fixers on shared modules collided until this existed; worktrees stop file clobbering, not semantic
   collisions.
 
+## Hourly batches: the standard is 1% of the platform proven per hour (rule, owner 12-12)
+Owner: "Split it up into chunks. Only allow those sections to be worked on. Force it to do 1% at a time and get it
+complete within 1 hour", then "get multiple teams of managers and sub agents each on a different 1% so that we do
+5 percent per hour". One project, 1% was 34 of about 3,400 spec rows.
+- A batch is about 1% of the spec rows. A team (an approval line: core, design, and so on) has one open batch, and the
+  build lane lists only the open batches' rows. Rows in flight (claimed, or pushed and not yet proven) are never
+  dropped from the list: a claim stays valid. N teams run N batches, so N% an hour.
+- A batch closes after an hour, or when every row is settled (proven or rolled out). Rows still in flight carry over
+  into the next batch and count against its size; a row is in exactly one open batch. A held row, or one no longer
+  ready, is rolled out with its reason (event `batch_rolled`) and waits for a later batch; it never holds this one.
+- One owner of the state: `scripts/batch.py` (state/batch.json). `harness.frontier` is the one reader and applies it
+  before a claim or a cloud assign takes a row; nothing else reads the batches. Switch: the file state/batch-on,
+  made by the manager (empty = every team, else a comma list of teams); without it the lane lists everything.
+  Config, harness.toml: `[batch] size = 34, hours = 1.0, default = "core"` and `[batch.teams] design = ["ui"]`
+  (team -> the modules it builds; a module in no team goes to `default`; `size` defaults to a hundredth of the rows).
+- Measured every manager beat: batch progress (`harness.py frontier` prints `batches`: team, n, done, total, age in
+  minutes) against the hour, and proven rows per hour against 1% of the spec. On a miss, trace one row from claim to
+  landing and fix the slowest link; never add rows to a batch to look busy.
+- Tested: `scripts/tests/test_batch.py`.
+
 ## Shared areas: an area manager (rule, owner 12-01)
 When several tasks need the same area, they neither queue behind each other nor run unordered: the area gets a
 manager agent that organizes the work and hands it back out, fast but in order.
@@ -521,7 +541,8 @@ gates run it natively.
   was built again two hours later, for days, while every beat picked a cause from the list below.
 - The causes, most common first: one shared approval line (one red anywhere stalls every system: give each system
   its own line and plan files over one core line that owns the shared code, with the duplicate check still over the
-  whole tree); supply (tasks parked on rulings or on other tasks: count them every beat); waits between systems
+  whole tree); supply (tasks parked on rulings or on other tasks: count them every beat, then see the next entry);
+  waits between systems
   (a dependency on a row not yet verified costs a full approval per level).
 - The owner's card (the devping skill, one message edited in place) shows these numbers with progress over the WHOLE
   platform: every planned row, roadmap rows not moved into the plan yet and any separate track, each counted once.
@@ -673,5 +694,16 @@ gates run it natively.
   list at that moment, never at the end of a pass. Specified: the shipped `collect_lane` counts any claim past its TTL
   silent and releases at the end of a pass. 12-10: 7 of 8 "silent" plan ends were mislabelled (5 blocked with a
   written reason, 2 sent back and counted twice), and a pass that died mid-landing freed none of its claims.
+- When supply is the limit, the manager splits the blocked rows by class and starts one manager agent per class (or per
+  line), each in its own worktree with its own forks, instead of working the parked list serially. One project
+  12-12: about 20 building, 0-1 ready, 68 parked; the classes were rows parked behind a stuck chain, test cycles
+  between rows, test contradictions, a size cap, and rows needing a ruling. Rulings unpark rows; the teams land in
+  a set order, each rebased on the one before. The same day the cycle changed to hourly batches (CYCLE.md "Hourly
+  batches"): the standard is 1% of the platform proven per hour, measured every beat.
+- A test that "goes green with R<id>" while R<id> waits on that test can never land either: the plan check refuses it
+  (`plan_validate.check_deferred_green`), so the cycle is stopped where it is written, not parked later.
+- The card counts only rows still truly open: one function owns "is a roadmap row open" (closed once the plan holds
+  its id or its lettered parts, its cell says where it went, or a ruling holds it) and the planner and the card both
+  call it. One project 12-12: two tests disagreed by 182 rows (the card said 1,066 left, the truth was 263).
 - Measure the gate workers' CPU over a run before choosing how many approval runs go in parallel (12-10: one run at
   a time left a worker at 29% CPU, idle between shards, while nothing was approved for an hour).
