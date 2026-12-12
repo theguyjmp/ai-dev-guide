@@ -74,9 +74,12 @@ def moved_marker(plan_file: str) -> re.Pattern:
     return re.compile(r"\bmoved to %s\b" % re.escape(stem), re.I)
 
 
+LETTERED = re.compile(r"([A-Z]+\d+)[a-z]+")  # a plan row planned from a roadmap row: R5614a, R5614zb of R5614
+
+
 def planned_as_parts(rid: str, plan: dict) -> bool:
-    """True when the plan holds the lettered parts of `rid` (R10a, R10b ...): the item is planned under other ids."""
-    return any(p != rid and p.startswith(rid) and p[len(rid):].isalpha() and p[len(rid):].islower() for p in plan)
+    """True when the plan holds a lettered part of `rid` (R10a, R10zb ...): the item is planned under other ids."""
+    return any(m and m.group(1) == rid for m in map(LETTERED.fullmatch, plan))
 
 
 def platform_total(plan: dict, roadmap_rows: list[dict[str, str]], moved: re.Pattern) -> Total:

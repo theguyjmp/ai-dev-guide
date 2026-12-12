@@ -106,6 +106,23 @@ class Batches(Fixture):
         B.admit(teams, pool, ["R3", "R4"], B.Config.read({}), 2, t0 + HOUR)
         self.assertEqual(teams["core"]["rows"], ["R2", "R3"])
 
+    def test_carried_rows_are_never_cut_by_the_size(self):
+        pool = B.Pool(("core",), lambda r: "core", ("R4",), frozenset({"R1", "R2", "R3"}), frozenset(), frozenset())
+        self.assertEqual(B.pick_rows("core", pool, ["R4"], 2, ("R1", "R2", "R3")), ["R1", "R2", "R3"])
+        self.assertEqual(B.pick_rows("core", pool, ["R4"], 4, ("R1", "R2", "R3")), ["R1", "R2", "R3", "R4"])
+
+    def test_cloud_admits_only_rows_it_can_claim(self):
+        import cloud
+        rows = spec(net=["R1", "R2", "R3"])
+        rows["R1"]["deps"] = ["D1"]  # D1 is proven on main but not yet on the cloud base
+        rows["D1"] = {"id": "D1", "status": "proven", "deps": [], "module": "z", "file_list": []}
+        self.switch()
+        claimable = cloud.deps_on_origin({"D1": {"status": "planned"}}, rows, [])
+        self.assertEqual(h.frontier(rows, {}, [], {}, claimable=claimable), ["R2", "R3"])
+        self.assertEqual(self.current()["core"]["rows"], ["R2", "R3"], "R1 holds no slot while cloud cannot claim it")
+        queued = cloud.deps_on_origin({"D1": {"status": "planned"}}, rows, [{"row": "D1"}])
+        self.assertTrue(queued("R1"))
+
     def test_held_and_unready_rows_roll_out_with_their_reason(self):
         self.switch()
         rows = spec(net=["R1", "R2"])

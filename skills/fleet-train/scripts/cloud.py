@@ -137,6 +137,12 @@ def free_slot(claims) -> int:
     return s
 
 
+def deps_on_origin(origin_rows, rows, queue):
+    """Sessions branch from origin/cloud-base: claimable when every dep is proven there or queued (stacked)."""
+    queued = {q["row"] for q in queue}
+    return lambda r: all(origin_rows.get(d, {}).get("status") == "proven" or d in queued for d in rows[r]["deps"])
+
+
 def cmd_assign(a):
     with h.lock("cloud"):
         sync_wt()
@@ -149,10 +155,7 @@ def cmd_assign(a):
             rows = h.main_spec()
             claims, queue, attempts = h.load("claims.json", {}), h.load("queue.json", []), h.load("attempts.json", {})
             for _ in range(a.n):
-                # a session branches from origin/cloud-base: every dep must be proven there or queued (merged in as a stack)
-                queued = {q["row"] for q in queue}
-                f = [r for r in h.frontier(rows, claims, queue, attempts)
-                     if all(origin_rows.get(d, {}).get("status") == "proven" or d in queued for d in rows[r]["deps"])]
+                f = h.frontier(rows, claims, queue, attempts, claimable=deps_on_origin(origin_rows, rows, queue))
                 if not f:
                     break
                 slot = free_slot(claims)

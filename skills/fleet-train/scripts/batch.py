@@ -1,4 +1,4 @@
-"""Hourly batches (CYCLE.md): pure functions over {team: {n, rows, opened, rolled}}."""
+"""Hourly batches (CYCLE.md): the rules over {team: {n, rows, opened, rolled}}; no I/O, `admit` updates the record."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -74,10 +74,11 @@ def due(rec: dict, pool: Pool, hours: float, now: float) -> bool:
 
 
 def pick_rows(team: str, pool: Pool, ranked: list, limit: int, old: tuple = ()) -> list:
-    """Carried in-flight rows first, then other claimed rows, then ready rows by rank."""
+    """Carried in-flight rows (never cut: claims stay valid), then claimed and ready rows up to `limit` in all."""
     carried = [r for r in old if r in pool.flying and r not in pool.done and r not in pool.held]
     mine = [r for r in ranked if pool.team_of(r) == team and r not in pool.held and r not in carried]
-    return (carried + [r for r in mine if r in pool.flying] + [r for r in mine if r not in pool.flying])[:limit]
+    added = [r for r in mine if r in pool.flying] + [r for r in mine if r not in pool.flying]
+    return carried + added[:max(0, limit - len(carried))]
 
 
 def admit(teams: dict, pool: Pool, ranked: list, cfg: Config, limit: int, now: float) -> list:
