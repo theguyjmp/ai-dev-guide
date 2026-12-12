@@ -123,6 +123,35 @@ class Batches(Fixture):
         queued = cloud.deps_on_origin({"D1": {"status": "planned"}}, rows, [{"row": "D1"}])
         self.assertTrue(queued("R1"))
 
+    def test_a_short_batch_tops_up_when_a_row_of_its_team_opens(self):
+        self.switch()
+        rows = spec(net=["R1"])
+        self.assertEqual(self.front(rows), ["R1"])
+        rows.update(spec(net=["R2", "R3"]))  # opened mid-hour (a dependency landed)
+        opened = self.current()["core"]["opened"]
+        self.assertEqual(self.front(rows), ["R1", "R2"])
+        self.assertEqual(self.current()["core"]["opened"], opened)
+        self.assertEqual([e["rows"] for e in self.events("batch_topped")], [["R2"]])
+
+    def test_a_full_batch_does_not_top_up(self):
+        self.switch()
+        self.front(spec(net=["R1", "R2"]))
+        self.assertEqual(self.front(spec(net=["R1", "R2", "R3"])), ["R1", "R2"])
+        self.assertEqual(self.events("batch_topped"), [])
+
+    def test_a_rolled_rows_slot_is_refilled_and_carried_rows_are_not_cut(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3", "R4"])
+        self.front(rows)
+        (h.ST / "held-rows.txt").write_text("R1\n", encoding="utf-8")
+        self.assertEqual(self.front(rows), ["R2", "R3"])
+        self.assertEqual(self.current()["core"]["rolled"], {"R1": "held"})
+        self.assertEqual(self.current()["core"]["rows"], ["R1", "R2", "R3"])
+        pool = B.Pool(("core",), lambda r: "core", ("R4",), frozenset({"R2", "R3", "R5"}), frozenset(), frozenset())
+        rec = {"n": 1, "rows": ["R2", "R3", "R5"], "opened": 0.0, "rolled": {}}
+        B.top_up(rec, "core", pool, ["R4"], 2)
+        self.assertEqual(rec["rows"], ["R2", "R3", "R5"], "three active rows over the size: nothing added, none cut")
+
     def test_held_and_unready_rows_roll_out_with_their_reason(self):
         self.switch()
         rows = spec(net=["R1", "R2"])

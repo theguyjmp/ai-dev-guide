@@ -81,6 +81,15 @@ def pick_rows(team: str, pool: Pool, ranked: list, limit: int, old: tuple = ()) 
     return carried + added[:max(0, limit - len(carried))]
 
 
+def top_up(rec: dict, team: str, pool: Pool, ranked: list, limit: int) -> list:
+    """Fill an open batch's free slots (rows neither rolled nor settled) from the team's ready rows; the events."""
+    active = sum(r not in rec["rolled"] and r not in pool.done for r in rec["rows"])
+    open_rows = [r for r in ranked if pool.team_of(r) == team and r not in pool.held and r not in rec["rows"]]
+    new = open_rows[:max(0, limit - active)]
+    rec["rows"] += new
+    return [("batch_topped", {"team": team, "n": rec["n"], "rows": new})] if new else []
+
+
 def admit(teams: dict, pool: Pool, ranked: list, cfg: Config, limit: int, now: float) -> list:
     """Roll out unbuildable rows, open due batches. Mutates `teams`; returns the events."""
     events = []
@@ -88,6 +97,7 @@ def admit(teams: dict, pool: Pool, ranked: list, cfg: Config, limit: int, now: f
         if team in teams:
             events += roll_out(teams, team, pool)
             if not due(teams[team], pool, cfg.hours, now):
+                events += top_up(teams[team], team, pool, ranked, limit)
                 continue
         if rows := pick_rows(team, pool, ranked, limit, tuple(teams.get(team, {}).get("rows", ()))):
             n = teams.get(team, {"n": 0})["n"] + 1
