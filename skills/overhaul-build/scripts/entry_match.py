@@ -244,6 +244,8 @@ def entry_problems(repo, rows, flabel):
         calls, uses, rust_files = read_calls(repo, r)
         if kind == "lib" and not rust_files:
             continue  # a library entry is checked in Rust tests only
+        if kind == "studio" and not any(spec_ts.is_spec(item.split("::")[0]) for item, _ in r["tests"]):
+            continue  # a surface entry is checked in spec tests only
         where = f"{flabel}:{r.get('line', '?')}: {r.get('id', '?')}"
         ok, hint = matches(kind, calls, parts, uses)
         if not ok:
@@ -278,9 +280,9 @@ def cross_problems(repo, rows, flabel, waits_on):
         mine, before, own = r.get("id", "?"), waits_on(r.get("id", "?")), tokens(r.get("entry", ""))[1]
         seen = set()  # one line per entry: the fix is the same for every owner of it
         for oid, kind, parts in entries:
-            # a surface mounts inside the app frame: a spec test calling another row's surface() waits on nothing
-            if kind in ("", "studio") or oid == mine or oid in before or not parts or parts == own \
-                    or tuple(parts) in seen:
+            # a surface entry is not cross-checked: only verbs and routes are
+            if (kind in ("", "studio") or oid == mine or oid in before or not parts or parts == own
+                    or tuple(parts) in seen):
                 continue  # same entry as the row's own: not a cross call
             created = {owners[tuple(parts)][0]} | (proven & set(owners[tuple(parts)]))
             if created & before:  # the entry's creator (or a proven owner) is waited on (the project, 12-08:

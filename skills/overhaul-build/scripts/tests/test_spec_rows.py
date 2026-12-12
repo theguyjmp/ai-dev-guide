@@ -159,6 +159,10 @@ class SpecRows(unittest.TestCase):
         self.assertEqual(p.text(Plan.property), "")  # SpecPlan covers the conftest rule through the whole gate
         self.assertNotIn("property", p.rows[0])
 
+    def test_a_surface_entry_is_checked_in_spec_tests_only(self):
+        p = Plan(path="tests/acceptance/a.rs", acceptance="`tests/acceptance/a.rs::t`", spec="#[test]\nfn t() {}\n")
+        self.assertEqual(p.text(Plan.entry), "")
+
     def test_the_kind_is_decided_by_path(self):
         self.assertTrue(spec_ts.is_spec(PATH))
         self.assertFalse(spec_ts.is_spec("tests/acceptance/a.rs"))
@@ -167,7 +171,7 @@ class SpecRows(unittest.TestCase):
         self.assertEqual(entry_match.tokens("ui: pick face")[0], "")
 
     def test_dotted_ids_pass_deps_needs_and_green_with(self):
-        dep = ("| RS54.1 | 101 | studio-fab | - | cli: project a | `tests/acceptance/a.rs::t` | planned | a.rs | stub "
+        dep = ("| RS54.1 | 101 | studio-fab | - | cli: tool a | `tests/acceptance/a.rs::t` | planned | a.rs | stub "
                "| - |\n")
         text = HEADER + dep + row().replace("| - | ui:", "| RS54.1 | ui:").replace("| stub |", "| RS54.1:behaviour |")
         problems = []
@@ -202,6 +206,33 @@ STUDIO_TOML = (f"[commands]\ntest = '{OK}'\nacceptance = '{OK} {{test}}'\nlint =
                f"literals = '{FAST}'\n"
                f"shape = '{FAST}'\ncycles = '{FAST}'\nentry_lint = '{FAST}'\n[limits]\nmax_parallel = 4\n"
                "[paths]\nfunctions = 'spec/FUNCTIONS.md'\npatterns = 'spec/PATTERNS.md'\n")
+
+
+class MixedProperty(unittest.TestCase):
+    """A plan with Rust or Python rows beside a spec row: the property rule binds the others, never the spec row."""
+
+    def check(self, other_path):
+        p = Plan()
+        (p.repo / other_path).parent.mkdir(parents=True)
+        source = "#[test]\nfn t() {}\n" if other_path.endswith(".rs") else "def t():\n    pass\n"
+        (p.repo / other_path).write_text(source, encoding="utf-8")
+        other = f"| E1 | 1 | m | - | cli: tool a | `{other_path}::t` | planned | a | stub | - |\n"
+        rows = plan_validate.parse_functions(HEADER + row() + other, [], "F")
+        problems = []
+        plan_validate.check_rows(rows, None, p.repo, problems, "F")
+        self.assertEqual(problems, [])
+        plan_validate.check_property(rows, {}, p.repo, problems, "F")
+        return problems
+
+    def test_rust_plan_asks_a_property_file_of_the_rust_row_only(self):
+        problems = self.check("tests/acceptance/a.rs")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(" E1: no property tests", problems[0])
+
+    def test_python_plan_asks_a_property_file_of_the_python_row_only(self):
+        problems = self.check("tests/acceptance/a.py")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(" E1: no property tests", problems[0])
 
 
 class SpecPlan(Base):

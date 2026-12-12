@@ -8,7 +8,6 @@ code counts: comments are blanked and string, template and regex literals are ma
 import re
 
 PATH_RE = r"studio/(?:teams/[a-z0-9-]+|[a-z0-9-]+)/e2e/[a-z0-9_]+\.spec\.ts"
-SPEC_PATH = re.compile(rf"^{PATH_RE}$")
 MASK = "\0"  # replaces the contents of a literal, so quotes and brackets inside it never count
 REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {""}  # a `/` after one of these starts a regex literal
 
