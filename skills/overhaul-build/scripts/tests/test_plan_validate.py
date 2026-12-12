@@ -627,6 +627,9 @@ class StubsAndNeeds(Base):
         self.assertTrue(self.has(p, "F003: stub file missing", "src/report_missing.py"), p)
 
 
+SHARED = "# test_a goes green with F002\ndef test_a():\n    pass\ndef test_b():\n    pass\n"
+
+
 class DeferredGreen(Base):
     """A test that goes green only with a later row, which waits on this row, can never land alone."""
     row, stub_repo = staticmethod(StubsAndNeeds.row), StubsAndNeeds.stub_repo
@@ -679,13 +682,25 @@ class DeferredGreen(Base):
         self.assertEqual(p, [])
 
     def test_a_head_comment_speaks_only_for_a_file_with_one_row(self):
-        repo = self.stub_repo({"tests/acceptance/t.py": "# test_a goes green with F002\ndef test_a():\n    pass\ndef test_b():\n    pass\n"})
+        repo = self.stub_repo({"tests/acceptance/t.py": SHARED})
         rows = [dict(self.row("F001"), tests=[("tests/acceptance/t.py", "test_a")]),
                 dict(self.row("F003"), tests=[("tests/acceptance/t.py", "test_b")]),
                 self.row("F002", "F003", "behaviour")]  # F002 waits on F003, which shares the file
         p = []
         pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))
         self.assertEqual(p, [])
+
+    def test_a_deferred_row_sharing_the_file_silences_its_head_comment(self):
+        repo = self.stub_repo({"tests/acceptance/t.py": SHARED})
+        every = [dict(self.row("F001"), tests=[("tests/acceptance/t.py", "test_a")]),
+                 dict(self.row("F003", status="deferred"), st="deferred", tests=[("tests/acceptance/t.py", "test_b")]),
+                 self.row("F002", "F001", "behaviour")]
+        rows = [r for r in every if r.get("st") != "deferred"]
+        p = []
+        pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows), every)
+        self.assertEqual(p, [])
+        pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))  # without `every` the file looks unshared
+        self.assertEqual(len(p), 1, p)
 
     def test_a_trailing_comment_counts_and_kept_green_does_not(self):
         self.assertEqual(len(self.check("", source="def test_a():\n    x = 1  # goes green with F002\n")), 1)

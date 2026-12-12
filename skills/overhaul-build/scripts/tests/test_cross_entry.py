@@ -33,8 +33,8 @@ class CrossEntry(unittest.TestCase):
 
     def test_waiting_on_a_proven_extender_is_enough(self):
         self.rows[1]["st"] = "proven"
-        self.assertEqual(entry_match.cross_problems(Path("."), self.rows, "F", lambda rid: {"B"} if rid == "C" else set()),
-                         [])
+        waits = lambda rid: {"B"} if rid == "C" else set()  # noqa: E731
+        self.assertEqual(entry_match.cross_problems(Path("."), self.rows, "F", waits), [])
 
     def test_waiting_on_no_owner_still_fails(self):
         p = entry_match.cross_problems(Path("."), self.rows, "F", lambda rid: set())

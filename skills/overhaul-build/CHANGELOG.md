@@ -5,7 +5,7 @@
 on it (that row cannot land alone). `entry_match.cross_problems`: waiting on a row that only extends a shared entry no
 longer excuses calling it; the row that creates the entry (first in plan order) or a proven owner must be waited on.
 A proven row is skipped; `stays green with` is no wait; only comments count. One line per shared entry.
-Tests: test_plan_validate DeferredGreen (9 new), test_cross_entry (2 new, 1 changed).
+Tests: test_plan_validate DeferredGreen (12 new), test_cross_entry (2 new, 1 changed).
 
 ## A test kit module is indexed, 2026-12-11
 `index_api.source_files` still skips files under `tests/`, `benches/` and `examples/`, but indexes them when the module

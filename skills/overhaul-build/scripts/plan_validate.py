@@ -540,8 +540,9 @@ def test_block(text, name):
     return "\n".join(lines[start:end])
 
 
-GREEN_WITH = re.compile(r"(?:\b(?:goes|go|turns|turn|becomes|become)\s+|(?:^|[.;:(])\s*)green\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*)",
-                        re.I | re.M)  # "goes green with R", "(green with R", a sentence opening "Green with R": never "stays green with R"
+# "goes green with R", "(green with R", a sentence opening "Green with R": never "stays green with R"
+GREEN_WITH = re.compile(r"(?:\b(?:goes|go|turns|turn|becomes|become)\s+|(?:^|[.;:(])\s*)"
+                        r"green\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*)", re.I | re.M)
 COMMENT = re.compile(r"(?:^\s*|\s)(?://[!/]?|#)(.*)$")
 
 
@@ -567,14 +568,14 @@ def head_comment(text):
     return comment_text(head) + "\n" + doc
 
 
-def check_deferred_green(rows, repo, problems, flabel, waits_on):
+def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
     """A row whose acceptance test (its head comment or its own comments) says it goes green with a later row that
     waits on it cannot land alone (land.py has no deferred path): the verdict belongs in the later row's test (VOIDCAD
     12-12: R4515a/b/c green with R4515h). A proven row is skipped; a deferred row is neither checked nor a
     named target (it is never built, so no builder waits on it)."""
     ids = {bare(r["id"]) for r in rows}
     sharing = {}  # test file -> the rows whose tests it holds: its head comment speaks for the file's only row
-    for r in rows:
+    for r in every or rows:  # deferred rows too: their tests share files as well
         for path, _ in r.get("tests") or []:
             sharing.setdefault(path.split("::")[0], set()).add(bare(r["id"]))
     for r in rows:
@@ -586,13 +587,15 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on):
                 text = (repo / path.split("::")[0]).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            head = head_comment(text) if sharing[path.split("::")[0]] == {mine} else ""
+            alone = sharing[path.split("::")[0]] == {mine}
+            head = head_comment(text) if alone else ""
             flat = head + "\n" + comment_text(test_block(text, name).splitlines())
             for named in dict.fromkeys(GREEN_WITH.findall(flat)):
                 if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
-                    problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, which "
-                                    f"waits on {mine}: a builder cannot land {mine} alone (land.py has no deferred path); "
-                                    f"move the verdict into {named}'s test or fold the rows into one push")
+                    problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, "
+                                    f"which waits on {mine}: a builder cannot land {mine} alone (land.py has no "
+                                    f"deferred path); move the verdict into {named}'s test or fold the rows "
+                                    "into one push")
 
 
 def interactive_row(r, verbs):
@@ -1510,7 +1513,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         problems += entry_match.entry_problems(
             repo, [r for r in rows if r["entry"].strip().strip("`").strip().lower() not in NO_ENTRY], paths["functions"])
         check_needs(rows, problems, paths["functions"])
-        check_deferred_green(rows, repo, problems, paths["functions"], waits_on_fn(rows))
+        check_deferred_green(rows, repo, problems, paths["functions"], waits_on_fn(rows), every)
         check_control_chars(repo, problems)
         problems += entry_match.cross_problems(repo, rows, paths["functions"], waits_on_fn(rows))
         check_stubs(rows, repo, problems, paths["functions"])
