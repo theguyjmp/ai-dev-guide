@@ -89,22 +89,24 @@ sections); then measure (the last section) before changing the cycle itself.
   collisions.
 
 ## Hourly batches: the standard is 1% of the platform proven per hour (rule, owner 12-12)
-Owner: "Split it up into chunks. Only allow those sections to be worked on. Force it to do 1% at a time and get it
-complete within 1 hour", then "get multiple teams of managers and sub agents each on a different 1% so that we do
-5 percent per hour". One project, 1% was 34 of about 3,400 spec rows.
+The owner's rule: split the work into chunks, allow only those chunks to be worked on, force about 1% at a time and
+complete it within the hour; then several teams of managers and sub agents, each on a different 1%, for 5% an hour.
+One project: 1% was 34 of about 3,400 spec rows.
 - A batch is about 1% of the spec rows. A team (an approval line: core, design, and so on) has one open batch, and the
   build lane lists only the open batches' rows. Rows in flight (claimed, or pushed and not yet proven) are never
   dropped from the list: a claim stays valid. N teams run N batches, so N% an hour.
-- A batch closes after an hour, or when every row is settled (proven or rolled out). Rows still in flight carry over
+- A batch closes after an hour, or when every row is settled (proven or rolled out): one whose rows were all rolled
+  out is replaced at once, not held for the hour. Rows still in flight carry over
   into the next batch and count against its size; a row is in exactly one open batch. A held row, or one no longer
   ready, is rolled out with its reason (event `batch_rolled`) and waits for a later batch; it never holds this one.
   An open batch with fewer active rows (not rolled, not proven) than its size tops up from its team's ready rows on
   every admission, in rank order (event `batch_topped`); carried rows are never cut and `opened` does not change.
 - One owner of the state: `scripts/batch.py` (state/batch.json). `harness.frontier` is the one reader that admits
-  and cuts, before a claim or a cloud assign takes a row (the `frontier` command also prints progress, under the
-  same lock). It cuts from the rows the caller can claim (cloud: deps proven on its base): a row it cannot take
-  uses no slot. Switch: the file state/batch-on,
-  made by the manager (empty = every team, else a comma list of teams); without it the lane lists everything.
+  and cuts, before a claim or a cloud assign takes a row (the `frontier` command only reads the open batches and
+  prints their progress, without the lock). The cut is made from the rows the caller can claim (cloud: deps proven on
+  its base): such a filter only narrows what is listed and which rows join a batch, it never rolls a row out of the
+  shared batch, and a row the caller cannot take uses no slot. Switch: the file state/batch-on, made by the manager
+  (empty = every team, else a comma list of teams); without it the lane lists everything.
   Config, harness.toml: `[batch] size = 34, hours = 1.0, default = "core"` and `[batch.teams] design = ["ui"]`
   (team -> the modules it builds; a module in no team goes to `default`; `size` defaults to a hundredth of the rows).
 - Measured every manager beat: batch progress (`harness.py frontier` prints `batches`: team, n, done, total, age in
@@ -707,7 +709,8 @@ gates run it natively.
 - A test that "goes green with R<id>" while R<id> waits on that test can never land either: the plan check refuses it
   (`plan_validate.check_deferred_green`), so the cycle is stopped where it is written, not parked later.
 - The card counts only rows still truly open: one function owns "is a roadmap row open" (closed once the plan holds
-  its id or its lettered parts, its cell says where it went, or a ruling holds it) and the planner and the card both
-  call it. One project 12-12: two tests disagreed by 182 rows (the card said 1,066 left, the truth was 263).
+  its id or its lettered parts, its cell says where it went, or a ruling holds it). Here the card's adapter
+  (`devping` `stats_example.py`) owns it; a project whose planner also lists roadmap rows calls the same function,
+  never a second test. One project 12-12: two tests disagreed by 182 rows (the card said 1,066 left, the truth 263).
 - Measure the gate workers' CPU over a run before choosing how many approval runs go in parallel (12-10: one run at
   a time left a worker at 29% CPU, idle between shards, while nothing was approved for an hour).

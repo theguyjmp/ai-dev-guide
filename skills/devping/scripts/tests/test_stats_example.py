@@ -58,9 +58,9 @@ def test_roadmap_row_planned_as_lettered_parts_is_closed():
     plan = se.plan_index(se.table_rows(PLAN + "| R01a | core | planned | - |\n| R01b | core | planned | - |\n"))
     total = se.platform_total(plan, se.table_rows(ROADMAP), se.moved_marker("spec/FUNCTIONS.md"))
     assert total == se.Total(planned=5, roadmap_open=1, track=2), "R01 is planned as R01a/R01b; R03 is still open"
-    assert not se.planned_as_parts("R0", plan), "R0 is a prefix of R01a, not its parent"
-    assert se.planned_as_parts("R5614", {"R5614zb": {}}), "one lettered-part rule, as the planner reads it"
-    assert not se.planned_as_parts("R5614", {"R56141": {}, "R5614": {}, "R5614A": {}}), "digits or capitals: no part"
+    assert "R0" not in se.lettered_parents(plan), "R0 is a prefix of R01a, not its parent"
+    assert se.lettered_parents({"R10zb": {}}) == {"R10"}, "a multi-letter suffix is a part"
+    assert se.lettered_parents({"R101": {}, "R10": {}, "R10A": {}}) == set(), "digits or capitals: no part"
 
 
 def test_replan_keeps_landed_work():

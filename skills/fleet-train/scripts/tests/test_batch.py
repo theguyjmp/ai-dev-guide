@@ -152,6 +152,38 @@ class Batches(Fixture):
         B.top_up(rec, "core", pool, ["R4"], 2)
         self.assertEqual(rec["rows"], ["R2", "R3", "R5"], "three active rows over the size: nothing added, none cut")
 
+    def test_a_cloud_filter_narrows_the_listing_but_never_rolls_a_row_out(self):
+        self.switch()
+        rows = spec(net=["R1", "R2", "R3"])
+        self.assertEqual(self.front(rows), ["R1", "R2"])
+        cloud_cannot = lambda r: r != "R1"
+        self.assertEqual(h.frontier(rows, {}, [], {}, claimable=cloud_cannot), ["R2"])
+        self.assertEqual(self.current()["core"]["rolled"], {})
+        self.assertEqual(self.front(rows), ["R1", "R2"], "the local lane still lists R1")
+
+    def test_the_status_command_reads_batches_without_changing_them(self):
+        self.switch()
+        self.assertEqual(h.frontier(spec(net=["R1"]), {}, [], {}, admit=False), [])
+        self.assertEqual(self.current(), {})
+        self.front(spec(net=["R1"]))
+        self.assertEqual(h.frontier(spec(net=["R1", "R2"]), {}, [], {}, admit=False), ["R1"])
+
+    def test_a_batch_whose_rows_all_rolled_is_replaced_at_once(self):
+        self.switch()
+        rows = spec(net=["R1", "R2"])
+        self.front(rows)
+        (h.ST / "held-rows.txt").write_text("R1\nR2\n", encoding="utf-8")
+        rows["R3"] = {"id": "R3", "status": "planned", "deps": [], "module": "net", "file_list": []}
+        self.assertEqual(self.front(rows), ["R3"])
+        self.assertEqual(self.current()["core"]["n"], 2)
+
+    def test_progress_counts_only_active_rows_and_a_top_up_skips_done_rows(self):
+        teams = {"core": {"n": 1, "rows": ["R1", "R2", "R3"], "opened": 0.0, "rolled": {"R3": "held"}}}
+        p = B.progress(teams, {"R1", "R3"}, 60.0)[0]
+        self.assertEqual((p.done, p.total), (1, 2))
+        pool = B.Pool(("core",), lambda r: "core", ("R4",), frozenset(), frozenset({"R4"}), frozenset())
+        self.assertEqual(B.top_up(teams["core"], "core", pool, ["R4"], 5), [], "a done row is no candidate")
+
     def test_held_and_unready_rows_roll_out_with_their_reason(self):
         self.switch()
         rows = spec(net=["R1", "R2"])

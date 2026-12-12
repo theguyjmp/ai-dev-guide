@@ -100,8 +100,8 @@ Rules every adapter keeps (each one was learned from a card that lied):
    separate track. Never only the current plan's rows: counting one plan overstated progress.
 2. **Each row counts once, and only while open:** a roadmap row the plan already holds, one planned as lettered
    parts (R10 as R10a, R10b), or one marked as moved, split or carried into the plan, is not counted again; a
-   repeated id counts once. One function owns "is a roadmap row open" and every reader (the planner's task list and
-   the card) calls it; two tests of it once disagreed by 182 rows.
+   repeated id counts once. The adapter owns "is a roadmap row open" in one function; a planner that also lists
+   roadmap rows calls it, never a second test (two tests once disagreed by 182 rows).
 3. **The card survives re-planning:** nothing may drop to 0 because the plan was redrawn.
    - Done counts the plan's units plus the older packets their `replaces` cells absorb; an absorbed packet is done
      when it, or any packet absorbing it, landed.

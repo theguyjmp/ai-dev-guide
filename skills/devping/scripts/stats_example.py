@@ -74,20 +74,20 @@ def moved_marker(plan_file: str) -> re.Pattern:
     return re.compile(r"\bmoved to %s\b" % re.escape(stem), re.I)
 
 
-LETTERED = re.compile(r"([A-Z]+\d+)[a-z]+")  # a plan row planned from a roadmap row: R5614a, R5614zb of R5614
+LETTERED = re.compile(r"([A-Z]+\d+)[a-z]+")  # a plan row planned from a roadmap row: R10a, R10zb of R10
 
 
-def planned_as_parts(rid: str, plan: dict) -> bool:
-    """True when the plan holds a lettered part of `rid` (R10a, R10zb ...): the item is planned under other ids."""
-    return any(m and m.group(1) == rid for m in map(LETTERED.fullmatch, plan))
+def lettered_parents(plan: dict) -> set:
+    """Roadmap ids the plan holds lettered parts of (R10 for R10a, R10zb): planned under other ids."""
+    return {m.group(1) for m in map(LETTERED.fullmatch, plan) if m}
 
 
 def platform_total(plan: dict, roadmap_rows: list[dict[str, str]], moved: re.Pattern) -> Total:
     """The whole platform, each row once: the plan, the roadmap rows still open, and the separate track."""
-    open_ids, track_ids = set(), set()
+    open_ids, track_ids, parents = set(), set(), lettered_parents(plan)
     for r in roadmap_rows:
         rid = clean_id(r.get("id", ""))
-        if not rid or rid in plan or planned_as_parts(rid, plan):
+        if not rid or rid in plan or rid in parents:
             continue
         if "track" in r:
             track_ids.add(rid)
