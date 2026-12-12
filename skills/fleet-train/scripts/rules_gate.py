@@ -692,7 +692,8 @@ def plan_problems(cwd, base, st, scratch, changed, landing=(), always=False) -> 
 ROW_PLAN_CHECKS = ("check_stubs",)
 ROW_PLAN_LEFT = ("check_architecture", "check_stems", "check_new_owners", "check_roadmap", "check_rows",
                  "check_cargo_targets", "check_phase_size", "check_project_rules", "entry_problems", "check_needs",
-                 "check_control_chars", "cross_problems", "check_deferred_green", "check_property", "check_packets", "check_ui_verb",
+                 "check_control_chars", "cross_problems", "check_deferred_green", "check_property", "check_packets",
+                 "check_ui_verb",
                  "check_depth", "check_policies", "check_float_roundtrip", "check_traces", "check_ruff", "check_clippy",
                  "check_lint_green")
 

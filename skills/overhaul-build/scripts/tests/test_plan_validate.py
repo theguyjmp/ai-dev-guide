@@ -677,6 +677,19 @@ class DeferredGreen(Base):
         pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))
         self.assertEqual(p, [])
 
+    def test_a_head_comment_speaks_only_for_a_file_with_one_row(self):
+        repo = self.stub_repo({"tests/acceptance/t.py": "# test_a goes green with F002\ndef test_a():\n    pass\ndef test_b():\n    pass\n"})
+        rows = [dict(self.row("F001"), tests=[("tests/acceptance/t.py", "test_a")]),
+                dict(self.row("F003"), tests=[("tests/acceptance/t.py", "test_b")]),
+                self.row("F002", "F003", "behaviour")]  # F002 waits on F003, which shares the file
+        p = []
+        pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))
+        self.assertEqual(p, [])
+
+    def test_a_trailing_comment_counts_and_kept_green_does_not(self):
+        self.assertEqual(len(self.check("def test_a():\n    x = 1  # goes green with F002\ndef test_z():\n    pass\n#")), 1)
+        self.assertEqual(self.check("# kept green with F002"), [])
+
     def test_a_stub_dep_is_not_a_wait(self):
         repo = self.stub_repo({"tests/acceptance/t.py": "# goes green with F002\ndef test_a():\n    pass\n"})
         rows = [dict(self.row("F001"), tests=[("tests/acceptance/t.py", "test_a")]), self.row("F002", "F001", "stub")]
