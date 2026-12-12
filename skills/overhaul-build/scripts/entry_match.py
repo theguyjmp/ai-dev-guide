@@ -256,17 +256,20 @@ def cross_problems(repo, rows, flabel, waits_on):
         if not calls:
             continue
         mine, before, own = r.get("id", "?"), waits_on(r.get("id", "?")), tokens(r.get("entry", ""))[1]
+        seen = set()  # one line per entry: the fix is the same for every owner of it
         for oid, kind, parts in entries:
-            if oid == mine or oid in before or not kind or not parts or parts == own:  # same entry: not a cross call
-                continue
+            if oid == mine or oid in before or not kind or not parts or parts == own or tuple(parts) in seen:
+                continue  # same entry as the row's own: not a cross call
             created = {owners[tuple(parts)][0]} | (proven & set(owners[tuple(parts)]))
             if created & before:  # the row that creates that entry (or a proven owner) is waited on (VOIDCAD 12-08:
                 continue  # R4527c waited on R4515d's variable.measured and was refused for R4517f, which extends it).
                 # Waiting only on a later extender is no proof the verb exists (VOIDCAD 12-12: R4512c, R4520b)
             ok, _ = matches(kind, calls, parts, uses)
             if ok:
+                seen.add(tuple(parts))
+                fix = owners[tuple(parts)][0]
                 problems.append(f"{flabel}:{r.get('line', '?')}: {mine} acceptance drives {oid}'s entry "
-                                f"`{' '.join(parts)}` but {mine} does not wait on {oid}'s behaviour: add "
-                                f"{oid} to deps with needs {oid}:behaviour, or set the state up another way")
+                                f"`{' '.join(parts)}` but {mine} does not wait on the row that creates it: add "
+                                f"{fix} to deps with needs {fix}:behaviour, or set the state up another way")
     return problems
 

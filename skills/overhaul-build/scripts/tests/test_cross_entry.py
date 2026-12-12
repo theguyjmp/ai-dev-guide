@@ -29,7 +29,7 @@ class CrossEntry(unittest.TestCase):
     def test_waiting_only_on_a_later_extender_is_not_enough(self):
         p = entry_match.cross_problems(Path("."), self.rows, "F", lambda rid: {"B"} if rid == "C" else set())
         self.assertEqual(len(p), 1, p)  # B extends A's verb; only A is known to create it
-        self.assertIn("does not wait on A", p[0])
+        self.assertIn("add A to deps", p[0])
 
     def test_waiting_on_a_proven_extender_is_enough(self):
         self.rows[1]["st"] = "proven"
@@ -38,8 +38,8 @@ class CrossEntry(unittest.TestCase):
 
     def test_waiting_on_no_owner_still_fails(self):
         p = entry_match.cross_problems(Path("."), self.rows, "F", lambda rid: set())
-        self.assertEqual(len(p), 2, p)
-        self.assertTrue(all("does not wait on" in x for x in p), p)
+        self.assertEqual(len(p), 1, p)  # one line per entry, naming the creating row
+        self.assertIn("add A to deps", p[0])
 
 
 if __name__ == "__main__":

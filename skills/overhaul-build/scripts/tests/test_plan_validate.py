@@ -651,9 +651,31 @@ class DeferredGreen(Base):
         self.assertEqual(self.check("# goes green with F002", mine_deps="F002", deps_of_later="-"), [])
         self.assertEqual(self.check("# goes green with F009"), [])
 
+    def test_a_proven_row_is_skipped(self):
+        repo = self.stub_repo({"tests/acceptance/t.py": "# goes green with F002\ndef test_a():\n    pass\n"})
+        rows = [dict(self.row("F001", status="proven"), st="proven", tests=[("tests/acceptance/t.py", "test_a")]),
+                self.row("F002", "F001", "behaviour")]
+        p = []
+        pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))
+        self.assertEqual(p, [])
+
     def test_the_file_head_comment_counts(self):
         p = self.check("//! Drives `voidcad do`.\n//! Green with F002 (the precedent): F001 wires the seam.\n")
         self.only(p, "F001: acceptance test_a goes green only with F002")
+
+    def test_a_multiline_docstring_counts(self):
+        self.assertEqual(len(self.check('"""Drives the CLI.\nIt goes green with F002 only."""')), 1)
+
+    def test_stays_green_is_not_a_wait_and_code_is_not_a_comment(self):
+        self.assertEqual(self.check("# stays green with F002"), [])
+        self.assertEqual(self.check('x = "goes green with F002"'), [])
+
+    def test_a_deferred_row_is_never_a_named_target(self):
+        repo = self.stub_repo({"tests/acceptance/t.py": "# goes green with F002\ndef test_a():\n    pass\n"})
+        rows = [dict(self.row("F001"), tests=[("tests/acceptance/t.py", "test_a")])]  # F002 deferred: not in rows
+        p = []
+        pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))
+        self.assertEqual(p, [])
 
     def test_a_stub_dep_is_not_a_wait(self):
         repo = self.stub_repo({"tests/acceptance/t.py": "# goes green with F002\ndef test_a():\n    pass\n"})

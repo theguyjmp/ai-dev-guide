@@ -77,6 +77,7 @@ Problems (each is one line):
 Python standard library only.
 """
 import argparse
+import ast
 import fnmatch
 import os
 import re
@@ -539,38 +540,50 @@ def test_block(text, name):
     return "\n".join(lines[start:end])
 
 
-GREEN_WITH = re.compile(r"\bgreen\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*)", re.I)
+GREEN_WITH = re.compile(r"(?:\b(\w+)\s+)?green\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*)", re.I)
+NOT_A_WAIT = {"stay", "stays", "stayed", "remain", "remains", "still", "keeps", "keep", "is", "be", "was", "already"}
 COMMENT_MARK = re.compile(r"^\s*(?:#|//[!/]?)")
 
 
+def comment_text(lines):
+    return " ".join(COMMENT_MARK.sub("", ln) for ln in lines if COMMENT_MARK.match(ln))
+
+
 def head_comment(text):
-    """The comment lines that open a test file (Rust `//!`, Python `#` and a module docstring), markers removed."""
-    out = []
-    for ln in text.lstrip("\ufeff").splitlines():
-        if COMMENT_MARK.match(ln):
-            out.append(COMMENT_MARK.sub("", ln))
-        elif ln.strip() and not out and ln.strip().startswith(('"""', "\'\'\'")):
-            out.append(ln.strip().strip("\"'"))
-        elif ln.strip():
+    """The comment block that opens a test file (Rust `//!` or `//`, Python `#`) and a Python module docstring."""
+    lines = text.lstrip("\ufeff").splitlines()
+    head = []
+    for ln in lines:
+        if ln.strip() and not COMMENT_MARK.match(ln):
             break
-    return " ".join(out)
+        head.append(ln)
+    doc = ""
+    if lines[len(head):len(head) + 1] and lines[len(head)].lstrip().startswith(('"""', "\'\'\'")):
+        try:
+            doc = ast.get_docstring(ast.parse(text)) or ""
+        except (SyntaxError, ValueError):
+            pass
+    return comment_text(head) + " " + doc
 
 
 def check_deferred_green(rows, repo, problems, flabel, waits_on):
     """A row whose acceptance test (its head comment or its own comments) says it goes green with a later row that
     waits on it cannot land alone (land.py has no deferred path): the verdict belongs in the later row's test (VOIDCAD
-    12-12: R4515a/b/c green with R4515h)."""
+    12-12: R4515a/b/c green with R4515h). A proven row is skipped; a deferred row is neither checked nor a
+    named target (it is never built, so no builder waits on it)."""
     ids = {bare(r["id"]) for r in rows}
     for r in rows:
         mine = bare(r["id"])
+        if r.get("st") == "proven":  # its test is already green: no builder lands it again
+            continue
         for path, name in r.get("tests") or []:
             try:
                 text = (repo / path.split("::")[0]).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            flat = " ".join([head_comment(text)] + [COMMENT_MARK.sub("", ln) for ln in test_block(text, name).splitlines()])
-            for named in dict.fromkeys(GREEN_WITH.findall(flat)):
-                if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
+            flat = head_comment(text) + " " + comment_text(test_block(text, name).splitlines())
+            for before, named in dict.fromkeys(GREEN_WITH.findall(flat)):
+                if before.lower() not in NOT_A_WAIT and named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
                     problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, which "
                                     f"waits on {mine}: a builder cannot land {mine} alone (land.py has no deferred path); "
                                     f"move the verdict into {named}'s test or fold the rows into one push")
