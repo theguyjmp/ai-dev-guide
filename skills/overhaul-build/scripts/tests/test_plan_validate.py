@@ -631,8 +631,9 @@ class DeferredGreen(Base):
     """A test that goes green only with a later row, which waits on this row, can never land alone."""
     row, stub_repo = staticmethod(StubsAndNeeds.row), StubsAndNeeds.stub_repo
 
-    def check(self, comment, deps_of_later="F001", mine_deps="-"):
-        repo = self.stub_repo({"tests/acceptance/t.py": f"{comment}\ndef test_a():\n    pass\n"})
+    def check(self, comment, deps_of_later="F001", mine_deps="-", source=None):
+        """Problems for F001's test_a; `comment` heads a file holding test_a, or `source` is the whole file."""
+        repo = self.stub_repo({"tests/acceptance/t.py": source or f"{comment}\ndef test_a():\n    pass\n"})
         rows = [dict(self.row("F001", mine_deps), tests=[("tests/acceptance/t.py", "test_a")]),
                 self.row("F002", deps_of_later, "behaviour")]
         p = []
@@ -687,7 +688,7 @@ class DeferredGreen(Base):
         self.assertEqual(p, [])
 
     def test_a_trailing_comment_counts_and_kept_green_does_not(self):
-        self.assertEqual(len(self.check("def test_a():\n    x = 1  # goes green with F002\ndef test_z():\n    pass\n#")), 1)
+        self.assertEqual(len(self.check("", source="def test_a():\n    x = 1  # goes green with F002\n")), 1)
         self.assertEqual(self.check("# kept green with F002"), [])
 
     def test_a_stub_dep_is_not_a_wait(self):
