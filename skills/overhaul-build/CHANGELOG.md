@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## A plan can no longer send a builder into a dead end, 2026-12-12
+`plan_validate.check_deferred_green` refuses a row whose acceptance test says it goes green with a later row that waits
+on it (that row cannot land alone). `entry_match.cross_problems`: waiting on a row that only extends a shared entry no
+longer excuses calling it; the row that creates the entry (first in plan order) or a proven owner must be waited on.
+Tests: test_plan_validate DeferredGreen (4 new), test_cross_entry (2 new).
+
 ## A test kit module is indexed, 2026-12-11
 `index_api.source_files` still skips files under `tests/`, `benches/` and `examples/`, but indexes them when the module
 they fall under names that folder in its own path pattern (a module that IS a shared test kit, e.g. `tests/entry-kit`).

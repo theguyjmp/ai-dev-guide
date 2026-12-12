@@ -627,6 +627,38 @@ class StubsAndNeeds(Base):
         self.assertTrue(self.has(p, "F003: stub file missing", "src/report_missing.py"), p)
 
 
+class DeferredGreen(Base):
+    """A test that goes green only with a later row, which waits on this row, can never land alone."""
+    row, stub_repo = staticmethod(StubsAndNeeds.row), StubsAndNeeds.stub_repo
+
+    def check(self, comment, deps_of_later="F001", mine_deps="-"):
+        repo = self.stub_repo({"tests/acceptance/t.py": f"{comment}\ndef test_a():\n    pass\n"})
+        rows = [dict(self.row("F001", mine_deps), tests=[("tests/acceptance/t.py", "test_a")]),
+                self.row("F002", deps_of_later, "behaviour")]
+        p = []
+        pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))
+        return p
+
+    def test_green_with_a_row_that_waits_on_it_is_refused(self):
+        p = self.check("# the verdict goes green with F002")
+        self.only(p, "F001: acceptance test_a goes green only with F002", "waits on F001")
+
+    def test_phrase_wrapped_over_two_comment_lines(self):
+        self.assertEqual(len(self.check("# (green\n# with F002)")), 1)
+
+    def test_green_with_an_unrelated_or_waited_on_row_passes(self):
+        self.assertEqual(self.check("# goes green with F002", deps_of_later="-"), [])
+        self.assertEqual(self.check("# goes green with F002", mine_deps="F002", deps_of_later="-"), [])
+        self.assertEqual(self.check("# goes green with F009"), [])
+
+    def test_a_stub_dep_is_not_a_wait(self):
+        repo = self.stub_repo({"tests/acceptance/t.py": "# goes green with F002\ndef test_a():\n    pass\n"})
+        rows = [dict(self.row("F001"), tests=[("tests/acceptance/t.py", "test_a")]), self.row("F002", "F001", "stub")]
+        p = []
+        pv.check_deferred_green(rows, repo, p, "F", pv.waits_on_fn(rows))
+        self.assertEqual(p, [])
+
+
 class PhaseSize(unittest.TestCase):
     def test_a_phase_over_max_phase_size_is_a_problem(self):
         rows = [{"ph": 1}] * 41 + [{"ph": 2}] * 3 + [{"ph": None}]

@@ -34,6 +34,7 @@ Problems (each is one line):
   - a row is malformed (cells, id, phase, deps, acceptance, status, duplicate id);
   - an acceptance file or its `def <test>` is missing;
   - a function's acceptance tests never invoke the exact entry its row names (entry_match.py);
+  - a row's acceptance test says it goes green with a later row that waits on it (check_deferred_green);
   - deps are unknown, point to a later phase, or form a cycle; a phase holds more than [plan] max_phase_size
     (default 40) functions;
   - the table lacks the required `files` or `needs` column; a malformed needs cell; an unproven row with no files
@@ -536,6 +537,30 @@ def test_block(text, name):
     while end < len(lines) and end - 1 > at and re.match(r"^\s*(?:#(?!\[)|//)", lines[end - 1]):
         end -= 1  # the comments just above the next item are that item's
     return "\n".join(lines[start:end])
+
+
+GREEN_WITH = re.compile(r"\bgreen\s+(?:only\s+)?with\s+`?([A-Za-z]\w*\d\w*)", re.I)
+
+
+def check_deferred_green(rows, repo, problems, flabel, waits_on):
+    """A row whose acceptance test says it goes green with a later row, and that row waits on this one: the builder
+    cannot land the row alone (land.py has no deferred path), so the verdict belongs in the later row's test (VOIDCAD
+    12-12: R4515a/b/c green with R4515h)."""
+    ids = {bare(r["id"]) for r in rows}
+    for r in rows:
+        mine = bare(r["id"])
+        for path, name in r.get("tests") or []:
+            try:
+                text = (repo / path.split("::")[0]).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            block = test_block(text, name)
+            flat = " ".join(re.sub(r"^\s*(?:#|//)+", "", ln) for ln in block.splitlines())
+            for named in dict.fromkeys(GREEN_WITH.findall(flat)):
+                if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
+                    problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, which "
+                                    f"waits on {mine}: a builder cannot land {mine} alone (land.py has no deferred path); "
+                                    f"move the verdict into {named}'s test or fold the rows into one push")
 
 
 def interactive_row(r, verbs):
@@ -1453,6 +1478,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         problems += entry_match.entry_problems(
             repo, [r for r in rows if r["entry"].strip().strip("`").strip().lower() not in NO_ENTRY], paths["functions"])
         check_needs(rows, problems, paths["functions"])
+        check_deferred_green(rows, repo, problems, paths["functions"], waits_on_fn(rows))
         check_control_chars(repo, problems)
         problems += entry_match.cross_problems(repo, rows, paths["functions"], waits_on_fn(rows))
         check_stubs(rows, repo, problems, paths["functions"])
