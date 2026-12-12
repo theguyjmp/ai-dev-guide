@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## A test kit module is indexed, 2026-12-11
+`index_api.source_files` still skips files under `tests/`, `benches/` and `examples/`, but indexes them when the module
+they fall under names that folder in its own path pattern (a module that IS a shared test kit, e.g. `tests/entry-kit`).
+Before, such a module had an index page with 0 items and the planner copied helpers the kit already had. `items_of`
+no longer drops Python functions by a `tests` path part (`source_files` is the one rule). Tests: test_index_api (2 new).
+
 ## Derived test group roots, 2026-11-25
 A group root (`group_<area>.rs`) may list no modules: it includes `$OUT_DIR/test_groups/<dir>/<area>.rs`, which the
 repo's build.rs writes from the file names (every sibling test file whose stem starts with the area after an optional

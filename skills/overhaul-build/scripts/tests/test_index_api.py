@@ -362,6 +362,22 @@ class TestIndex(Repo):
                       (self.repo / "spec/index/core.md").read_text(encoding="utf-8"))
 
 
+class TestTestKit(unittest.TestCase):
+    FILES = ["tests/kit/lib.rs", "tests/kit/util.py", "tests/foo.rs", "crates/core/tests/bar.rs", "crates/core/src/lib.rs"]
+
+    def test_a_module_naming_the_tests_folder_is_indexed_and_other_test_files_stay_out(self):
+        got = index_api.source_files(self.FILES, {"kit": ["tests/kit"], "core": ["crates/core/"]})
+        self.assertEqual(got, {"kit": ["tests/kit/lib.rs", "tests/kit/util.py"], "core": ["crates/core/src/lib.rs"]})
+        self.assertEqual(index_api.source_files(self.FILES, {"core": ["crates/core/"]}),
+                         {"core": ["crates/core/src/lib.rs"]})
+
+    def test_the_kits_public_items_are_indexed_but_test_functions_are_not(self):
+        texts = {"tests/kit/util.py": "def make_entry(x):\n    \"\"\"A ready entry.\"\"\"\n    return x\n\n\ndef test_it():\n    pass\n",
+                 "tests/kit/lib.rs": "/// A helper.\npub fn build_world() -> u8 {\n    1\n}\n"}
+        built = index_api.build(texts.__getitem__, sorted(texts), {"kit": ["tests/kit"]})
+        self.assertEqual([(i["name"], i["vis"]) for i in built["kit"]], [("build_world", "pub"), ("make_entry", "pub")])
+
+
 class TestSemanticGate(Repo):
     def test_catches_the_four_pilot_pairs(self):
         for k, (path, text, owner) in enumerate(PAIRS):
