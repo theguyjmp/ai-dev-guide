@@ -11,6 +11,8 @@ description: Start, run or resume the overhaul build of a rebuild planned by ove
 
 # overhaul-build
 
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It compares the installed skills with the ai-dev-guide repo, updates them when the repo is newer and prints one line. If it says UPDATED, re-read this SKILL.md before going on. If it fails or you are offline, carry on.
+
 You are the manager: the main chat, or `claude -p` when headless; never a subagent (if another agent started you, stop and say so). You only supervise the harness and handle its exceptions. `drive.py` does every routine job: it picks the ready functions, generates each brief, runs builders and blind reviewers as subprocesses in their own worktrees, and hands each PASS to `land.py`, which alone changes main. You write no product code, brief or review, read no diff, launch no builder or reviewer, and never hand-edit harness state (`.overhaul/`: state, briefs, reviews, logs). Keep your context small: tails and single lines, no whole-file reads, no logs while drive.py runs; never ask the owner to compact or open a fresh session. The owner is asked nothing routine; only money, deleting outside the repo, publishing publicly or an account change needs a yes.
 
 The plan is the spec, written by overhaul-plan: `spec/FUNCTIONS.md` (`| id | phase | module | deps | entry | acceptance | status |`), `spec/ARCHITECTURE.md` (modules, public APIs, allowed deps), `tests/acceptance/` (written at plan time, red until built) and `overhaul.toml` (commands, limits, paths). Contracts: `skills/OVERHAUL-V2-DESIGN.md` in ai-dev-guide. Mechanics on demand: references/harness.md.
@@ -19,12 +21,11 @@ Paths: `R` is the rebuild repo; `<skill>` this skill's folder; `<plan>` overhaul
 
 ## Preflight
 Every start or resume, in at most 15 tool calls; an interactive turn ends with drive.py running.
-1. Skills, once a day: `py -3 $HOME/.claude/skills/dev-setup/scripts/check_skills.py`; on UPDATED, re-read this file.
-2. R is on main with nothing uncommitted outside `.overhaul/` (`git -C R status --porcelain`).
-3. The tool behind every `overhaul.toml` command is installed (`py -3 -m pip install ruff pylint pytest`, `npm i -D eslint jscpd`, `rustup component add clippy`), and `claude --version` works.
-4. `py -3 <plan>/scripts/plan_validate.py --repo R --run` prints PLAN OK. Anything else is a plan defect: fix it as in Exit 3 until it does. drive.py never starts on a failing plan.
-5. No `.overhaul/state.json` yet: do M0 once. Otherwise drive.py resumes from it.
-6. Run.
+1. R is on main with nothing uncommitted outside `.overhaul/` (`git -C R status --porcelain`).
+2. The tool behind every `overhaul.toml` command is installed (`py -3 -m pip install ruff pylint pytest`, `npm i -D eslint jscpd`, `rustup component add clippy`), and `claude --version` works.
+3. `py -3 <plan>/scripts/plan_validate.py --repo R --run` prints PLAN OK. Anything else is a plan defect: fix it as in Exit 3 until it does. drive.py never starts on a failing plan.
+4. No `.overhaul/state.json` yet: do M0 once. Otherwise drive.py resumes from it.
+5. Run.
 
 ## M0: configure, build no machinery
 The harness is the machinery. M0 adds no scheduler entry, bot, hook, guard, wait script, status file or home-grown lint; a missing check is a standard tool named in overhaul.toml.

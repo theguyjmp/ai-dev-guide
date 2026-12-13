@@ -11,6 +11,8 @@ description: Put a project on the owner's Discord dashboard (one card per projec
 
 # devping
 
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It compares the installed skills with the ai-dev-guide repo, updates them when the repo is newer and prints one line. If it says UPDATED, re-read this SKILL.md before going on. If it fails or you are offline, carry on.
+
 One Discord card per project, edited in place, shows how the project is doing. Alerts are lines on that card
 ("last alert ..."), only for things the owner must act on or know soon; devping never posts a second message, and a
 reposted card is sent silently. A scheduled job runs `tick` every 5 minutes for every registered project.
