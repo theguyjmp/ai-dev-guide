@@ -159,12 +159,13 @@ except OSError:
     pass
 if TIMEOUTS:
     alarms.append(f"BEAT-TIMEOUT {TIMEOUTS[:3]} timed out: the numbers above may be partial")
-try:
-    import brevity_check
-    _brev = brevity_check.breaches(h.HOME, h.REPO)
-    alarms += _brev[:5] + ([f"BREVITY +{len(_brev) - 5} more: py -3 brevity_check.py"] if len(_brev) > 5 else [])
-except (OSError, ValueError, RuntimeError) as e:  # a broken check is an alarm
-    alarms.append(f"BREVITY-ERROR {type(e).__name__}: {str(e)[:120]}")
+# the check's command line, which every version keeps
+_chk = run([sys.executable, str(Path(__file__).parent / "brevity_check.py")], timeout=120, encoding="utf-8",
+           env={**os.environ, "HARNESS_HOME": str(h.HOME), "HARNESS_REPO": str(h.REPO), "PYTHONIOENCODING": "utf-8"})
+_brev = [x for x in _chk.stdout.splitlines() if x.startswith("BREVITY ") and x != "BREVITY OK"]
+if _chk.returncode not in (0, 1) or (_chk.returncode == 1 and not _brev):  # a broken check is an alarm
+    alarms.append(f"BREVITY-ERROR exit {_chk.returncode}: {(_chk.stderr or _chk.stdout).strip()[-120:]}")
+alarms += _brev[:5] + ([f"BREVITY +{len(_brev) - 5} more: py -3 brevity_check.py"] if len(_brev) > 5 else [])
 if [e for e in ev if e.get("event") == "dispatch_error" and now - e["ts"] < 3600]:
     alarms.append("DISPATCH-ERROR alarm_dispatch.py failed in the last hour (events.jsonl dispatch_error)")
 # every alarm has a handler (alarm_handlers.TABLE, run by alarm_dispatch.py): the manager sees only ESCALATE items
