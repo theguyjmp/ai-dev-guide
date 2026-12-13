@@ -80,7 +80,8 @@ batch land train is retired: create `state/train.off` in every project.
   diff reaches, every other plan check left to the gate; a test fails on a check in neither list). No file may pass
   its count in state/rules-debt.json, which only shrinks. New project: `rules_gate.py init` once. Languages:
   `rules_langs.py` (a new language is one more `Lang` in `LANGS`).
-- `scripts/brevity_check.py`: word caps on briefs, notes and comments (`brevity_budget.json`, never raise).
+- `scripts/brevity_check.py`: size and rule limits on what agents read and write (`brevity_budget.json`; CYCLE.md "Size
+  and rule limits": the write hook, the push step in `finish.py`, the scan; limits only tighten).
   `harness.py note "<text>"` appends one line to notes/log/YYYY-MM.md; briefs end with it. A proven row's bullet and
   its spec/packets line are deleted when `verified` holds it. Ids in state/held-rows.txt are never handed out.
 
