@@ -40,7 +40,7 @@ TEXT_FILE = re.compile(r"^(?:spec/(?:packets/)?[^/]+\.md|CLAUDE\.md)$")
 TEXT_GENERATED = {"spec/INDEX.md"}
 DECISION_LINE = re.compile(r"^D\d+[a-z]?:")
 LINE_NO = re.compile(r"(\.(?:md|rs|toml|py|[mc]?[jt]sx?)):\d+(?::\d+)?")
-STUB_LINE = re.compile(r"^\S+ (\S+): no stub in ")
+STUB_LINE = re.compile(r"^\S+ (\S+): (?:no stub in|stub file missing:) ")  # a built row's own spent or retired stub
 PLAN_MODES = ("off", "spec", "always")  # the gate: always
 CLONE_MIN_TOKENS = 40
 CLONE_COVER = 0.8
@@ -673,11 +673,23 @@ def plan_applies(cwd) -> bool:
     return (Path(cwd) / "overhaul.toml").is_file()
 
 
+def stub_files(cwd) -> set:
+    """The stub files of the rows not yet proven: plan_validate's check_stubs reads them."""
+    path = Path(cwd) / FUNCTIONS
+    if not path.is_file():
+        return set()
+    pv = rl.qs_import("plan_validate")
+    return {f for x in planned_rows(path.read_text(encoding="utf-8", errors="replace"))
+            if pv.bare(x["status"]).lower() != "proven" for f in pv.row_files(x)}
+
+
 def plan_problems(cwd, base, st, scratch, changed, landing=(), always=False) -> list:
-    """New plan_validate lines of `cwd` over `base`, on a spec/*.md change or `always`."""
+    """New plan_validate lines of `cwd` over `base`, on a spec/*.md change, a change to a stub file of an unproven
+    row, or `always`."""
     if not plan_applies(cwd):
         return []
-    if not always and not any(re.fullmatch(r"spec/[^/]+\.md", f) for f in changed):
+    if not always and not any(re.fullmatch(r"spec/[^/]+\.md", f) for f in changed) \
+            and not set(changed) & stub_files(cwd):
         return []
     with ThreadPoolExecutor(2) as pool:  # each run takes minutes: side by side the gate waits for one
         was_f = pool.submit(base_plan_lines, cwd, base, st, scratch)

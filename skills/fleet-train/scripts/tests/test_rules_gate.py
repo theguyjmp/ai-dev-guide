@@ -291,6 +291,10 @@ class RowPlan(Base):
         p = self.row_plan({"crates/b/src/lib.rs": "//! b2\n"}, delete=("crates/a/src/two.rs",))
         self.assertTrue(len(p) == 1 and "R2: stub file missing" in p[0], p)
 
+    def test_a_landing_row_may_delete_the_stub_file_its_packet_retires(self):
+        p = self.row_plan({"crates/b/src/lib.rs": "//! b2\n"}, delete=("crates/a/src/two.rs",), landing=("R2",))
+        self.assertEqual(p, [])
+
     def test_only_new_problems_and_reached_rows(self):
         self.assertEqual(self.row_plan({"crates/a/src/three.rs": DONE + "\n"}), [])  # main already lacks it
         self.assertEqual(self.row_plan({"crates/b/src/lib.rs": "//! b2\n"}), [])
@@ -325,6 +329,17 @@ class PlanModes(Base):
         self.assertEqual(g.problems(r, "main", self.st, self.tmp, "rust", plan="always", landing=["R7"]), [])
         with self.assertRaises(ValueError):
             g.problems(r, "main", self.st, self.tmp, "rust", plan=True)
+
+    def test_a_changed_stub_file_of_an_unproven_row_runs_the_plan_check(self):
+        g.plan_lines = lambda repo: [] if "todo!()" in (Path(repo) / "crates/a/src/one.rs").read_text(encoding="utf-8") \
+            else ["spec/FUNCTIONS.md R1: no stub in crates/a/src/one.rs: no body calls todo!()"]
+        r = self.repo(PLAN_BASE)
+        self.commit(r, {"crates/a/src/one.rs": DONE})  # no spec edit: the stub file alone
+        p = g.problems(r, "main", self.st, self.tmp, "rust")
+        self.assertTrue(len(p) == 1 and "R1: no stub" in p[0], p)
+        self.assertEqual(g.problems(r, "main", self.st, self.tmp, "rust", landing=["R1"]), [])
+        self.commit(r, {"crates/b/src/lib.rs": "//! b3\n"})
+        self.assertEqual(g.problems(r, "main", self.st, self.tmp, "rust", landing=["R1"]), [])
 
 
 ARCH3 = "# Architecture\n" + "".join(f"\n## Module {m}\nPaths: crates/{m}/\nDepends on: -\n" for m in "abc")
