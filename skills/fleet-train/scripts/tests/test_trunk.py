@@ -125,8 +125,8 @@ with tempfile.TemporaryDirectory() as d:
     t.unhold("fixed")
     check("unhold lets pushes through", t.push(h, s, log_for(t, s, h))[0] == tk.PUSHED)
 
-    # pushes wait while a revert runs, and a revert that loses its swap tries again (VOIDCAD 12-08: a revert lost its
-    # swap 5 times in a row to pushes landing every 15 s)
+    # pushes wait while a revert runs, and a revert that loses its swap tries again (the project, 12-08:
+    # a revert lost its swap 5 times in a row to pushes landing every 15 s)
     s = t.rev("integ")
     marker = st / "reverting.json"
     marker.write_text(json.dumps({"specs": ["x"], "t": time.time()}), encoding="utf-8")
@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory() as d:
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait()
     marker.write_text(json.dumps({"specs": ["x"], "t": time.time(), "pid": gone.pid}), encoding="utf-8")
-    check("a revert record whose writer is gone holds no push (VOIDCAD 12-09: a restarted verifier's marker held "
+    check("a revert record whose writer is gone holds no push (the project, 12-09: a restarted verifier's marker held "
           "every push 15 min)", not t.reverting() and t.wait_revert(sleep=lambda _p: 1 / 0))
     marker.unlink()
     seen, real_cas = [], t.cas

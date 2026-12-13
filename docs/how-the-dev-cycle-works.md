@@ -38,7 +38,7 @@ it is built.
 | Stage | Done by | Checks |
 |---|---|---|
 | **Own checks** | The builder agent, before it pushes | A second AI looks for duplicate code. Static rules: one owner per job, size caps, no new rule debt. Strict lint. Unit tests of the touched code. Whole-code scans. The tests the change can affect. |
-| **Landing review** | Automatic, when the push arrives | The proof matches the change. Size and spec limits. Anything the project adds (VOIDCAD adds a Windows compile). |
+| **Landing review** | Automatic, when the push arrives | The proof matches the change. Size and spec limits. Anything the project adds (for example, a Windows compile). |
 | **Full test run** | Automatic, behind the trunk | Every test of every built row, split across many cloud test helpers so it takes about half an hour. |
 
 ## When a full test run fails
@@ -55,9 +55,9 @@ next by themselves. The dashboard shows each account's usage and when it resets.
 
 ## Where the details are
 
-- `skills/fleet-train/CYCLE.md`: the build phase in full (trunk, verifier, writer checks, rules learned the hard way).
-- `skills/fleet-train/CHANGELOG.md`: each change and the incident behind it.
+- `skills/fleet-train/CYCLE.md`: the build phase in full (trunk, verifier, writer checks).
+- `skills/fleet-train/CHANGELOG.md`: each change and the incident behind it, and the lessons learned the hard way.
 - Each skill's `SKILL.md`: what it asks you and what it produces.
 
-VOIDCAD is the project these skills are proven on. Fixes land in its own copy of the harness first and are copied
+These skills are proven on a real project. Fixes land in that project's own copy of the harness first and are copied
 back here; that copy can run a few days ahead.

@@ -556,8 +556,8 @@ def collect_lane(lane: Lane, hd: dict, st: dict) -> dict:
     lane_left_queue(lane, st, queue, hd, out, freed)
     todo = lane.todo(st)  # after: a task that just landed is no longer open
     if unread := sorted(t for t in todo if not lane.task_re.fullmatch(t)):
-        # VOIDCAD 12-08: rows named R5614zb were built, checked and pushed, but the lane's own id pattern never read
-        # their branches back, so each was built again after LANE_TTL, for days (80% of the sessions)
+        # The project, 12-08: rows named R5614zb were built, checked and pushed, but the lane's own id pattern
+        # never read their branches back, so each was built again after LANE_TTL, for days (80% of the sessions)
         raise ValueError(f"{lane.kind} lists tasks its own branches cannot name: {', '.join(unread[:10])}")
     lane_pushed(lane, st, todo, out, freed)
     queued = st[lane.state]

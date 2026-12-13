@@ -33,22 +33,22 @@ def run(*argv) -> list:
     return [json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
 
 
-run("setup", "--webhook", "https://discord.example/api/webhooks/1/x", "--owner-id", "424429632717324308")
-run("add", "VOIDCAD", "--dir", str(HOME))
+run("setup", "--webhook", "https://discord.example/api/webhooks/1/x", "--owner-id", "123456789012345678")
+run("add", "DEMO", "--dir", str(HOME))
 pings = lambda posts: [p for p in posts if "<@" in p["payload"].get("content", "")]  # noqa: E731
-posts = run("alert", "VOIDCAD", "the desk is down", "--key", "desk-down", "--urgent", "--dry")
+posts = run("alert", "DEMO", "the desk is down", "--key", "desk-down", "--urgent", "--dry")
 got = pings(posts)
 check("an urgent alert posts one message @-mentioning the owner, and only the owner may be pinged",
-      len(got) == 1 and got[0]["payload"]["content"].startswith("<@424429632717324308> **VOIDCAD**: the desk is down")
-      and got[0]["payload"]["allowed_mentions"] == {"users": ["424429632717324308"]}, posts)
-check("a plain alert pings nobody", pings(run("alert", "VOIDCAD", "a note", "--key", "plain", "--dry")) == [])
+      len(got) == 1 and got[0]["payload"]["content"].startswith("<@123456789012345678> **DEMO**: the desk is down")
+      and got[0]["payload"]["allowed_mentions"] == {"users": ["123456789012345678"]}, posts)
+check("a plain alert pings nobody", pings(run("alert", "DEMO", "a note", "--key", "plain", "--dry")) == [])
 cfg = json.loads((HOME / "config.json").read_text(encoding="utf-8"))
 cfg["owner_id"] = ""
 (HOME / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 check("with no owner id set, an urgent alert pings nobody",
-      pings(run("alert", "VOIDCAD", "down", "--key", "k2", "--urgent", "--dry")) == [])
+      pings(run("alert", "DEMO", "down", "--key", "k2", "--urgent", "--dry")) == [])
 try:
-    run("setup", "--owner-id", "glassvaultstudio")
+    run("setup", "--owner-id", "someusername")
     refused = False
 except SystemExit:
     refused = True
@@ -61,7 +61,7 @@ chat.mkdir()
 (chat / "s.jsonl").write_text("{}\n", encoding="utf-8")
 os.utime(chat / "s.jsonl", (1, 1))
 cfg = json.loads((HOME / "config.json").read_text(encoding="utf-8"))
-cfg["owner_id"] = "424429632717324308"
+cfg["owner_id"] = "123456789012345678"
 (HOME / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 (HOME / "stats.py").write_text("import json, sys\nprint(json.dumps({'health': sys.argv[1]}))\n", encoding="utf-8")
 

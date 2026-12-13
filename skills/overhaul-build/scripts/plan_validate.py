@@ -570,9 +570,9 @@ def head_comment(text):
 
 def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
     """A row whose acceptance test (its head comment or its own comments) says it goes green with a later row that
-    waits on it cannot land alone (land.py has no deferred path): the verdict belongs in the later row's test (VOIDCAD
-    12-12: R4515a/b/c green with R4515h). A proven row is skipped; a deferred row is neither checked nor a
-    named target (it is never built, so no builder waits on it)."""
+    waits on it cannot land alone (land.py has no deferred path): the verdict belongs in the later row's test
+    (the project, 12-12: R4515a/b/c green with R4515h). A proven row is skipped; a deferred row is neither checked
+    nor a named target (it is never built, so no builder waits on it)."""
     ids = {bare(r["id"]) for r in rows}
     sharing = {}  # test file -> the rows whose tests it holds: its head comment speaks for the file's only row
     for r in every or rows:  # deferred rows too: their tests share files as well

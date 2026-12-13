@@ -21,12 +21,12 @@ def check(name: str, ok: bool, detail: object = "") -> None:
 
 
 block = devping.tile_block((("Done", "**65%** · 2 of 3"), ("Approvals", "last `3:47 PM`\n· 8 waiting"),
-                            ("rendercad", "██░░  60%")))
+                            ("pipelines", "██░░  60%")))
 rows = block.split("\n")
 check("one code block, one row per tile", rows[0] == rows[-1] == "```" and len(rows) == 5, block)
 check("names padded to the longest, two spaces before the value",
       rows[1] == "Done       65% · 2 of 3" and rows[2] == "Approvals  last 3:47 PM · 8 waiting", rows)
-check("the adapter's own spacing stays (its columns line up)", rows[3] == "rendercad  ██░░  60%", rows[3])
+check("the adapter's own spacing stays (its columns line up)", rows[3] == "pipelines  ██░░  60%", rows[3])
 long = devping.tile_block((("a name far longer than the column", "v"),)).split("\n")[1]
 check("a long name is cut at TILE_NAME_W", long == "a name far lon  v", long)
 many = devping.tile_block(tuple(("t%d" % i, "v") for i in range(30))).split("\n")

@@ -1,5 +1,5 @@
 """beat_alarms.lost_work and cloud.collect_lane: a lane whose sessions mostly end with nothing landed and no reason
-raises LOST-WORK, and a lane listing a task its own branches cannot name fails instead of losing it (VOIDCAD 12-08:
+raises LOST-WORK, and a lane listing a task its own branches cannot name fails instead of losing it (the project, 12-08:
 rows named R5614zb were built, checked and pushed, never read back, and built again for days; 80% of the sessions).
 
 Usage: py -3 tests/test_lost_work.py"""

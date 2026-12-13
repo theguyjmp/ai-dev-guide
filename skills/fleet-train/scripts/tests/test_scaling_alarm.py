@@ -1,5 +1,5 @@
 """beat_alarms.scaling: the beat raises SCALING when verified pushes per running session-hour fall below the line's
-share, or `verified` stands still over an hour while pushes wait (VOIDCAD 12-07: 39 sessions, 2 pushes verified in
+share, or `verified` stands still over an hour while pushes wait (the project, 12-07: 39 sessions, 2 pushes verified in
 6 h; every beat fixed the stall in front of it). trunk.py logs each `verified` move it makes.
 
 Usage: py -3 tests/test_scaling_alarm.py"""

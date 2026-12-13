@@ -1,4 +1,4 @@
-"""Trunk refs of the landing cycle (CYCLE.md "Reference implementation"): receipts, the CAS push, `verified`.
+"""Trunk refs of the landing cycle (CYCLE.md "What ships and what you build"): receipts, the CAS push, `verified`.
 
     py -3 trunk.py push --sha S --base B --log CHECK.log --name N [--rows R ...] [--kind lane]
     py -3 trunk.py verify --gate-cmd "<cmd; {sha} is replaced; exit 0 green, 1 red, other no verdict>"

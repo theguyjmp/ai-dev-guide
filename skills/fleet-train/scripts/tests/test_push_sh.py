@@ -1,5 +1,5 @@
 """push.sh on a toy repo (stub finish.py): a clean push lands, a push held by a verifier revert waits for it and pushes
-again without running its checks twice (VOIDCAD 12-09: a held push threw away 90 minutes of checks), a held push's
+again without running its checks twice (the project, 12-09: a held push threw away 90 minutes of checks), a held push's
 passed checks are reused by PUSH_CHECKED=1, and a changed patch is never reused.
 
 Usage: py -3 tests/test_push_sh.py"""

@@ -664,7 +664,7 @@ class DeferredGreen(Base):
         self.assertEqual(p, [])
 
     def test_the_file_head_comment_counts(self):
-        p = self.check("//! Drives `voidcad do`.\n//! Green with F002 (the precedent): F001 wires the seam.\n")
+        p = self.check("//! Drives `app do`.\n//! Green with F002 (the precedent): F001 wires the seam.\n")
         self.only(p, "F001: acceptance test_a goes green only with F002")
 
     def test_a_multiline_docstring_counts(self):
