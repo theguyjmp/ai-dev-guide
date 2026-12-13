@@ -1,7 +1,55 @@
 {
- "code_ratchet": {
-  "cloud.py": {"share": 0.315, "dated": 1},
-  "fleet_beat.py": {"share": 0.239, "dated": 1},
-  "harness.py": {"share": 0.248, "dated": 7}
- }
+ "rules_file": "RULES.md",
+ "exclude": [],
+ "no_hand_writes": [],
+ "closed": [],
+ "caps": [
+  {
+   "glob": "STATE.md",
+   "words": 800,
+   "lines": 60,
+   "line_chars": 200,
+   "dated_lines": 0
+  },
+  {
+   "glob": "notes/briefs/*.md",
+   "words": 700,
+   "restated": 0,
+   "read_whole_lines": 300,
+   "read_whole_words": 3000
+  },
+  {
+   "glob": "notes/handbacks/*.md",
+   "words": 400,
+   "first_line_words": 30
+  },
+  {
+   "glob": "notes/rulings/*.md",
+   "words": 400
+  },
+  {
+   "glob": "notes/RUNBOOK.md",
+   "section_words": 400
+  },
+  {
+   "glob": "*.py",
+   "comment_share": 0.2,
+   "dated_comments": 0,
+   "parse_errors": 0
+  }
+ ],
+ "ratchet": {
+  "cloud.py": {
+   "comment_share": 0.301
+  },
+  "fleet_beat.py": {
+   "comment_share": 0.234,
+   "dated_comments": 1
+  },
+  "harness.py": {
+   "comment_share": 0.248
+  }
+ },
+ "events_max_bytes": 5000000,
+ "live_notes_words": 60000
 }

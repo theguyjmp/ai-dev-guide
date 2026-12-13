@@ -105,6 +105,16 @@ def unit_red(cmd: str, cwd: Path, log: Path, slots) -> str:
     return "; ".join(failing.without(base).keys()[:5]) or "the unit run failed and named no test"
 
 
+def limits_problems(cwd: Path, base: str) -> str:
+    """What the push breaks of the project's size and rule limits, by `base`'s own limits ('' with no limits file)."""
+    if not (cwd / "brevity_budget.json").is_file():
+        return ""
+    chk = Path(__file__).with_name("brevity_check.py")
+    r = subprocess.run([sys.executable, str(chk), "--tree", str(cwd), "--base", base], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return "" if r.returncode == 0 else (r.stdout or r.stderr).strip()
+
+
 def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
     cwd, logs = h.slot_wt(slot), h.ST / "finish"
     step = lambda s: logs / f"{name}-{s}.txt"
@@ -122,7 +132,9 @@ def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
             raise NotSubmitted(f"self-review {i}: {dup[:300]}")
     if bad := h.static_problems(cwd, "origin/main"):
         raise NotSubmitted(f"static checks: {bad[-600:]}")
-    print("self-review x2 and static ok")
+    if bad := limits_problems(cwd, "origin/main"):
+        raise NotSubmitted(f"size and rule limits: {bad[-600:]}")
+    print("self-review x2, static and limits ok")
     files = changed(cwd, "origin/main")
     for t in sorted({t.split("::")[0] for t in tests} | set(pinned_tests(cwd, files))):
         if run(h.P["test_file"].replace("{file}", t).replace("{stem}", Path(t).stem), cwd, step(Path(t).stem), slots):

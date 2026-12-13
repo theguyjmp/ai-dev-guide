@@ -7,7 +7,7 @@ a machine-wide build slot. The gate marks its compile stages for it. Temp repo a
 """
 from __future__ import annotations
 
-import inspect, os, subprocess, sys, tempfile
+import inspect, json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
@@ -74,6 +74,16 @@ with tempfile.TemporaryDirectory() as d:
           pins == ["tests/acceptance/moved_pin.rs", "tests/acceptance/scan_crate.rs", "tests/acceptance/scan_dir.rs"], pins)
     check("crates scope: one -p per touched crate, the root package for src/ and tests/",
           f.scope_pkgs(["crates/geo/src/a.rs", "tests/acceptance/x.rs", "spec/FUNCTIONS.md"]) == "-p app -p app-geo")
+
+    # ---- the push's size and rule limits, judged by main's own
+    check("limits: no limits file, nothing judged", f.limits_problems(repo, "main") == "")
+    commit(repo, {"brevity_budget.json": json.dumps({"caps": [{"glob": "notes/*.md", "words": 5}]})})
+    g(repo, "branch", "-f", "main", "HEAD")
+    commit(repo, {"notes/ok.md": "one two three"})
+    check("limits: a push within main's caps passes", f.limits_problems(repo, "main") == "")
+    commit(repo, {"notes/long.md": "one two three four five six seven"})
+    bad = f.limits_problems(repo, "main")
+    check("limits: a push over a cap names the file and the numbers", "notes/long.md words 7 > 5" in bad, bad)
 
     # ---- every build waits out the train's compile stage, then holds a build slot
     sleeps, stage = [], ["unit", "unit", ""]
