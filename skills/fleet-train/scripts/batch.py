@@ -1,5 +1,6 @@
-"""Hourly batches (CYCLE.md): rules over {team: {n, rows, opened, rolled}}; no I/O, `admit` updates the record.
-A batch holds at most `size` ACTIVE rows (not rolled); `rank` is a plain list here, so no laziness to keep."""
+"""Hourly batches (CYCLE.md): rules over {team: {n, rows, opened, rolled}}; `admit` updates the record.
+A batch holds at most `size` rows IN PROGRESS (not rolled, not done); carried in-flight rows are never cut, so more
+than `size` carried over make it hold more until they settle. `rank` is a plain list: no laziness."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,7 +11,6 @@ FILE, FLAG = "batch.json", "batch-on"
 
 @dataclass(frozen=True)
 class Config:
-    """harness.toml [batch]; size 0 means a hundredth of the spec rows."""
     size: int = 0
     hours: float = 1.0
     default: str = "core"
@@ -81,12 +81,19 @@ def pick_rows(team: str, pool: Pool, ranked: list, limit: int, old: tuple = ()) 
     return carried + mine[:max(0, limit - len(carried))]
 
 
+def active(rec: dict) -> list:
+    return [r for r in rec["rows"] if r not in rec["rolled"]]
+
+
+def in_progress(rec: dict, done) -> list:
+    return [r for r in active(rec) if r not in done]
+
+
 def top_up(rec: dict, team: str, pool: Pool, ranked: list, limit: int) -> list:
-    """Fill free slots (size less the active rows) with ready rows not held, done or already recorded; the events."""
-    active = sum(r not in rec["rolled"] and r not in pool.done for r in rec["rows"])
+    """Fill free slots with ready rows not held, done or recorded; the events."""
     open_rows = [r for r in ranked if pool.team_of(r) == team and r not in pool.held and r not in pool.done
                  and r not in rec["rows"]]
-    new = open_rows[:max(0, limit - active)]
+    new = open_rows[:max(0, limit - len(in_progress(rec, pool.done)))]
     rec["rows"] += new
     return [("batch_topped", {"team": team, "n": rec["n"], "rows": new})] if new else []
 
@@ -108,8 +115,5 @@ def admit(teams: dict, pool: Pool, ranked: list, cfg: Config, limit: int, now: f
 
 
 def progress(teams: dict, settled: set, now: float) -> list:
-    out = []
-    for t, rec in teams.items():
-        active = [r for r in rec["rows"] if r not in rec["rolled"]]
-        out.append(Progress(t, rec["n"], sum(r in settled for r in active), len(active), (now - rec["opened"]) / 60))
-    return out
+    return [Progress(t, rec["n"], sum(r in settled for r in active(rec)), len(active(rec)), (now - rec["opened"]) / 60)
+            for t, rec in teams.items()]

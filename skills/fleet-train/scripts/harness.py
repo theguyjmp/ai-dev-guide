@@ -308,9 +308,9 @@ def held_rows() -> set:
 SETTLED = ("proven", "deferred")  # statuses a row never leaves: nothing left to build
 
 
-def ready_rows(rows, claims, queue, attempts, pri) -> list:
+def ready_rows(rows, claims, queue, attempts, pri, held) -> list:
     """Rows startable by dependencies (not settled, held or in flight), best first."""
-    busy = {c["row"] for c in claims.values()} | landing_ids(queue) | held_rows()
+    busy = {c["row"] for c in claims.values()} | landing_ids(queue) | held
     queued = {q["row"] for q in queue}
     b = blockers(rows)
     out = [r["id"] for r in rows.values() if r["status"] not in SETTLED and r["id"] not in busy
@@ -320,18 +320,18 @@ def ready_rows(rows, claims, queue, attempts, pri) -> list:
     return out
 
 
-def batch_cut(rows, ready, claims, queue, claimable=None, admit=True) -> list:
+def batch_cut(rows, ready, claims, queue, held, teams, claimable=None, admit=True) -> list:
     """`ready` cut to the open hourly batches' rows (all when off). Rolling out sees every ready row, so a row the
     footprint check or `claimable` delays keeps its batch place; only claimable rows join or are listed. `admit`
-    False only reads the batches."""
+    False only reads the batches. `teams` is the batch record, updated in place."""
     switch = batch.parse_switch((ST / batch.FLAG).read_text(encoding="utf-8") if (ST / batch.FLAG).exists() else None)
     if switch is None:
         return ready
-    cfg, teams = batch.Config.read(harness_toml().get("batch", {})), load(batch.FILE, {}).get("teams", {})
+    cfg = batch.Config.read(harness_toml().get("batch", {}))
     ranked = [r for r in ready if claimable is None or claimable(r)]
     pool = batch.Pool(cfg.names(switch), lambda r: cfg.team_of(rows[r]["module"]), tuple(ready),
-                      frozenset({c["row"] for c in claims.values()} | {q["row"] for q in queue}),
-                      frozenset(settled(rows)), frozenset(held_rows()))
+                      frozenset({c["row"] for c in claims.values()} | landing_ids(queue)),
+                      frozenset(settled(rows)), frozenset(held))
     if admit and (events := batch.admit(teams, pool, ranked, cfg, cfg.limit(len(rows)), now())):
         save(batch.FILE, {"teams": teams})
         for kind, fields in events:
@@ -340,15 +340,17 @@ def batch_cut(rows, ready, claims, queue, claimable=None, admit=True) -> list:
     return [r for r in ranked if r in allowed]
 
 
-def frontier(rows, claims, queue, attempts, claimable=None, admit=True):
+def frontier(rows, claims, queue, attempts, claimable=None, admit=True, teams=None):
     """Claimable ready rows in the open batches, within the module cap and clear of files in flight."""
     inflight, busy_files = {}, set()
     for i in {c["row"] for c in claims.values()} & rows.keys():  # only claims count against the cap and overlap
         inflight[rows[i]["module"]] = inflight.get(rows[i]["module"], 0) + 1
         busy_files |= set(rows[i]["file_list"])
-    b, pri = blockers(rows), load("priority.json", [])
+    b, pri, held = blockers(rows), load("priority.json", []), held_rows()
+    teams = load(batch.FILE, {}).get("teams", {}) if teams is None else teams
     out = []
-    for i in batch_cut(rows, ready_rows(rows, claims, queue, attempts, pri), claims, queue, claimable, admit):
+    for i in batch_cut(rows, ready_rows(rows, claims, queue, attempts, pri, held), claims, queue, held, teams,
+                       claimable, admit):
         if i in pri:
             out.append(i)
         elif not (b[i] < 8 and inflight.get(rows[i]["module"], 0) >= MODULE_CAP.get(rows[i]["module"], DEFAULT_CAP)
@@ -419,8 +421,9 @@ def reexec_argv() -> list:
 def cmd_frontier(a):
     rows = main_spec()
     claims, queue, attempts = load("claims.json", {}), load("queue.json", []), load("attempts.json", {})
-    f = frontier(rows, claims, queue, attempts, admit=False)
-    batches = batch.progress(load(batch.FILE, {}).get("teams", {}), settled(rows), now())
+    teams = load(batch.FILE, {}).get("teams", {})
+    f = frontier(rows, claims, queue, attempts, admit=False, teams=teams)
+    batches = batch.progress(teams, settled(rows), now())
     c = {}
     for r in rows.values():
         c[r["status"]] = c.get(r["status"], 0) + 1

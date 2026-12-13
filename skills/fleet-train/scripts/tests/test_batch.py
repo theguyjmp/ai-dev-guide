@@ -193,6 +193,14 @@ class Batches(Fixture):
         rec = self.current()["core"]
         self.assertEqual((rec["rows"], len(rec["rows"]) - len(rec["rolled"])), (["R1", "R2", "R3"], 2))
 
+    def test_rows_a_queued_entry_absorbs_do_not_roll_out(self):
+        self.switch()
+        rows = spec(net=["R1", "R2"])
+        self.front(rows)
+        queue = [{"row": "R1", "sha": "a" * 40, "absorbs": ["R2"]}]
+        self.front(rows, queue=queue)
+        self.assertEqual(self.current()["core"]["rolled"], {})
+
     def test_held_and_unready_rows_roll_out_with_their_reason(self):
         self.switch()
         rows = spec(net=["R1", "R2"])
