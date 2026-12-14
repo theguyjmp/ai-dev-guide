@@ -53,7 +53,6 @@ def _bad(key: str, value: object):
 @dataclass(frozen=True)
 class Verdict:
     tiles: tuple[tuple[str, str], ...]
-    low_since: float
     alert: str = ""
     amber: bool = False
 
@@ -105,8 +104,9 @@ def _speedup(rate_h: float, human_h: float) -> str:
     return "%.0fx" % (rate_h / human_h) if human_h > 0 else "-"
 
 
-def evaluate(p: Pace, samples: list, low_since: float, now: float) -> Verdict:
-    """The tiles, the low-pace timer and an alert text."""
+def evaluate(p: Pace, state: dict, now: float) -> Verdict:
+    """The tiles and an alert text; `state` keeps the agent samples and when the pace first read low."""
+    samples = state["samples"] = sample(state.get("samples", []), now, p.agents, p.window_h)
     exp_unit, hum_unit = agent_rate(p.lines_per_unit), human_rate(p.lines_per_unit)
     exp_rate = p.agents * exp_unit
     done_at = finish(now, p.left, exp_rate)
@@ -120,7 +120,7 @@ def evaluate(p: Pace, samples: list, low_since: float, now: float) -> Verdict:
     want = spent * exp_unit
     enough = cover_h >= HEALTH["min_cover_hours"] and spent >= HEALTH["min_agent_hours"] and want > 0
     low = enough and approved < HEALTH["low_share"] * want
-    since = (low_since or now) if low else 0.0
+    since = state["low_since"] = (state.get("low_since") or now) if low else 0.0
     actual = approved / cover_h if cover_h >= 1 else 0.0
     if not enough:
         pace = "unknown · %.1f of %g agent-hours seen" % (spent, HEALTH["min_agent_hours"])
@@ -135,8 +135,7 @@ def evaluate(p: Pace, samples: list, low_since: float, now: float) -> Verdict:
                  "expected). Something is slowing them; check: %s." % (round(100 * approved / want),
                                                                         (now - since) / 3600, approved, spent,
                                                                         want, CAUSES))
-    return Verdict((("Expected", expected), ("Pace", pace), ("Human", human), ("Speedup", speed)), since, alert,
-                   bool(alert))
+    return Verdict((("Expected", expected), ("Pace", pace), ("Human", human), ("Speedup", speed)), alert, bool(alert))
 
 
 if __name__ == "__main__":
