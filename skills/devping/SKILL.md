@@ -98,7 +98,8 @@ With tiles, the description keeps only the progress bar, the note and the last a
 Speeds are data in `scripts/pace_benchmark.json`, each with its source and date; edit them there only.
 - Agent: 100 lines per function per builder-hour over 1.5 passes, the skill defaults, ASSUMED until a pilot measures.
 - Human: 34 finished lines per developer-day, from McConnell's 13.5 staff-months for 10,000 lines, quoted secondhand.
-Expected rate is agents x agent lines per hour / `lines_per_unit`; the human works 8 hours, 5 days a week.
+Expected rate is agents x agent lines per hour / `lines_per_unit`.
+The human works 8 hours, 5 days a week.
 The card gains Expected, Actual and Human tiles, each with its rate and finish.
 It also gains Pace (the share of expected) and Speedup (finish time against the developer's).
 The adapter shows no ETA of its own; Actual is the pace's.
