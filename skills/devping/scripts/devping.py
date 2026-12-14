@@ -40,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
+import pace
+
 SCRIPT = Path(__file__).resolve()
 CLAUDE_HOME = Path.home() / ".claude"
 UA = "DiscordBot (https://localhost/devping, 1.0)"  # Cloudflare refuses urllib's default agent
@@ -168,6 +170,13 @@ def _number(d: dict, key: str, default: float) -> float:
     return float(v)
 
 
+def _pace(d: object) -> pace.Pace | None:
+    try:
+        return None if d is None else pace.Pace.parse(d)
+    except ValueError as e:
+        raise ContractError(str(e)) from e
+
+
 def _tile(t: list) -> tuple[str, str]:
     if len(t) != 2:
         raise ContractError("a tile must be [name, value], got %r" % (t,))
@@ -185,6 +194,7 @@ class Stats:
     links: tuple[Link, ...] = ()
     alerts: tuple[Alert, ...] = ()
     quiet_ok: bool = False
+    pace: pace.Pace | None = None
 
     @classmethod
     def parse(cls, d: object) -> Stats:
@@ -211,7 +221,7 @@ class Stats:
             alerts=tuple(Alert(_text(x.get("key"), "alert key", True), _text(x.get("text"), "alert text", True),
                                _number(x, "cooldown_min", 120.0), _flag(x, "urgent", False))
                          for x in _items(d, "alerts")),
-            quiet_ok=_flag(d, "quiet_ok", False))
+            quiet_ok=_flag(d, "quiet_ok", False), pace=_pace(d.get("pace")))
 
     @classmethod
     def failed(cls, reason: str) -> Stats:
@@ -294,6 +304,8 @@ class CardState:
     sent: list = field(default_factory=list)    # [{ts, key, text}], newest last
     suppressed: int = 0
     note: str = ""
+    pace_samples: list = field(default_factory=list)
+    pace_low_since: float = 0.0
     raw: dict = field(default_factory=dict)
 
     @staticmethod
@@ -535,8 +547,21 @@ def collect(p: Project) -> Stats:
         return Stats.failed(str(e))
 
 
+def with_pace(s: Stats, st: CardState, now: float) -> Stats:
+    """The stats plus pace tiles, the low-pace alert and amber health."""
+    if s.pace is None:
+        return s
+    st.pace_samples = pace.sample(st.pace_samples, now, s.pace.agents, s.pace.window_h)
+    v = pace.evaluate(s.pace, st.pace_samples, st.pace_low_since, now)
+    st.pace_low_since = v.low_since
+    shown = dict(tiles=s.tiles + v.tiles) if s.tiles else dict(lines=s.lines + tuple("**%s** %s" % t for t in v.tiles))
+    alerts = s.alerts + ((Alert("pace-low", v.alert),) if v.alert else ())
+    health = "amber" if v.amber and s.health == "green" else s.health
+    return dataclasses.replace(s, health=health, alerts=alerts, **shown)
+
+
 def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
-    s = collect(p) if p.active else Stats()
+    s = with_pace(collect(p), st, now) if p.active else Stats()
     chat_ts = chat_activity(p.chat_dir)
     if p.active and now - p.cycle_ts > GRACE_S:
         for al in s.alerts:

@@ -1,0 +1,23 @@
+{
+ "unit": "finished, tested lines of code",
+ "agent": {
+  "builder": {
+   "lines_per_hour": 66.7,
+   "source": "Skill defaults, ASSUMED until a pilot calibration replaces them: dev-plan and overhaul-check use 1 function per builder-hour and 1.5 passes per function; overhaul-plan sizes a function at 50-150 lines with its tests (100 taken). 100 / 1.5 = 66.7.",
+   "dated": "2026-12-13"
+  }
+ },
+ "human": {
+  "lines_per_day": 30,
+  "hours_per_day": 8,
+  "workdays_per_week": 5,
+  "source": "McConnell, Code Complete, 2nd ed. (2004), ch. 27: 10 to 50 delivered lines per programmer-day for finished, debugged code; the midpoint is taken.",
+  "dated": "2026-12-13"
+ },
+ "health": {
+  "low_share": 0.5,
+  "low_hours": 1,
+  "min_cover_hours": 6,
+  "min_agent_hours": 6
+ }
+}

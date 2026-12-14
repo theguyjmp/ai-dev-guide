@@ -72,7 +72,8 @@ A small read-only command in the project that prints ONE JSON object to stdout, 
 {"health": "green|amber|red", "headline": "...", "progress": [done, total],
  "fields": [{"name": "...", "value": "...", "inline": true, "short": "..."}], "links": [{"name": "...", "url": "..."}],
  "tiles": [["name", "value"]], "lines": ["..."], "alerts": [{"key": "...", "text": "...", "cooldown_min": 120}],
- "quiet_ok": false}
+ "quiet_ok": false,
+ "pace": {"left": 800, "approved_times": [1800000000], "agents": 10, "lines_per_unit": 230, "window_h": 24}}
 ```
 
 - `progress`: two whole numbers, `0 <= done <= total`, or `null` when unknown.
@@ -81,6 +82,7 @@ A small read-only command in the project that prints ONE JSON object to stdout, 
 - `lines`: up to 12 markdown lines under the tiles' code block, for rows such as usage bars.
 - `alerts`: what the adapter sees as owner-important, recorded with the same dedup, cooldown and cap as `devping alert`.
 - `quiet_ok`: true lets the chat sit idle without the alarm; devping ignores it while health is red.
+- `pace`: feeds the pace check below; devping adds its tiles, its alert and amber health.
 - Output that breaks the contract, a crash or a timeout shows as a red card with the reason.
 
 A `fields` value holding a Discord time like `<t:1700000000:R>` goes on the card's time line instead.
@@ -88,6 +90,22 @@ A tiles block holds up to 23 rows; names are cut at 14 characters; bold and back
 Keep a tile row under about 55 characters so it does not wrap on a phone.
 With tiles, the description keeps only the progress bar, the note and the last alert.
 `"urgent": true` on an alert also @-mentions the owner, as `alert --urgent` does.
+
+## Pace (the expected speed, the finish and agent health)
+`scripts/pace.py` is the one owner; an adapter only feeds `pace` numbers and never computes a pace.
+- `left`: units still open. `approved_times`: epoch seconds of each unit approved in the last `window_h` hours.
+- `agents`: builder agents working now. `lines_per_unit`: the project's measured median finished lines per unit.
+Speeds are data in `scripts/pace_benchmark.json`, each with its source and date; edit them there only.
+- Agent: 100 lines per function per builder-hour over 1.5 passes, the skill defaults, ASSUMED until a pilot measures.
+- Human: 30 finished lines per developer-day, the midpoint of McConnell, Code Complete 2nd ed., ch. 27.
+Expected rate is agents x agent lines per hour / `lines_per_unit`; the human works 8 hours, 5 days a week.
+The card gains Expected and Human (rate and finish), Pace (share of expected) and Speedup (actual and expected vs human).
+devping samples the agents every tick, so approvals are compared with agent-hours over the same window.
+Under half the expected pace for over an hour turns a green card amber and raises the `pace-low` alert.
+Half, because approvals come in batches; an hour, so a ramp-up or one slow batch never alarms.
+The alert names the causes: rules grown, files too large to read, blocked prerequisites, gate time, idle sessions.
+Six agent-hours and six hours of samples are needed first; before that Pace reads unknown, never low.
+A project slower than expected is broken, so never edit the speeds to match it.
 
 Rules every adapter keeps (each one was learned from a card that lied):
 1. **Total counts the WHOLE platform:** planned rows, unmoved roadmap rows and any separate track, not one plan alone.
