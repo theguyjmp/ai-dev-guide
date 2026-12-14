@@ -61,7 +61,7 @@ class Verdict:
     notes: tuple[str, ...] = ()
 
     def shown(self, tiles: tuple, lines: tuple) -> dict:
-        """The tiles and lines to show: after the adapter's tiles, else all as lines when it has none."""
+        """Tiles after the adapter's, or all as lines when it has none."""
         if tiles:
             return {"tiles": tiles + self.tiles, "lines": lines + self.notes}
         return {"lines": lines + tuple("**%s** %s" % t for t in self.tiles) + self.notes}
@@ -112,7 +112,7 @@ def wall_rate(lines_per_unit: float) -> float:
 
 
 def _text(rate_h: float, left: int, now: float, per_day: bool = False) -> str:
-    """'3.73/h · done Dec 23 12:52 AM CST'; a developer's rate is per working day and finishes on workdays."""
+    """'3.73/h · done Dec 23 12:52 AM CST'; a developer's rate is per working day."""
     if not left:
         return "done"
     at = finish(now, left, rate_h, working_days_only=per_day)
@@ -125,7 +125,7 @@ def _times(rate_h: float, human_h: float) -> str:
 
 
 def _standing(p: Pace, state: dict, now: float, exp_unit: float) -> tuple:
-    """(pace text, low, approved, want, spent): approvals against the agent-hours sampled over the same span."""
+    """(pace text, low, approved, want, spent) over the sampled span."""
     samples = state["samples"] = sample(state.get("samples", []), now, p.agents, p.window_h)
     cover_h, spent = (now - samples[0][0]) / 3600, agent_hours(samples)
     approved = sum(1 for t in p.approved_times if t >= now - cover_h * 3600)
@@ -139,7 +139,7 @@ def _standing(p: Pace, state: dict, now: float, exp_unit: float) -> tuple:
 
 
 def evaluate(p: Pace, state: dict, now: float) -> Verdict:
-    """The tiles, an alert text and the causes line; `state` keeps the agent samples and when the pace first read low."""
+    """Tiles, alert and causes line; `state` keeps the samples and when the pace first read low."""
     exp_unit, hum_wall = agent_rate(p.lines_per_unit), wall_rate(p.lines_per_unit)
     exp_rate, actual = p.agents * exp_unit, sum(1 for t in p.approved_times if t >= now - p.window_h * 3600) / p.window_h
     pace_text, low, approved, want, spent = _standing(p, state, now, exp_unit)
