@@ -99,7 +99,8 @@ Speeds are data in `scripts/pace_benchmark.json`, each with its source and date;
 - Agent: 100 lines per function per builder-hour over 1.5 passes, the skill defaults, ASSUMED until a pilot measures.
 - Human: 34 finished lines per developer-day, from McConnell's 13.5 staff-months for 10,000 lines, quoted secondhand.
 Expected rate is agents x agent lines per hour / `lines_per_unit`; the human works 8 hours, 5 days a week.
-The card gains Expected, Actual and Human (rate and finish), Pace (share of expected) and Speedup (finish time vs human).
+The card gains Expected, Actual and Human tiles, each with its rate and finish.
+It also gains Pace (the share of expected) and Speedup (finish time against the developer's).
 The adapter shows no ETA of its own; Actual is the pace's.
 devping samples the agents every tick, so approvals are compared with agent-hours over the same window.
 Under half the expected pace for over an hour turns a green card amber and raises the `pace-low` alert.
