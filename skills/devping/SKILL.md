@@ -97,13 +97,14 @@ With tiles, the description keeps only the progress bar, the note and the last a
 - `agents`: builder agents working now. `lines_per_unit`: the project's measured median finished lines per unit.
 Speeds are data in `scripts/pace_benchmark.json`, each with its source and date; edit them there only.
 - Agent: 100 lines per function per builder-hour over 1.5 passes, the skill defaults, ASSUMED until a pilot measures.
-- Human: 30 finished lines per developer-day, the midpoint of McConnell, Code Complete 2nd ed., ch. 27.
+- Human: 34 finished lines per developer-day, from McConnell's 13.5 staff-months for 10,000 lines, quoted secondhand.
 Expected rate is agents x agent lines per hour / `lines_per_unit`; the human works 8 hours, 5 days a week.
-The card gains Expected and Human (rate and finish), Pace (share of expected) and Speedup (actual and expected vs human).
+The card gains Expected, Actual and Human (rate and finish), Pace (share of expected) and Speedup (finish time vs human).
+The adapter shows no ETA of its own; Actual is the pace's.
 devping samples the agents every tick, so approvals are compared with agent-hours over the same window.
 Under half the expected pace for over an hour turns a green card amber and raises the `pace-low` alert.
 Half, because approvals come in batches; an hour, so a ramp-up or one slow batch never alarms.
-The alert names the causes: rules grown, files too large to read, blocked prerequisites, gate time, idle sessions.
+The alert and a card line name the causes: rules grown, files too large, blocked prerequisites, gate time, idle sessions.
 Six agent-hours and six hours of samples are needed first; before that Pace reads unknown, never low.
 A project slower than expected is broken, so never edit the speeds to match it.
 

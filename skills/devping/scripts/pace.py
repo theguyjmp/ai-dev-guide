@@ -58,6 +58,13 @@ class Verdict:
     tiles: tuple[tuple[str, str], ...]
     alert: str = ""
     amber: bool = False
+    notes: tuple[str, ...] = ()
+
+    def shown(self, tiles: tuple, lines: tuple) -> dict:
+        """The tiles and lines to show: after the adapter's tiles, else all as lines when it has none."""
+        if tiles:
+            return {"tiles": tiles + self.tiles, "lines": lines + self.notes}
+        return {"lines": lines + tuple("**%s** %s" % t for t in self.tiles) + self.notes}
 
 
 def clock(ts: float, now: float) -> str:
@@ -99,46 +106,54 @@ def agent_hours(samples: list) -> float:
     return sum(a[1] * min(b[0] - a[0], MAX_GAP_S) for a, b in zip(samples, samples[1:])) / 3600
 
 
-def _rate_text(rate_h: float, per: str = "h") -> str:
-    return "%.3g/%s" % (rate_h * (HUMAN["hours_per_day"] if per == "day" else 1), per)
+def wall_rate(lines_per_unit: float) -> float:
+    """Units per calendar hour of one developer (working days only)."""
+    return human_rate(lines_per_unit) * HUMAN["hours_per_day"] / 24 * HUMAN["workdays_per_week"] / 7
 
 
-def _speedup(rate_h: float, human_h: float) -> str:
-    return "%.0fx" % (rate_h / human_h) if human_h > 0 else "-"
+def _text(rate_h: float, left: int, now: float, per_day: bool = False) -> str:
+    """'3.73/h · done Dec 23 12:52 AM CST'; a developer's rate is per working day and finishes on workdays."""
+    if not left:
+        return "done"
+    at = finish(now, left, rate_h, working_days_only=per_day)
+    shown = "%.3g/%s" % (rate_h * (HUMAN["hours_per_day"] if per_day else 1), "day" if per_day else "h")
+    return "%s · done %s" % (shown, clock(at, now)) if at else "none yet"
+
+
+def _times(rate_h: float, human_h: float) -> str:
+    return "%.0fx" % (rate_h / human_h) if rate_h > 0 and human_h > 0 else "-"
+
+
+def _standing(p: Pace, state: dict, now: float, exp_unit: float) -> tuple:
+    """(pace text, low, approved, want, spent): approvals against the agent-hours sampled over the same span."""
+    samples = state["samples"] = sample(state.get("samples", []), now, p.agents, p.window_h)
+    cover_h, spent = (now - samples[0][0]) / 3600, agent_hours(samples)
+    approved = sum(1 for t in p.approved_times if t >= now - cover_h * 3600)
+    want = spent * exp_unit
+    if not (cover_h >= HEALTH["min_cover_hours"] and spent >= HEALTH["min_agent_hours"] and want > 0):
+        return "unknown · %.1f of %g agent-hours seen" % (spent, HEALTH["min_agent_hours"]), False, approved, want, spent
+    low = approved < HEALTH["low_share"] * want
+    since = state["low_since"] = (state.get("low_since") or now) if low else 0.0
+    text = "%d%% of expected%s" % (round(100 * approved / want), " · low for %.1f h" % ((now - since) / 3600) if low else "")
+    return text, low, approved, want, spent
 
 
 def evaluate(p: Pace, state: dict, now: float) -> Verdict:
-    """The tiles and an alert text; `state` keeps the agent samples and when the pace first read low."""
-    samples = state["samples"] = sample(state.get("samples", []), now, p.agents, p.window_h)
-    exp_unit, hum_unit = agent_rate(p.lines_per_unit), human_rate(p.lines_per_unit)
-    exp_rate = p.agents * exp_unit
-    done_at = finish(now, p.left, exp_rate)
-    expected = ("%s · done %s" % (_rate_text(exp_rate), clock(done_at, now)) if done_at
-                else "no agents working") if p.left else "done"
-    hum_done = finish(now, p.left, hum_unit, working_days_only=True)
-    human = "%s · done %s" % (_rate_text(hum_unit, "day"), clock(hum_done, now)) if hum_done and p.left else "-"
-    cover_h = (now - samples[0][0]) / 3600 if samples else 0.0
-    spent = agent_hours(samples)
-    approved = sum(1 for t in p.approved_times if t >= now - cover_h * 3600)
-    want = spent * exp_unit
-    enough = cover_h >= HEALTH["min_cover_hours"] and spent >= HEALTH["min_agent_hours"] and want > 0
-    low = enough and approved < HEALTH["low_share"] * want
-    since = state["low_since"] = (state.get("low_since") or now) if low else 0.0
-    actual = approved / cover_h if cover_h >= 1 else 0.0
-    if not enough:
-        pace = "unknown · %.1f of %g agent-hours seen" % (spent, HEALTH["min_agent_hours"])
-    else:
-        pace = "%d%% of expected%s" % (round(100 * approved / want),
-                                       " · low for %.1f h" % ((now - since) / 3600) if low else "")
-    speed = "actual %s · expected %s vs one developer" % (_speedup(actual, hum_unit) if actual else "-",
-                                                         _speedup(exp_rate, hum_unit) if exp_rate else "-")
-    alert = ""
-    if low and now - since >= HEALTH["low_hours"] * 3600:
-        alert = ("agents are at %d%% of the expected pace for %.1f h (%d approved in %.0f agent-hours, about %.0f "
-                 "expected). Something is slowing them; check: %s." % (round(100 * approved / want),
-                                                                        (now - since) / 3600, approved, spent,
-                                                                        want, CAUSES))
-    return Verdict((("Expected", expected), ("Pace", pace), ("Human", human), ("Speedup", speed)), alert, bool(alert))
+    """The tiles, an alert text and the causes line; `state` keeps the agent samples and when the pace first read low."""
+    exp_unit, hum_wall = agent_rate(p.lines_per_unit), wall_rate(p.lines_per_unit)
+    exp_rate, actual = p.agents * exp_unit, sum(1 for t in p.approved_times if t >= now - p.window_h * 3600) / p.window_h
+    pace_text, low, approved, want, spent = _standing(p, state, now, exp_unit)
+    if not low:
+        state["low_since"] = 0.0
+    held = low and now - state["low_since"] >= HEALTH["low_hours"] * 3600
+    alert = ("agents are at %d%% of the expected pace for %.1f h (%d approved in %.0f agent-hours, about %.0f expected)."
+             " Something is slowing them; check: %s." % (round(100 * approved / want), (now - state["low_since"]) / 3600,
+                                                          approved, spent, want, CAUSES)) if held else ""
+    tiles = (("Expected", _text(exp_rate, p.left, now) if exp_rate else "no agents working"),
+             ("Actual", _text(actual, p.left, now)), ("Pace", pace_text),
+             ("Human", _text(human_rate(p.lines_per_unit), p.left, now, per_day=True)),
+             ("Speedup", "actual %s · expected %s vs one developer" % (_times(actual, hum_wall), _times(exp_rate, hum_wall))))
+    return Verdict(tiles, alert, held, ("**Pace is low.** Check: " + CAUSES,) if held else ())
 
 
 if __name__ == "__main__":

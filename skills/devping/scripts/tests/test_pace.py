@@ -50,7 +50,7 @@ check("every benchmark carries its source and date",
 check("the agent speed is the skill's default: a 100-line function per builder-hour over 1.5 passes",
       abs(pace.AGENT_LINES_H - 100 / 1.5) < 0.1, pace.AGENT_LINES_H)
 check("units per agent-hour follow the project's lines per unit", abs(pace.agent_rate(200) - pace.AGENT_LINES_H / 200) < 1e-9)
-check("a developer does lines per day / hours per day per hour", abs(pace.human_rate(200) - 30 / 8 / 200) < 1e-9)
+check("a developer does lines per day / hours per day per hour", abs(pace.human_rate(200) - 34 / 8 / 200) < 1e-9)
 
 # expected pace and finish
 v, _ = ev(feed(agents=10, left=800), hourly(1))
@@ -70,7 +70,13 @@ check("the human finish stretches by working days only",
       pace.finish(NOW, 8, hum, working_days_only=True) == NOW + 8 / hum / 8 * 24 * 7 / 5 * H)
 check("a finish beyond a year shows month and year", len(pace.clock(NOW + 3000 * 86400, NOW).split()) == 2)
 check("the human tile shows a daily rate and a date", "/day · done" in tiles["Human"], tiles["Human"])
-check("speedup is shown for actual and expected against one developer", "expected" in tiles["Speedup"], tiles["Speedup"])
+check("speedup is the ratio of the two finish durations, not of rates per different hours",
+      dict(ev(feed(agents=10, left=800, approved=[NOW - 60 * i for i in range(48)]), hourly(1))[0].tiles)["Speedup"]
+      == "actual %.0fx · expected %.0fx vs one developer" % (2 / pace.wall_rate(200), rate / pace.wall_rate(200)),
+      dict(ev(feed(approved=[NOW - 60 * i for i in range(48)]), hourly(1))[0].tiles)["Speedup"])
+check("the actual tile shows the approvals over the window and its finish",
+      dict(ev(feed(left=800, approved=[NOW - 60 * i for i in range(48)]), hourly(1))[0].tiles)["Actual"]
+      .startswith("2/h · done "), dict(ev(feed(approved=[NOW - 60 * i for i in range(48)]), hourly(1))[0].tiles)["Actual"])
 
 # health: enough agent-hours against approvals over the same window
 want = 10 * 6 * pace.agent_rate(200)
@@ -103,7 +109,7 @@ for bad in ({"left": float("inf"), "agents": 1, "lines_per_unit": 5}, {"left": 1
 st = devping.CardState(pace={"samples": hourly(6.5)[:-1], "low_since": NOW - 1.5 * H})
 s = devping.with_pace(devping.Stats.parse({"tiles": [["Done", "1%"]], "pace": {
     "left": 800, "approved_times": slow_times, "agents": 10, "lines_per_unit": 200}}), st, NOW)
-check("the pace tiles follow the adapter's tiles", [t[0] for t in s.tiles] == ["Done", "Expected", "Pace", "Human", "Speedup"], s.tiles)
+check("the pace tiles follow the adapter's tiles", [t[0] for t in s.tiles] == ["Done", "Expected", "Actual", "Pace", "Human", "Speedup"], s.tiles)
 check("a low pace goes through the existing alert path and turns a green card amber",
       s.health == "amber" and [a.key for a in s.alerts] == ["pace-low"], (s.health, s.alerts))
 check("the card shows no alert twice (cooldown by key)",
@@ -112,9 +118,12 @@ red = devping.with_pace(devping.Stats.parse({"health": "red", "pace": {
     "left": 800, "approved_times": slow_times, "agents": 10, "lines_per_unit": 200}}),
     devping.CardState(pace={"samples": hourly(6.5)[:-1], "low_since": NOW - 2 * H}), NOW)
 check("a red card stays red", red.health == "red")
+shown = devping.card(devping.Project(name="P", dir=".", chat_dir="."), devping.CardState(), s, 0.0, NOW)
+check("the card itself lists the causes to check while the pace is low",
+      "Check: rules the agents must read first" in shown["embeds"][0]["description"], shown["embeds"][0]["description"])
 plain = devping.with_pace(devping.Stats.parse({"lines": ["a"], "pace": {"left": 5, "agents": 1, "lines_per_unit": 100}}),
                           devping.CardState(), NOW)
-check("without adapter tiles the pace shows as lines", plain.tiles == () and len(plain.lines) == 5, plain.lines)
+check("without adapter tiles the pace shows as lines", plain.tiles == () and len(plain.lines) == 6, plain.lines)
 check("an adapter without pace is untouched", devping.with_pace(devping.Stats(), devping.CardState(), NOW) == devping.Stats())
 
 print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")

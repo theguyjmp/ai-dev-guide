@@ -528,10 +528,9 @@ def with_pace(s: Stats, st: CardState, now: float) -> Stats:
     if s.pace is None:
         return s
     v = pace.evaluate(s.pace, st.pace, now)
-    shown = dict(tiles=s.tiles + v.tiles) if s.tiles else dict(lines=s.lines + tuple("**%s** %s" % t for t in v.tiles))
     health = "amber" if v.amber and s.health == "green" else s.health
     return dataclasses.replace(s, health=health, alerts=s.alerts + ((Alert("pace-low", v.alert),) if v.alert else ()),
-                               **shown)
+                               **v.shown(s.tiles, s.lines))
 
 
 def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
