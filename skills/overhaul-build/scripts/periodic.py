@@ -8,7 +8,7 @@ overhaul.toml (all optional; without [gates.periodic] nothing changes):
   # `default` (else 10 / 120), and at the end such a gate runs once only when every function is proven:
   #   [gates.periodic.every_min]
   #   default = 120
-  #   parity = 10080          # weekly (a paid CI minute budget), plus once at the finish
+  #   parity = 10080          # weekly, plus once at the finish
   # A gate named in only one of the two tables runs on that one alone.
   timeout_min = 60          # per gate command
   bisect = true             # red: bisect the main commits since that gate's last green; culprit's module, one depfix
@@ -25,11 +25,10 @@ BUDGETS.toml (D9): `ci_factor = 2.0`, `reference = "desk"` (the os label whose n
 over budget x (1 on the reference, else ci_factor) fails. Unknown names are recorded only.
 Each gate keeps its own green: a red gate bisects over the lands since ITS last green, so one gate's red never
 blocks another's bisect. A gate whose command exits 75 after printing `ci: unavailable: <reason>` (CI that cannot
-run: billing, spending limit, unsupported runner) is UNAVAILABLE: never bisected, no depfix, not green; the verdict
-shows it as an owner line. A gate that fails as a command, not as code (exit 126/127, `command not found`, a Windows
-path in bash) is a CONFIG red: never bisected, no depfix, not green; the verdict shows a `gate_config` owner line.
-Every red run acts: a red gate is bisected again each run (its culprit stands only while its depfix is in flight or it
-has no green to bisect against) and the culprit's module gets one depfix per red run, up to depfix_max. The culprit is
+run) is UNAVAILABLE: never bisected, no depfix, not green; the verdict shows an owner line. A gate that fails as a command, not as code (exit 126/127, `command not found`, a Windows
+path in bash) is a CONFIG red: never bisected, no depfix, not green; the verdict shows a `gate_config` line.
+Every red run acts: a red gate is bisected again each run (its culprit stands only while its depfix is in flight or
+it has no green to bisect against) and the culprit's module gets one depfix per red run, up to depfix_max. The culprit is
 the function of a `land F:` / `F: ...` commit, else the module that owns the commit's first changed file.
 State: state.json "periodic" {green: {gate: sha}, last_green (every gate green; older states seed green from it),
   lands, last_run (the last run of any gate), since: {gate: lands}, ran: {gate: time}, finish: {gate: functions},

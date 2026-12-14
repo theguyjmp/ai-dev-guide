@@ -43,7 +43,7 @@ drive.py never starts on a failing plan.
 
 ## M0: configure, build no machinery
 The harness is the machinery. M0 adds no scheduler entry, bot, hook, guard, wait script, status file or home-grown lint. A missing check is a standard tool named in overhaul.toml.
-1. overhaul.toml names the stack's standard tools (table below); a script of this skill is named `{scripts}/<file>`, never a fixed folder.
+1. overhaul.toml names the stack's standard tools (table below); name a skill script `{scripts}/<file>`, never a fixed folder.
 2. `.gitignore` covers drive.py's scratch under `.overhaul/`, builder worktrees above all, so whole-tree checks skip it.
 3. test, lint, dup, cycles and entry_lint each exit 0 on main.
 

@@ -1,14 +1,13 @@
-"""plan_validate.py: the plan gate of overhaul v2. A plan is not done, and drive.py must not start, until this passes.
+"""plan_validate.py: the plan gate. A plan is not done, and drive.py must not start, until this passes.
 
   py -3 plan_validate.py --repo R [--run] [--timeout 600] [--feasibility [ids]]
 
 --feasibility (planners, on the plan branch before it lands): feasibility.py asks one cheap agent per planned row
-whether it is buildable against the code at HEAD; a MISSING capability, a file outside its module and deps, a row too
-big for one builder or a file its `files` cell lacks is a problem line. Answers are cached in .overhaul/feasibility/.
+whether it is buildable against the code at HEAD; a MISSING capability, a file outside its module and deps, a row too big
+for one builder or a file its `files` cell lacks is a problem line. Answers are cached in .overhaul/feasibility/.
 
-Reads R/overhaul.toml, spec/FUNCTIONS.md and spec/ARCHITECTURE.md (paths from [paths], else those defaults) and prints one
-line per problem, then `PLAN OK n functions` (exit 0) or `PLAN FAIL k problems` (exit 1). Exit 2 is bad usage. It writes
-nothing but the --feasibility cache.
+Reads R/overhaul.toml, spec/FUNCTIONS.md and spec/ARCHITECTURE.md (paths from [paths]) and prints one line per problem,
+then `PLAN OK n functions` (exit 0) or `PLAN FAIL k problems` (exit 1); exit 2 is bad usage. Writes only the cache.
 
 FUNCTIONS.md table: `| id | phase | module | deps | entry | acceptance | status | files | needs |`
   phase = integer from 1; deps = comma-separated ids or `-`; entry = the public CLI command, route or UI action;

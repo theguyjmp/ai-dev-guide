@@ -69,8 +69,8 @@ import priority  # beside this script: Windows process priority classes
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 os.environ.setdefault("OVERHAUL_HARNESS", "land")  # the main guard lets only the harness move main's code
-# Every git call here names its repo by cwd, so an inherited GIT_DIR (set by git for hooks and `rebase -x`) is always
-# wrong: it sent a test's `git init` into the caller's repo, set core.bare=true there and installed the guard (2026-11-10).
+# Every git call here names its repo by cwd, so an inherited GIT_DIR (set for hooks and `rebase -x`) is always wrong:
+# it once sent a test's `git init` into the caller's repo.
 GIT_LOCAL_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_NO_REPLACE_OBJECTS",
                  "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_NAMESPACE")
@@ -554,8 +554,8 @@ def regate_rows(repo, old, new, fpath, apath, rows_now, fid):
 
 def footprint_rows(arch, rows, mods, fid=""):
     """The proven rows (fid aside) a change to modules `mods` can break: rows of those modules or of a module
-    depending on one (ARCHITECTURE.md `Depends on:`), and every row whose module ARCHITECTURE.md does not list.
-    regate_rows, and drive.py's build brief and pre-review gate, all pick a footprint this way."""
+    depending on one (ARCHITECTURE.md `Depends on:`), and every row whose module it does not list. regate_rows and
+    drive.py pick a footprint this way."""
     paths, affected = module_paths(arch), dependents(arch, mods)
     return {r for r, row in rows.items() if row["status"] == "proven" and r != fid
             and (row.get("module", "") in affected or row.get("module", "") not in paths)}
@@ -655,9 +655,8 @@ def _hit(node, names):
 
 def batch_results(template, nodes, runner):
     """{node: (exit code, tail, alone)} for every node; runner(cmd) -> (code, tail, full output). A batch that exits
-    0 passes every node in it; a failed batch fails the nodes its output names and passes the rest. When the
-    output names none of them or has no summary line (a compile error, a crash), each node reruns alone. A timeout
-    fails the whole batch."""
+    0 passes every node in it; a failed batch fails the nodes its output names and passes the rest. With no node
+    named or no summary line (a compile error, a crash), each node reruns alone. A timeout fails the batch."""
     res = {}
     for group, cmd in batch_cmds(template, nodes):
         code, tail, output = runner(cmd)
@@ -948,8 +947,7 @@ def commit_index(wt, apath, msg):
 
 
 def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, extra=()):
-    """(row id, node, reason) of the first of `ids` whose acceptance fails in wt, or None. All their tests run
-    batched by test target, not one command per test. With `near` (a module set), a test whose file matches a
+    """(row id, node, reason) of the first of `ids` whose acceptance fails in wt, or None; tests run batched by target. With `near` (a module set), a test whose file matches a
     [tiers] glob runs only when its row is in `extra` or its module is in `near`."""
     owner = {}
     for rid in ids:
@@ -973,11 +971,9 @@ ACCEPTANCE_PRIORITY = priority.ABOVE_NORMAL  # land's acceptance runs: ahead of 
 
 
 def tier_recovered(bad, template, tiers, owner, wt, out_path, timeout):
-    """bad without the [tiers] tests that pass when rerun alone. A tier test runs only inside the footprint, and
-    a timing bench starved by 16 builders fails a land it passes alone (pilot S123 on S02, 2026-11-09): each
-    failed one reruns by itself, serially after the batch, up to TIER_RERUNS times; a pass drops it and writes
-    `tier rerun passed` to out_path (land.out) and stdout. Reruns write <out_path>-tier.out, so land.out keeps a
-    failing test's own output. Other proven tests keep the batch verdict."""
+    """bad without the [tiers] tests that pass when rerun alone (a timing bench starved by 16 builders): each failed one
+    reruns by itself, serially after the batch, up to TIER_RERUNS times; a pass drops it and prints `tier rerun passed`.
+    Reruns write <out_path>-tier.out, so land.out keeps a failing test's own output."""
     keep, rerun_out = [], os.path.splitext(out_path)[0] + "-tier.out"
     for node, code, tail in bad:
         if not under(node.partition("::")[0], tiers):
@@ -1006,9 +1002,9 @@ RUNNING = re.compile(r"^\s*Running (?:unittests )?(\S+) \((?:.*[\\/])?([A-Za-z0-
 
 
 def flake_on_main(ctx, test, path, module, cmd, timeout, template=None):
-    """A test that failed on the merged tree, outside the function's footprint (its file not among the branch's
-    changes), reruns alone on clean main up to FLAKE_RUNS times. If it fails there too the branch did not cause
-    it: returns the `main flake:` reason drive.py routes to a fix in the owning module; else ''."""
+    """A test that failed on the merged tree outside the function's footprint reruns alone on clean main up to
+    FLAKE_RUNS times. If it fails there too the branch did not cause it: returns the `main flake:` reason drive.py
+    routes to the owning module; else ''."""
     if not test or (path and path in ctx.get("touched", ())):
         return ""
     wt, main = ctx["wt"], ctx.get("main_now") or ctx["main_sha"]
@@ -1130,9 +1126,8 @@ def commit_land(repo, ctx, main, timeout):
 
 
 def regate(repo, ctx, cur, now, timeout):
-    """The re-merged tree's gate after main moved from the gated base to `cur`: the whole-tree commands and this
-    function's acceptance as always, then only the proven rows the newly landed footprints can affect
-    (regate_rows); every proven row when that cannot be bounded. ctx["regate"] says which."""
+    """The re-merged tree's gate after main moved to `cur`: the whole-tree commands and this function's acceptance,
+    then only the proven rows the newly landed footprints can affect (regate_rows), else every one; ctx["regate"] says which."""
     gated_base = ctx["main_sha"]
     conf_src = git(repo, "show", f"{cur}:overhaul.toml", check=False).stdout
     try:

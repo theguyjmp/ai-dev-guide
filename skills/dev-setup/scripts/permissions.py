@@ -1,8 +1,7 @@
-"""Every permission (and a non-auto default mode) a project's agents will need, granted once at the start by one owner paste.
+"""Every permission (and a non-auto default mode) a project's agents will need, granted once by one owner paste.
 
-The agent cannot write its own permission settings (Claude Code's auto-mode classifier refuses it as
-self-modification), and a fleet that discovers a missing permission mid-build stalls for hours. So at the start of a
-project the agent prints ONE line for the owner to paste, and the owner pastes it once.
+An agent cannot write its own permission settings (the auto-mode classifier refuses it), and a fleet missing a
+permission mid-build stalls for hours; so at the start the agent prints ONE line for the owner to paste.
 
   py -3 permissions.py --repo <repo> [--dir <folder>]... [--host <ssh host>]... [--cli <tool>]... [--guard <script>]
                        [--stop-guard <script>]
@@ -10,8 +9,7 @@ project the agent prints ONE line for the owner to paste, and the owner pastes i
       --stop-guard adds <script> as a Stop hook (overhaul-build's master-stop-guard.py)
       prints the line to paste (the same command with --apply) and exits 1 when rules are missing, 0 when all are set
   ... --apply
-      merges the rules into <repo>/.claude/settings.local.json (keeps every existing rule and hook) and prints
-      "permissions set: ..." so the owner sees it worked
+      merges the rules into <repo>/.claude/settings.local.json (existing rules and hooks kept), prints "permissions set: ..."
 """
 import argparse, copy, json, os, sys
 

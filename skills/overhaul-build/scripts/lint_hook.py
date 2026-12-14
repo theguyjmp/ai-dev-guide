@@ -4,10 +4,9 @@ drive.py writes it into each builder worktree's .claude/settings.json:
     {"hooks": {"PostToolUse": [{"matcher": "Edit|Write|MultiEdit",
                                 "hooks": [{"type": "command", "command": "\"<python>\" \"<this file>\""}]}]}}
 
-Reads the hook JSON on stdin (tool_input.file_path, cwd), finds overhaul.toml at or above cwd and lints the one edited
-file: [commands].lint_file with {file}, else [commands].lint whose last token, when it is `.` or a directory (`src`), is replaced by the file.
-A ruff lint is skipped for a non-.py file. Lint failures go to stderr with exit 2, which Claude Code hands back to the
-builder; a clean file, a skipped file or any setup problem exits 0 so the hook never blocks work by itself.
+Reads the hook JSON on stdin, finds overhaul.toml at or above cwd and lints the edited file: [commands].lint_file with
+{file}, else [commands].lint with its last token (`.` or a directory) replaced by the file; a ruff lint skips non-.py
+files. A failure goes to stderr with exit 2, back to the builder; anything else, setup problems included, exits 0.
 """
 import json
 import shlex

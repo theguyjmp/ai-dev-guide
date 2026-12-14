@@ -1,4 +1,4 @@
-"""verdict.py: the overhaul v2 heartbeat. Pure measurement over files and commands, no judgement left to an agent.
+"""verdict.py: the overhaul heartbeat. Pure measurement over files and commands, no agent judgement.
 
 GOOD only when all of these hold:
   1 proven rose since the previous verdict, or every function is proven;
@@ -8,13 +8,13 @@ GOOD only when all of these hold:
   4 no log event since the previous verdict shows a builder over its call budget;
   5 once every function is proven and state.json has a polish phase, its checklist run left 0 verified P0 or P1
     NOs, i.e. every blocking checklist item is YES (references/checklist.md);
-  5b each phase whose audit ended (state.json phase_polish: the phase polish plus the arch audit, owner 2026-11-09)
-    left 0 verified P0 or P1 NOs; a phase is not GOOD-complete before that;
+  5b each phase whose audit ended (state.json phase_polish: the phase polish plus the arch audit) left 0 verified
+    P0 or P1 NOs; a phase is not GOOD-complete before that;
   6 when the log has probe_mutation events, each module's latest mutation score is at or above its floor
     (the event's floor, else [limits] mutation_floor, default 0.9);
   7 main is not red for the harness (state.json main_red, set by drive.py when a whole-tree check fails on clean
     main too), no systemic failure was flagged in the last [harness] systemic_window_min (default 30), and the
-    disk is not low (state.json disk_low, set by drive.py when free space stays under [limits] min_free_gb);
+    disk is not low (state.json disk_low, set when free space stays under [limits] min_free_gb);
   8 the throughput tripwire holds: while builders ran through the last 60 min, the lands in it reach half the
     expected rate and [harness] min_rate_per_hour (0 = off). Expected = min(slots x 60 / build minutes /
     builds per land, 60 / land minutes): slots = max_parallel capped by the ready functions that can run at once
@@ -28,9 +28,8 @@ Reads spec/FUNCTIONS.md (the committed truth for proven, R-a), .overhaul/state.j
 paths follow overhaul.toml [paths]. Writes .overhaul/verdict.json, appends a "verdict" event to .overhaul/log.jsonl
 and prints one line:
   VERDICT GOOD|BAD proven N/T rate X/h [issues K nits J] [trend S] [phase N audit: V open, ...] reds: ...
-(issues K is the polish phase's verified blocking NO count and J its nits, shown once it has started; S is the
-latest open-audit trend, shown once one ran.)
-The rate is proven per hour over the last 3 h of state.json proven_history, measured up to now.
+(K is the polish phase's verified blocking NO count and J its nits; S the latest open-audit trend; each shows once
+it exists.) The rate is proven per hour over the last 3 h of state.json proven_history.
   py -3 verdict.py --repo R [--no-checks] [--timeout S]     exit 0 GOOD, 1 BAD, 2 no repo
 """
 import argparse

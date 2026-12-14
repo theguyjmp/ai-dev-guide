@@ -1,11 +1,8 @@
-"""Keep the installed ai-dev-guide skills and subagents current: every call compares the installed version with the
-repo's head and installs the repo's skills when they differ.
+"""Keep the installed ai-dev-guide skills and subagents (agents/*.md) current; prints one line.
 
-Prints one line. The installed version is stored in ~/.claude/skills/.ai-dev-guide-check.json. The comparison is one
-`git ls-remote` with a short timeout; offline, slow or no git prints one line and carries on with the installed
-skills. --force reinstalls every repo skill even when the version is unchanged (dev-setup's install step and
-install.ps1), so a missing or damaged skill folder is restored. The repo's agents/*.md (Claude Code subagents: search,
-grep, audit) install into ~/.claude/agents the same way.
+One `git ls-remote` compares the stored version (~/.claude/skills/.ai-dev-guide-check.json) with the repo's head and
+installs on a difference; offline, slow or no git carries on with the installed skills. --force reinstalls even when
+the version is unchanged, restoring a damaged skill folder.
 """
 import argparse, json, os, shutil, subprocess, tempfile
 
@@ -13,9 +10,9 @@ REPO = "https://github.com/theguyjmp/ai-dev-guide.git"
 SKILLS = os.path.join(os.path.expanduser("~"), ".claude", "skills")
 AGENTS = os.path.join(os.path.expanduser("~"), ".claude", "agents")
 STAMP = os.path.join(SKILLS, ".ai-dev-guide-check.json")
-LS_REMOTE_TIMEOUT = 15  # seconds: the check runs first in every skill, so a slow network must not stall it
+LS_REMOTE_TIMEOUT = 15  # seconds; the check runs first in every skill
 CLONE_TIMEOUT = 120
-MAX_SECONDS = LS_REMOTE_TIMEOUT + CLONE_TIMEOUT + 45  # the longest a call runs (the hook's timeout), copying included
+MAX_SECONDS = LS_REMOTE_TIMEOUT + CLONE_TIMEOUT + 45  # the hook's timeout
 
 
 def load():
@@ -33,10 +30,8 @@ def save(state):
 
 
 def install_dir(src, dst):
-    """Replace the installed folder dst with src, never leaving it empty or half-copied: the new copy is staged beside
-    it and swapped in. When dst cannot be moved (a running process holds it), the new copy is written over it instead.
-    12-09: rmtree then copytree emptied overhaul-build when the copy hit a folder rmtree could not remove, and the
-    harness that imports its scripts stopped."""
+    """Replace the installed folder dst with src without ever leaving it empty: stage the copy beside it and swap it in,
+    or write it over dst when a running process holds dst (rmtree then copytree once emptied overhaul-build)."""
     new, old = dst + ".new", dst + ".old"
     for d in (new, old):
         shutil.rmtree(d, ignore_errors=True)
@@ -68,12 +63,10 @@ def install(tmp):
     src = os.path.join(tmp, "skills")
     names = sorted(n for n in os.listdir(src) if os.path.isfile(os.path.join(src, n, "SKILL.md")))
     for n in names:
-        # Replace each repo skill whole; skill folders the owner has that are not in the repo are kept.
         install_dir(os.path.join(src, n), os.path.join(SKILLS, n))
     agents = os.path.join(tmp, "agents")
     os.makedirs(AGENTS, exist_ok=True)
     for n in sorted(os.listdir(agents)) if os.path.isdir(agents) else []:
-        # Replace each repo subagent file; the owner's own agent files are kept.
         if n.endswith(".md"):
             shutil.copyfile(os.path.join(agents, n), os.path.join(AGENTS, n))
     return names
