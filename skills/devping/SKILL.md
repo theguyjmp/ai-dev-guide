@@ -111,7 +111,8 @@ They are rules grown, files too large, blocked prerequisites, gate time and idle
 Six agent-hours and six hours of samples are needed first; before that Pace reads unknown, never low.
 A project slower than expected is broken, so never edit the speeds to match it.
 The calibration speed is generation only, with no repo reading, build or landing, so it is a ceiling.
-To re-measure: give `calibration/CALIBRATION.md` and `accept_calc.py` to 3 fresh builder agents, each in an empty folder.
+To re-measure, give 3 fresh builder agents `calibration/CALIBRATION.md` and `accept_calc.py`.
+Each works in its own empty folder.
 Time each run to green, count finished lines as the task says, and store the median and the runs in the JSON.
 
 Rules every adapter keeps (each one was learned from a card that lied):
