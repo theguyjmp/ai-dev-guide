@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BENCH = json.loads(Path(__file__).with_name("pace_benchmark.json").read_text(encoding="utf-8"))
 AGENT_LINES_H = BENCH["agent"]["builder"]["lines_per_hour"]
 HUMAN = BENCH["human"]
 HEALTH = BENCH["health"]
-TZ = ZoneInfo("America/Chicago")
+try:
+    TZ = ZoneInfo("America/Chicago")
+except ZoneInfoNotFoundError:    # a Python without tzdata (Windows): fixed standard time
+    TZ = timezone(timedelta(hours=-6), "CST")
 MAX_GAP_S = 15 * 60          # longer silences (machine off) add no agent time
 CAUSES = ("rules the agents must read first have grown, files too large to read in one pass, tasks blocked on "
           "prerequisites that have not landed, slow full-test or gate time, sessions idle or blocked")
