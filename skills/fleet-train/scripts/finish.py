@@ -114,18 +114,23 @@ def limits_problems(cwd: Path, base: str) -> str:
     return "" if r.returncode == 0 else (r.stdout or r.stderr).strip()
 
 
-def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
-    cwd, logs = h.slot_wt(slot), h.ST / "finish"
-    step = lambda s: logs / f"{name}-{s}.txt"
-    tmp = h.WT / "tmp" / f"{name}-{os.getpid()}"
-    tmp.mkdir(parents=True, exist_ok=True)
-    os.environ.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp))
+def ready_to_submit(cwd) -> None:
+    """A clean tree that fetches main and merges with it."""
     if h.git("status", "--porcelain", cwd=cwd).stdout.strip():
         raise NotSubmitted("dirty tree")
     if h.git("fetch", "-q", "origin", "main", cwd=cwd, check=False).returncode:
         raise NotSubmitted("fetch failed")
     if h.git("merge-tree", "--write-tree", "HEAD", "origin/main", cwd=cwd, check=False).returncode:
         raise NotSubmitted("conflicts with main")
+
+
+def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
+    cwd, logs = h.slot_wt(slot), h.ST / "finish"
+    step = lambda s: logs / f"{name}-{s}.txt"
+    tmp = h.WT / "tmp" / f"{name}-{os.getpid()}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    os.environ.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp))
+    ready_to_submit(cwd)
     for i in (1, 2):
         if dup := h.submit_dup(cwd):
             raise NotSubmitted(f"self-review {i}: {dup[:300]}")

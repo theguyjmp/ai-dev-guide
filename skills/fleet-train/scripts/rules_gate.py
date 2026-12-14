@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import brevity_check as bc
+import plan_cache
 import rules_langs as rl
 
 try:
@@ -32,7 +33,6 @@ except ModuleNotFoundError:  # Python < 3.11: the text caps are off
     tomllib = None
 
 DEBT = "rules-debt.json"
-PLAN_CACHE = "plan-validate-base.json"
 ARCH = "spec/ARCHITECTURE.md"
 DECISIONS = "spec/DECISIONS.md"
 FUNCTIONS = "spec/FUNCTIONS.md"
@@ -593,49 +593,6 @@ def plan_lines(repo) -> list | None:
     return sorted(LINE_NO.sub(r"\1", x) for x in lines[:-1] if x.strip())
 
 
-def tree_id(cwd) -> str | None:
-    """Content id of the tree at `cwd`, uncommitted included, ignored out: the plan cache key. None when git fails."""
-    import tempfile
-    fd, idx = tempfile.mkstemp(prefix="pv-idx-")
-    os.close(fd)
-    os.remove(idx)
-    try:
-        env = {**os.environ, "GIT_INDEX_FILE": idx}
-        run = lambda *a: subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8")
-        if run("read-tree", "HEAD").returncode or run("add", "-A").returncode:
-            return None
-        r = run("write-tree")
-        return r.stdout.strip() if r.returncode == 0 else None
-    finally:
-        if os.path.exists(idx):
-            os.remove(idx)
-
-
-_CACHE_LOCK = threading.Lock()
-
-
-def cached_plan_lines(key: str | None, st, compute) -> list | None:
-    """plan_validate lines for tree id `key` from state/PLAN_CACHE (retries and pre-push repeat trees), else `compute()`."""
-    p = Path(st) / PLAN_CACHE
-
-    def load():
-        try:
-            return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-        except ValueError:
-            return {}
-    if key and key in (c := load()):
-        return c[key]
-    lines = compute()
-    if lines is not None and key:
-        with _CACHE_LOCK:
-            cache = {k: v for k, v in list(load().items())[-7:]}
-            cache[key] = lines
-            tmp = p.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(cache), encoding="utf-8")
-            os.replace(tmp, p)
-    return lines
-
-
 @contextmanager
 def tree_at(cwd, sha, scratch: Path):
     wt = Path(scratch) / f"pv-{sha[:12]}-{os.getpid()}-{threading.get_ident()}"
@@ -655,7 +612,7 @@ def base_plan_lines(cwd, base, st, scratch: Path) -> list | None:
     def compute():
         with tree_at(cwd, sha, scratch) as wt:
             return None if wt is None else plan_lines(wt)
-    return cached_plan_lines(key, st, compute)
+    return plan_cache.cached_plan_lines(key, st, compute)
 
 
 def new_plan_lines(now, was, landing=()) -> list:
@@ -694,7 +651,7 @@ def plan_problems(cwd, base, st, scratch, changed, landing=(), always=False) -> 
         return []
     with ThreadPoolExecutor(2) as pool:  # each run takes minutes: side by side the gate waits for one
         was_f = pool.submit(base_plan_lines, cwd, base, st, scratch)
-        now, was = cached_plan_lines(tree_id(cwd), st, lambda: plan_lines(cwd)), was_f.result()
+        now, was = plan_cache.cached_plan_lines(plan_cache.tree_id(cwd), st, lambda: plan_lines(cwd)), was_f.result()
     if now is None:
         return ["plan_validate crashed on this tree (run: plan_validate.py --repo . --no-lint)"] if was is not None else []
     return plan_message(base, new_plan_lines(now, was, landing))

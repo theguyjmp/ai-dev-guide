@@ -21,10 +21,10 @@ DATED_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:20\d\d-\d\d-\d\d|\d\d:\d\d(?::\d\d)
 READ_WHOLE = re.compile(r"\b[Rr]ead(?: first:| whole)? ([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b")
 RULE_LINE = re.compile(r"^\s*\d+\.\s+(.+)$", re.M)
 TAG = re.compile(r"\(enforced:[^)]*\)")
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
-CODE_SPAN = re.compile(r"`[^`]*`")
-LIST_ITEM = re.compile(r"^(\s*)(?:\d+\.|[-*])\s+(.*)$")
-FENCE = re.compile(r"^\s*(```|~~~)")
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n")
+CODE_SPAN = re.compile(r"`[^`\n]*`")
+LIST_ITEM = re.compile(r"^\s*(?:\d+\.|[-*])\s+(.*)$")
+NOT_RULE = re.compile(r"(?ms)\A---\n.*?\n---\n|^\s*```.*?^\s*```|^#.*?$|^\s*\|.*?$")
 COPY_GLOBS = ("*-next.py", "*.bak*", "state/*.py", "state/*.bak*")
 RULE_MIN_WORDS = 4  # a shorter rule is a phrase, too common to call a restatement
 NO_ALLOWANCE = ("rule_words", "restated", "read_whole_lines", "read_whole_words", "parse_errors")  # today's rules, files, parse
@@ -105,53 +105,26 @@ def rules_of(text: str) -> list[str]:
     return [r for r in (norm(TAG.sub("", m)) for m in RULE_LINE.findall(text)) if len(r.split()) >= RULE_MIN_WORDS]
 
 
-def rule_sizes(text: str) -> list[tuple[int, int]]:
-    """(line, words) per rule: a list item with its indented lines, or a prose sentence; tags and fences skipped."""
-    out: list[tuple[int, int]] = []
-    item: list = []
-    para: list = []
-
-    def close() -> None:
-        nonlocal item, para
-        if item:
-            out.append((item[0], len(TAG.sub("", item[1]).split())))
-        if para:
-            for sentence in SENTENCE_END.split(TAG.sub("", CODE_SPAN.sub("x", para[1]))):
-                out.append((para[0], len(sentence.split())))
-        item, para = [], []
-
-    lines, fenced, i = text.splitlines(), False, 0
-    if lines and lines[0].strip() == "---":
-        end = next((k for k in range(1, len(lines)) if lines[k].strip() == "---"), -1)
-        i = end + 1 if end > 0 else 0
-    for n in range(i, len(lines)):
-        line = lines[n]
-        indent = len(line) - len(line.lstrip())
-        if FENCE.match(line):
-            close()
-            fenced = not fenced
-        elif fenced:
-            continue
-        elif m := LIST_ITEM.match(line):
-            close()
-            item = [n + 1, m.group(2)]
-            item_indent = len(m.group(1))
-        elif item and line.strip() and indent > item_indent:
-            item[1] += " " + line
-        elif not line.strip() or line.lstrip().startswith(("#", "|")):
-            close()
+def rule_parts(text: str) -> tuple[list[str], list[str]]:
+    """(list items with their indented lines, prose sentences); tags, headings, tables, code and front matter dropped."""
+    items, prose, open_ = [], [], False
+    for line in NOT_RULE.sub("", TAG.sub("", text.replace("\r\n", "\n"))).splitlines():
+        m = LIST_ITEM.match(line)
+        cont = open_ and line.startswith("  ") and bool(line.strip())
+        if m:
+            items.append(m.group(1))
+        elif cont:
+            items[-1] += " " + line.strip()
         else:
-            if item:
-                close()
-            para = para or [n + 1, ""]
-            para[1] += " " + line
-    close()
-    return out
+            prose.append(line)
+        open_ = bool(m) or cont
+    return items, [x for x in SENTENCE_END.split("\n".join(prose)) if x.strip()]
 
 
 def rule_words(text: str) -> int:
-    """The most words in any one rule."""
-    return max((w for _, w in rule_sizes(text)), default=0)
+    """The most words in one rule (a list item or a prose sentence; inline code is one word)."""
+    items, sentences = rule_parts(text)
+    return max((len(CODE_SPAN.sub("code", x).split()) for x in items + sentences), default=0)
 
 
 def glob_re(glob: str) -> re.Pattern:

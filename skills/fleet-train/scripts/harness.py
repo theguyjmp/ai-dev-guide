@@ -2009,7 +2009,7 @@ def tighten_rules_debt(before, head):
         event("rules_debt_tightened", changes=cut[:20], n=len(cut))
 
 
-TRAIN_CODE = ("harness.py", "desk.py", "quarantine.py", "rules_gate.py", "rules_langs.py")  # what the train imports
+TRAIN_CODE = ("harness.py", "desk.py", "quarantine.py", "rules_gate.py", "rules_langs.py", "plan_cache.py")  # what the train imports
 
 
 def train_code() -> dict:

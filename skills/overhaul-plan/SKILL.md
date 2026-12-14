@@ -16,7 +16,7 @@ A 2k-line project plans in under 45 minutes. It yields 10 to 30 functions and 2 
 `<old>` is the old project and `<rebuild>` is `<old>-rebuild` beside it. `<pkg>` is the product's package or command name. `<overhaul-build>` is the absolute path of the installed overhaul-build skill.
 
 ## Step 1. Measure the old project (read-only, about 10 minutes)
-Reuse an overhaul-check report's sizes and duplication if one exists. Launch three read-only agents in ONE message (Explore type, Sonnet is enough). Each is capped at 40 tool calls and returns at most 60 lines, never whole files:
+Reuse an overhaul-check report's sizes and duplication if one exists. Launch three read-only agents in ONE message. Each is capped at 40 tool calls and returns at most 60 lines, never whole files. They report:
 1. Entries: every CLI command and flag, HTTP route (method and path) and UI action.
 2. Behaviours and data, per entry: inputs, output, errors and side effects.
 3. Size and duplication: lines per top folder, duplicate blocks (pylint duplicate-code, jscpd), dead code, old tests.
@@ -25,7 +25,7 @@ Write each entry as `entry | file:line | what it does`. List every data store (f
 ## Step 2. Create the rebuild repo
 `git init -b main <rebuild>`, same language and stack as `<old>` unless the owner says otherwise. Add `spec/` and `src/<pkg>/__init__.py` (empty). Add `tests/acceptance/` and `tests/unit/test_smoke.py` importing `<pkg>`.
 Add a `.gitignore` with the Python caches and `.overhaul/` (never committed). Add `spec/OLD-ENTRIES.txt`, Step 1's entries one per line.
-`pyproject.toml` holds only `[tool.pytest.ini_options]` with `pythonpath = ["src", "tests/acceptance"]` and `addopts = "--import-mode=importlib"`. Repeated test file names then never collide. Never copy old code into the rebuild.
+`pyproject.toml` holds only `[tool.pytest.ini_options]` with `pythonpath = ["src", "tests/acceptance"]` and `addopts = "--import-mode=importlib"`. Never copy old code into the rebuild.
 
 ## Step 3. spec/FUNCTIONS.md
 plan_validate.py checks the table in exactly this form:
@@ -38,17 +38,17 @@ FUNCTIONS.md table: `| id | phase | module | deps | entry | acceptance | status 
 ```
 | Cell | Rule |
 |---|---|
-| id | `F01`, `F02`, ... unique, never reused. Phase 1 is the smallest set that makes the product usable end to end. Under 3k lines, use 1 or 2 phases. |
+| id | `F01`, `F02`, ... unique, never reused. Phase 1 is the smallest set that makes the product usable end to end. |
 | module | One from ARCHITECTURE. |
 | deps | Each in the same or an earlier phase, and only functions that build an API item this one's code calls. Shared types, the store and errors come from the foundation, never from a sibling. Over the depth limit, move what siblings share into the foundation; never drop a real call. |
 | entry | The public way a user does it: `cli: shop cart add <sku> <qty>`, `http: POST /cart/items`, `ui: /cart, click Add`. Never an internal function. |
 | acceptance | `tests/acceptance/<file>.py::test_<id>_<what>`, the id in lower case so `-k` picks only it. |
 | status | Write `planned`; only land.py writes `proven`, in its land commit. |
-| files | Give each function its own file(s), such as `src/shop/cart/add.py`. Siblings build at once only when their files do not overlap. A file every function edits goes on the module's `Shared:` line, never in a files cell. Examples: an `__init__.py` export list, a registry. Each function's files hold its stub from the plan commit (Step 5). |
+| files | Give each function its own file(s), such as `src/shop/cart/add.py`. Siblings build at once only when their files do not overlap. A file every function edits goes on the module's `Shared:` line, never in a files cell. Each function's files hold its stub from the plan commit (Step 5). |
 | needs | Write `stub`: the dependent builds at once against the dep's stub. Use `behaviour` only when the dependent's acceptance test needs the dep's real output. The depth limit caps the chain of `behaviour` edges. |
 
 A row is one function or one verb behaviour, built in about 50-150 lines in 1-3 files. Unit tests are included. Split bigger rows by sub-behaviour (`report --csv`, `report --pdf`).
-Every capability a row calls exists on main, listed in the generated `spec/index/<module>.md`, or in a dep row. When it does not, add that row first, in the module that owns it. Helpers, refactors and infrastructure are never rows of their own.
+A capability a row calls must exist on main (`spec/index/<module>.md`) or in a dep row. Otherwise add that row first. Helpers, refactors and infrastructure are never rows of their own.
 F01 is the smallest entry that proves the product starts (`shop --help` exits 0, or `GET /healthz` answers 200). F01 is the foundation: it builds the shared types, store, errors and entry dispatch.
 If that is too big, the first data behaviour (`shop product add`) carries the domain types as a second foundation. Every function reaches a foundation through deps. Old entries that do the same thing become one function.
 Map each OLD-ENTRIES.txt line with ` -> F04` (or ` -> F04,F05`), or ` -> D3` when decision D3 drops it. Repeat until `grep -vE -- '-> [FD][0-9]+(,[FD][0-9]+)*$' spec/OLD-ENTRIES.txt` prints nothing.
@@ -68,7 +68,7 @@ name in it. Without it, a module's public face is the __init__.py of each Paths 
 __init__.py with a literal __all__ exports only those names.
 ```
 A section may add `Shared: src/shop/core/__init__.py`. Shared files are ones any function of the module may edit; they never lock a build (drive.py). A clash there goes to the conflict-fix pass.
-For example (`Public:` is checked: other modules import only these names; Owns and the API bullets are free text):
+Example (only `Public:` is checked):
 ```
 ## Module cart
 Paths: src/shop/cart/
@@ -98,7 +98,6 @@ It names the helpers it reuses as `spec/index/<module>.md` lists them: `calls`, 
 | `Domain rules: <rule> -> <module>.<function>; ...` | Each calculation or validation rule (value = qty * price, qty must be positive) lives in that one function. All others call it. |
 
 `Public:` lists each domain rule home and each API bullet naming a dependent module [by plan_validate.py]. Policies opens with `Standard: overhaul-build/references/quality-standard.md`, the one bar every step checks by rule number.
-Decide the design rules here. Persistence holds stored invariants and atomic or recoverable multi-store writes (Q29-Q32). Concurrency holds stale locks and network timeouts (Q34, Q35). Errors are mapped by type (Q19, Q20).
 Unit tests for module m go in `tests/unit/m/`. Each data store has one owning module; the others use its API. Every module owns a function. The graph is acyclic: code two modules need lives in the lower one or the foundation.
 Entry wiring is discovered, never edited. The entry module (F01) finds each module's `register(sub)` or HTTP router by scanning the package. So builders stay in their Paths. Its section gives the start command and env vars.
 
@@ -133,21 +132,21 @@ retries_per_function = 1
 mutation_floor = 0.9
 max_mutants = 40
 ```
-Optional keys: tiers, extra lints, a rules column, deferred rows, plan checks, ROADMAP. Those and the Rust and JS commands: `templates/overhaul-toml.md`, read for the parts the project needs.
+Optional keys and the Rust and JS commands: `templates/overhaul-toml.md`.
 Install what is missing now (`py -3 -m pip install ruff pylint pytest`); every command but acceptance exits 0 on the skeleton.
 
 ## Step 7. Validate until PLAN OK
 Run `py -3 <overhaul-build>/scripts/plan_validate.py --repo <rebuild> --run`, fix the first reported line, repeat. Usual fixes: move a function to its dep's phase. Move what two modules need into the lower one or the foundation.
 Drive through `_entry.py`. A test that passes now asserts nothing. Never loosen a check, skip or xfail a test to reach PLAN OK. Same failure three times: split or merge the function, with a DECISIONS line.
 ## Step 8. Commit and report
-Run `git add -A` and `git commit -m "plan: N functions, M modules, PLAN OK"` on main. Report three lines: the `<rebuild>` path, `PLAN OK, N functions, M modules`, and next: run overhaul-build. Its dash.py writes `dash/index.html`.
+Run `git add -A` and `git commit -m "plan: N functions, M modules, PLAN OK"` on main. Report three lines: the `<rebuild>` path, `PLAN OK, N functions, M modules`, and next: run overhaul-build.
 ## spec/DECISIONS.md
 One numbered line per decision, no ceremony (for example `D3: drop export-xml; nothing reaches it.`). Write one for every dropped old entry and every deliberate behaviour change.
 Write one for every dependency added after the plan and every acceptance test changed after it.
 ## Re-plan a needs-plan function (drive.py exited 3)
 Follow `templates/replan.md`. A row parked oversized comes back split, never tweaked. Every row you add keeps the row size and its work packet. Main moves only at PLAN LAND OK.
 
-A good acceptance test, with what makes it good or bad: `templates/acceptance-example.md`.
+A good acceptance test: `templates/acceptance-example.md`.
 ## Rules
 - The plan is done only at PLAN OK [by plan_validate.py --run].
 - Every function has a public entry and an acceptance test that exists and fails now [by plan_validate.py --run].
@@ -166,7 +165,6 @@ A good acceptance test, with what makes it good or bad: `templates/acceptance-ex
 - No plan commit moves main of a project with proven rows until PLAN LAND OK [by plan_land.py].
 - `plan_land.py --repo R --branch B` prints PLAN LAND OK only if PLAN OK, dup and literals pass [by plan_land.py].
 - Every proven acceptance test the commit can break must be green on B merged with main [by plan_land.py].
-- supervise.py and the planner both run that check [by plan_land.py].
 - A planner moves main only with `plan_land.py --repo R --branch B --ff` (B rebased onto main) [by plan_land.py].
 - Never use `git merge --ff-only`: the guard must judge the ref before any file changes [by plan_land.py].
 - A function counts only when its test is red on main and green after the merge [by land.py].

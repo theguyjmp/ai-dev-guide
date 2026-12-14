@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parents[1]
 os.environ["HARNESS_QS"] = str(HERE.parents[1] / "overhaul-build" / "scripts")
 sys.path.insert(0, str(HERE))
 import rules_gate as g  # noqa: E402
+import plan_cache  # noqa: E402
 import rules_langs as rl  # noqa: E402
 
 ARCH = """# Architecture
@@ -228,15 +229,15 @@ class PlanCache(Base):
         calls = []
         g.plan_lines = lambda repo: calls.append(1) or ["x"]
         self.commit(r, {"spec/F.md": "b\n"})
-        key = g.tree_id(r)
-        self.assertEqual(g.cached_plan_lines(key, self.st, lambda: g.plan_lines(r)), ["x"])
-        self.assertEqual(g.cached_plan_lines(key, self.st, lambda: g.plan_lines(r)), ["x"])
+        key = plan_cache.tree_id(r)
+        self.assertEqual(plan_cache.cached_plan_lines(key, self.st, lambda: g.plan_lines(r)), ["x"])
+        self.assertEqual(plan_cache.cached_plan_lines(key, self.st, lambda: g.plan_lines(r)), ["x"])
         self.assertEqual(len(calls), 1)
         git(r, "checkout", "-q", "main"), git(r, "merge", "-q", "--ff-only", "row")  # landed: it is the next base
         self.assertEqual(g.base_plan_lines(r, "main", self.st, self.tmp), ["x"])
         self.assertEqual(len(calls), 1)
         write(r, {"spec/F.md": "dirty\n"})  # an uncommitted edit is a different tree
-        self.assertNotEqual(g.tree_id(r), key)
+        self.assertNotEqual(plan_cache.tree_id(r), key)
 
 
 FN_HEAD = "| id | phase | module | deps | entry | acceptance | status | files | needs |\n" + "|---" * 9 + "|\n"

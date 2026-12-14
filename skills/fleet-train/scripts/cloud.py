@@ -42,7 +42,7 @@ def qa_files() -> dict:
     """{name: source}: the train's checks for a session (overhaul-build scripts, rules gate, its debt)."""
     out = {p.name: p for p in sorted(Path(h.QS).glob("*.py"))}
     here = Path(h.__file__).parent
-    out.update({n: here / n for n in ("rules_gate.py", "rules_langs.py")})
+    out.update({n: here / n for n in ("rules_gate.py", "rules_langs.py", "plan_cache.py")})
     debt = h.ST / h.rules_gate.DEBT
     if debt.exists():
         out[debt.name] = debt
