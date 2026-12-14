@@ -16,6 +16,9 @@ import sys
 import tomllib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import land  # noqa: E402  beside this script: fill, the one expansion of a command's {scripts}
+
 TAIL = 40
 LINT_TIMEOUT_S = 60
 CODE_SUFFIXES = {".py", ".rs", ".js", ".ts", ".jsx", ".tsx", ".mjs"}
@@ -31,8 +34,8 @@ def find_root(start: Path) -> Path | None:
 def file_cmd(commands: dict, rel: str, root: Path) -> str:
     """The lint command for one file, or '' when this file is not linted per edit."""
     if commands.get("lint_file"):
-        return str(commands["lint_file"]).replace("{file}", f'"{rel}"')
-    lint = str(commands.get("lint") or "").strip()
+        return land.fill(str(commands["lint_file"]), file=f'"{rel}"')
+    lint = land.fill(str(commands.get("lint") or "")).strip()
     if not lint or ("ruff" in lint and not rel.endswith(".py")) or Path(rel).suffix not in CODE_SUFFIXES:
         return ""
     parts = lint.rsplit(" ", 1)

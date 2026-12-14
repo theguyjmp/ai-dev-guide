@@ -22,8 +22,8 @@ test       = "py -3 -m pytest -q tests/unit"
 acceptance = "py -3 -m pytest -q tests/acceptance -k {test}"   # {test} = one test name
 lint       = "py -3 -m ruff check ."
 dup        = "py -3 -m pylint --disable=all --enable=duplicate-code --min-similarity-lines=6 src"
-cycles     = "py -3 <skill>/scripts/check_cycles.py src"
-entry_lint = "py -3 <skill>/scripts/entry_lint.py tests/acceptance"
+cycles     = "py -3 {scripts}/check_cycles.py src"
+entry_lint = "py -3 {scripts}/entry_lint.py tests/acceptance"
 [limits]
 max_parallel = 4
 builder_max_calls = 60

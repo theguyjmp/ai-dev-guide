@@ -49,6 +49,7 @@ import time
 import tomllib
 from pathlib import Path
 
+import land  # beside this script: fill, the one expansion of {scripts}
 import memcap  # beside this script: names a process memory cap hit in a red's reason
 import priority  # beside this script: periodic gates run at NORMAL, above the builders
 
@@ -265,9 +266,7 @@ class Periodic:
             self.finish(gate, sha, mode, 1, out.read_text(encoding="utf-8"))
             return True
         cmd = self.cfg["commands"][gate]
-        for k, v in (("{sha12}", sha[:12]), ("{sha}", sha), ("{repo}", self.drv.repo.as_posix()),
-                     ("{scripts}", self.drv.scripts.as_posix())):
-            cmd = cmd.replace(k, v)
+        cmd = land.fill(cmd, sha12=sha[:12], sha=sha, repo=self.drv.repo.as_posix())
         with out.open("wb") as fo:
             proc = subprocess.Popen(cmd, shell=True, cwd=wt, stdin=subprocess.DEVNULL, stdout=fo, stderr=subprocess.STDOUT,
                                     **priority.popen_kwargs(priority.NORMAL))  # above the BELOW_NORMAL builders

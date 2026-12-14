@@ -35,7 +35,7 @@ locally). [harness] land_timeout_min (default 20, 0 = off) stops the land: event
 FUNCTIONS.md rows: | id | phase | module | deps | entry | acceptance | status |, acceptance =
 `tests/acceptance/<f>.py::<test>` (or `<f>.rs`) items separated by `;`. The acceptance command template takes {test}
 (the test name), {file} (the test file), {stem} (the file name without suffix: a Rust [[test]] target) or {node}
-(file::test); `<skill>` in any command is this skill's directory. [commands.acceptance_by] maps a glob on the test
+(file::test); `{scripts}` in any command is this skill's scripts folder. [commands.acceptance_by] maps a glob on the test
 file to its own template (`"tests/acceptance/scale_*.rs" = "cargo test --release --test {stem} -- --exact {test}
 --test-threads=1"`); the first matching glob wins, else [commands] acceptance.
 
@@ -77,7 +77,8 @@ GIT_LOCAL_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
 for _var in GIT_LOCAL_ENV:  # drive.py imports land first, so this covers drive and every child it starts
     os.environ.pop(_var, None)
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+SKILL_DIR = os.path.dirname(SCRIPTS_DIR)
 WHOLE_TREE = ("test", "lint", "dup", "literals", "shape", "cycles", "entry_lint")
 PLAN_PATHS = ("spec/", "tests/acceptance/", "overhaul.toml")
 GREEN_BEFORE = "acceptance already green before change"
@@ -313,8 +314,12 @@ def passes(cmd, code):
 
 
 def fill(template, **values):
-    skill = SKILL_DIR.replace("\\", "/")
-    out = template.replace("<skill>", f'"{skill}"' if " " in skill else skill)
+    """A command template with this skill's folders filled in: `{scripts}` is this scripts folder and `<skill>`
+    the skill folder, wherever the skill is installed; every other {key} comes from values. The one expansion."""
+    def path_text(path):
+        path = path.replace("\\", "/")
+        return f'"{path}"' if " " in path else path
+    out = template.replace("{scripts}", path_text(SCRIPTS_DIR)).replace("<skill>", path_text(SKILL_DIR))
     for key, val in values.items():
         out = out.replace("{%s}" % key, val)
     return out

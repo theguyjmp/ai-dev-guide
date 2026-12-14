@@ -44,6 +44,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import land  # noqa: E402  beside this script: fill, the one expansion of a command's {scripts}
 import router  # noqa: E402  beside this script: failure classes
 
 try:
@@ -51,8 +52,6 @@ try:
 except ImportError:  # Python < 3.11
     tomllib = None
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE).replace("\\", "/")
 UTC = dt.timezone.utc
 CHECKS = ("test", "lint", "dup", "cycles", "entry_lint")
 STATUSES = ("planned", "building", "review", "landing", "proven", "needs-plan")
@@ -334,7 +333,7 @@ def run_checks(repo, commands, timeout):
         cmd = commands.get(name)
         if not isinstance(cmd, str) or not cmd.strip():
             continue
-        cmd = cmd.replace("<skill>", SKILL_DIR)
+        cmd = land.fill(cmd)
         t0 = time.monotonic()
         try:
             p = subprocess.run(cmd, shell=True, cwd=repo, capture_output=True, text=True, encoding="utf-8",

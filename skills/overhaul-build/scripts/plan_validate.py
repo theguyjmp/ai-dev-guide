@@ -167,7 +167,8 @@ def load_toml(path):
 
 def run_cmd(cmd, cwd, timeout, full=False):
     """Run a shell command line from cwd; return (exit code, last output line), plus the whole output with `full`.
-    Kills the whole tree on timeout (code 124)."""
+    Kills the whole tree on timeout (code 124). `{scripts}` in cmd is this skill's scripts folder (land.fill)."""
+    cmd = drive.land_mod.fill(cmd)
     kw = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt" else {"start_new_session": True}
     p = subprocess.Popen(cmd, shell=True, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **kw)
@@ -1275,7 +1276,7 @@ def check_lint_green(repo, cmd, problems, timeout=300):
     if re.search(r"\bcargo\b", cmd):
         timeout = max(timeout, 1200)
     try:
-        p = subprocess.run(cmd, shell=True, cwd=repo, capture_output=True, text=True, encoding="utf-8",
+        p = subprocess.run(drive.land_mod.fill(cmd), shell=True, cwd=repo, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         problems.append(f"overhaul.toml: [commands].lint timed out after {timeout}s on the plan tree")

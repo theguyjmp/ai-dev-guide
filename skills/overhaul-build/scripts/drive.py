@@ -751,9 +751,9 @@ def load_config(repo: Path) -> dict:
     cfg = {name: {**base, **raw.get(name, {})} for name, base in DEFAULTS.items()}
     raw_cmds = raw.get("commands", {})
     # [commands.acceptance_by] and [commands.extra] are tables, kept apart: every cfg["commands"] value is a string
-    cfg["commands"] = {k: str(v) for k, v in raw_cmds.items() if not isinstance(v, dict)}
+    cfg["commands"] = {k: land_mod.fill(str(v)) for k, v in raw_cmds.items() if not isinstance(v, dict)}
     cfg["acceptance"] = land_mod.acceptance_template(raw_cmds)
-    cfg["extra"] = land_mod.extra_cmds(raw_cmds)
+    cfg["extra"] = [(n, land_mod.fill(c)) for n, c in land_mod.extra_cmds(raw_cmds)]
     cfg["tiers"] = land_mod.tier_globs(raw)  # [tiers]: proven tests that rerun only inside a footprint, as at land
     cfg["plan"] = raw.get("plan") if isinstance(raw.get("plan"), dict) else {}  # plan_validate's keys, read-only
     cfg["periodic"] = periodic.config(raw)  # [gates.periodic]: slow gates on main in the background (X2, X13)
