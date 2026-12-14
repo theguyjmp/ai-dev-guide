@@ -2,16 +2,13 @@
 name: overhaul-check
 description: Decide whether a project needs a full overhaul, a partial rewrite, targeted refactors or nothing, by scoring architecture, quality, duplication, tests, dependencies, security, history, delivery and wordiness into a report with a verdict and repair-versus-rebuild hours. Use when the owner asks whether a project needs an overhaul or rewrite, or wants a full health or quality audit.
 ---
-> **RULE ZERO (the most important rule, ever):** the work must be valuable, well made, clean code that can be built
-> out and extended. A very solid foundation beats functionality depth: missing depth is acceptable, a weak foundation
-> is not. One owner per capability, typed data models, stable ids, clear extension seams, no second copy of anything;
-> never trade code quality, tests or gates for speed or feature count. Every brief this skill writes for an agent
-> quotes this rule at its top.
+> **RULE ZERO:** one owner per capability: never a second engine, store, authority or copy of anything.
 
 
 # overhaul-check
 
-**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); what it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`).
+What it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
 You decide, from numbers, whether PROJECT (the current working directory's repo, unless the owner names another) needs an overhaul. You are read-only on PROJECT: no edits, commits, pushes, deploys, installs of new tools, or Docker. The only file you write inside PROJECT is the report, left uncommitted. Do not ask the owner questions; take the recommended option and note it in one line.
 
@@ -19,51 +16,71 @@ A rewrite is expensive and repeats old mistakes unless something forces it. So t
 
 ## Step 1. Inputs (find them yourself)
 - PROJECT's root, language and toolchain, from its manifests (package.json, Cargo.toml, pyproject.toml, go.mod and so on).
-- PROJECT's CLAUDE.md, README, architecture or design docs, roadmap or feature map, and any bug ledger (BUGS.md, notes/, issues). Use grep and head only; do not read whole large files in this chat.
+- PROJECT's CLAUDE.md, README, architecture or design docs, roadmap or feature map, and any bug ledger (BUGS.md, notes/, issues).
 - The owner's CLAUDE.md rules and memory. Every owner rule is checked in dimension O.
-- Old fleet history if it exists (burn, outcome or context-watch output; hand-back folders): items landed per hour, tokens per item, rework passes.
+- Old fleet history if it exists (burn, outcome, context-watch, hand-backs): items landed per hour, tokens per item, rework passes.
+Read the docs with grep and head only; never whole large files in this chat.
 
 ## Step 2. Measure by script
-Run `py -3 -I ~/.claude/skills/overhaul-check/scripts/measure.py <PROJECT> --out <scratchpad>/measure.json`. Add `--depth 3` when the top two folder levels are too coarse to separate modules. It prints 13 lines, which are the only part you read in chat. The JSON holds: lines of code by language and module, test ratio, files over 500/1000/2000 lines, functions over 75/150 lines, duplication % and the worst file pairs, module import cycles, fan-in and fan-out, duplicate-capability file names (several stores, registries, configs and so on), TODO and suppression density, secret hits (file:line only), LLM call sites without `cache_control`, raw colors versus tokens, wordiness (filler-phrase hits per kLOC, comment ratio, docs words per kLOC, emoji, the wordiest files and docs), manifests, and git churn, fix share, reverts and hotspots.
+Run `py -3 -I ~/.claude/skills/overhaul-check/scripts/measure.py <PROJECT> --out <scratchpad>/measure.json`.
+Add `--depth 3` when the top two folder levels are too coarse to separate modules.
+It prints 13 lines, which are the only part you read in chat.
+The JSON holds lines of code by language and module, and the test ratio.
+It holds files over 500/1000/2000 lines, functions over 75/150 lines, duplication % and the worst file pairs.
+It holds module import cycles, fan-in and fan-out, and duplicate-capability file names (several stores, registries, configs).
+It holds TODO and suppression density, secret hits (file:line only), and LLM call sites without `cache_control`.
+It holds raw colors versus tokens, manifests, and git churn, fix share, reverts and hotspots.
+It holds wordiness: filler-phrase hits per kLOC, comment ratio, docs words per kLOC, emoji, the wordiest files and docs.
 
 ## Step 3. Run the project's own checks (read-only, at most 15 minutes each, low priority)
-Use only tools already installed and dependencies already present. Anything you cannot run is recorded as "not run: <reason>"; it is never a pass.
-- Build or compile from the current checkout (for example `cargo check`, `tsc --noEmit`, `go build ./...`, `npm run build` when it writes only to its usual output folder).
-- Lint and type check (for example clippy, eslint, ruff, mypy or pyright): count errors and warnings per kLOC.
-- The unit test suite, plus any other tests that need no network, credentials or running services: pass, fail and skip counts and the run time. End-to-end and integration tests that could reach prod, send mail or write a database are recorded as "not run: side effects". If it has failures, rerun only the failed tests once, so flaky tests are counted separately from real failures.
-- Dependency audit where the tool exists (`npm audit --json`, `cargo audit`, `pip-audit`): high and critical counts, plus majors behind for the main framework.
-- CI config: does a gate exist, and what does it run?
-- Keep each command's output small: write it to a scratch file and read only the counts with grep or tail.
+Use only tools already installed and dependencies already present.
+Anything you cannot run is recorded as "not run: <reason>"; it is never a pass.
+Build or compile from the current checkout (for example `cargo check`, `tsc --noEmit`, `go build ./...`).
+`npm run build` is fine when it writes only to its usual output folder.
+Run lint and type check (for example clippy, eslint, ruff, mypy or pyright): count errors and warnings per kLOC.
+Run the unit test suite, plus other tests needing no network, credentials or running services.
+Record pass, fail and skip counts and the run time.
+A test that could reach prod, send mail or write a database is "not run: side effects".
+On failures, rerun only the failed tests once, so flaky tests are counted apart from real failures.
+Run a dependency audit where the tool exists (`npm audit --json`, `cargo audit`, `pip-audit`).
+Record high and critical counts, plus majors behind for the main framework.
+Read the CI config: does a gate exist, and what does it run?
+Keep each command's output small: write it to a scratch file, read only counts with grep or tail.
 
 ## Step 4. Three auditors in parallel (skip if PROJECT is under 5,000 LOC; then do this yourself)
-Write each brief to the scratchpad and launch the three agents in the background with "Read and do <brief path>." Do not tell them a suspected verdict. Each one reads measure.json by key (`py -3 -c` or grep), never whole. Each one writes its findings file and hands back three lines.
+Write each brief to the scratchpad. Launch the three agents in the background, each told to read and do its brief.
+Do not tell them a suspected verdict. Each one reads measure.json by key (`py -3 -c` or grep), never whole.
+Each one writes its findings file and hands back three lines.
 
-- **Architecture and organization (Opus, 80 calls):** "Read measure.json (module graph, modules, largest files, duplicate-capability names) and PROJECT's docs. Then map the real layers and owners from the code. Report, with file:line for each:
-  1. the intended architecture against the real one;
-  2. import cycles and layer leaks (UI reaching storage, core reaching UI);
-  3. god modules;
-  4. capabilities implemented twice (state stores, registries, undo, pickers, config, HTTP clients). measure.json's duplicate-capability names are only leads; confirm each from the code, and list confirmed ones separately;
-  5. global mutable state;
-  6. hand-edited central lists;
-  7. folders that mix concerns;
-  8. naming drift.
-  For each roadmap item in the docs, say whether it fits the current seams, needs a local refactor, or needs a new architecture. Give one verdict per module: keep, refactor or rewrite, with a one-line reason. Write <scratchpad>/check-arch.md."
-- **Code quality and security sample (Opus, 80 calls):** "Read measure.json. Read the first 200 lines of each of the 10 longest functions, the duplicated span of the 5 worst duplicate pairs, and 10 random non-test files (at most 300 lines each). Rate each file on these points, each with file:line:
-  1. error handling (swallowed errors, panics or unwraps on user paths);
-  2. state handling and races;
-  3. dead code;
-  4. magic values;
-  5. test quality (do tests wait on real results, or on proxies and sleeps; do they mock the thing they test);
-  6. how readable it is to a new agent;
-  7. wordiness (AI slop): comments that restate the code, filler in docs, READMEs, UI text and error messages, wrappers that only pass through, and docs nobody acts on. Start from measure.json's slop block, and quote the worst 5 with file:line.
-  For security, check the secret hits without ever printing a value, injection (SQL, shell, path, HTML), authz holes, unsafe deserialization, and data leaving the machine. Write <scratchpad>/check-quality.md."
-- **History (Sonnet, 60 calls):** "From git (measure.json's git block), the bug ledger and the issue tracker (`gh issue list --state all --limit 500 --json number,title,labels,state,createdAt,closedAt` if a GitHub remote exists), measure:
-  1. open and closed bug counts and bugs per kLOC;
-  2. recurring bug patterns (same root cause 3 or more times) with their ids;
-  3. bugs that came back after a fix;
-  4. the files where fixes concentrate;
-  5. the median time to close.
-  Also measure owner feedback themes, and the old fleet's landed-per-hour and tokens-per-item figures if they exist. Write <scratchpad>/check-history.md."
+**Architecture and organization (Opus, 80 calls).** Give file:line for every finding.
+Read measure.json (module graph, modules, largest files, duplicate-capability names) and PROJECT's docs.
+Then map the real layers and owners from the code. Compare the intended architecture with the real one.
+Find import cycles and layer leaks (UI reaching storage, core reaching UI).
+Find god modules, global mutable state, hand-edited central lists, folders that mix concerns and naming drift.
+Find capabilities implemented twice (state stores, registries, undo, pickers, config, HTTP clients).
+measure.json's duplicate-capability names are only leads; confirm each from the code, and list confirmed ones separately.
+For each roadmap item, say: fits current seams, needs a local refactor, or needs a new architecture.
+Give one verdict per module: keep, refactor or rewrite, with a one-line reason. Write <scratchpad>/check-arch.md.
+
+**Code quality and security sample (Opus, 80 calls).** Read measure.json.
+Read the first 200 lines of each of the 10 longest functions. Read the duplicated span of the 5 worst duplicate pairs.
+Read 10 random non-test files (at most 300 lines each).
+Rate each file, with file:line, on error handling (swallowed errors, panics or unwraps on user paths).
+Rate it also on state handling and races, dead code, magic values and readability to a new agent.
+Rate test quality: real results, not proxies and sleeps; no mocking of the thing under test.
+Rate wordiness (AI slop), starting from measure.json's slop block, and quote the worst 5 with file:line.
+Wordiness means comments that restate the code, and filler in docs, READMEs, UI text and error messages.
+It also means wrappers that only pass through, and docs nobody acts on.
+For security, check the secret hits without ever printing a value.
+Check injection (SQL, shell, path, HTML), authz holes, unsafe deserialization, and data leaving the machine.
+Write <scratchpad>/check-quality.md.
+
+**History (Sonnet, 60 calls).** From git (measure.json's git block), the bug ledger and the issue tracker, measure the following.
+Use `gh issue list --state all --limit 500 --json number,title,labels,state,createdAt,closedAt` if a GitHub remote exists.
+Measure open and closed bug counts and bugs per kLOC. Measure recurring bug patterns (same root cause 3 or more times) with their ids.
+Find bugs that came back after a fix, and the files where fixes concentrate. Measure the median time to close.
+Also measure owner feedback themes, and the old fleet's landed-per-hour and tokens-per-item figures if they exist.
+Write <scratchpad>/check-history.md.
 
 Wait for all three with no polling; a "still waiting" notice gets no tool call. Read only each file's findings list, not the agents' transcripts.
 
@@ -87,28 +104,36 @@ Wait for all three with no polling; a "still waiting" notice gets no tool call. 
 | O | Owner rules | 1 violation class | an LLM call path without prompt caching, or raw styles where tokens exist | any modesty, data-consent or secrets violation |
 
 ## Step 6. Verdict (the smallest one that fits)
-W is fixed by a sweep and a slop lint, so it adds fix-list items but never counts toward PARTIAL REWRITE or OVERHAUL.
+W is fixed by a sweep and a slop lint. It adds fix-list items but never counts toward PARTIAL REWRITE or OVERHAUL.
 - **NO ACTION:** no dimension at 2 or above.
-- **TARGETED REFACTOR:** any dimension at 2 or above, but A and F at 1 or below, and every fix stays inside one module.
-- **PARTIAL REWRITE:** A, G or F at 2 or above, but confined to modules holding under a third of the code. Name the modules. Rewrite them behind their interfaces; keep the rest.
-- **OVERHAUL:** A or F at 3, or A at 2 or above plus two of U, B, T or F at 2 or above, or five or more dimensions at 2 or above. On top of that, both of these must hold:
-  1. **What a refactor cannot fix:** a list of the specific defects that only a rebuild removes (for example the core data model, a cycle through every layer, a framework at end of life). If this list is empty, the verdict drops to PARTIAL REWRITE.
-  2. **Repair against rebuild, both in total agent-hours:**
-     - Repair = fix packets × agent-hours per packet (1, or the old fleet's measured rate) × passes per packet (1.5, or measured).
-     - Rebuild = functions (from the feature map, routes or commands) ÷ functions per builder-hour × passes per function, plus 60 agent-hours for M0.
-     - Use the overhaul-plan defaults (1 function per builder-hour, 1.5 passes) where nothing is measured, marked ASSUMED.
-     - Neither side is divided by fleet size. Wall-clock hours may be shown beside them but never decide the verdict.
-     - OVERHAUL needs repair to be at least 60% of rebuild. Never in days.
+- **TARGETED REFACTOR:** a dimension at 2 or above, A, F at 1 or below, each fix in one module.
+- **PARTIAL REWRITE:** A, G or F at 2 or above, confined to modules under a third of the code.
+For a PARTIAL REWRITE, name the modules, rewrite them behind their interfaces, and keep the rest.
+OVERHAUL needs one trigger and both proofs below.
+Trigger 1: A or F at 3. Trigger 2: A at 2 or above, plus two of U, B, T or F at 2 or above.
+Trigger 3: five or more dimensions at 2 or above.
+Proof 1 is what a refactor cannot fix: the specific defects only a rebuild removes.
+Examples: the core data model, a cycle through every layer, a framework at end of life.
+If this list is empty, the verdict drops to PARTIAL REWRITE.
+Proof 2 compares repair against rebuild, both in total agent-hours.
+Repair = fix packets × agent-hours per packet × passes per packet.
+Defaults: 1 agent-hour per packet, or the old fleet's measured rate; 1.5 passes, or measured.
+Rebuild = functions ÷ functions per builder-hour × passes per function, plus 60 agent-hours for M0.
+Count functions from the feature map, routes or commands.
+Use the overhaul-plan defaults (1 function per builder-hour, 1.5 passes) where nothing is measured, marked ASSUMED.
+Neither side is divided by fleet size. Wall-clock hours may be shown beside them but never decide the verdict.
+OVERHAUL needs repair to be at least 60% of rebuild. Never in days.
 
 ## Step 7. Report
 Write `<PROJECT>/OVERHAUL-CHECK.md` (do not commit it); overhaul-plan reads it from there. Keep it to about two pages:
 1. The verdict in one line, and the three numbers that decided it.
 2. The scorecard: dimension, score, numbers, worst file:line examples.
 3. A per-module table: module, LOC, keep, refactor or rewrite, and the reason.
-4. For OVERHAUL: the "what a refactor cannot fix" list, and repair against rebuild hours. For any other verdict: the ranked fix list, one line each (where, defect, fix, hours).
-5. What must survive any rebuild: data formats, proven libraries, tests worth keeping, and the hard-won fixes from the bug history.
-6. Not run: every check you could not run, and why.
-7. A pointer to measure.json and the three findings files. Copy them next to the report as OVERHAUL-CHECK-data/ so overhaul-plan can use them.
+4. For OVERHAUL: the "what a refactor cannot fix" list, and repair against rebuild hours.
+5. For any other verdict: the ranked fix list, one line each (where, defect, fix, hours).
+6. What must survive any rebuild: data formats, proven libraries, tests worth keeping, hard-won bug fixes.
+7. Not run: every check you could not run, and why.
+8. A pointer to measure.json and the three findings files, copied to OVERHAUL-CHECK-data/ for overhaul-plan.
 
 ## Step 8. Chat reply (four lines at most)
 1. The report path.

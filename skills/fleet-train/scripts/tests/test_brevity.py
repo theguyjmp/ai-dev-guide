@@ -350,6 +350,35 @@ class SessionStart(Project):
         self.assertEqual(run(self.d, "--session-start", stdin={"cwd": str(self.d)}).stdout, "")
 
 
+class RuleWords(unittest.TestCase):
+    def words(self, n: int) -> str:
+        return " ".join(["w"] * n)
+
+    def test_a_list_item_of_twenty_words_is_refused_and_nineteen_pass(self):
+        self.assertEqual(bc.rule_words(f"1. {self.words(20)}\n"), 20)
+        self.assertEqual(bc.rule_words(f"- {self.words(19)}\n* {self.words(5)}\n"), 19)
+        caps = {"rule_words": 19}
+        self.assertTrue(bc.judge("a.md", bc.measure(f"1. {self.words(20)}", caps, bc.Ctx()), caps, {}, None))
+        self.assertEqual(bc.judge("a.md", bc.measure(f"1. {self.words(19)}", caps, bc.Ctx()), caps, {}, None), [])
+
+    def test_an_enforced_tag_does_not_count_and_a_continuation_line_does(self):
+        self.assertEqual(bc.rule_words(f"1. {self.words(19)} (enforced: some_check.py x)\n"), 19)
+        self.assertEqual(bc.rule_words(f"1. {self.words(10)}\n   {self.words(10)}\n"), 20)
+        self.assertEqual(bc.rule_words(f"- {self.words(10)}\n- {self.words(10)}\n"), 10)
+
+    def test_a_prose_sentence_counts_but_headings_tables_code_and_front_matter_do_not(self):
+        text = f"---\ndescription: {self.words(40)}\n---\n# {self.words(30)}\n| {self.words(30)} |\n" \
+               f"```\n{self.words(30)}\n- {self.words(30)}\n```\nShort one. {self.words(12)}\n{self.words(8)}.\n"
+        self.assertEqual(bc.rule_words(text), 20)
+        self.assertEqual(bc.rule_words("See `a very long inline code span` here.\n"), 3)
+        self.assertEqual(bc.rule_words(f"{self.words(19)}? {self.words(19)}!\n"), 19)
+
+    def test_a_rule_over_the_cap_is_refused_even_when_the_file_was_longer_before(self):
+        caps = {"rule_words": 19}
+        now = {"rule_words": 25}
+        self.assertTrue(bc.judge("a.md", now, caps, {}, {"rule_words": 30}))
+
+
 class Shipped(unittest.TestCase):
     def test_the_scripts_hold_their_own_limits(self):
         self.assertEqual(bc.breaches(HERE), [])

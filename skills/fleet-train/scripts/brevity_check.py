@@ -21,9 +21,13 @@ DATED_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:20\d\d-\d\d-\d\d|\d\d:\d\d(?::\d\d)
 READ_WHOLE = re.compile(r"\b[Rr]ead(?: first:| whole)? ([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b")
 RULE_LINE = re.compile(r"^\s*\d+\.\s+(.+)$", re.M)
 TAG = re.compile(r"\(enforced:[^)]*\)")
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+CODE_SPAN = re.compile(r"`[^`]*`")
+LIST_ITEM = re.compile(r"^(\s*)(?:\d+\.|[-*])\s+(.*)$")
+FENCE = re.compile(r"^\s*(```|~~~)")
 COPY_GLOBS = ("*-next.py", "*.bak*", "state/*.py", "state/*.bak*")
 RULE_MIN_WORDS = 4  # a shorter rule is a phrase, too common to call a restatement
-NO_ALLOWANCE = ("restated", "read_whole_lines", "read_whole_words", "parse_errors")  # today's rules, files, parse
+NO_ALLOWANCE = ("rule_words", "restated", "read_whole_lines", "read_whole_words", "parse_errors")  # today's rules, files, parse
 TOTALS = {"events_max_bytes": 5_000_000, "live_notes_words": 60000}
 EVENTS = "state/events.jsonl"
 CODE = {"comment_share": 0.2, "dated_comments": 0, "parse_errors": 0}
@@ -99,6 +103,55 @@ def norm(text: str) -> str:
 def rules_of(text: str) -> list[str]:
     """The numbered rules long enough to recognise elsewhere, normalized."""
     return [r for r in (norm(TAG.sub("", m)) for m in RULE_LINE.findall(text)) if len(r.split()) >= RULE_MIN_WORDS]
+
+
+def rule_sizes(text: str) -> list[tuple[int, int]]:
+    """(line, words) per rule: a list item with its indented lines, or a prose sentence; tags and fences skipped."""
+    out: list[tuple[int, int]] = []
+    item: list = []
+    para: list = []
+
+    def close() -> None:
+        nonlocal item, para
+        if item:
+            out.append((item[0], len(TAG.sub("", item[1]).split())))
+        if para:
+            for sentence in SENTENCE_END.split(TAG.sub("", CODE_SPAN.sub("x", para[1]))):
+                out.append((para[0], len(sentence.split())))
+        item, para = [], []
+
+    lines, fenced, i = text.splitlines(), False, 0
+    if lines and lines[0].strip() == "---":
+        end = next((k for k in range(1, len(lines)) if lines[k].strip() == "---"), -1)
+        i = end + 1 if end > 0 else 0
+    for n in range(i, len(lines)):
+        line = lines[n]
+        indent = len(line) - len(line.lstrip())
+        if FENCE.match(line):
+            close()
+            fenced = not fenced
+        elif fenced:
+            continue
+        elif m := LIST_ITEM.match(line):
+            close()
+            item = [n + 1, m.group(2)]
+            item_indent = len(m.group(1))
+        elif item and line.strip() and indent > item_indent:
+            item[1] += " " + line
+        elif not line.strip() or line.lstrip().startswith(("#", "|")):
+            close()
+        else:
+            if item:
+                close()
+            para = para or [n + 1, ""]
+            para[1] += " " + line
+    close()
+    return out
+
+
+def rule_words(text: str) -> int:
+    """The most words in any one rule."""
+    return max((w for _, w in rule_sizes(text)), default=0)
 
 
 def glob_re(glob: str) -> re.Pattern:
@@ -177,6 +230,7 @@ SIMPLE = {
     "first_line_words": lambda t, c: len(t.splitlines()[0].split()) if t.strip() else 0,
     "section_words": lambda t, c: max((len(s.split()) for s in re.split(r"^## ", t, flags=re.M)[1:]), default=0),
     "rules": lambda t, c: len(RULE_LINE.findall(t)),
+    "rule_words": lambda t, c: rule_words(t),
     "restated": restated,
     "read_whole_lines": lambda t, c: max((len(x.splitlines()) for x in read_whole(t, c)), default=0),
     "read_whole_words": lambda t, c: max((len(x.split()) for x in read_whole(t, c)), default=0),

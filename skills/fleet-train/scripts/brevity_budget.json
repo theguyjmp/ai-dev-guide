@@ -28,6 +28,18 @@
    "words": 400
   },
   {
+   "glob": "RULES.md",
+   "rule_words": 19
+  },
+  {
+   "glob": "skills/**/SKILL.md",
+   "rule_words": 19
+  },
+  {
+   "glob": "skills/fleet-train/CYCLE.md",
+   "rule_words": 19
+  },
+  {
    "glob": "notes/RUNBOOK.md",
    "section_words": 400
   },

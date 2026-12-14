@@ -1,5 +1,8 @@
 # overhaul-build changelog
 
+## Rule brevity pass 2026-12-13
+SKILL.md and overhaul-difference/SKILL.md: every rule is at most 19 words. Long rules split in two; commands moved into code blocks, stack tools and supervise exit codes into tables. Dropped detail: "a red main is BAD" (verdict.py states it), the `.overhaul/state.json` attempts note (drive.py), "the function goes needs-plan" on an over-budget brief (Exit 3 intro), "with a brief it generates" (drive.py intro), `start_build` (beside `keep_branch`). The RULE ZERO block is one line; its sentence that every brief quotes it is gone. List items fell from 87 to 39: commands, exit codes and stack tools are in code blocks and tables, details in prose.
+
 ## A plan can no longer send a builder into a dead end, 2026-12-12
 `plan_validate.check_deferred_green` refuses a row whose acceptance test says it goes green with a later row that waits
 on it (that row cannot land alone). `entry_match.cross_problems`: waiting on a row that only extends a shared entry no
