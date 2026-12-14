@@ -55,6 +55,11 @@ On a miss trace one row from claim to landing; never add rows to look busy.
 When supply is the limit, the manager splits blocked rows by class, one manager agent each.
 Classes: parked behind a stuck chain, test cycles, test contradictions, a size cap, needing a ruling.
 Each works in its own worktree; teams land in a set order, each rebased on the one before.
+Size room is checked before work is handed out, not only at landing.
+Each crate's and module tree's room comes from the product's own size-cap scan, never a copied number.
+A row waits unless its area fits a large row plus an average row per row queued ahead.
+Each full area gets one split task for the manager to rule; that split's own rows go through.
+A missing or old room reading holds nothing.
 
 | Setting | Meaning |
 |---|---|
