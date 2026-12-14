@@ -1,17 +1,20 @@
 # overhaul-build changelog
 
-<<<<<<< HEAD
 ## Rule brevity pass 2026-12-13
 SKILL.md and overhaul-difference/SKILL.md: every rule is at most 19 words. Long rules split in two; commands moved into code blocks, stack tools and supervise exit codes into tables. Dropped detail: "a red main is BAD" (verdict.py states it), the `.overhaul/state.json` attempts note (drive.py), "the function goes needs-plan" on an over-budget brief (Exit 3 intro), "with a brief it generates" (drive.py intro), `start_build` (beside `keep_branch`). The RULE ZERO block is one line; its sentence that every brief quotes it is gone. List items fell from 87 to 39: commands, exit codes and stack tools are in code blocks and tables, details in prose.
-=======
+
 ## Studio spec rows, 2026-12-12
-`plan_validate` accepts `studio/<pkg>/e2e/<stem>.spec.ts::test_<stem>_<words>` acceptance beside `tests/acceptance`; the
-new `spec_ts.py` is the one reader of spec files (test declarations and blocks, `holds()` and `surface()` calls; comments
-and literals are masked). The stem is the id lower-cased with `.` as `_` (RS54.12a -> rs54_12a). A cited P id needs a
-`holds("Pnn")` call in the named test (a comment does not count); spec rows need no property file or conftest.
-`entry_match`: `ui: studio <surface-id>` needs a `surface("<id>")` call in a named spec test; not cross-checked.
-Tests: test_spec_rows (20 new).
->>>>>>> d6bc05d (overhaul-build: Studio spec rows: surface entries checked in spec tests only; mixed-plan property tests; changelog)
+`plan_validate` accepts `studio/<pkg>/e2e/<stem>.spec.ts::test_<stem>_<words>` acceptance beside `tests/acceptance`;
+the new `spec_ts.py` is the one reader of spec files (test declarations, `holds()` and `surface()` calls; comments and
+literals are masked, a `/` after `return`, `typeof` and the like starts a regex; broken source never raises). The stem
+is the id lower-cased with `.` as `_` (RS54.12a -> rs54_12a). A cited P id needs a `holds("Pnn")` call in the named
+test (a comment does not count, also in a row that has Python or Rust tests too); spec rows need no property file or
+conftest. `entry_match`: `ui: studio <surface-id>` needs a `surface("<id>")` call in a named spec test; surfaces are
+not cross-checked and own no verb. `land.py`: a builder may not edit a spec (`is_plan_path`); a spec never runs under
+the default acceptance template (`tmpl_for` raises; plan_validate says so first), so it needs an `acceptance_by` glob
+with `{file}`. The main guard hook takes its spec pattern from `spec_ts.path_ere()` when `drive.install_guard`
+installs it.
+Tests: test_spec_rows (28 new), test_main_guard (1 new).
 
 ## A plan can no longer send a builder into a dead end, 2026-12-12
 `plan_validate.check_deferred_green` refuses a row whose acceptance test says it goes green with a later row that waits

@@ -65,6 +65,7 @@ import periodic  # noqa: E402  beside this script: [gates.periodic]
 import priority  # noqa: E402  beside this script: Windows process priority classes
 import remote  # noqa: E402  beside this script: [harness.remote] builder slots on a second machine
 import router  # noqa: E402  beside this script: failure classes routed to their fix
+import spec_ts  # noqa: E402  beside this script: the Studio spec path rule the main guard is built from
 import stack  # noqa: E402  beside this script: [harness] stacked_starts, builds on reviewed dep branches
 import worker  # noqa: E402  beside this script: lean claude launch, stream-json watch
 from write_guard import in_paths  # noqa: E402  beside this script: the per-pass write limits hook
@@ -1654,7 +1655,7 @@ class Driver(mainred.MainRed):
         for name, cmd in self.cfg["commands"].items():
             if name == "acceptance":  # per test file: [commands.acceptance_by] may give a file its own template
                 cmd = self.cfg.get("acceptance") or cmd
-            if "{test}" in str(cmd):  # the exact commands the gate runs ({test}, {file}, {stem}, {node} filled)
+            if any(p in str(cmd) for p in land_mod.PLACEHOLDERS):  # the exact commands the gate runs, filled in
                 lines += [f"- {name}: `{c}`" for _, c in land_mod.acceptance_cmds(cmd, f.acceptance)]
             else:
                 lines.append(f"- {name}: `{cmd}`")
@@ -4064,14 +4065,19 @@ class Driver(mainred.MainRed):
         self.say(f"marked proven {fid}")
 
 
+def guard_body() -> bytes:
+    """The main guard hook as installed: guard/reference-transaction with the Studio spec pattern filled in."""
+    text = (HERE / "guard" / "reference-transaction").read_bytes().decode("utf-8")
+    return text.replace("@SPEC_ERE@", spec_ts.path_ere()).encode("utf-8")
+
+
 def install_guard(repo: Path) -> None:
     """Install guard/reference-transaction into the repo's git hooks (shared by every worktree): outside the harness,
     main may only move forward with plan data and configuration (spec/, tests/acceptance/, overhaul.toml, ...)."""
-    src = HERE / "guard" / "reference-transaction"
     common = Path(git(repo, "rev-parse", "--git-common-dir").strip())
     hooks = (common if common.is_absolute() else repo / common) / "hooks"
     dst = hooks / "reference-transaction"
-    body = src.read_bytes()
+    body = guard_body()
     if not dst.is_file() or dst.read_bytes() != body:
         hooks.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(body)

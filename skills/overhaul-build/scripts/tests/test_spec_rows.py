@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import entry_match  # noqa: E402
+import land  # noqa: E402
 import plan_validate  # noqa: E402
 import spec_ts  # noqa: E402
 from tests.test_plan_validate import FAST, OK, Base  # noqa: E402
@@ -82,17 +83,38 @@ class SpecReader(unittest.TestCase):
 
     def test_block_runs_to_the_matching_close_through_strings_templates_regexes_and_comments(self):
         self.assertEqual(set(spec_ts.tests(GOOD)), {"test_rs54_12a_flat_pattern", "test_rs54_12a_other"})
-        first = spec_ts.block(GOOD, "test_rs54_12a_flat_pattern")
-        self.assertTrue(first.startswith("test(") and first.endswith("})"), first)
+        first = plan_validate.test_block(GOOD, "test_rs54_12a_flat_pattern", PATH)
+        self.assertTrue(first.startswith("test(") and first.endswith("});"), first)
         self.assertNotIn("other", first)
         self.assertEqual(spec_ts.literals(GOOD, "test_rs54_12a_flat_pattern", "holds"), ["P01", "P02"])
         self.assertEqual(spec_ts.literals(GOOD, "test_rs54_12a_flat_pattern", "surface"), ["sheet-metal-flat"])
         self.assertEqual(spec_ts.literals(GOOD, "test_rs54_12a_other", "holds"), ["P02"])  # a comment, a regex and a
         self.assertEqual(spec_ts.literals(GOOD, "test_rs54_12a_other", "surface"), [])  # template are not calls
-        self.assertEqual(spec_ts.block(GOOD, "test_rs54_12a_missing"), "")
+        self.assertEqual(plan_validate.test_block(GOOD, "test_rs54_12a_missing", PATH), "")
+
+    def test_a_slash_after_a_keyword_starts_a_regex_and_leaks_nothing_into_the_next_test(self):
+        text = ('test("test_a_x", async () => {\n  const f = (s) => { return /"/.test(s); };\n'
+                '  surface("one");\n});\ntest("test_a_y", async () => {\n  holds("P01");\n});\n')
+        self.assertEqual(set(spec_ts.tests(text)), {"test_a_x", "test_a_y"})
+        self.assertEqual(spec_ts.literals(text, "test_a_x", "holds"), [])
+        self.assertEqual(spec_ts.literals(text, "test_a_y", "holds"), ["P01"])
+        for kw in ("typeof", "case", "do", "else", "in", "of", "void", "yield", "await", "delete", "instanceof", "new"):
+            text = f'test("test_a_x", async () => {{ x = {kw} /"/; }});\ntest("test_a_y", () => {{ holds("P01"); }});\n'
+            self.assertEqual(set(spec_ts.tests(text)), {"test_a_x", "test_a_y"}, kw)
+        divided = 'test("test_a_x", () => { x = a / 2; holds("P01"); y = b / "c".length; });'
+        self.assertEqual(spec_ts.literals(divided, "test_a_x", "holds"), ["P01"])
+
+    def test_broken_source_is_not_a_traceback(self):
+        for text in ('test("abc', 'test("a", () => { x = "a\\', "test(\"a\", () => { `abc\\", 'test("a\n"); holds("b")',
+                     "test(\"a\", () => { holds(\"P01\"", "/*", "test(", 'test("a", () => { x = /[\\', "`${"):
+            spec_ts.mask(text)
+            self.assertIsInstance(spec_ts.tests(text), dict)
+            self.assertEqual(spec_ts.literals(text, "a", "holds") in ([], ["P01"]), True)
+        self.assertEqual(spec_ts.tests('test("abc'), {})
+        self.assertEqual(spec_ts.tests('test("a\n"); holds("b")'), {})  # the name does not run into a later quote
 
     def test_a_comment_line_above_the_test_belongs_to_its_block(self):
-        self.assertTrue(spec_ts.block(GOOD, "test_rs54_12a_other").startswith("// holds"))
+        self.assertTrue(plan_validate.test_block(GOOD, "test_rs54_12a_other", PATH).startswith("// holds"))
 
     def test_only_a_double_quoted_literal_first_argument_counts(self):
         text = ("test('test_a_b', async () => { holds('P01'); surface(`x`); holds(id); xholds(\"P01\"); "
@@ -159,9 +181,21 @@ class SpecRows(unittest.TestCase):
         self.assertEqual(p.text(Plan.property), "")  # SpecPlan covers the conftest rule through the whole gate
         self.assertNotIn("property", p.rows[0])
 
+    def test_a_mixed_row_proves_patterns_in_its_spec_not_in_a_python_or_rust_comment(self):
+        p = Plan(acceptance=f"`{PATH}::test_rs54_12a_other`; `tests/acceptance/a.rs::t`")
+        (p.repo / "tests/acceptance").mkdir(parents=True, exist_ok=True)
+        (p.repo / "tests/acceptance/a.rs").write_text("// P01 proves the pick\n#[test]\nfn t() {}\n", encoding="utf-8")
+        p.rows[0]["tests"].append(("tests/acceptance/a.rs::t", "t"))
+        self.assertIn("pattern P01 is not proven in its spec", p.text(Plan.rules))
+
     def test_a_surface_entry_is_checked_in_spec_tests_only(self):
         p = Plan(path="tests/acceptance/a.rs", acceptance="`tests/acceptance/a.rs::t`", spec="#[test]\nfn t() {}\n")
         self.assertEqual(p.text(Plan.entry), "")
+
+    def test_the_fault_hook_check_reads_a_spec_block(self):
+        hit = plan_validate.test_block(GOOD, "test_rs54_12a_flat_pattern", PATH)
+        self.assertIn("surface(", hit)
+        self.assertEqual(plan_validate.test_block(GOOD, "test_rs54_12a_flat_pattern", "tests/acceptance/a.py"), "")
 
     def test_the_kind_is_decided_by_path(self):
         self.assertTrue(spec_ts.is_spec(PATH))
@@ -204,7 +238,9 @@ Domain rules: -
 """
 STUDIO_TOML = (f"[commands]\ntest = '{OK}'\nacceptance = '{OK} {{test}}'\nlint = '{OK}'\ndup = '{OK}'\n"
                f"literals = '{FAST}'\n"
-               f"shape = '{FAST}'\ncycles = '{FAST}'\nentry_lint = '{FAST}'\n[limits]\nmax_parallel = 4\n"
+               f"shape = '{FAST}'\ncycles = '{FAST}'\nentry_lint = '{FAST}'\n"
+               "[commands.acceptance_by]\n\"studio/**/e2e/*.spec.ts\" = 'pnpm -C studio check --specs {file}'\n"
+               "[limits]\nmax_parallel = 4\n"
                "[paths]\nfunctions = 'spec/FUNCTIONS.md'\npatterns = 'spec/PATTERNS.md'\n")
 
 
@@ -252,6 +288,12 @@ class SpecPlan(Base):
     def test_a_dotted_spec_row_validates_clean(self):
         self.assertEqual(self.problems(self.plan()), [])
 
+    def test_a_spec_with_no_acceptance_by_glob_is_a_problem_not_a_cargo_run(self):
+        root = self.plan()
+        toml = root / "overhaul.toml"
+        toml.write_text(toml.read_text(encoding="utf-8").replace("studio/**/e2e/", "other/"), encoding="utf-8")
+        self.only(self.problems(root), "is a Studio spec but no [commands.acceptance_by] glob matches it")
+
     def test_planted_bad_variants_each_fail_clearly(self):
         bad = {
             "no holds": (dict(spec=GOOD.replace('await holds("P01");', "")), "pattern P01 is not proven in its spec"),
@@ -262,6 +304,42 @@ class SpecPlan(Base):
         for name, (kw, needle) in bad.items():
             with self.subTest(name):
                 self.only(self.problems(self.plan(**kw)), needle)
+
+
+class LandSide(unittest.TestCase):
+    NODE = f"{PATH}::test_rs54_12a_flat_pattern"
+    BY = {"default": "pytest {test}", "by": [("studio/**/e2e/*.spec.ts", "pnpm -C studio check --specs {file}")],
+          "heavy": None}
+
+    def test_a_spec_never_runs_under_the_default_template(self):
+        want = f"pnpm -C studio check --specs {PATH}"
+        self.assertEqual(land.acceptance_cmds(self.BY, [self.NODE]), [(self.NODE, want)])
+        for template in ("pytest {test}", {**self.BY, "by": []}):
+            with self.assertRaises(land.LandFail):
+                land.acceptance_cmds(template, [self.NODE])
+        self.assertEqual(land.acceptance_cmds("pytest {test}", ["tests/acceptance/a.py::t"])[0][1], "pytest t")
+
+    def test_a_builder_may_not_edit_a_spec_or_plan_data(self):
+        for path in (PATH, "studio/app/e2e/u1.spec.ts", "spec/FUNCTIONS.md", "tests/acceptance/a.rs", "overhaul.toml"):
+            self.assertTrue(land.is_plan_path(path), path)
+        for path in ("studio/teams/fab/x.ts", "src/a.py", "studio/specs.md"):
+            self.assertFalse(land.is_plan_path(path), path)
+
+
+class CrossOwners(unittest.TestCase):
+    def test_a_surface_row_owns_no_verb(self):
+        rows = [{"id": "A", "entry": "ui: studio app"}, {"id": "B", "entry": "cli: app"},
+                {"id": "C", "entry": "cli: tool other"}]
+        real = entry_match.read_calls
+        entry_match.read_calls = lambda repo, r: (["app"] if r["id"] == "C" else [], set(), [])
+        matches = entry_match.matches
+        entry_match.matches = lambda kind, calls, parts, uses=(): (any(c in parts for c in calls), "")
+        try:
+            p = entry_match.cross_problems(Path("."), rows, "F", lambda rid: {"A"} if rid == "C" else set())
+        finally:
+            entry_match.read_calls, entry_match.matches = real, matches
+        self.assertEqual(len(p), 1, p)
+        self.assertIn("add B to deps", p[0])
 
 
 if __name__ == "__main__":

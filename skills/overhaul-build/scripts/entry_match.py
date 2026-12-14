@@ -27,6 +27,7 @@ import rust_tests  # beside this script: which group root builds a grouped test 
 import spec_ts  # beside this script: the one reader of Studio spec files
 
 HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+VERB_KINDS = ("cli", "http", "lib")  # the entries other rows can drive; a studio surface is not one of them
 ANY = object()  # a call argument that is not a string literal
 
 
@@ -244,7 +245,7 @@ def entry_problems(repo, rows, flabel):
         calls, uses, rust_files = read_calls(repo, r)
         if kind == "lib" and not rust_files:
             continue  # a library entry is checked in Rust tests only
-        if kind == "studio" and not any(spec_ts.is_spec(item.split("::")[0]) for item, _ in r["tests"]):
+        if kind == "studio" and not any(spec_ts.is_spec(item.split("::")[0]) for item, _ in r.get("tests") or []):
             continue  # a surface entry is checked in spec tests only
         where = f"{flabel}:{r.get('line', '?')}: {r.get('id', '?')}"
         ok, hint = matches(kind, calls, parts, uses)
@@ -270,8 +271,9 @@ def cross_problems(repo, rows, flabel, waits_on):
     problems = []
     entries = [(r.get("id", "?"), *tokens(r.get("entry", ""))) for r in rows]
     owners = {}  # one entry may be several rows' (a verb a later row extends), in plan order: the first creates it
-    for oid, _, parts in entries:
-        owners.setdefault(tuple(parts or ()), []).append(oid)
+    for oid, kind, parts in entries:
+        if kind in VERB_KINDS:  # a surface is no verb: a `ui: studio app` row owns no `cli: app`
+            owners.setdefault(tuple(parts), []).append(oid)
     proven = {r.get("id") for r in rows if r.get("st") == "proven"}
     for r in rows:
         calls, uses, _ = read_calls(repo, r)

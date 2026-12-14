@@ -4,13 +4,15 @@
 # - Under the harness (OVERHAUL_HARNESS, set by drive.py and land.py and inherited by their children): allowed.
 # - Anyone else (the main chat, a manager, a planner, a side agent): main may only move forward, and each new commit may
 #   change only plan data and configuration: spec/, tests/acceptance/, tests/property/, overhaul.toml,
-#   .github/workflows/, dash/. A plan commit (subject starting "plan" or "m0") may also ADD code (new files, added
-#   lines: stubs, skeletons, wiring of a new module), never change or delete an existing line of code, except in a file
+#   .github/workflows/, dash/, and the Studio acceptance specs (@SPEC_ERE@ is filled in from spec_ts.path_ere() by
+#   drive.install_guard, the one owner of that pattern). A plan commit (subject starting "plan" or "m0") may also ADD
+#   code (new files, added lines: stubs, skeletons, wiring of a new module), never change or delete an existing line of code, except in a file
 #   that only plan or m0 commits ever touched (a pure plan stub).
 [ "$1" = "prepared" ] || exit 0
 [ -n "$OVERHAUL_HARNESS" ] && exit 0
 zero=0000000000000000000000000000000000000000
 plan_paths='^(spec/|tests/acceptance/|tests/property/|overhaul\.toml$|\.github/workflows/|dash/)'
+spec_paths='@SPEC_ERE@'
 rc=0
 while read -r old new ref; do
   # commits, merges and resets on a checked-out main are reported as refs/heads/main; HEAD lines are branch switches
@@ -28,6 +30,7 @@ while read -r old new ref; do
     # added<TAB>deleted<TAB>path against the first parent; binary files show "-"
     bad=$(git diff --numstat "$c^1" "$c" 2>/dev/null | while IFS='	' read -r a d p; do
       echo "$p" | grep -q -E "$plan_paths" && continue
+      echo "$p" | grep -q -E "$spec_paths" && continue
       if [ "$plan" = 1 ] && [ "$d" = "0" ]; then continue; fi
       # the root workspace manifest (members, test targets) is plan data for a plan commit
       if [ "$plan" = 1 ] && [ "$p" = "Cargo.toml" ]; then continue; fi

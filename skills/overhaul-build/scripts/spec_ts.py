@@ -4,17 +4,27 @@ Used by plan_validate.py (acceptance lookup, test block, pattern proof) and entr
 A spec row's acceptance item is `studio/<pkg>/e2e/<stem>[_<slug>].spec.ts::test_<stem>_<words>`; the test is declared
 `test("test_<stem>_<words>", async (...) => { ... });` and its block runs to the matching close of that call. Only
 code counts: comments are blanked and string, template and regex literals are masked before any call is found.
+Reading never raises: an unterminated literal or call is simply not a declaration or a call.
 """
 import re
 
 PATH_RE = r"studio/(?:teams/[a-z0-9-]+|[a-z0-9-]+)/e2e/[a-z0-9_]+\.spec\.ts"
 MASK = "\0"  # replaces the contents of a literal, so quotes and brackets inside it never count
-REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {""}  # a `/` after one of these starts a regex literal
+PREFIX, SUFFIX = "studio/", ".spec.ts"
+# a `/` after one of these tokens starts a regex literal, after any other (a name, `)`, `]`, a literal) it divides
+REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {"", "return", "typeof", "case", "do", "else", "in", "of", "void", "yield",
+                                              "await", "delete", "instanceof", "new"}
+WORD = re.compile(r"[\w$]+")
 
 
 def is_spec(path):
     """A path under studio/ ending in .spec.ts is a Playwright test; nothing else decides the kind."""
-    return path.startswith("studio/") and path.endswith(".spec.ts")
+    return path.startswith(PREFIX) and path.endswith(SUFFIX)
+
+
+def path_ere():
+    """The same rule as an ERE for `grep -E` (the main guard's hook), so the kind has one owner."""
+    return "^" + re.escape(PREFIX) + ".*" + re.escape(SUFFIX) + "$"
 
 
 def stem(rid):
@@ -39,6 +49,15 @@ def _blank(out, a, b, ch=" "):
             out[k] = ch
 
 
+def _scan(text, i, stop):
+    """Index where a literal body starting at `i` ends: at an unescaped `stop` character (or `${` for a template),
+    at a newline for a quoted string, or at the end of the text (an unterminated literal runs to there)."""
+    n = len(text)
+    while i < n and not stop(text, i):
+        i += 2 if text[i] == "\\" else 1
+    return min(i, n)
+
+
 def mask(text):
     """`text` with comments blanked and the contents of string, template and regex literals masked, same length."""
     out, n, i = list(text), len(text), 0
@@ -56,18 +75,14 @@ def mask(text):
             _blank(out, i, end)
             i = end
         elif c in "'\"":
-            j = i + 1
-            while j < n and text[j] != c and text[j] != "\n":
-                j += 2 if text[j] == "\\" else 1
+            j = _scan(text, i + 1, lambda t, k: t[k] in (c, "\n"))
             _blank(out, i + 1, j, MASK)
             i, prev = j + 1, c
         elif c == "`" or (c == "}" and resume and depth == resume[-1] + 1):
             if c == "}":
                 resume.pop()
                 depth -= 1
-            j = i + 1
-            while j < n and text[j] != "`" and not text.startswith("${", j):
-                j += 2 if text[j] == "\\" else 1
+            j = _scan(text, i + 1, lambda t, k: t[k] == "`" or t.startswith("${", k))
             _blank(out, i + 1, j, MASK)
             if text.startswith("${", j):
                 resume.append(depth)
@@ -77,12 +92,17 @@ def mask(text):
                 i = j + 1
             prev = c
         elif c == "/" and prev in REGEX_AFTER:
-            j, in_class = i + 1, False
-            while j < n and text[j] != "\n" and (in_class or text[j] != "/"):
-                in_class = (text[j] == "[") or (in_class and text[j] != "]")
-                j += 2 if text[j] == "\\" else 1
+            in_class = False
+
+            def end_of_regex(t, k):
+                nonlocal in_class
+                in_class = t[k] == "[" or (in_class and t[k] != "]")
+                return t[k] == "\n" or (t[k] == "/" and not in_class)
+            j = _scan(text, i + 1, end_of_regex)
             _blank(out, i + 1, j, MASK)
             i, prev = j + 1, "x"
+        elif m := WORD.match(text, i):
+            i, prev = m.end(), m.group()
         else:
             depth += (c == "{") - (c == "}")
             if not c.isspace():
@@ -102,8 +122,11 @@ def _close(masked, open_at):
 
 
 def _literal(text, masked, quote_at):
-    """The text of the double-quoted literal whose opening quote is at `quote_at`."""
-    return text[quote_at + 1:masked.index('"', quote_at + 1)]
+    """The text of the double-quoted literal whose opening quote is at `quote_at`; None if it is unterminated."""
+    end = quote_at + 1
+    while end < len(masked) and masked[end] == MASK:
+        end += 1
+    return text[quote_at + 1:end] if masked[end:end + 1] == '"' else None
 
 
 def _call_re(fn):
@@ -111,22 +134,15 @@ def _call_re(fn):
 
 
 def tests(text, masked=None):
-    """{test name: (start, end)} of each `test("<name>", ...)` call: start at `test`, end after its closing paren."""
+    """{test name: (start, end)} of each `test("<name>", ...)` call: start at `test`, end after its closing paren.
+    A call whose name literal is unterminated is not a declaration."""
     masked = masked or mask(text)
-    return {_literal(text, masked, m.end() - 1): (m.start(), _close(masked, m.start() + m.group(0).index("(")) + 1)
-            for m in _call_re("test").finditer(masked)}
-
-
-def block(text, name):
-    """The source of test `name` (its `test(...)` call, with the `//` comment lines just above it); '' if absent."""
-    span = tests(text).get(name)
-    if not span:
-        return ""
-    start = text.rfind("\n", 0, span[0]) + 1
-    above = text[:start].splitlines(keepends=True)
-    while above and above[-1].lstrip().startswith("//"):
-        start -= len(above.pop())
-    return text[start:span[1]]
+    found = {}
+    for m in _call_re("test").finditer(masked):
+        name = _literal(text, masked, m.end() - 1)
+        if name is not None:
+            found[name] = (m.start(), _close(masked, m.start() + m.group(0).index("(")) + 1)
+    return found
 
 
 def literals(text, name, fn):
@@ -135,4 +151,5 @@ def literals(text, name, fn):
     span = tests(text, masked).get(name)
     if not span:
         return []
-    return [_literal(text, masked, m.end() - 1) for m in _call_re(fn).finditer(masked, *span)]
+    found = (_literal(text, masked, m.end() - 1) for m in _call_re(fn).finditer(masked, *span))
+    return [lit for lit in found if lit is not None]

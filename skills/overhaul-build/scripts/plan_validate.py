@@ -29,8 +29,9 @@ overhaul.toml [commands] must hold test, acceptance (with a `{test}` placeholder
   need a shared tests/conftest.py. A clippy lint must hold `-D warnings` and `--all-targets` (or `--tests`).
 Studio rows (acceptance `studio/<pkg>/e2e/<stem>.spec.ts::test_<stem>_<words>`, <stem> = the id lower-cased with `.`
   as `_`, so RS54.12a is rs54_12a): the test is a `test("<name>", ...)` call (spec_ts.py reads it), each cited P id
-  must be a `holds("Pnn")` call in its block (a comment does not count), and the row has no property file and needs no
-  conftest.
+  must be a `holds("Pnn")` call in its block (a comment does not count; a row with any spec acceptance proves every
+  cited P id this way, never by a name or comment in its Python or Rust tests), and the row has no property file and
+  needs no conftest. A spec file needs a [commands.acceptance_by] glob of its own: no glob, no run.
 Rust plans: each .rs acceptance or property file is a root Cargo.toml `[[test]]` whose name is the file stem
   (`{stem}` in the commands), a test is a `#[test] fn`, and a .rs stub calls `todo!()` or `unimplemented!()`.
 
@@ -456,6 +457,23 @@ def check_rows(rows, mods, repo, problems, flabel):
         problems.append(f"{flabel}: dependency cycle {' -> '.join(cyc)}")
 
 
+def check_spec_commands(rows, cmds, problems, flabel):
+    """Every spec file of a row runs under an [commands.acceptance_by] template of its own, never the default (land.py
+    tmpl_for decides). Returns the spec files that have none."""
+    acc = drive.land_mod.acceptance_template(cmds)
+    none = {}
+    for r in rows:
+        for item, _ in r.get("tests", []):
+            file = item.split("::")[0]
+            if spec_ts.is_spec(file) and file not in none:
+                try:
+                    drive.land_mod.tmpl_for(acc, file)
+                except drive.land_mod.LandFail as e:
+                    none[file] = True
+                    problems.append(f"{flabel}:{r['line']} {bare(r['id'])}: {e}")
+    return set(none)
+
+
 def spec_row(r):
     """A Studio spec row: its acceptance names a *.spec.ts test. It has no property file and needs no conftest."""
     return any(spec_ts.is_spec(bare(x).split("::")[0]) for x in r["acceptance"].split(";"))
@@ -548,19 +566,22 @@ TEST_ITEM = re.compile(r"^\s*(?:#\[|@|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:d
 def test_block(text, name, path=""):
     """The source of test `name` (a Python def, a Rust fn or, for a spec path, a `test("<name>", ...)` call) with the
     comment, decorator and attribute lines just above it, up to the next test item; '' if absent."""
-    if spec_ts.is_spec(path):
-        return spec_ts.block(text, name)
     lines = text.splitlines()
-    at = next((i for i, ln in enumerate(lines)
-               if re.match(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s+{re.escape(name)}\s*[(<]", ln)), None)
+    if spec_ts.is_spec(path):  # the call's own span decides where the block ends
+        span = spec_ts.tests(text).get(name)
+        at = text.count("\n", 0, span[0]) if span else None
+        end = text.count("\n", 0, span[1]) + 1 if span else None
+    else:
+        at = next((i for i, ln in enumerate(lines) if re.match(
+            rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s+{re.escape(name)}\s*[(<]", ln)), None)
+        end = next((i for i in range((at or 0) + 1, len(lines)) if TEST_ITEM.match(lines[i])), len(lines))
+        while end < len(lines) and end - 1 > (at or 0) and re.match(r"^\s*(?:#(?!\[)|//)", lines[end - 1]):
+            end -= 1  # the comments just above the next item are that item's
     if at is None:
         return ""
     start = at
     while start > 0 and re.match(r"^\s*(?:#|//|@)", lines[start - 1]):
         start -= 1
-    end = next((i for i in range(at + 1, len(lines)) if TEST_ITEM.match(lines[i])), len(lines))
-    while end < len(lines) and end - 1 > at and re.match(r"^\s*(?:#(?!\[)|//)", lines[end - 1]):
-        end -= 1  # the comments just above the next item are that item's
     return "\n".join(lines[start:end])
 
 
@@ -827,7 +848,8 @@ def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="
                             "is consistent and a retry applies the change exactly once)")
         for item, name in crash if hook and repo is not None else ():
             src = Path(repo) / item.split("::")[0]
-            body = test_block(src.read_text(encoding="utf-8", errors="replace"), name) if src.is_file() else ""
+            body = (test_block(src.read_text(encoding="utf-8", errors="replace"), name, item.split("::")[0])
+                    if src.is_file() else "")
             if hook not in body:
                 problems.append(f"{alabel}:{multi[0]} {fid} crash test {item} does not name the fault hook {hook} "
                                 "(inject the fault through it, so the crash is the product's, not the test's)")
@@ -1509,8 +1531,8 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
     if by is not None and not isinstance(by, dict):
         problems.append("overhaul.toml: [commands].acceptance_by must be a table of glob = template")
     for glob, tmpl in (by.items() if isinstance(by, dict) else ()):
-        if not isinstance(tmpl, str) or "{test}" not in tmpl:
-            problems.append(f"overhaul.toml: [commands.acceptance_by] {glob!r} has no {{test}} placeholder")
+        if not isinstance(tmpl, str) or "{test}" not in tmpl and "{file}" not in tmpl:
+            problems.append(f"overhaul.toml: [commands.acceptance_by] {glob!r} has no {{test}} or {{file}} placeholder")
     extra = cmds.get("extra")
     if extra is not None and not (isinstance(extra, dict) and all(isinstance(v, str) for v in extra.values())):
         problems.append("overhaul.toml: [commands.extra] must be a table of name = command")
@@ -1583,8 +1605,10 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
             if code:
                 problems.append(f"overhaul.toml: {k} command exited {code}" + (f": {tail}" if tail else ""))
 
+    unrunnable = check_spec_commands(rows, cmds, problems, paths["functions"])
     if run and "acceptance" in cmd:
-        tests = [(r, item, f"{item.split('::')[0]}::{name}") for r in rows for item, name in r.get("tests", [])]
+        tests = [(r, item, f"{item.split('::')[0]}::{name}") for r in rows for item, name in r.get("tests", [])
+                 if item.split("::")[0] not in unrunnable]
         # one command per test target ({test} = the bare test name, {stem} = the file stem), mapped back to ids
         acc = drive.land_mod.acceptance_template({**cmds, "acceptance": cmd["acceptance"]})
         runner = lambda c: run_cmd(c, repo, timeout, full=True)  # noqa: E731

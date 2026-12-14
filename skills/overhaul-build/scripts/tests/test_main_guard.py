@@ -48,7 +48,7 @@ class MainGuard(unittest.TestCase):
         hook = (hook if hook.is_absolute() else self.r / hook) / "hooks" / "reference-transaction"
         self.assertTrue(hook.is_file())
         drive.install_guard(self.r)
-        self.assertEqual(hook.read_bytes(), (drive.HERE / "guard" / "reference-transaction").read_bytes())
+        self.assertEqual(hook.read_bytes(), drive.guard_body())
 
     def test_plan_commit_on_main_allowed(self):
         (self.r / "spec" / "a.md").write_text("a\nb\n")
@@ -77,6 +77,17 @@ class MainGuard(unittest.TestCase):
         (self.r / "crates" / "stub.rs").write_text("pub use crate::shared::P;\npub fn f() { todo!() }\n")
         self.assertEqual(run(self.r, "commit", "-qam", "plan: dedupe stub params").returncode, 0)
         self.assertEqual(subject(self.r), "plan: dedupe stub params")
+
+    def test_a_studio_spec_is_plan_data(self):
+        spec = self.r / "studio" / "teams" / "fab" / "e2e" / "rs1.spec.ts"
+        spec.parent.mkdir(parents=True)
+        spec.write_text('test("test_rs1_a", () => {});\n')
+        (self.r / "studio" / "teams" / "fab" / "x.ts").write_text("export const x = 1;\n")
+        run(self.r, "add", ".")
+        self.assertNotEqual(run(self.r, "commit", "-qm", "wire it").returncode, 0)  # the .ts file is code
+        run(self.r, "reset", "-q", "studio/teams/fab/x.ts")
+        self.assertEqual(run(self.r, "commit", "-qm", "the spec").returncode, 0)
+        self.assertEqual(subject(self.r), "the spec")
 
     def test_code_reaches_main_only_through_the_harness(self):
         (self.r / "crates" / "x.rs").write_text("x\ny\n")

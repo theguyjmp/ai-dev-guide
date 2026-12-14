@@ -66,6 +66,7 @@ import anchors  # beside this script
 import index_api  # beside this script: the capability INDEX files and the semantic duplicate gate
 import memcap  # beside this script: [limits] proc_mem_gb
 import priority  # beside this script: Windows process priority classes
+import spec_ts  # beside this script: the one rule for which paths are Studio spec files
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 os.environ.setdefault("OVERHAUL_HARNESS", "land")  # the main guard lets only the harness move main's code
@@ -81,6 +82,12 @@ SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPTS_DIR)
 WHOLE_TREE = ("test", "lint", "dup", "literals", "shape", "cycles", "entry_lint")
 PLAN_PATHS = ("spec/", "tests/acceptance/", "overhaul.toml")
+PLACEHOLDERS = ("{test}", "{file}", "{node}", "{stem}")  # what an acceptance template may take (see the module doc)
+
+
+def is_plan_path(path):
+    """A path a builder may never edit: plan data, or a Studio acceptance spec (spec_ts decides which)."""
+    return path.startswith(PLAN_PATHS) or spec_ts.is_spec(path)
 GREEN_BEFORE = "acceptance already green before change"
 
 
@@ -440,11 +447,15 @@ def run_node(template, node, wt, out_path, timeout):
 
 
 def tmpl_for(template, node):
-    """The command template for one test id: the first acceptance_by glob matching its file, else the default."""
-    if isinstance(template, str):
-        return template
+    """The command template for one test id: the first acceptance_by glob matching its file, else the default.
+    A Studio spec file never takes the default (a cargo or pytest run of it would prove nothing): no glob, LandFail."""
     file = node.partition("::")[0].replace("\\", "/")
-    return next((t for g, t in template["by"] if fnmatch.fnmatchcase(file, g)), template["default"])
+    by = [] if isinstance(template, str) else template["by"]
+    found = next((t for g, t in by if fnmatch.fnmatchcase(file, g)), None)
+    if found is None and spec_ts.is_spec(file):
+        raise LandFail(f"{file} is a Studio spec but no [commands.acceptance_by] glob matches it: give it a "
+                       "template with {file}")
+    return found if found is not None else template if isinstance(template, str) else template["default"]
 
 
 def extra_cmds(commands):
@@ -567,7 +578,7 @@ def acceptance_cmds(template, nodes):
     for node in nodes:
         file, _, name = node.partition("::")
         tmpl = tmpl_for(template, node)
-        if not any(p in tmpl for p in ("{test}", "{file}", "{node}", "{stem}")):
+        if not any(p in tmpl for p in PLACEHOLDERS):
             cmds.append((node, f"{fill(tmpl)} {node}"))
         else:
             cmds.append((node, fill(tmpl, test=name or file, file=file, node=node, stem=PurePosixPath(file).stem)))
@@ -826,7 +837,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
     mine = acceptance_cmds(acc, rows[fid]["acceptance"])
 
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn_sha}").stdout.splitlines()
-    bad = [p for p in touched if p.startswith(PLAN_PATHS) or p == fpath]
+    bad = [p for p in touched if is_plan_path(p) or p == fpath]
     if bad:
         raise LandFail(f"{branch} edits plan files: {', '.join(bad[:5])}")
     check_anchors(repo, main_sha, fn_sha, branch, fpath)
@@ -1181,7 +1192,7 @@ def land_polish(repo, fid, main, timeout):
     if not commands.get("acceptance"):
         raise LandFail("overhaul.toml has no [commands] acceptance")
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn.stdout.strip()}").stdout.splitlines()
-    bad = [p for p in touched if p.startswith(PLAN_PATHS) or p == fpath]
+    bad = [p for p in touched if is_plan_path(p) or p == fpath]
     if bad:
         raise LandFail(f"{branch} edits plan files: {', '.join(bad[:5])}")
     check_anchors(repo, main_sha, fn.stdout.strip(), branch, fpath)
