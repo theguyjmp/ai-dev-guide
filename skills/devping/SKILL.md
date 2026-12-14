@@ -113,7 +113,8 @@ A project slower than expected is broken, so never edit the speeds to match it.
 The calibration speed is generation only, with no repo reading, build or landing, so it is a ceiling.
 To re-measure, give 3 fresh builder agents `calibration/CALIBRATION.md` and `accept_calc.py`.
 Each works in its own empty folder.
-Time each run to green, count finished lines as the task says, and store the median and the runs in the JSON.
+Time each run to green and count finished lines as the task says.
+Store the median and the runs in the JSON.
 
 Rules every adapter keeps (each one was learned from a card that lied):
 1. **Total counts the WHOLE platform:** planned rows, unmoved roadmap rows and any separate track, not one plan alone.
