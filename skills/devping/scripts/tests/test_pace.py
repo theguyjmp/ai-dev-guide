@@ -47,16 +47,20 @@ def hourly(hours: float, agents: int = 10) -> list:
 check("every benchmark carries its source and date",
       all(pace.BENCH[k]["source"] and pace.BENCH[k]["dated"] for k in ("human",)) and
       pace.BENCH["agent"]["builder"]["source"] and pace.BENCH["agent"]["builder"]["dated"])
-check("the agent speed is the skill's default: a 100-line function per builder-hour over 1.5 passes",
-      abs(pace.AGENT_LINES_H - 100 / 1.5) < 0.1, pace.AGENT_LINES_H)
+runs = sorted(r["lines_per_hour"] for r in pace.BENCH["agent"]["builder"]["runs"])
+check("the agent speed is the median of the calibration runs, each rate lines over seconds",
+      len(runs) == 3 and pace.AGENT_LINES_H == runs[1] and all(
+          r["lines_per_hour"] == round(r["lines"] / r["seconds"] * 3600) for r in pace.BENCH["agent"]["builder"]["runs"]),
+      pace.AGENT_LINES_H)
+check("the benchmark says it is measured", pace.BENCH["agent"]["builder"]["source"].startswith("measured: calibration task v"))
 check("units per agent-hour follow the project's lines per unit", abs(pace.agent_rate(200) - pace.AGENT_LINES_H / 200) < 1e-9)
-check("a developer does lines per day / hours per day per hour", abs(pace.human_rate(200) - 34 / 8 / 200) < 1e-9)
+check("a developer does lines per day / hours per day per hour", abs(pace.human_rate(200) - 12.8 / 8 / 200) < 1e-9)
 
 # expected pace and finish
 v, _ = ev(feed(agents=10, left=800), hourly(1))
 tiles = dict(v.tiles)
 rate = 10 * pace.AGENT_LINES_H / 200
-check("expected rate is agents x speed / lines per unit", tiles["Expected"].startswith("%.3g/h" % rate), tiles["Expected"])
+check("expected rate is agents x speed / lines per unit", tiles["Expected"].startswith("%.0f/h" % rate), tiles["Expected"])
 check("expected finish is rows left / rate, in 12-hour CST",
       tiles["Expected"].endswith(pace.clock(NOW + 800 / rate * H, NOW)) and ("AM" in tiles["Expected"]
       or "PM" in tiles["Expected"]), tiles["Expected"])
@@ -80,14 +84,14 @@ check("the actual tile shows the approvals over the window and its finish",
 
 # health: enough agent-hours against approvals over the same window
 want = 10 * 6 * pace.agent_rate(200)
-slow_times = [NOW - i * 600 for i in range(int(want * 0.4))]
+slow_times = [NOW - i for i in range(int(want * 0.4))]
 v1, s1 = ev(feed(approved=slow_times), hourly(6.5))
 check("under the low share the timer starts and nothing alerts yet", s1["low_since"] == NOW and not v1.alert, v1)
 v2, s2 = ev(feed(approved=slow_times), hourly(6.5), NOW - 1.5 * H)
 check("low for over the hour alerts and turns the card amber", v2.amber and v2.alert and s2["low_since"] == NOW - 1.5 * H, v2)
 check("the alert lists the causes to check",
       all(w in v2.alert for w in ("rules", "too large", "prerequisites", "gate", "idle or blocked")), v2.alert)
-ok_times = [NOW - i * 300 for i in range(int(want * 0.8))]
+ok_times = [NOW - i for i in range(int(want * 0.8))]
 v3, s3 = ev(feed(approved=ok_times), hourly(6.5), NOW - 2 * H)
 check("a recovered pace clears the timer", s3["low_since"] == 0.0 and not v3.alert and not v3.amber, v3)
 v4, s4 = ev(feed(approved=[]), hourly(2))

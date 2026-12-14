@@ -117,7 +117,8 @@ def _text(rate_h: float, left: int, now: float, per_day: bool = False) -> str:
     if not left:
         return "done"
     at = finish(now, left, rate_h, working_days_only=per_day)
-    shown = "%.3g/%s" % (rate_h * (HUMAN["hours_per_day"] if per_day else 1), "day" if per_day else "h")
+    n = rate_h * (HUMAN["hours_per_day"] if per_day else 1)
+    shown = "%s/%s" % (("%.0f" if n >= 100 else "%.3g") % n, "day" if per_day else "h")
     return "%s · done %s" % (shown, clock(at, now)) if at else "none yet"
 
 

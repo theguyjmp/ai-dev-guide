@@ -2,16 +2,34 @@
  "unit": "finished, tested lines of code",
  "agent": {
   "builder": {
-   "lines_per_hour": 66.7,
-   "source": "Skill defaults, ASSUMED until a pilot calibration replaces them: dev-plan and overhaul-check use 1 function per builder-hour and 1.5 passes per function; overhaul-plan sizes a function at 50-150 lines with its tests (100 taken). 100 / 1.5 = 66.7.",
-   "dated": "2026-12-13"
+   "lines_per_hour": 21241,
+   "model": "sonnet",
+   "source": "measured: calibration task v1 (calibration/CALIBRATION.md), 3 runs with fresh builder agents, median; lines are non-blank non-comment non-docstring lines of calc.py and test_calc.py, time is the agent's whole run to both commands green; generation only, no repo reading, build or landing",
+   "dated": "2026-12-13",
+   "runs": [
+    {
+     "lines": 271,
+     "seconds": 45.93,
+     "lines_per_hour": 21241
+    },
+    {
+     "lines": 318,
+     "seconds": 45.327,
+     "lines_per_hour": 25256
+    },
+    {
+     "lines": 284,
+     "seconds": 68.532,
+     "lines_per_hour": 14919
+    }
+   ]
   }
  },
  "human": {
-  "lines_per_day": 34,
+  "lines_per_day": 12.8,
   "hours_per_day": 8,
   "workdays_per_week": 5,
-  "source": "McConnell via Atwood (blog.codinghorror.com/diseconomies-of-scale-and-lines-of-code, 2006): a 10,000-line system takes 13.5 staff-months, 741 lines a month, 34 a workday of 21.75. Secondhand: the book was not checked.",
+  "source": "McConnell, Code Complete 2nd ed. (2004), table of lines of code per staff-year by project size with COCOMO II nominal values: 3,200 for a 10,000-line project (range 2,000 to 25,000); 3,200 / 250 workdays = 12.8 a day. Cited secondhand (learn.microsoft.com/en-us/archive/blogs/willbar/lines-of-code-loc-as-a-metric, blog.codinghorror.com/diseconomies-of-scale-and-lines-of-code); the book's page was not checked.",
   "dated": "2026-12-13"
  },
  "health": {
