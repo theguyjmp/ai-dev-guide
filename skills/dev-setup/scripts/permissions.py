@@ -13,7 +13,9 @@ project the agent prints ONE line for the owner to paste, and the owner pastes i
       merges the rules into <repo>/.claude/settings.local.json (keeps every existing rule and hook) and prints
       "permissions set: ..." so the owner sees it worked
 """
-import argparse, json, os, sys
+import argparse, copy, json, os, sys
+
+import install_hooks
 
 TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Artifact", "Agent", "WebFetch", "WebSearch"]
 COMMANDS = ["gh pr", "gh api", "gh run", "gh repo", "gh issue",
@@ -47,25 +49,18 @@ def merged(a):
     allow += [r for r in rules(a) if r not in allow]
     dirs = perm.setdefault("additionalDirectories", [])
     dirs += [d.replace("\\", "/") for d in a.dir if d.replace("\\", "/") not in dirs]
-    for event, matcher, cmd in hooks(a):
-        entries = s.setdefault("hooks", {}).setdefault(event, [])
-        if not has_hook(entries, cmd):
-            entry = {"matcher": matcher} if matcher else {}
-            entries.append({**entry, "hooks": [{"type": "command", "command": cmd}]})
+    install_hooks.merge(s, hooks(a))
     return s
 
 
 def hooks(a):
+    """The (event, matcher, hook) the guards add."""
     out = []
     if a.guard:
-        out.append(("PreToolUse", "Agent|Task|Workflow", f'py -3 "{a.guard}"'))
+        out.append(("PreToolUse", "Agent|Task|Workflow", {"type": "command", "command": f'py -3 "{a.guard}"'}))
     if a.stop_guard:
-        out.append(("Stop", None, f'py -3 "{a.stop_guard}"'))
+        out.append(("Stop", None, {"type": "command", "command": f'py -3 "{a.stop_guard}"'}))
     return out
-
-
-def has_hook(entries, cmd):
-    return any(h.get("command") == cmd for e in entries for h in e.get("hooks", []))
 
 
 def missing(a):
@@ -76,7 +71,7 @@ def missing(a):
     have = set(perm.get("allow", [])) | {d.replace("\\", "/") for d in perm.get("additionalDirectories", [])}
     want = rules(a) + [d.replace("\\", "/") for d in a.dir]
     gone = [w for w in want if w not in have]
-    return gone + [f"{ev} hook {cmd}" for ev, _, cmd in hooks(a) if not has_hook(s.get("hooks", {}).get(ev, []), cmd)]
+    return gone + [f"{ev} hook {h['command']}" for ev, m, h in hooks(a) if install_hooks.merge(copy.deepcopy(s), [(ev, m, h)])]
 
 
 def paste_line(a):

@@ -12,38 +12,41 @@ install a checker that fails its own pipe test (a failing blocking hook would bl
 import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 
+from check_skills import MAX_SECONDS
+
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 CHECK = ("dev-setup", "check_skills.py")
 LIMITS = ("fleet-train", "brevity_check.py")
 
 
-def entry(script: Path, *args: str, **extra) -> dict:
+def entry(script: Path, *args: str, timeout: int = 30, **extra) -> dict:
     """A command hook that runs `script` with the python that runs this installer, no shell between."""
-    return {"type": "command", "command": sys.executable, "args": ["-I", str(script), *args], "timeout": 30, **extra}
+    return {"type": "command", "command": sys.executable, "args": ["-I", str(script), *args], "timeout": timeout, **extra}
 
 
 def wanted(skills: Path) -> list[tuple[str, str | None, dict]]:
     """(event, matcher, hook) in the order they run."""
     check, limits = skills / CHECK[0] / "scripts" / CHECK[1], skills / LIMITS[0] / "scripts" / LIMITS[1]
-    return [("SessionStart", None, entry(check)),
+    return [("SessionStart", None, entry(check, timeout=MAX_SECONDS)),  # a clone must fit in it
             ("SessionStart", None, entry(limits, "--session-start")),
             ("PreToolUse", "Write|Edit", entry(limits, "--hook", onFailure="block",
                                                statusMessage="Checking size and rule limits"))]
 
 
 def ours(hook: dict, want: dict) -> bool:
-    """The same script with the same mode, wherever it is installed."""
+    """The same script with the same mode, wherever it is installed; a hook with no args is its command line."""
     def key(h: dict) -> tuple:
         args = h.get("args") or []
-        return (Path(args[1]).name if len(args) > 1 else None, tuple(args[2:]))
+        return (Path(args[1]).name if len(args) > 1 else h.get("command"), tuple(args[2:]))
     return key(hook) == key(want)
 
 
 def merge(settings: dict, items: list) -> int:
-    """Put each wanted hook into settings["hooks"]; the number of entries added or changed."""
-    changed, events = 0, settings.setdefault("hooks", {})
+    """Put each wanted (event, matcher, hook) into settings["hooks"], the one hook merger (permissions.py uses it
+    too); the number of entries added or changed."""
+    changed = 0
     for event, matcher, want in items:
-        groups = events.setdefault(event, [])
+        groups = settings.setdefault("hooks", {}).setdefault(event, [])
         found = next((h for g in groups for h in g.get("hooks", []) if ours(h, want)), None)
         if found is not None:
             changed += found != want
@@ -79,7 +82,7 @@ def install(settings_file: Path, skills: Path) -> str:
         return "NOT INSTALLED missing " + ", ".join(sorted(set(missing)))
     if why := pipe_test(items[-1][2]):
         return "NOT INSTALLED the limits hook fails its pipe test (" + why + ")"
-    original = settings_file.read_text(encoding="utf-8") if settings_file.is_file() else ""
+    original = settings_file.read_bytes().decode("utf-8") if settings_file.is_file() else ""  # line endings kept
     try:
         settings = json.loads(original) if original.strip() else {}
     except ValueError as e:

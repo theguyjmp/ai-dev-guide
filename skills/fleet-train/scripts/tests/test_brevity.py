@@ -108,7 +108,7 @@ def commit(d: Path, files: dict, msg: str = "c") -> None:
 def run(cwd: Path, *args: str, stdin=None, **env) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(CHECK), *args], cwd=cwd, capture_output=True, text=True, timeout=60,
                           input=stdin if isinstance(stdin, str) else json.dumps(stdin) if stdin is not None else None,
-                          env={**os.environ, "HARNESS_HOME": "", **env})
+                          env={**os.environ, **env})
 
 
 class Project(unittest.TestCase):
@@ -284,6 +284,23 @@ class Scan(unittest.TestCase):
                      "notes/handbacks/x.md first_line_words", "copies 1 > 0"):
             self.assertTrue(any(want in f for f in found), (want, found))
 
+    def test_the_default_python_cap_reaches_into_folders(self):
+        (self.d / "src").mkdir()
+        (self.d / "src" / "a.py").write_text("def (\n", encoding="utf-8")
+        self.assertTrue(any("src/a.py parse_errors" in f for f in bc.breaches(self.d)), bc.breaches(self.d))
+
+    def test_a_named_events_log_and_extra_folders_for_read_whole_files(self):
+        (self.d / "logs").mkdir()
+        (self.d / "logs" / "e.jsonl").write_text("x" * 200, encoding="utf-8")
+        (self.d / "brevity_budget.json").write_text(json.dumps({"events_file": "logs/e.jsonl", "events_max_bytes": 100}),
+                                                    encoding="utf-8")
+        self.assertTrue(any("logs/e.jsonl bytes 200 > 100" in f for f in bc.breaches(self.d)))
+        other = Path(tempfile.mkdtemp(dir=TMP))
+        (other / "big.md").write_text("line\n" * 400, encoding="utf-8")
+        (self.d / "notes" / "briefs" / "b.md").write_text("Read big.md first.\n", encoding="utf-8")
+        self.assertFalse(any("read_whole" in f for f in bc.breaches(self.d)))
+        self.assertTrue(any("read_whole_lines" in f for f in bc.breaches(self.d, (other,))))
+
     def test_the_runtime_totals(self):
         (self.d / "state").mkdir()
         (self.d / "state" / "events.jsonl").write_text("x" * 6_000_000, encoding="utf-8")
@@ -291,12 +308,12 @@ class Scan(unittest.TestCase):
         found = bc.breaches(self.d)
         self.assertTrue(any("state/events.jsonl bytes" in f for f in found) and any("live-words" in f for f in found), found)
 
-    def test_the_full_scan_runs_by_its_command_line_in_the_beats_home(self):
+    def test_the_full_scan_runs_by_its_command_line_in_the_given_root(self):
         (self.d / "STATE.md").write_text("word " * 900, encoding="utf-8")
-        r = run(Path(tempfile.gettempdir()), HARNESS_HOME=str(self.d))
+        r = run(Path(tempfile.gettempdir()), "--root", str(self.d))
         self.assertTrue(r.returncode == 1 and "BREVITY STATE.md words 900 > 800" in r.stdout, r)
         (self.d / "STATE.md").write_text("word", encoding="utf-8")
-        ok = run(Path(tempfile.gettempdir()), HARNESS_HOME=str(self.d))
+        ok = run(Path(tempfile.gettempdir()), "--root", str(self.d))
         self.assertEqual((ok.returncode, ok.stdout.strip()), (0, "BREVITY OK"), ok)
 
     def test_an_old_flat_limits_file_keeps_its_ratchet_and_its_numbers(self):

@@ -11,7 +11,7 @@ description: Plan the build of a new project from the feature map dev-prep wrote
 
 # dev-plan
 
-**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It compares the installed skills with the ai-dev-guide repo, updates them when the repo is newer and prints one line. If it says UPDATED, re-read this SKILL.md before going on. If it fails or you are offline, carry on.
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); what it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
 Read `~/.claude/skills/overhaul-plan/SKILL.md` in full and follow it, with the differences below. Where this file says nothing, overhaul-plan holds: the operation map, single owners with stem globs, owners_check, find, the look-alike lint, hook-first, the work style, model and effort per job, the tripwires, the progress gates, the dashboard, the audit, verify and bottleneck rounds, the consistency check, your own context and its Never list. Do not ask the owner questions while planning, except the one at the end and anything that spends money, deletes, publishes publicly or changes an account.
 

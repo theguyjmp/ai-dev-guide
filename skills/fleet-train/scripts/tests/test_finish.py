@@ -84,6 +84,10 @@ with tempfile.TemporaryDirectory() as d:
     commit(repo, {"notes/long.md": "one two three four five six seven"})
     bad = f.limits_problems(repo, "main")
     check("limits: a push over a cap names the file and the numbers", "notes/long.md words 7 > 5" in bad, bad)
+    g(repo, "rm", "-q", "brevity_budget.json")
+    commit(repo, {})
+    gone = f.limits_problems(repo, "main")
+    check("limits: a push deleting the limits file is refused", "brevity_budget.json deleted or renamed" in gone, gone)
 
     # ---- every build waits out the train's compile stage, then holds a build slot
     sleeps, stage = [], ["unit", "unit", ""]

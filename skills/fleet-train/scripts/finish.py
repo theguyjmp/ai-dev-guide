@@ -106,12 +106,11 @@ def unit_red(cmd: str, cwd: Path, log: Path, slots) -> str:
 
 
 def limits_problems(cwd: Path, base: str) -> str:
-    """What the push breaks of the project's size and rule limits, by `base`'s own limits ('' with no limits file)."""
-    if not (cwd / "brevity_budget.json").is_file():
-        return ""
+    """What the push breaks of the project's size and rule limits, by `base`'s own limits; the checker also refuses a
+    push that deletes the limits file ('' when neither `base` nor the push has one)."""
     chk = Path(__file__).with_name("brevity_check.py")
-    r = subprocess.run([sys.executable, str(chk), "--tree", str(cwd), "--base", base], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+    r = subprocess.run([sys.executable, str(chk), "--tree", str(cwd), "--base", base, "--also", str(h.REPO)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     return "" if r.returncode == 0 else (r.stdout or r.stderr).strip()
 
 

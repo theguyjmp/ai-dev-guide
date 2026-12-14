@@ -10,7 +10,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
+import check_skills as cs  # noqa: E402
 import install_hooks as ih  # noqa: E402
+import permissions as perm  # noqa: E402
 
 LIMITS = HERE.parents[1] / "fleet-train" / "scripts" / "brevity_check.py"
 OTHER = {"type": "command", "command": "echo", "args": ["mine"]}
@@ -78,6 +80,36 @@ class InstallHooks(unittest.TestCase):
         self.assertEqual(os.stat(self.settings).st_nlink, 2)
         self.assertEqual(link.read_bytes(), self.settings.read_bytes())
         self.assertIn("hooks", json.loads(link.read_text(encoding="utf-8")))
+
+    def test_a_crlf_file_keeps_its_line_endings(self):
+        self.settings.write_bytes(json.dumps(MINE, indent=4).replace("\n", "\r\n").encode() + b"\r\n")
+        self.run_install()
+        raw = self.settings.read_bytes()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
+        self.assertIn("hooks", json.loads(raw))
+
+    def test_the_skills_check_may_run_as_long_as_a_clone_takes(self):
+        self.run_install()
+        check = self.hooks()["SessionStart"][0]["hooks"][1]
+        self.assertEqual(check["timeout"], cs.MAX_SECONDS)
+        self.assertGreater(check["timeout"], cs.LS_REMOTE_TIMEOUT + cs.CLONE_TIMEOUT)
+
+    def test_permissions_merges_its_guard_hooks_through_the_same_merger(self):
+        guard = {"type": "command", "command": 'py -3 "g.py"'}
+        settings = {}
+        self.assertEqual(ih.merge(settings, [("Stop", None, guard)]), 1)
+        self.assertEqual(ih.merge(settings, [("Stop", None, dict(guard))]), 0)
+        self.assertEqual(settings, {"hooks": {"Stop": [{"hooks": [guard]}]}})
+        self.assertEqual(ih.merge({}, []), 0)
+        a = perm.argparse.Namespace(repo=str(self.tmp), dir=[], host=[], cli=[], guard="g.py", stop_guard=None,
+                                    mode="default", apply=False)
+        self.assertEqual(perm.merged(a)["hooks"]["PreToolUse"][0]["matcher"], "Agent|Task|Workflow")
+        path = Path(perm.settings_path(a.repo))
+        path.parent.mkdir()
+        path.write_text(json.dumps(perm.merged(a)), encoding="utf-8")
+        self.assertEqual(perm.missing(a), [])
+        a.guard = "h.py"
+        self.assertEqual(perm.missing(a), ['PreToolUse hook py -3 "h.py"'])
 
     def test_a_missing_settings_file_is_created_with_only_the_hooks(self):
         self.settings.unlink()

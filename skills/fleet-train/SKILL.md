@@ -10,7 +10,7 @@ description: Run many short-lived builder agents (local or cloud) on a planned r
 
 # fleet-train
 
-**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It compares the installed skills with the ai-dev-guide repo, updates them when the repo is newer and prints one line. If it says UPDATED, re-read this SKILL.md before going on. If it fails or you are offline, carry on.
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); what it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
 Replaces drive.py/supervise.py for the build phase. The builder OWNS its row (implements missing deps): no needs-plan
 exit.

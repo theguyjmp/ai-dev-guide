@@ -298,12 +298,14 @@ watchdog do not.
   Specified, built per project.
 
 ## Size and rule limits (shipped: `scripts/brevity_check.py`)
-- One limits file, `brevity_budget.json` at the repo root, and one checker; a project without the file is judged by
-  nothing but the beat's default caps (state file, briefs, handbacks, rulings, runbook, Python comment share). Keys:
+- One limits file per project, `brevity_budget.json` at its repo root, and one checker; the harness's own limits ship
+  beside the scripts (`scripts/brevity_budget.json`, scanned by the beat with `--root` the harness home and `--also`
+  the landing clone). A project without the file is judged by nothing but the beat's default caps (state file, briefs, handbacks, rulings, runbook, Python comment share). Keys:
   `rules_file` (default `RULES.md`, the numbered rules), `caps` (a `glob` and its measures: words, lines, line_chars,
   dated_lines, first_line_words, section_words, rules, restated, missing_rules_pointer, read_whole_lines and _words; for
   Python function_lines, comment_share, dated_comments, parse_errors), `ratchet`, `exclude`, `no_hand_writes` (script-made
-  folders), `closed` (nothing added), and the totals `events_max_bytes` and `live_notes_words`. An old flat file still reads.
+  folders), `closed` (nothing added), and the totals `events_max_bytes` (of `events_file`, default `state/events.jsonl`) and `live_notes_words`. An old flat file still
+  reads.
 - No doc restates a rule of the rules file word for word (a pointer names its number); the rules file has its own
   `rules` count cap. A file over a cap is listed in `ratchet` with its numbers and may only shrink; an unlisted one may
   not pass a cap. `--tighten` lowers the ratchet after a cut and never raises it.
@@ -315,19 +317,21 @@ watchdog do not.
   run by `finish.py` after the static checks: each changed file is judged against its text at REF by REF's own limits and
   rules, so a push never loosens what judges it; deleting or renaming the limits file or the rules file is refused;
   every doc is rechecked when the rules file changes; a project's first limits file is judged by itself); the full scan
-  (`fleet_beat.py` runs `brevity_check.py` with `HARNESS_HOME`, exit 1 and `BREVITY` lines on a breach).
+  (`fleet_beat.py` runs `brevity_check.py --root <harness home>`, exit 1 and `BREVITY` lines on a breach).
 - Writes through Bash skip the hook; the push step and the scan catch them. A rule is caught copied verbatim, not reworded.
 
 ## Hooks and always-current skills (dev-setup)
-- Every skill's first step runs `dev-setup/scripts/check_skills.py`: one `git ls-remote` against the repo head (short
-  timeout, no prompt), a reinstall of the skills and subagents when the head differs, one printed line, offline or slow
-  means carry on. So the scripts a project runs from the installed skills (this folder's included) are current at every
+- Every skill's first step runs `dev-setup/scripts/check_skills.py` (`--force` reinstalls at the same version): one
+  `git ls-remote` against the repo head (short timeout, no prompt), a reinstall of the skills and subagents when the
+  head differs, one printed line. On UPDATED, re-read the SKILL.md you are running; failing or offline, carry on. So the scripts a project runs from the installed skills (this folder's included) are current at every
   skill start; a running harness picks a new version at its next start.
 - `dev-setup/scripts/install_hooks.py` merges two hooks into `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` moves it)
   and nothing else, in place (the file may be hard-linked across accounts), twice over safely: SessionStart runs
   `check_skills.py` and then `brevity_check.py --session-start` (prints the project's rules file when it has one);
   PreToolUse Write|Edit runs `brevity_check.py --hook` (silent in a project with no `brevity_budget.json`), with
-  `onFailure: "block"` so a crash, a timeout or a missing script blocks the write, never lets it through. It pipe-tests
+  `onFailure: "block"` so a crash, a timeout or a missing script blocks the write, never lets it through; the check's
+  hook may run as long as a clone takes (`check_skills.MAX_SECONDS`). `permissions.py` merges its guard hooks through
+  the same merger (`install_hooks.merge`). It pipe-tests
   the hook first and refuses a settings file it cannot parse. Cloud sessions never read a user settings file: their
   limits are the push step.
 

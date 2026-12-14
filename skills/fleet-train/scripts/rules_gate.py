@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
+import brevity_check as bc
 import rules_langs as rl
 
 try:
@@ -114,9 +115,9 @@ class TextCaps:
         return any(getattr(self, f.name) for f in fields(self))
 
     def loosened(self, base: "TextCaps") -> list:
-        """The caps this one raises or turns off against `base`."""
-        return [f.name for f in fields(self) if getattr(base, f.name)
-                and not 0 < getattr(self, f.name) <= getattr(base, f.name)]
+        """The caps this one raises or turns off against `base` (brevity_check.raised: the one comparison)."""
+        on = lambda c: {f.name: getattr(c, f.name) for f in fields(c) if getattr(c, f.name)}
+        return bc.raised(on(base), on(self))
 
 
 def toml_table(toml_text: str | None, name: str) -> dict:

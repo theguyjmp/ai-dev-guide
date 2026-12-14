@@ -6,12 +6,12 @@
   py -3 brevity_check.py --session-start        SessionStart: prints the project's rules file
   py -3 brevity_check.py --tighten              lower the ratchet to today's sizes (never raises)
 
-The project is the nearest folder above the file holding brevity_budget.json (full scan: --root, HARNESS_HOME, else
-the current folder). Limits only tighten; a limits file that loosens any is refused.
+The project is the nearest folder above the file holding brevity_budget.json (full scan: --root, else the current
+folder). A doc's "read X" is also looked up in each --also folder. Limits only tighten; a loosening is refused.
 """
 from __future__ import annotations
 
-import argparse, ast, io, json, os, re, subprocess, sys, tokenize
+import argparse, ast, io, json, re, subprocess, sys, tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +25,7 @@ COPY_GLOBS = ("*-next.py", "*.bak*", "state/*.py", "state/*.bak*")
 RULE_MIN_WORDS = 4  # a shorter rule is a phrase, too common to call a restatement
 NO_ALLOWANCE = ("restated", "read_whole_lines", "read_whole_words", "parse_errors")  # today's rules, files, parse
 TOTALS = {"events_max_bytes": 5_000_000, "live_notes_words": 60000}
+EVENTS = "state/events.jsonl"
 CODE = {"comment_share": 0.2, "dated_comments": 0, "parse_errors": 0}
 DEFAULT_CAPS = [
     {"glob": "STATE.md", "words": 800, "lines": 60, "line_chars": 200, "dated_lines": 0},
@@ -32,13 +33,13 @@ DEFAULT_CAPS = [
     {"glob": "notes/handbacks/*.md", "words": 400, "first_line_words": 30},
     {"glob": "notes/rulings/*.md", "words": 400},
     {"glob": "notes/RUNBOOK.md", "section_words": 400},
-    {"glob": "*.py", **CODE},
+    {"glob": "**/*.py", **CODE},
 ]
 LEGACY = {"brief_words": ("notes/briefs/*.md", "words"), "handback_words": ("notes/handbacks/*.md", "words"),
           "handback_first_line_words": ("notes/handbacks/*.md", "first_line_words"),
           "ruling_words": ("notes/rulings/*.md", "words"), "runbook_heading_words": ("notes/RUNBOOK.md", "section_words"),
           "read_whole_max_lines": ("notes/briefs/*.md", "read_whole_lines"),
-          "read_whole_max_words": ("notes/briefs/*.md", "read_whole_words"), "comment_share_max": ("*.py", "comment_share")}
+          "read_whole_max_words": ("notes/briefs/*.md", "read_whole_words"), "comment_share_max": ("**/*.py", "comment_share")}
 
 
 @dataclass
@@ -80,7 +81,7 @@ def resolve(own: dict) -> dict:
     ratchet = {k: dict(v) for k, v in own.get("ratchet", {}).items()}
     for name, rec in own.get("code_ratchet", {}).items():
         ratchet[name] = {"comment_share": rec.get("share", 0), "dated_comments": rec.get("dated", 0)}
-    return {"rules_file": own.get("rules_file", "RULES.md"), "exclude": own.get("exclude", []),
+    return {"rules_file": own.get("rules_file", "RULES.md"), "events_file": own.get("events_file", EVENTS), "exclude": own.get("exclude", []),
             "no_hand_writes": own.get("no_hand_writes", []), "closed": own.get("closed", []),
             "caps": own["caps"] if "caps" in own else legacy_caps(own), "ratchet": ratchet,
             **{k: own.get(k, d) for k, d in TOTALS.items()}}
@@ -223,13 +224,17 @@ def judge(key: str, now: dict, caps: dict, listed: dict, before: dict | None) ->
     return out
 
 
+def raised(old: dict, new: dict) -> list[str]:
+    """The caps of `old` that `new` raises or drops."""
+    return [m for m, v in old.items() if m not in new or new[m] > v]
+
+
 def loosened(old: dict, new: dict) -> list[str]:
     """How the resolved limits `new` loosen `old`."""
     out, by_glob = [], {c["glob"]: c for c in new["caps"]}
     for c in old["caps"]:
-        n = by_glob.get(c["glob"], {})
-        out += [f"BREVITY limits {c['glob']} {m} raised or removed" for m, v in c.items()
-                if m != "glob" and (m not in n or n[m] > v)]
+        out += [f"BREVITY limits {c['glob']} {m} raised or removed"
+                for m in raised({m: v for m, v in c.items() if m != "glob"}, by_glob.get(c["glob"], {}))]
     out += [f"BREVITY limits exclude {x} added" for x in sorted(set(new["exclude"]) - set(old["exclude"]))]
     out += [f"BREVITY limits {k} {x} removed" for k in ("no_hand_writes", "closed")
             for x in sorted(set(old[k]) - set(new[k]))]
@@ -237,7 +242,7 @@ def loosened(old: dict, new: dict) -> list[str]:
         was = old["ratchet"].get(key, {})
         out += [f"BREVITY limits ratchet {key} {m} added or raised" for m, v in ms.items() if v > was.get(m, -1)]
     out += [f"BREVITY limits {k} raised" for k in TOTALS if new[k] > old[k]]
-    return out + (["BREVITY limits rules_file changed"] if new["rules_file"] != old["rules_file"] else [])
+    return out + [f"BREVITY limits {k} changed" for k in ("rules_file", "events_file") if new[k] != old[k]]
 
 
 def locate(path: Path) -> tuple[Path, str] | None:
@@ -246,14 +251,13 @@ def locate(path: Path) -> tuple[Path, str] | None:
     return next(((d, p.relative_to(d).as_posix()) for d in p.parents if (d / BUDGET).is_file()), None)
 
 
-def ctx_for(b: dict, root: Path, rules_texts: list[str]) -> Ctx:
-    refs = (root, *([Path(os.environ["HARNESS_REPO"])] if os.environ.get("HARNESS_REPO") else []))
-    return Ctx(sorted({r for t in rules_texts for r in rules_of(t)}), refs, b["rules_file"])
+def ctx_for(b: dict, root: Path, rules_texts: list[str], also: tuple = ()) -> Ctx:
+    return Ctx(sorted({r for t in rules_texts for r in rules_of(t)}), (root, *also), b["rules_file"])
 
 
-def root_ctx(b: dict, root: Path) -> Ctx:
+def root_ctx(b: dict, root: Path, also: tuple = ()) -> Ctx:
     rules = root / b["rules_file"]
-    return ctx_for(b, root, [read(rules)] if rules.is_file() else [])
+    return ctx_for(b, root, [read(rules)] if rules.is_file() else [], also)
 
 
 def check_text(b: dict, rel: str, new: str, old: str | None, ctx: Ctx) -> list[str]:
@@ -345,7 +349,7 @@ def changes(name_status_z: str) -> list[tuple[str, str | None, str]]:
 
 
 def covered(b: dict, folder: Path) -> list[Path]:
-    found = {p for c in b["caps"] for p in folder.glob(c["glob"]) if p.is_file()}
+    found = {p for c in b["caps"] for p in folder.glob(c["glob"]) if p.is_file() and ".git" not in p.parts}
     return sorted(p for p in found if caps_for(b, p.relative_to(folder).as_posix()))
 
 
@@ -354,7 +358,7 @@ def base_text(top: Path, base: str, rel: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
-def tree_breaches(folder: Path, base: str) -> list[str]:
+def tree_breaches(folder: Path, base: str, also: tuple = ()) -> list[str]:
     """The push step: covered files changed since `base`, each against its text there, judged by `base`'s own
     limits and rules (a push never loosens the limits it is judged by); every doc when the rules file changes."""
     top = Path(git(folder, "rev-parse", "--show-toplevel").stdout.strip() or folder)
@@ -377,16 +381,16 @@ def tree_breaches(folder: Path, base: str) -> list[str]:
                       if p.suffix == ".md"})
     mine = top / now["rules_file"]
     ctx = ctx_for(b, top, [t for t in (base_text(top, base, b["rules_file"]), read(mine) if mine.is_file() else None)
-                           if t is not None])
+                           if t is not None], also)
     for rel, was in sorted(pairs.items()):
         if (top / rel).is_file():
             out += check_text(b, rel, read(top / rel), base_text(top, base, was) if was else None, ctx)
     return out
 
 
-def scan(b: dict, root: Path) -> dict:
+def scan(b: dict, root: Path, also: tuple = ()) -> dict:
     """{path: (caps, measures)} of every covered file."""
-    ctx = root_ctx(b, root)
+    ctx = root_ctx(b, root, also)
     rels = {p.relative_to(root).as_posix(): p for p in covered(b, root)}
     return {rel: (caps_for(b, rel), measure(read(p), caps_for(b, rel), ctx)) for rel, p in rels.items()}
 
@@ -396,18 +400,18 @@ def totals_breaches(b: dict, root: Path) -> list[str]:
     copies = sorted({p.relative_to(root).as_posix() for g in COPY_GLOBS for p in root.glob(g)})
     out = [f"BREVITY copies {len(copies)} > 0 ({', '.join(copies[:3])}): delete them, git history keeps them"] \
         if copies else []
-    events = root / "state" / "events.jsonl"
+    events = root / b["events_file"]
     if events.exists() and events.stat().st_size > b["events_max_bytes"]:
-        out.append(f"BREVITY state/events.jsonl bytes {events.stat().st_size} > {b['events_max_bytes']}")
+        out.append(f"BREVITY {b['events_file']} bytes {events.stat().st_size} > {b['events_max_bytes']}")
     notes = root / "notes"
     live = sum(len(read(p).split()) for p in notes.rglob("*.md") if "archive" not in p.relative_to(notes).parts) \
         if notes.is_dir() else 0
     return out + ([f"BREVITY notes/ live-words {live} > {b['live_notes_words']}"] if live > b["live_notes_words"] else [])
 
 
-def breaches(root: Path) -> list[str]:
+def breaches(root: Path, also: tuple = ()) -> list[str]:
     b = load_budget(root)
-    out = [x for rel, (caps, now) in scan(b, root).items() for x in judge(rel, now, caps, b["ratchet"].get(rel, {}), None)]
+    out = [x for rel, (caps, now) in scan(b, root, also).items() for x in judge(rel, now, caps, b["ratchet"].get(rel, {}), None)]
     return out + totals_breaches(b, root)
 
 
@@ -447,7 +451,8 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--tighten", action="store_true")
     mode.add_argument("--tree", type=Path)
     ap.add_argument("--base", default="origin/main")
-    ap.add_argument("--root", type=Path, default=Path(os.environ.get("HARNESS_HOME") or "."))
+    ap.add_argument("--root", type=Path, default=Path("."))
+    ap.add_argument("--also", type=Path, action="append", default=[], help="another folder a doc's \"read X\" may name")
     a = ap.parse_args(argv)
     if a.hook or a.session_start:
         sys.stdin.reconfigure(encoding="utf-8")
@@ -455,7 +460,8 @@ def main(argv: list[str]) -> int:
     if a.tighten:
         print(f"tightened {tighten(a.root)} ratchet values")
         return 0
-    found = tree_breaches(a.tree, a.base) if a.tree else breaches(a.root)
+    also = tuple(a.also)
+    found = tree_breaches(a.tree, a.base, also) if a.tree else breaches(a.root, also)
     print("\n".join(found) if found else "BREVITY OK")
     return 1 if found else 0
 

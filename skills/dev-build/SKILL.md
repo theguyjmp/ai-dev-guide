@@ -11,7 +11,7 @@ description: Start, run or resume the master agent that builds a new project pla
 
 # dev-build
 
-**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It compares the installed skills with the ai-dev-guide repo, updates them when the repo is newer and prints one line. If it says UPDATED, re-read this SKILL.md before going on. If it fails or you are offline, carry on.
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); what it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
 Read `~/.claude/skills/overhaul-build/SKILL.md` in full and follow it, with the differences below. Everything else is identical: you are the master and the main chat only (never a subagent), builders run in parallel in the background, hook-first, the tripwires and gates, no deadlines, time limits or rates given to any agent, and its precedence, Agents, Gates, Finish, Never and Pause sections.
 

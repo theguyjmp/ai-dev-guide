@@ -7,13 +7,15 @@ skills. --force reinstalls every repo skill even when the version is unchanged (
 install.ps1), so a missing or damaged skill folder is restored. The repo's agents/*.md (Claude Code subagents: search,
 grep, audit) install into ~/.claude/agents the same way.
 """
-import json, os, shutil, subprocess, sys, tempfile
+import argparse, json, os, shutil, subprocess, tempfile
 
 REPO = "https://github.com/theguyjmp/ai-dev-guide.git"
 SKILLS = os.path.join(os.path.expanduser("~"), ".claude", "skills")
 AGENTS = os.path.join(os.path.expanduser("~"), ".claude", "agents")
 STAMP = os.path.join(SKILLS, ".ai-dev-guide-check.json")
 LS_REMOTE_TIMEOUT = 15  # seconds: the check runs first in every skill, so a slow network must not stall it
+CLONE_TIMEOUT = 120
+MAX_SECONDS = LS_REMOTE_TIMEOUT + CLONE_TIMEOUT + 45  # the longest a call runs (the hook's timeout), copying included
 
 
 def load():
@@ -50,7 +52,7 @@ def install_dir(src, dst):
         shutil.rmtree(old, ignore_errors=True)
 
 
-def git(*args, cwd=None, timeout=120):
+def git(*args, cwd=None, timeout=CLONE_TIMEOUT):
     """Stdout of a git command; it never waits on a credential prompt."""
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, check=True,
                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout
@@ -77,13 +79,20 @@ def install(tmp):
     return names
 
 
+def parse(argv):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--force", action="store_true", help="reinstall every repo skill even when the version is unchanged")
+    return ap.parse_args(argv)
+
+
 def report(state, result):
     state["result"] = result
     save(state)
     print("skills: " + result)
 
 
-def main():
+def main(argv=None):
+    force = parse(argv).force
     state = load()
     try:
         remote = remote_head()
@@ -91,7 +100,7 @@ def main():
         # Offline, slow or no git: say so and carry on with the installed skills.
         return report(state, "check failed (" + type(e).__name__ + "), using installed skills")
     old = state.get("sha")
-    if old == remote and "--force" not in sys.argv:
+    if old == remote and not force:
         return report(state, "up to date at " + remote[:7])
     tmp = tempfile.mkdtemp(prefix="ai-dev-guide-")
     try:

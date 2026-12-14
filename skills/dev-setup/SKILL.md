@@ -5,7 +5,7 @@ description: Set up a computer and a new project for agent development from zero
 
 # dev-setup
 
-**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It compares the installed skills with the ai-dev-guide repo, updates them when the repo is newer and prints one line. If it says UPDATED, re-read this SKILL.md before going on. If it fails or you are offline, carry on.
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); what it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
 On Windows the one-line installer (`install.ps1` at the repo root, see the README) does steps 1 to 3 before this chat
 opens and starts it in `<Documents>/AppDevelopment`: check each, say it is done, and go on.
@@ -39,10 +39,9 @@ You get a new person and a new project ready, then hand them to dev-prep, dev-pl
 Check that ~/.claude/skills holds dev-prep, dev-plan, dev-build, overhaul-check, overhaul-plan, overhaul-build, overhaul-difference, fleet-train and devping. Install any that are missing (and update old ones) from https://github.com/theguyjmp/ai-dev-guide: clone it to a temp folder and copy each folder in skills/ into ~/.claude/skills/. Keep any skill folder the owner has that is not in the repo. Then run `check_skills.py --force` (path as above) so it records the installed version; from then on every skill's first step keeps them current.
 
 ## Step 3b. The two hooks
-Run `py -3 ~/.claude/skills/dev-setup/scripts/install_hooks.py` (`python3` elsewhere). It prints one line, merges the
-SessionStart and PreToolUse hooks of fleet-train's CYCLE.md ("Hooks and always-current skills") into the "hooks" block of
-`~/.claude/settings.json` and changes nothing else, and is safe to run again. If it says NOT INSTALLED, say why; if the
-settings change is refused as self-modification, hand the owner the same command to paste in their own terminal.
+Run `py -3 ~/.claude/skills/dev-setup/scripts/install_hooks.py` (`python3` elsewhere); what it installs: fleet-train's
+CYCLE.md, "Hooks and always-current skills". If it says NOT INSTALLED, say why; if the settings change is refused as
+self-modification, hand the owner the same command to paste in their own terminal.
 
 ## Step 4. Global agent rules
 Write the block below into the owner's global agent file: ~/.claude/CLAUDE.md for Claude Code, and also ~/.codex/AGENTS.md if that folder exists. Put it between the two marker lines. If the markers are already there, replace only what is between them. Never touch the rest of the file, and never add a second copy.

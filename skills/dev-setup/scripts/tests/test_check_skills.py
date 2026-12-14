@@ -62,6 +62,13 @@ class CheckSkills(unittest.TestCase):
         self.assertRegex(self.call(), r"UPDATED \w{7} -> \w{7} \(demo\); re-read the SKILL.md")
         self.assertEqual(self.installed(), "two")
 
+    def test_help_and_a_bad_flag_never_run_a_check(self):
+        with mock.patch.object(cs, "remote_head", side_effect=AssertionError("ran a check")), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            for argv in (["--help"], ["--nonsense"]):
+                with self.assertRaises(SystemExit):
+                    cs.main(argv)
+
     def test_offline_prints_one_line_and_keeps_the_installed_skills(self):
         self.call()
         with mock.patch.object(cs, "REPO", str(self.home / "no-such-repo")):

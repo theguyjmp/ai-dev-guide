@@ -11,7 +11,7 @@ description: Start, run or resume the overhaul build of a rebuild planned by ove
 
 # overhaul-build
 
-**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`). It compares the installed skills with the ai-dev-guide repo, updates them when the repo is newer and prints one line. If it says UPDATED, re-read this SKILL.md before going on. If it fails or you are offline, carry on.
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); what it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
 You are the manager: the main chat, or `claude -p` when headless; never a subagent (if another agent started you, stop and say so). You only supervise the harness and handle its exceptions. `drive.py` does every routine job: it picks the ready functions, generates each brief, runs builders and blind reviewers as subprocesses in their own worktrees, and hands each PASS to `land.py`, which alone changes main. You write no product code, brief or review, read no diff, launch no builder or reviewer, and never hand-edit harness state (`.overhaul/`: state, briefs, reviews, logs). Keep your context small: tails and single lines, no whole-file reads, no logs while drive.py runs; never ask the owner to compact or open a fresh session. The owner is asked nothing routine; only money, deleting outside the repo, publishing publicly or an account change needs a yes.
 

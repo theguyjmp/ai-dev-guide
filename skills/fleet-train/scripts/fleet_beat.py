@@ -160,8 +160,8 @@ except OSError:
 if TIMEOUTS:
     alarms.append(f"BEAT-TIMEOUT {TIMEOUTS[:3]} timed out: the numbers above may be partial")
 # the check's command line, which every version keeps
-_chk = run([sys.executable, str(Path(__file__).parent / "brevity_check.py")], timeout=120, encoding="utf-8",
-           env={**os.environ, "HARNESS_HOME": str(h.HOME), "HARNESS_REPO": str(h.REPO), "PYTHONIOENCODING": "utf-8"})
+_chk = run([sys.executable, str(Path(__file__).parent / "brevity_check.py"), "--root", str(h.HOME), "--also", str(h.REPO)],
+           timeout=120, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 _brev = [x for x in _chk.stdout.splitlines() if x.startswith("BREVITY ") and x != "BREVITY OK"]
 if _chk.returncode not in (0, 1) or (_chk.returncode == 1 and not _brev):  # a broken check is an alarm
     alarms.append(f"BREVITY-ERROR exit {_chk.returncode}: {(_chk.stderr or _chk.stdout).strip()[-120:]}")
