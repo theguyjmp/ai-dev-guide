@@ -106,7 +106,8 @@ The adapter shows no ETA of its own; Actual is the pace's.
 devping samples the agents every tick, so approvals are compared with agent-hours over the same window.
 Under half the expected pace for over an hour turns a green card amber and raises the `pace-low` alert.
 Half, because approvals come in batches; an hour, so a ramp-up or one slow batch never alarms.
-The alert and a card line name the causes: rules grown, files too large, blocked prerequisites, gate time, idle sessions.
+The alert and a card line name the causes to check.
+They are rules grown, files too large, blocked prerequisites, gate time and idle sessions.
 Six agent-hours and six hours of samples are needed first; before that Pace reads unknown, never low.
 A project slower than expected is broken, so never edit the speeds to match it.
 
