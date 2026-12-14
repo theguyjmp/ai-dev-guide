@@ -52,7 +52,7 @@ check("the agent speed is the median of the calibration runs, each rate lines ov
       len(runs) == 3 and pace.AGENT_LINES_H == runs[1] and all(
           r["lines_per_hour"] == round(r["lines"] / r["seconds"] * 3600) for r in pace.BENCH["agent"]["builder"]["runs"]),
       pace.AGENT_LINES_H)
-check("the benchmark says it is measured", pace.BENCH["agent"]["builder"]["source"].startswith("measured: calibration task v"))
+check("the benchmark says it is measured", pace.BENCH["agent"]["builder"]["source"].startswith("measured: calibration task v2"))
 check("units per agent-hour follow the project's lines per unit", abs(pace.agent_rate(200) - pace.AGENT_LINES_H / 200) < 1e-9)
 check("a developer does lines per day / hours per day per hour", abs(pace.human_rate(200) - 12.8 / 8 / 200) < 1e-9)
 

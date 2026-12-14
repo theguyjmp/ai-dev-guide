@@ -96,7 +96,7 @@ With tiles, the description keeps only the progress bar, the note and the last a
 - `left`: units still open. `approved_times`: epoch seconds of each unit approved in the last `window_h` hours.
 - `agents`: builder agents working now. `lines_per_unit`: the project's measured median finished lines per unit.
 Speeds are data in `scripts/pace_benchmark.json`, each with its source and date; edit them there only.
-- Agent: measured on the fixed calibration task in `calibration/`, median of 3 fresh sonnet builders, runs recorded.
+- Agent: measured on three fixed tasks in a pinned open-source repo (`calibration/`), median of 3 fresh sonnet builders.
 - Human: 12.8 finished lines per developer-day, McConnell's COCOMO II figure of 3,200 a year for 10,000 lines.
 Expected rate is agents x agent lines per hour / `lines_per_unit`.
 The human works 8 hours, 5 days a week.
@@ -110,10 +110,10 @@ The alert and a card line name the causes to check.
 They are rules grown, files too large, blocked prerequisites, gate time and idle sessions.
 Six agent-hours and six hours of samples are needed first; before that Pace reads unknown, never low.
 A project slower than expected is broken, so never edit the speeds to match it.
-The calibration speed is generation only, with no repo reading, build or landing, so it is a ceiling.
-To re-measure, give 3 fresh builder agents `calibration/CALIBRATION.md` and `accept_calc.py`.
-Each works in its own empty folder.
-Time each run to green and count finished lines as the task says.
+The calibration includes reading code, tests, the full suite and a commit, but not landing, which is project-specific.
+To re-measure, run `calibration/prepare.py` once per task, each into its own empty folder.
+Give each folder to a fresh builder agent.
+Time each run to a green commit and count finished lines as CALIBRATION.md says.
 Store the median and the runs in the JSON.
 
 Rules every adapter keeps (each one was learned from a card that lied):

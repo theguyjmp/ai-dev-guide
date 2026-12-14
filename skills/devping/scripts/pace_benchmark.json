@@ -2,27 +2,31 @@
  "unit": "finished, tested lines of code",
  "agent": {
   "builder": {
-   "lines_per_hour": 21241,
+   "lines_per_hour": 2855,
    "model": "sonnet",
-   "source": "measured: calibration task v1 (calibration/CALIBRATION.md), 3 runs with fresh builder agents, median; lines are non-blank non-comment non-docstring lines of calc.py and test_calc.py, time is the agent's whole run to both commands green; generation only, no repo reading, build or landing",
    "dated": "2026-12-13",
+   "source": "measured: calibration task v2 (calibration/CALIBRATION.md), 3 fresh builder agents on pallets/jinja 3.1.4 at dd4a8b5466d8790540c181590b14db4d4d889d57, median; finished lines are the non-blank lines added by the committed diff (code, tests, docs, changelog), time is the agent's whole run to a green full suite and a commit; landing is project-specific and left out",
    "runs": [
     {
-     "lines": 271,
-     "seconds": 45.93,
-     "lines_per_hour": 21241
+     "task": "task1 compact filter",
+     "lines": 47,
+     "seconds": 47.607,
+     "lines_per_hour": 3554
     },
     {
-     "lines": 318,
-     "seconds": 45.327,
-     "lines_per_hour": 25256
+     "task": "task2 between test",
+     "lines": 31,
+     "seconds": 52.509,
+     "lines_per_hour": 2125
     },
     {
-     "lines": 284,
-     "seconds": 68.532,
-     "lines_per_hour": 14919
+     "task": "task3 groupby reverse",
+     "lines": 80,
+     "seconds": 100.881,
+     "lines_per_hour": 2855
     }
-   ]
+   ],
+   "v1_note": "calibration task v1 (a 300-line module from a spec, no existing code) measured typing speed, median 21241 lines/h over runs [21241, 25256, 14919]; not used"
   }
  },
  "human": {
