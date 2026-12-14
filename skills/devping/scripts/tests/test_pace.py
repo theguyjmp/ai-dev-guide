@@ -90,7 +90,8 @@ check("a gap in the ticks adds no more than MAX_GAP_S of agent time",
       abs(pace.agent_hours([[0.0, 4], [5 * H, 4], [5 * H + 300, 4]]) - 4 * (pace.MAX_GAP_S + 300) / H) < 1e-9)
 
 # the contract
-for bad in ({"left": 1}, {"left": 1, "agents": 1, "lines_per_unit": 0}, {"left": -1, "agents": 1, "lines_per_unit": 5},
+check("an explicit null pace is no pace", devping.Stats.parse({"pace": None}).pace is None)
+for bad in ({"left": float("inf"), "agents": 1, "lines_per_unit": 5}, {"left": 1}, {"left": 1, "agents": 1, "lines_per_unit": 0}, {"left": -1, "agents": 1, "lines_per_unit": 5},
             {"left": 1, "agents": 1, "lines_per_unit": 5, "approved_times": "x"}):
     try:
         devping.Stats.parse({"pace": bad})

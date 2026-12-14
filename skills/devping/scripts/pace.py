@@ -38,7 +38,7 @@ class Pace:
         if not isinstance(d, dict):
             raise ValueError("pace must be an object")
         times = d.get("approved_times", [])
-        num = lambda k, v: v if (type(v) in (int, float) and v >= 0) else _bad(k, v)  # noqa: E731
+        num = lambda k, v: v if (type(v) in (int, float) and 0 <= v < 1e12) else _bad(k, v)  # noqa: E731
         if not isinstance(times, list):
             raise ValueError("pace.approved_times must be a list of epoch seconds")
         lines = num("lines_per_unit", d.get("lines_per_unit"))
@@ -50,7 +50,7 @@ class Pace:
 
 
 def _bad(key: str, value: object):
-    raise ValueError("pace.%s must be a number >= 0, got %r" % (key, value))
+    raise ValueError("pace.%s must be a number from 0 to 1e12, got %r" % (key, value))
 
 
 @dataclass(frozen=True)

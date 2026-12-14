@@ -215,7 +215,7 @@ class Stats:
             alerts=tuple(Alert(_text(x.get("key"), "alert key", True), _text(x.get("text"), "alert text", True),
                                _number(x, "cooldown_min", 120.0), _flag(x, "urgent", False))
                          for x in _items(d, "alerts")),
-            quiet_ok=_flag(d, "quiet_ok", False), pace=pace.Pace.parse(d["pace"]) if "pace" in d else None)
+            quiet_ok=_flag(d, "quiet_ok", False), pace=pace.Pace.parse(d["pace"]) if d.get("pace") is not None else None)
 
     @classmethod
     def failed(cls, reason: str) -> Stats:
