@@ -19,6 +19,7 @@ try:
     TZ = ZoneInfo("America/Chicago")
 except ZoneInfoNotFoundError:    # a Python without tzdata (Windows): fixed standard time
     TZ = timezone(timedelta(hours=-6), "CST")
+MAX_HOURS = 24 * 365 * 1000   # a thousand years
 MAX_GAP_S = 15 * 60          # longer silences (machine off) add no agent time
 CAUSES = ("rules the agents must read first have grown, files too large to read in one pass, tasks blocked on "
           "prerequisites that have not landed, slow full-test or gate time, sessions idle or blocked")
@@ -88,7 +89,7 @@ def human_rate(lines_per_unit: float) -> float:
 
 def finish(now: float, left: int, rate_h: float, working_days_only: bool = False) -> float | None:
     """Epoch of the finish at rate_h; a human's calendar stretches to its working days."""
-    if rate_h <= 0:
+    if rate_h <= 0 or left / rate_h > MAX_HOURS:
         return None
     hours = left / rate_h
     if working_days_only:
@@ -107,7 +108,7 @@ def agent_hours(samples: list) -> float:
 
 
 def wall_rate(lines_per_unit: float) -> float:
-    """Units per calendar hour of one developer (working days only)."""
+    """Units per calendar hour of one developer."""
     return human_rate(lines_per_unit) * HUMAN["hours_per_day"] / 24 * HUMAN["workdays_per_week"] / 7
 
 
@@ -126,6 +127,9 @@ def _times(rate_h: float, human_h: float) -> str:
 
 def _standing(p: Pace, state: dict, now: float, exp_unit: float) -> tuple:
     """(pace text, low, approved, want, spent) over the sampled span."""
+    last = (state.get("samples") or [[now, 0]])[-1][0]
+    if now - last > HEALTH["low_hours"] * 3600:    # stale low reading
+        state["low_since"] = 0.0
     samples = state["samples"] = sample(state.get("samples", []), now, p.agents, p.window_h)
     cover_h, spent = (now - samples[0][0]) / 3600, agent_hours(samples)
     approved = sum(1 for t in p.approved_times if t >= now - cover_h * 3600)

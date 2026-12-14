@@ -95,6 +95,16 @@ check("too little history reads unknown, never low", "unknown" in dict(v4.tiles)
 check("a gap in the ticks adds no more than MAX_GAP_S of agent time",
       abs(pace.agent_hours([[0.0, 4], [5 * H, 4], [5 * H + 300, 4]]) - 4 * (pace.MAX_GAP_S + 300) / H) < 1e-9)
 
+# stale readings and absurd finishes
+gap = [[s[0] - 2 * H, s[1]] for s in hourly(6.5)[:-1]]
+v5, s5 = ev(feed(approved=slow_times), gap, NOW - 3 * H)
+check("a low reading from before a gap in the ticks starts again, never alerts at once",
+      not v5.alert and s5["low_since"] == NOW, (v5, s5["low_since"]))
+check("a finish past a thousand years is none, never an overflow", pace.finish(NOW, 10 ** 12, 1 / 24) is None)
+gone = devping.CardState(pace={"low_since": 5.0})
+devping.with_pace(devping.Stats(), gone, NOW)
+check("a card without pace clears the low-pace state", gone.pace == {}, gone.pace)
+
 # the contract
 check("an explicit null pace is no pace", devping.Stats.parse({"pace": None}).pace is None)
 for bad in ({"left": float("inf"), "agents": 1, "lines_per_unit": 5}, {"left": 1}, {"left": 1, "agents": 1, "lines_per_unit": 0}, {"left": -1, "agents": 1, "lines_per_unit": 5},

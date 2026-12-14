@@ -526,6 +526,7 @@ def collect(p: Project) -> Stats:
 def with_pace(s: Stats, st: CardState, now: float) -> Stats:
     """The stats plus pace tiles, the low-pace alert and amber health."""
     if s.pace is None:
+        st.pace = {}
         return s
     v = pace.evaluate(s.pace, st.pace, now)
     health = "amber" if v.amber and s.health == "green" else s.health
