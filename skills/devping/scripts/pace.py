@@ -25,6 +25,18 @@ CAUSES = ("rules the agents must read first have grown, files too large to read 
           "prerequisites that have not landed, slow full-test or gate time, sessions idle or blocked")
 
 
+TILE_NAMES = ("Expected", "Actual", "Pace", "Human", "Speedup")
+
+
+def _show(v: object) -> tuple[str, ...]:
+    """The pace tiles an adapter asks to show (pace.show); all when it names none."""
+    if v is None:
+        return TILE_NAMES
+    if not isinstance(v, list) or not all(x in TILE_NAMES for x in v):
+        raise ValueError("pace.show must be a list of %s" % "/".join(TILE_NAMES))
+    return tuple(v)
+
+
 @dataclass(frozen=True)
 class Pace:
     """What an adapter feeds; lines_per_unit is the project's measured median of finished lines."""
@@ -33,6 +45,7 @@ class Pace:
     agents: int
     lines_per_unit: float
     window_h: float
+    show: tuple[str, ...] = TILE_NAMES  # the pace tiles the card shows; the alert works whatever is shown
 
     @classmethod
     def parse(cls, d: object) -> Pace:
@@ -47,7 +60,7 @@ class Pace:
             raise ValueError("pace.lines_per_unit must be above 0")
         return cls(left=int(num("left", d.get("left"))), approved_times=tuple(num("approved_times", t) for t in times),
                    agents=int(num("agents", d.get("agents"))), lines_per_unit=float(lines),
-                   window_h=float(num("window_h", d.get("window_h", 24)) or 24))
+                   window_h=float(num("window_h", d.get("window_h", 24)) or 24), show=_show(d.get("show")))
 
 
 def _bad(key: str, value: object):
@@ -158,6 +171,7 @@ def evaluate(p: Pace, state: dict, now: float) -> Verdict:
              ("Actual", _text(actual, p.left, now)), ("Pace", pace_text),
              ("Human", _text(human_rate(p.lines_per_unit), p.left, now, per_day=True)),
              ("Speedup", "actual %s · expected %s vs one developer" % (_times(actual, hum_wall), _times(exp_rate, hum_wall))))
+    tiles = tuple(t for t in tiles if t[0] in p.show)
     return Verdict(tiles, alert, held, ("**Pace is low.** Check: " + CAUSES,) if held else ())
 
 

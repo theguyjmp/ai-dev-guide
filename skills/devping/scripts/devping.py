@@ -17,10 +17,11 @@ skill folder whole. One scheduled job runs `tick` every 5 minutes for every proj
 Stats adapter contract (optional, per project): CMD prints one JSON object
   {"health": "green|amber|red", "headline": "...", "progress": [done, total],
    "fields": [{"name": "...", "value": "...", "inline": true, "short": "..."}], "links": [{"name": "...", "url": "..."}],
-   "tiles": [["name", "value"]], "lines": ["..."], "alerts": [{"key": "...", "text": "...", "cooldown_min": 120}],
+   "tiles": [["name", "value"]], "sections": [{"title": "...", "rows": [["name", "value"]]}], "lines": ["..."], "alerts": [{"key": "...", "text": "...", "cooldown_min": 120}],
    "quiet_ok": false}
 Every key is optional and unknown keys are ignored. "fields" render as a compact table plus one line of Discord
-times; "tiles", when given, replace them with one aligned code block, and "lines" show under it as markdown. "quiet_ok": true lets the chat sit
+times; "tiles", when given, replace them with one aligned code block; each of "sections" shows under it as a bold
+title over its own aligned code block; "lines" show under those as markdown. "quiet_ok": true lets the chat sit
 idle without the idle alarm; it is ignored while health is red. Output outside the contract shows as a red card.
 """
 from __future__ import annotations
@@ -53,6 +54,7 @@ REPOST_IDLE_S = 30 * 60
 LAST_ALERT_SHOWN_S = 6 * 3600
 TILE_NAME_W = 14             # a tile name's column on the card, at most (longer names are cut)
 MAX_TILES = 23               # tiles shown on the card, at most
+MAX_SECTIONS = 4             # an adapter's titled code blocks under the tiles, at most
 MAX_LINES = 12               # an adapter's lines shown under the tiles, at most
 ADAPTER_TIMEOUT_S = 180
 STALE_LOCK_S = 300
@@ -171,6 +173,13 @@ def _number(d: dict, key: str, default: float) -> float:
     return float(v)
 
 
+def _section(x: dict) -> tuple[str, tuple[tuple[str, str], ...]]:
+    rows = x.get("rows")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, list) for r in rows):
+        raise ContractError("a section's rows must be a non-empty list of [name, value]")
+    return _text(x.get("title"), "section title", True), tuple(_tile(r) for r in rows)
+
+
 def _tile(t: list) -> tuple[str, str]:
     if len(t) != 2:
         raise ContractError("a tile must be [name, value], got %r" % (t,))
@@ -184,6 +193,7 @@ class Stats:
     progress: tuple[int, int] | None = None
     fields: tuple[Field, ...] = ()
     tiles: tuple[tuple[str, str], ...] = ()
+    sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
     lines: tuple[str, ...] = ()
     links: tuple[Link, ...] = ()
     alerts: tuple[Alert, ...] = ()
@@ -209,6 +219,7 @@ class Stats:
                                _flag(f, "inline", True), _text(f.get("short"), "field short"))
                          for f in _items(d, "fields")),
             tiles=tuple(_tile(t) for t in _items(d, "tiles", list)),
+            sections=tuple(_section(x) for x in _items(d, "sections")),
             lines=tuple(_text(x, "line", True) for x in _items(d, "lines", str)),
             links=tuple(Link(_text(x.get("name"), "link name", True), _text(x.get("url"), "link url", True))
                         for x in _items(d, "links")),
@@ -431,7 +442,8 @@ def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dic
     lines.append("-# last edited <t:%d:R>" % int(now))
     embed = {"title": ("%s %s — %s" % (ICONS[health], p.name, head))[:256], "color": COLORS[health]}
     if s.tiles:
-        kept = lines[:1] + [tile_block(s.tiles)] + [" ".join(x.split()) for x in s.lines[:MAX_LINES]]
+        kept = lines[:1] + [tile_block(s.tiles)] + ["**%s**\n%s" % (t, tile_block(rows)) for t, rows in s.sections[:MAX_SECTIONS]]
+        kept += [" ".join(x.split()) for x in s.lines[:MAX_LINES]]
         kept += [x for x in lines[1:] if x.startswith(("-# last alert", "📝", "-# last edited"))]
         embed["description"] = "\n".join(kept)[:4000]
     else:

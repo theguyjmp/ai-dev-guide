@@ -48,5 +48,17 @@ try:
 except devping.ContractError as e:
     check("a line that is not text breaks the contract", "lines must be a list of texts" in str(e), str(e))
 
+# owner 12-15: the pipeline and the checks each get their own titled code block, like the tiles
+sec = devping.Stats.parse({"tiles": [["Done", "50%"]], "sections": [{"title": "Pipeline", "rows": [["Plan", "0/1"],
+                           ["Build", "0/0"]]}], "lines": ["after"]})
+d = devping.card(p, devping.CardState(), sec, 0.0, 1000.0)["embeds"][0]["description"]
+check("a section is a bold title over its own aligned code block, between the tiles and the lines",
+      "**Pipeline**\n```\nPlan   0/1\nBuild  0/0\n```" in d and d.index("```\nDone") < d.index("**Pipeline**") < d.index("after"), d)
+try:
+    devping.Stats.parse({"sections": [{"title": "x", "rows": []}]})
+    check("an empty section breaks the contract", False)
+except devping.ContractError as e:
+    check("an empty section breaks the contract", "non-empty" in str(e), str(e))
+
 print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
 sys.exit(1 if FAILS else 0)

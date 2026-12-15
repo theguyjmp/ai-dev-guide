@@ -4,7 +4,7 @@ low-pace timer, the alert and the card tiles.
 Usage: py -3 tests/test_pace.py"""
 from __future__ import annotations
 
-import os, sys, tempfile
+import dataclasses, os, sys, tempfile
 from pathlib import Path
 
 os.environ["DEVPING_HOME"] = tempfile.mkdtemp(prefix="devping-pace-")
@@ -139,6 +139,18 @@ plain = devping.with_pace(devping.Stats.parse({"lines": ["a"], "pace": {"left": 
                           devping.CardState(), NOW)
 check("without adapter tiles the pace shows as lines", plain.tiles == () and len(plain.lines) == 6, plain.lines)
 check("an adapter without pace is untouched", devping.with_pace(devping.Stats(), devping.CardState(), NOW) == devping.Stats())
+
+# owner 12-15: a card can show only some pace tiles (it has its own rate tile); the alert still works
+few = pace.Pace.parse({"left": 10, "approved_times": [], "agents": 2, "lines_per_unit": 100, "show": ["Human", "Speedup"]})
+names = [k for k, _ in pace.evaluate(few, {}, NOW).tiles]
+check("pace.show keeps only the named tiles, in their order", names == ["Human", "Speedup"], names)
+check("no show list keeps all five", [k for k, _ in pace.evaluate(dataclasses.replace(few, show=pace.TILE_NAMES), {}, NOW).tiles]
+      == list(pace.TILE_NAMES))
+try:
+    pace.Pace.parse({"left": 1, "agents": 1, "lines_per_unit": 1, "show": ["Bogus"]})
+    check("an unknown tile name is refused", False)
+except ValueError as e:
+    check("an unknown tile name is refused", "pace.show" in str(e), str(e))
 
 print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
 sys.exit(1 if FAILS else 0)
