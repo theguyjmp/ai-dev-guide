@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 HOME = Path(__file__).resolve().parent.parent
-HARNESS = Path(sys.argv[1]) if len(sys.argv) > 1 else HOME / "harness.py"
+HARNESS = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "harness.py"
 sys.path.insert(0, str(HOME))
 FAILS: list[str] = []
 
