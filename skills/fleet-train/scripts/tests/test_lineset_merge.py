@@ -9,7 +9,7 @@ import importlib.util, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
-HARNESS = Path(sys.argv[1]) if len(sys.argv) > 1 else HOME / "harness.py"
+HARNESS = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "harness.py"
 FAILS: list[str] = []
 sys.path.insert(0, str(HOME))
 import lineset_merge as lm  # noqa: E402
