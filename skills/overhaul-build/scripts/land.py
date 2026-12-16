@@ -103,6 +103,28 @@ def missing_target(cmd, output):
         "[[test]] targets" if m else ""
 
 
+class NoVerdict(LandFail):
+    """A test this host compiles out (its platform cfg is false here): a run of it proves nothing, so it is an error,
+    never the required red and never a pass (proof-integrity-core ruling 12)."""
+
+
+def gated(wt, nodes) -> dict[str, list[str]]:
+    """{node: the platforms of its tests} of each node this host compiles out, as listed in wt's tree
+    (anchors.compiled_out, the one owner); a test file the lister refuses is a LandFail with its reason."""
+    try:
+        out = anchors.compiled_out(anchors.dir_reader(wt), nodes, anchors.host_os())
+    except anchors.ListerError as e:
+        raise LandFail(str(e)) from e
+    return {n: sorted({c.text for t, c in out.items() if t == n or anchors.test_file(t) == n})
+            for n in dict.fromkeys(nodes) if n in out or any(anchors.test_file(t) == n for t in out)}
+
+
+def no_verdict(off) -> str:
+    """The one line naming the nodes of gated(): what each needs and what this host is."""
+    return f"no verdict on this host ({anchors.host_os()}): " + "; ".join(
+        f"{n} compiles only under cfg({' / '.join(cfgs)})" for n, cfgs in off.items())
+
+
 class LandTimeout(LandFail):
     """The land ran past [harness] land_timeout_min: logged as land_timeout, naming the slowest test."""
 
@@ -448,7 +470,10 @@ def heavy_run(template, node, wt, out_path, timeout):
 
 
 def run_node(template, node, wt, out_path, timeout):
-    """One test id alone: through the heavy runner when it is a heavy test, else its own local command."""
+    """One test id alone: through the heavy runner when it is a heavy test, else its own local command; NoVerdict
+    when this host compiles it out."""
+    if off := gated(wt, [node]):
+        raise NoVerdict(no_verdict(off))
     if heavy_of(template, node):
         return heavy_run(template, node, wt, out_path, timeout)
     return run(acceptance_cmds(template, [node])[0][1], wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=node)
@@ -668,11 +693,14 @@ def _hit(node, names):
     return False
 
 
-def batch_results(template, nodes, runner):
-    """{node: (exit code, tail, alone)} for every node; runner(cmd) -> (code, tail, full output). A batch that exits
-    0 passes every node in it; a failed batch fails the nodes its output names and passes the rest. With no node
-    named or no summary line (a compile error, a crash), each node reruns alone. A timeout fails the batch. A run
-    naming no cargo test target raises MissingTarget."""
+def batch_results(template, nodes, runner, wt):
+    """{node: (exit code, tail, alone)} for every node; runner(cmd) -> (code, tail, full output), run in the tree
+    `wt`. A batch that exits 0 passes every node in it; a failed batch fails the nodes its output names and passes
+    the rest. With no node named or no summary line (a compile error, a crash), each node reruns alone. A timeout
+    fails the batch. A run naming no cargo test target raises MissingTarget, a node this host compiles out (gated)
+    NoVerdict before anything runs: a caller sweeping many tests leaves those out first and names them."""
+    if off := gated(wt, nodes):
+        raise NoVerdict(no_verdict(off))
     def checked(cmd):
         code, tail, output = runner(cmd)
         if why := missing_target(cmd, output):
@@ -702,12 +730,18 @@ def read_out(path):
         return ""
 
 
-def red_nodes(template, nodes, wt, out_path, timeout, alone=True):
+def red_nodes(template, nodes, wt, out_path, timeout, alone=True, sweep=False):
     """[(node, code, tail)] of the nodes that fail in wt, in order, batched by test target. With `alone`, the first
     one found in a batch reruns by itself so out_path holds its own output (the batch verdict stands). Heavy tests
     ([harness] heavy_tests) run one by one through the heavy runner in a thread beside the local batches; their
-    output goes to <out_path>-heavy.out and is copied to out_path when one is the first failure."""
+    output goes to <out_path>-heavy.out and is copied to out_path when one is the first failure. A node this host
+    compiles out raises NoVerdict; a `sweep` (other rows' proven tests) leaves it out and prints its name instead."""
     nodes = list(dict.fromkeys(nodes))
+    if off := gated(wt, nodes):
+        if not sweep:
+            raise NoVerdict(no_verdict(off))
+        print(f"{no_verdict(off)}; left out of this sweep", flush=True)
+        nodes = [n for n in nodes if n not in off]
     heavy = [n for n in nodes if heavy_of(template, n)]
     local = [n for n in nodes if n not in heavy]
     labels = {c: (g[0] if len(g) == 1 else f"{anchors.test_file(g[0])} ({len(g)} tests)")
@@ -732,7 +766,7 @@ def red_nodes(template, nodes, wt, out_path, timeout, alone=True):
         thread.start()
     try:
         if local:
-            res.update(batch_results(template, local, runner))
+            res.update(batch_results(template, local, runner, wt))
     finally:
         if thread:
             thread.join()
@@ -979,7 +1013,7 @@ def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, 
             owner.setdefault(node, rid)
     if not owner:
         return None
-    bad = red_nodes(acceptance_template(commands), list(owner), wt, out_path, timeout)
+    bad = red_nodes(acceptance_template(commands), list(owner), wt, out_path, timeout, sweep=True)
     bad = tier_recovered(bad, acceptance_template(commands), tiers, owner, wt, out_path, timeout)
     if not bad:
         return None

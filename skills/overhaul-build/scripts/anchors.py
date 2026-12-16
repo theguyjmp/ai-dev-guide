@@ -12,7 +12,9 @@ land.py calls touched_anchors() for every land, polish and probe fix included.
 
 test_fns(rel, text, read) lists the test fns of a Rust test file as cargo names them (TestFn), under a closed grammar:
 the shapes it can name exactly are listed, every other shape raises ListerError with its class (R1-R5), never a guess.
-`read` (dir_reader) gives the text of a helper module a test file declares (`mod entry;`), which the lister judges too.
+`read` (dir_reader) gives the text of a helper module a test file declares (`mod entry;`), which the lister judges too,
+with every module file the helper declares in turn. A test fn under a platform cfg lists with it (TestFn.platform);
+host_os and compiled_out are the one answer to which listed tests a host compiles out (their proof: no verdict).
 split_item and test_file are the one split of a test item (`<file>::<rest>`).
 """
 from __future__ import annotations
@@ -100,26 +102,56 @@ class IgnoreWhen(StrEnum):
 
 
 class CfgOp(StrEnum):
-    NAME = "name"
+    NAME = "name"  # `windows`
+    KEY = "key"  # `target_os = "linux"`
     NOT = "not"
 
 
-CFG_NAMES = {"windows": lambda os: os == "windows"}  # the cfg names the grammar allows, each with its value on a host
+# Rust's target_os values whose target family is unix (rustc --print cfg); a host is named by its target_os
+UNIX_OS = frozenset({"linux", "macos", "ios", "android", "freebsd", "netbsd", "openbsd", "dragonfly", "solaris", "illumos"})
+CFG_NAMES = {"windows": lambda os: os == "windows", "unix": lambda os: os in UNIX_OS}  # each name's value on a host
+CFG_KEYS = {"target_os": lambda value, os: value == os}  # each key's value on a host
+HOSTS = {"win32": "windows", "linux": "linux", "darwin": "macos"}  # sys.platform -> target_os (FreeBSD: by prefix)
+
+
+def host_os(platform: str = sys.platform) -> str:
+    """The target_os of a host from its sys.platform; ValueError for a host no cfg value is known for."""
+    os_ = HOSTS.get(platform) or ("freebsd" if platform.startswith("freebsd") else "")
+    if not os_:
+        raise ValueError(f"no target_os known for the host platform {platform!r}")
+    return os_
 
 
 @dataclass(frozen=True)
 class Cfg:
-    """A cfg predicate the grammar allows. A widening adds one op or name with its `on`, so `on` stays total."""
+    """A cfg predicate the grammar allows. A widening adds one op, name or key with its `on`, so `on` stays total."""
     op: CfgOp
     name: str = ""
     args: tuple[Cfg, ...] = ()
+    value: str = ""  # a KEY's string
 
     def on(self, os: str) -> bool:
-        return CFG_NAMES[self.name](os) if self.op is CfgOp.NAME else not self.args[0].on(os)
+        if self.op is CfgOp.NAME:
+            return CFG_NAMES[self.name](os)
+        return CFG_KEYS[self.name](self.value, os) if self.op is CfgOp.KEY else not self.args[0].on(os)
 
     @property
     def text(self) -> str:  # for messages only
-        return self.name if self.op is CfgOp.NAME else f"not({self.args[0].text})"
+        if self.op is CfgOp.NOT:
+            return f"not({self.args[0].text})"
+        return self.name if self.op is CfgOp.NAME else f'{self.name} = "{self.value}"'
+
+
+@dataclass(frozen=True)
+class CfgGrammar:
+    """The predicates one attribute position allows: its names, its keys, and whether `not(..)` wraps them."""
+    names: frozenset[str]
+    keys: frozenset[str] = frozenset()
+    negation: bool = False
+
+
+IGNORE_CFG = CfgGrammar(frozenset({"windows"}), negation=True)  # A3: `#[cfg_attr(<cfg>, ignore = "..")]`
+PLATFORM_CFG = CfgGrammar(frozenset({"windows", "unix"}), frozenset({"target_os"}))  # P1: `#[cfg(<platform>)]` (ruling 12)
 
 
 @dataclass(frozen=True)
@@ -138,12 +170,18 @@ class Ignore:
 @dataclass(frozen=True)
 class TestFn:
     """A test fn as cargo names it: `path` inside the file's module (the fn's name under this grammar), `id` =
-    `rel::path`, `span` = (line, end_line), `proptest`: the fn sits in a `proptest!` block."""
+    `rel::path`, `span` = (line, end_line), `proptest`: the fn sits in a `proptest!` block, `platform`: the cfg of
+    its `#[cfg(..)]` (P1), None when every host compiles it."""
     path: str
     id: str
     ignore: Ignore
     span: tuple[int, int]
     proptest: bool
+    platform: Cfg | None = None
+
+    def compiled_on(self, os: str) -> bool:
+        """Whether a host of target_os `os` compiles this test; where it does not, its proof is no verdict."""
+        return self.platform is None or self.platform.on(os)
 
 
 class ListerError(ValueError):
@@ -154,14 +192,33 @@ class ListerError(ValueError):
         self.rel, self.reason = rel, reason
 
 
-def parse_cfg(toks, a, b) -> Cfg | None:
-    """The Cfg of the predicate toks[a:b], or None for a predicate outside the grammar."""
-    if b == a + 1 and toks[a][0] == "ident" and toks[a][1] in CFG_NAMES:
+def parse_cfg(toks, a, b, grammar: CfgGrammar = IGNORE_CFG) -> Cfg | None:
+    """The Cfg of the predicate toks[a:b], or None for a predicate outside `grammar` (the position's)."""
+    if b == a + 1 and toks[a][0] == "ident" and toks[a][1] in grammar.names:
         return Cfg(CfgOp.NAME, toks[a][1])
-    if b - a >= 4 and toks[a][:2] == ("ident", "not") and toks[a + 1][1] == "(" and rust_src.match_close(toks, a + 1) == b - 1:
-        inner = parse_cfg(toks, a + 2, b - 1)
+    if b == a + 3 and toks[a][0] == "ident" and toks[a][1] in grammar.keys and toks[a + 1][1] == "=" \
+            and toks[a + 2][0] == "str":
+        return Cfg(CfgOp.KEY, toks[a][1], value=toks[a + 2][1])
+    if grammar.negation and b - a >= 4 and toks[a][:2] == ("ident", "not") and toks[a + 1][1] == "(" \
+            and rust_src.match_close(toks, a + 1) == b - 1:
+        inner = parse_cfg(toks, a + 2, b - 1, grammar)
         return Cfg(CfgOp.NOT, args=(inner,)) if inner else None
     return None
+
+
+def compiled_out(read: Reader, items, os: str) -> dict[str, Cfg]:
+    """{test id: its platform} of each listed test of `items` (Rust test ids `<file>::<name>`, or a file for all its
+    fns) that a host of target_os `os` does not compile: a run there proves nothing, so its verdict is none (ruling 12).
+    Other items (Python, unread, unlisted) are not this function's; ListerError for a refused file."""
+    out, files = {}, {}
+    for item in dict.fromkeys(items):
+        rel, rest = split_item(item)
+        if not rel.endswith(".rs") or (text := read(rel)) is None:
+            continue
+        if rel not in files:
+            files[rel] = test_fns(rel, text, read)
+        out.update({f.id: f.platform for f in files[rel] if (not rest or f.id == item) and not f.compiled_on(os)})
+    return out
 
 
 def split_item(item: str) -> tuple[str, str]:
@@ -193,7 +250,7 @@ def dir_reader(root) -> Reader:
 
 def test_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
     """The test fns of the Rust test file `rel`, in source order, as cargo names them; ListerError for any shape
-    outside the grammar (rows F1-F2, M1, T1-T2, A1-A3, N1; refusals R1-R5). `read` gives the text of each helper
+    outside the grammar (rows F1-F2, M1, T1-T2, P1, A1-A3, N1; refusals R1-R5). `read` gives the text of each helper
     module a member declares (row M1); with no reader a member's `mod` is refused (R3)."""
     toks = rust_src.tokens(rust_tests.strip_derived_include(rel, text))
     return _Walk(rel, toks, rust_tests.derived_include(rel) is not None, read).listing()
@@ -266,13 +323,25 @@ class _Walk:
 
     def test_fn(self, f, proptest):
         toks, start = self.toks, f["start"]
-        ignore = self.ignore(f["attrs"])
+        platform, attrs = self.platform(f["attrs"])
+        ignore = self.ignore(attrs) if attrs else None
         if toks[start + 2][1] != "(":
             self.problem("R5", start, f"the test fn name `{toks[start + 1][1]}{toks[start + 2][1]}..`")
         elif ignore:
             name = toks[start + 1][1]
-            return TestFn(name, f"{self.rel}::{name}", ignore, (f["line"], f["end_line"]), proptest)
+            return TestFn(name, f"{self.rel}::{name}", ignore, (f["line"], f["end_line"]), proptest, platform)
         return None
+
+    def platform(self, attrs):
+        """P1: a leading `#[cfg(<platform>)]` (PLATFORM_CFG) gives the fn its platform; (platform or None, the
+        attributes after it), or (None, None) when a leading `#[cfg(..)]` holds any other predicate (R2)."""
+        toks, (a, b) = self.toks, attrs[0]
+        if [t for _, t, _ in toks[a:a + 4]] != ["#", "[", "cfg", "("] or rust_src.match_close(toks, a + 3) != b - 1:
+            return None, attrs
+        if (cfg := parse_cfg(toks, a + 4, b - 1, PLATFORM_CFG)) and len(attrs) > 1:
+            return cfg, attrs[1:]
+        self.attr_problem(a, b, "on a test fn")
+        return None, None
 
     def exact_test(self, a):
         return [t for _, t, _ in self.toks[a:a + 4]] == ["#", "[", "test", "]"] and self.toks[a + 2][0] == "ident"
@@ -343,16 +412,8 @@ class _Walk:
     def helper(self, i, name, path):
         """M1: the module file of a member's `mod <name>;` (beside the member, as rustc resolves a test target's or a
         `#[path]` module's child, or at its `#[path]`) exists once and holds helpers only (helper_problem)."""
-        here = posixpath.dirname(self.rel)
-        files = [posixpath.normpath(posixpath.join(here, path))] if path else \
-            [posixpath.join(here, f"{name}.rs"), posixpath.join(here, name, "mod.rs")]
-        found = [(f, t) for f in files if (t := self.read(f)) is not None]
-        if len(found) != 1:
-            return self.problem("R3", i, f"the decl `mod {name}` with {len(found)} module files")
-        file, text = found[0]
-        if bad := helper_problem(rust_src.tokens(text)):
-            cls, line, shape = bad
-            self.problem(cls, i, f"the decl `mod {name}` (its module {file}, line {line}: {shape})")
+        if bad := decl_problem(self.read, posixpath.dirname(self.rel), name, path, {self.rel}):
+            self.problem(bad[0], i, bad[1])
 
     def attributes(self):
         """Every attribute no listed shape owns: N1 by name, a root's `#![expect(..)]`, else R1 (it holds `test`) or R2."""
@@ -375,23 +436,57 @@ class _Walk:
         self.problem(cls, a, f"the attribute `#{inner}[{self.toks[a + 2 + len(inner)][1]}..]`{' ' + where if where else ''}")
 
 
-def helper_problem(toks):
-    """The first problem of a helper module's tokens as (class, line, shape), or None. A helper holds no test fn and
-    loads no file: no attribute holding `test` (R1), no attribute but HELPER_ATTRS (R2), no `mod x;` (R3), and no
-    `include!` or macro invocation where an item could stand, at file level or in an inline `mod` body (R4). An inline
-    `mod` is judged with the file, so it is allowed."""
-    problems = [(2, i, f"the decl `mod {name}`") for i, name, kind in rust_src.mod_items(toks) if kind == "decl"]
-    bodies = {i + 2 for i, _, kind in rust_src.mod_items(toks) if kind == "inline"}  # each inline `mod`'s `{`
-    bangs, stack = set(_bangs(toks)), []
+def module_dir(file: str, by_path: bool) -> str:
+    """The directory rustc looks in for the `mod x;` children of the module file `file`: its own directory for a
+    `mod.rs` or a `#[path]` module, else the directory named after it (`entry.rs` -> `entry/`)."""
+    return posixpath.dirname(file) if by_path or posixpath.basename(file) == "mod.rs" else file[:-len(".rs")]
+
+
+def decl_problem(read: Reader, where: str, name: str, path: str | None, seen) -> tuple[str, str] | None:
+    """(class, shape) of the decl `mod <name>;` whose parent module looks in directory `where`, or None: its module
+    file (at its `#[path]`, relative to `where`, else <where>/<name>.rs or <where>/<name>/mod.rs, as rustc resolves
+    it) exists once and holds helpers only (helper_problem, its own decls judged the same way at any depth)."""
+    files = [posixpath.normpath(posixpath.join(where, path))] if path else \
+        [posixpath.join(where, f"{name}.rs"), posixpath.join(where, name, "mod.rs")]
+    found = [(f, t) for f in files if (t := read(f)) is not None]
+    if len(found) != 1 or found[0][0] in seen:
+        why = f"with {len(found)} module files" if len(found) != 1 else f"loading {found[0][0]} twice"
+        return "R3", f"the decl `mod {name}` {why}"
+    file, text = found[0]
+    if bad := helper_problem(file, text, read, path is not None, {*seen, file}):
+        cls, line, shape = bad
+        return cls, f"the decl `mod {name}` (its module {file}, line {line}: {shape})"
+    return None
+
+
+def helper_problem(file, text, read: Reader, by_path=False, seen=frozenset()):
+    """The first problem of the helper module file `file` (its text `text`) as (class, line, shape), or None. A
+    helper holds no test fn, reachable at any depth (ruling 13), and loads no file but its child modules: no
+    attribute holding `test` (R1), no attribute but HELPER_ATTRS (R2), no `include!` or macro invocation where an
+    item could stand, at file level or in an inline `mod` body (R4), and each `mod x;` where an item could stand is
+    a helper module file in turn (decl_problem, R1-R4 at its own place), any other `mod x;` R3. An inline `mod` is
+    judged with the file, so it is allowed."""
+    toks = rust_src.tokens(text)
+    items = rust_src.mod_items(toks)
+    bodies = {i + 2: name for i, name, kind in items if kind == "inline"}  # each inline `mod`'s `{`, by its name
+    decls = {i: name for i, name, kind in items if kind == "decl"}
+    bangs, stack, problems = set(_bangs(toks)), [], []
     for j, (kind, t, _) in enumerate(toks):
+        if j in decls:
+            if all(n is not None for n in stack):  # an item place: the file, or inline `mod` bodies only
+                where = posixpath.join(module_dir(file, by_path), *stack)
+                if bad := decl_problem(read, where, decls[j], None, seen):
+                    problems.append((CLASSES.index(bad[0]), j, bad[1]))
+            else:
+                problems.append((2, j, f"the decl `mod {decls[j]}`"))
         if kind != "punct":
             continue
         if t in "([{":
-            stack.append(j in bodies)
+            stack.append(bodies.get(j))
         elif t in ")]}":
             if stack:
                 stack.pop()
-        elif j in bangs and toks[j + 1][1] != "=" and (toks[j - 1][1] == "include" or all(stack)
+        elif j in bangs and toks[j + 1][1] != "=" and (toks[j - 1][1] == "include" or all(n is not None for n in stack)
                                                          and (j < 2 or toks[j - 2][1] != "=")):
             problems.append((3, j - 1, f"the macro invocation `{toks[j - 1][1]}!`"))
         elif t == "#" and j + 3 < len(toks) and toks[j + 1 + (toks[j + 1][1] == "!")][1] == "[":

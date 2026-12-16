@@ -451,7 +451,8 @@ class BatchResultsTest(unittest.TestCase):
             seen.append(cmd)
             code, out = outputs[min(len(seen), len(outputs)) - 1]
             return code, out.strip().splitlines()[-1] if out.strip() else "", out
-        return land.batch_results(template, nodes, runner), seen
+        with tempfile.TemporaryDirectory() as wt:  # a tree holding none of the nodes' files: nothing is gated
+            return land.batch_results(template, nodes, runner, wt), seen
 
     def test_libtest_failure_maps_to_its_node_in_one_run(self):
         nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b", "tests/store.rs::store::c"]

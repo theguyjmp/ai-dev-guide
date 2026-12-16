@@ -6,6 +6,8 @@ The cargo cases build a toy workspace in a temp dir (root package `shop` with bi
 for the proptest crate (its `proptest!` runs each case of a range), so the plan compiles offline and its property
 files are written as against the real crate.
 """
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -227,6 +229,34 @@ class RustPathsTest(unittest.TestCase):
         self.assertFalse(anchors.is_test("tests/acceptance/_entry.py"))
         self.assertFalse(anchors.is_test("src/lib.rs"))
 
+    def test_a_test_this_host_compiles_out_has_no_verdict(self):  # ruling 12: never the required red, never a pass
+        wt = tempfile.mkdtemp(prefix="land_gated_")
+        self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
+        rel = "tests/acceptance/r_plat.rs"
+        (Path(wt) / rel).parent.mkdir(parents=True)
+        (Path(wt) / rel).write_text("#[cfg(windows)]\n#[test]\nfn win() {}\n\n#[cfg(unix)]\n#[test]\nfn nix() {}\n\n"
+                                    "#[test]\nfn every() {}\n", encoding="utf-8")
+        off, on = ("nix", "win") if anchors.host_os() == "windows" else ("win", "nix")
+        cfg = "unix" if off == "nix" else "windows"
+        self.assertEqual(land.gated(wt, [f"{rel}::{off}", f"{rel}::{on}", f"{rel}::every", rel, "tests/x.py::t"]),
+                         {f"{rel}::{off}": [cfg], rel: [cfg]})
+        ran = []
+        for call in (lambda: land.batch_results(COMMANDS["acceptance"], [f"{rel}::every", f"{rel}::{off}"],
+                                                lambda c: ran.append(c), wt),
+                     lambda: land.run_node(COMMANDS["acceptance"], f"{rel}::{off}", wt, os.devnull, 5),
+                     lambda: land.red_nodes(COMMANDS["acceptance"], [f"{rel}::{off}"], wt, os.devnull, 5)):
+            with self.assertRaises(land.NoVerdict) as e:
+                call()
+            self.assertIn(f"{rel}::{off} compiles only under cfg({cfg})", str(e.exception))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):  # a sweep of other rows' tests names it and leaves it out
+            self.assertEqual(land.red_nodes(COMMANDS["acceptance"], [f"{rel}::{off}"], wt, os.devnull, 5, sweep=True), [])
+        self.assertIn(f"{rel}::{off} compiles only under cfg({cfg}); left out of this sweep", out.getvalue())
+        self.assertEqual(ran, [])
+        (Path(wt) / rel).write_text("#[cfg(not(unix))]\n#[test]\nfn t() {}\n", encoding="utf-8")
+        with self.assertRaisesRegex(land.LandFail, r"^test lister: "):  # a refused file: its reason, no run
+            land.gated(wt, [f"{rel}::t"])
+
     def test_acceptance_cmds_fill_stem(self):
         cmds = land.acceptance_cmds(COMMANDS["acceptance"], ["tests/acceptance/cart.rs::adds_line"])
         self.assertEqual(cmds, [("tests/acceptance/cart.rs::adds_line",
@@ -240,7 +270,7 @@ class RustPathsTest(unittest.TestCase):
         for first in (out, "test result: FAILED. 0 passed; 1 failed"):  # the batch, or a node's rerun alone
             runs = iter([(101, "x", first), (101, "x", out)])
             with self.subTest(first=first[:12]), self.assertRaises(land.MissingTarget) as e:
-                land.batch_results(COMMANDS["acceptance"], nodes, lambda cmd: next(runs))
+                land.batch_results(COMMANDS["acceptance"], nodes, lambda cmd: next(runs), os.devnull)
             self.assertIn("cargo has no test target `sum`", str(e.exception))
         self.assertEqual(land.missing_target("c", "error: could not compile `shop`"), "")
 

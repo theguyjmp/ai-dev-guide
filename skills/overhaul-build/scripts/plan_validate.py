@@ -1589,8 +1589,14 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         acc = drive.land_mod.acceptance_template({**cmds, "acceptance": cmd["acceptance"]})
         runner = lambda c: run_cmd(c, repo, timeout, full=True)  # noqa: E731
         try:
-            res = drive.land_mod.batch_results(acc, [node for _, _, node in tests], runner)
-        except drive.land_mod.MissingTarget as e:  # an error: never the required red, never a pass
+            off = drive.land_mod.gated(repo, [node for _, _, node in tests])
+            for r, item, node in tests:  # no verdict on this host: never a pass, never the required red
+                if node in off:
+                    problems.append(f"{paths['functions']}:{r['line']} {r['rid']}: its acceptance {item}: "
+                                    f"{drive.land_mod.no_verdict({node: off[node]})}")
+            tests = [t for t in tests if t[2] not in off]
+            res = drive.land_mod.batch_results(acc, [node for _, _, node in tests], runner, repo)
+        except drive.land_mod.LandFail as e:  # an error: never the required red, never a pass
             problems.append(f"overhaul.toml: [commands].acceptance: {e}")
             tests, res = [], {}
         proven = [node for r, _, node in tests if r["st"] == "proven"]
@@ -1612,8 +1618,16 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
             if not r.get("property"):
                 continue
             one = prop.replace("{file}", r["property"]).replace("{stem}", Path(r["property"]).stem)
-            code, tail, output = run_cmd(one, repo, timeout, full=True)
             where = f"{paths['functions']}:{r['line']} {r['rid']}"
+            try:
+                off = drive.land_mod.gated(repo, [r["property"]])
+            except drive.land_mod.LandFail as e:  # the lister refuses the file: its reason, no run
+                problems.append(f"{where}: property tests {r['property']}: {e}")
+                continue
+            if off:  # some of its tests compile out here: the file's run is no verdict
+                problems.append(f"{where}: property tests {r['property']}: {drive.land_mod.no_verdict(off)}")
+                continue
+            code, tail, output = run_cmd(one, repo, timeout, full=True)
             if why := drive.land_mod.missing_target(one, output):  # an error: never the required red, never a pass
                 problems.append(f"{where}: property tests {r['property']}: {why}")
             elif r["st"] == "proven" and code:

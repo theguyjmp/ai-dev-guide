@@ -1785,8 +1785,11 @@ class Driver(mainred.MainRed):
             text = p.stdout + p.stderr
             return p.returncode, " / ".join([ln.strip() for ln in text.splitlines() if ln.strip()][-8:]), text
         try:
-            res = land_mod.batch_results(tmpl, list(owner), runner)
-        except land_mod.MissingTarget as e:  # a plan error, not the builder's: land fails on it the same way
+            if off := land_mod.gated(wt, list(owner)):  # no verdict on this host: named, then left out
+                self.log(fid, "footprint_no_verdict", land_mod.no_verdict(off))
+                owner = {n: r for n, r in owner.items() if n not in off}
+            res = land_mod.batch_results(tmpl, list(owner), runner, wt)
+        except land_mod.LandFail as e:  # a plan error, not the builder's: land fails on it the same way
             self.log(fid, "footprint_error", str(e))
             return ""
         self.log(fid, "footprint", f"{len(owner)} proven tests of {len(set(owner.values()))} rows before review: "

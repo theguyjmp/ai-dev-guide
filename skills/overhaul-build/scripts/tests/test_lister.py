@@ -118,7 +118,13 @@ REFUSALS = [  # (class, rel, text, line of the reported shape)
     ("R1", MEMBER, "#[cfg_attr(unix, test)]\nfn t() {}\n", 1),
     ("R1", MEMBER, '#[tokio::test(flavor = "current_thread")]\nasync fn t() {}\n', 1),
     ("R1", ROOT, ROOT_TEXT + "#[test]\nfn t() {}\n", 4),
-    ("R2", MEMBER, "#[cfg(unix)]\n#[test]\nfn t() {}\n", 1),
+    ("R2", MEMBER, "#[cfg(not(windows))]\n#[test]\nfn t() {}\n", 1),  # P1 (ruling 12): a platform, never not(..)
+    ("R2", MEMBER, '#[cfg(feature = "x")]\n#[test]\nfn t() {}\n', 1),
+    ("R2", MEMBER, "#[cfg(all(unix))]\n#[test]\nfn t() {}\n", 1),
+    ("R2", MEMBER, '#[cfg(target_os = "linux", unix)]\n#[test]\nfn t() {}\n', 1),
+    ("R2", MEMBER, "#[test]\n#[cfg(windows)]\nfn t() {}\n", 2),
+    ("R2", MEMBER, "#[cfg(windows)]\n#[cfg(unix)]\n#[test]\nfn t() {}\n", 2),
+    ("R1", MEMBER, "#[cfg(test)]\n#[test]\nfn t() {}\n", 1),
     ("R2", MEMBER, "#![cfg(unix)]\n#[test]\nfn t() {}\n", 1),
     ("R2", MEMBER, "#[cfg(unix)]\nmod x;\n", 1),
     ("R2", MEMBER, "#[test]\n#[cfg_attr(miri, ignore)]\nfn t() {}\n", 2),
@@ -187,9 +193,55 @@ HELPER_REFUSALS = [  # (class, helper text, the helper's line of the shape)
     ("R4", HELPER + "::other::make! {}\n", 20),
 ]
 
+# P1 (ruling 12): a test fn under a platform cfg lists with its platform, `#[ignore]` after `#[test]` as in A2-A3
+PLATFORM = """#[cfg(windows)]
+#[test]
+fn win() {}
+
+#[cfg(unix)]
+#[test]
+fn nix() {}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "slow"]
+fn lin() {}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn tw() {}
+
+#[test]
+fn every() {}
+
+proptest! {
+    #[cfg(windows)]
+    #[test]
+    fn prop_w(x in 0..2u8) {}
+}
+"""
+WIN, NIX = Cfg(CfgOp.NAME, "windows"), Cfg(CfgOp.NAME, "unix")
+LINUX, TW = Cfg(CfgOp.KEY, "target_os", value="linux"), Cfg(CfgOp.KEY, "target_os", value="windows")
+
+# Ruling 13: a helper's own `mod x;` children, file or under an inline `mod`, at any depth, as rustc resolves them
+DEEP_HELPER = HELPER + "mod more;\n\nmod inner {\n    mod deeper;\n}\n"
+MORE, DEEP, DEEPER = "pub fn more() {}\nmod deep;\n", "pub fn deep() {}\n", "pub fn deeper() {}\n"
+
+
+def deep_files(helper):
+    """The module files of DEEP_HELPER at `helper` (entry.rs or entry/mod.rs: its children live under entry/)."""
+    d = "tests/acceptance/entry"
+    return {helper: DEEP_HELPER, f"{d}/more.rs": MORE, f"{d}/more/deep.rs": DEEP, f"{d}/inner/deeper.rs": DEEPER}
+
+
 # M1 in a binary: each member reaches its helper module beside it (rustc resolves a `#[path]` module's child there)
 H_MEMBER, HX_MEMBER = USES_HELPER.replace("entry", "h_help"), USES_HELPER.replace("entry", "hx_help")
 H_HELPERS = {"h_help": HELPER, "hx_help": HELPER + "#[test]\nfn hidden() {}\n"}
+# ruling 13 in a binary: d_help.rs's children live under d_help/ (rustc's rule for a non-mod.rs module file)
+D_MEMBER, DX_MEMBER = USES_HELPER.replace("entry", "d_help"), USES_HELPER.replace("entry", "dx_help")
+D_FILES = {**{f"{h}.rs": DEEP_HELPER for h in ("d_help", "dx_help")}, "d_help/more.rs": MORE,
+           "d_help/more/deep.rs": DEEP, "d_help/inner/deeper.rs": DEEPER, "dx_help/more.rs": MORE,
+           "dx_help/more/deep.rs": "#[test]\nfn hidden() {}\n", "dx_help/inner/deeper.rs": DEEPER}
 
 
 def reader(files):
@@ -251,6 +303,32 @@ class TestFnsGrammarTest(unittest.TestCase):
                 self.assertRegex(e.exception.reason, rf"^the decl `mod entry` \(its module {re.escape(HELPER_RS)}, line "
                                                      rf"{line}: .+\) at line 1: not in the test lister's grammar \({cls}\)$")
 
+    def test_a_helper_lists_through_its_child_modules_at_any_depth(self):  # ruling 13
+        for helper in (HELPER_MOD, HELPER_RS):
+            with self.subTest(helper=helper):
+                self.assertEqual(listing(MEMBER, USES_HELPER, deep_files(helper)), [(MEMBER + "::t", IgnoreWhen.NEVER, False)])
+
+    def test_a_test_fn_reachable_through_a_helper_is_refused_at_any_depth(self):  # ruling 13
+        d = "tests/acceptance/entry"
+        cases = [  # (class, files changed from deep_files(HELPER_RS), the reason's tail)
+            ("R1", {f"{d}/more.rs": MORE + "#[test]\nfn hidden() {}\n"}, f"its module {d}/more.rs, line 3: a test attribute"),
+            ("R1", {f"{d}/more/deep.rs": DEEP + "#[test]\nfn hidden() {}\n"}, f"its module {d}/more/deep.rs, line 2: a test attribute"),
+            ("R1", {f"{d}/inner/deeper.rs": "mod m {\n    #[test]\n    fn hidden() {}\n}\n"},
+             f"its module {d}/inner/deeper.rs, line 2: a test attribute"),
+            ("R3", {f"{d}/more/deep.rs": None}, "the decl `mod deep` with 0 module files"),
+            ("R3", {f"{d}/more/deep/mod.rs": DEEP}, "the decl `mod deep` with 2 module files"),
+            ("R2", {f"{d}/more.rs": '#[path = "deep.rs"]\nmod deep;\n'}, f"its module {d}/more.rs, line 1: the attribute `#[path..]`"),
+            ("R3", {f"{d}/more.rs": "fn f() {\n    mod deep;\n}\n"}, f"its module {d}/more.rs, line 2: the decl `mod deep`"),
+            ("R4", {f"{d}/more/deep.rs": "gen! {}\n"}, "the macro invocation `gen!`"),
+        ]
+        for cls, change, tail in cases:
+            with self.subTest(change=list(change)):
+                files = {k: v for k, v in {**deep_files(HELPER_RS), **change}.items() if v is not None}
+                with self.assertRaises(ListerError) as e:
+                    listing(MEMBER, USES_HELPER, files)
+                self.assertIn(tail, e.exception.reason)
+                self.assertTrue(e.exception.reason.endswith(f"not in the test lister's grammar ({cls})"), e.exception.reason)
+
     def test_a_helper_decl_the_lister_cannot_judge_is_refused(self):
         cases = [  # (text, files, reason before " at line N")
             (USES_HELPER, None, "the decl `mod entry`"),
@@ -274,6 +352,42 @@ class TestFnsGrammarTest(unittest.TestCase):
         self.assertIsNone(anchors.parse_cfg(toks, 5, 9))
         self.assertIsNone(anchors.parse_cfg(toks, 9, 13))
         self.assertEqual((Cfg(CfgOp.NAME, "windows").on("windows"), Cfg(CfgOp.NAME, "windows").on("linux")), (True, False))
+
+    def test_a_platform_gated_test_lists_with_its_platform(self):  # P1, ruling 12
+        got = {f.path: f for f in anchors.test_fns(MEMBER, PLATFORM)}
+        self.assertEqual({n: f.platform for n, f in got.items()},
+                         {"win": WIN, "nix": NIX, "lin": LINUX, "tw": TW, "every": None, "prop_w": WIN})
+        self.assertEqual((got["lin"].ignore, got["prop_w"].proptest, got["lin"].platform.text),
+                         (Ignore(IgnoreWhen.ALWAYS), True, 'target_os = "linux"'))
+        on = {os_: sorted(n for n, f in got.items() if f.compiled_on(os_)) for os_ in ("windows", "linux", "macos")}
+        self.assertEqual(on, {"windows": ["every", "prop_w", "tw", "win"], "linux": ["every", "lin", "nix"],
+                              "macos": ["every", "nix"]})
+
+    def test_host_os_names_each_known_host_and_refuses_others(self):
+        self.assertEqual([anchors.host_os(p) for p in ("win32", "linux", "darwin", "freebsd14")],
+                         ["windows", "linux", "macos", "freebsd"])
+        self.assertRaises(ValueError, anchors.host_os, "emscripten")
+        self.assertIn(anchors.host_os(), ("windows", "linux", "macos", "freebsd"))
+
+    def test_compiled_out_is_each_listed_test_a_host_does_not_compile(self):  # its proof: no verdict
+        files = {MEMBER: PLATFORM, "tests/acceptance/r_y.rs": "#[test]\nfn y() {}\n"}
+        items = [MEMBER + "::win", MEMBER + "::nix", MEMBER + "::every", "tests/acceptance/r_y.rs::y",
+                 "tests/acceptance/x.py::test_x", "tests/acceptance/gone.rs::t"]
+        self.assertEqual(anchors.compiled_out(reader(files), items, "linux"), {MEMBER + "::win": WIN})
+        self.assertEqual(anchors.compiled_out(reader(files), items, "windows"), {MEMBER + "::nix": NIX})
+        self.assertEqual(anchors.compiled_out(reader(files), [MEMBER], "macos"),  # a file: each of its tests
+                         {MEMBER + "::win": WIN, MEMBER + "::lin": LINUX, MEMBER + "::tw": TW, MEMBER + "::prop_w": WIN})
+        with self.assertRaises(ListerError):
+            anchors.compiled_out(reader({MEMBER: "#[cfg(not(unix))]\n#[test]\nfn t() {}\n"}), [MEMBER + "::t"], "linux")
+
+    def test_parse_cfg_by_position(self):  # the ignore position does not widen with P1's platforms
+        toks = rust_src.tokens('unix target_os = "linux" not(windows)')
+        self.assertIsNone(anchors.parse_cfg(toks, 0, 1))
+        self.assertEqual(anchors.parse_cfg(toks, 0, 1, anchors.PLATFORM_CFG), NIX)
+        self.assertIsNone(anchors.parse_cfg(toks, 1, 4))
+        self.assertEqual(anchors.parse_cfg(toks, 1, 4, anchors.PLATFORM_CFG), LINUX)
+        self.assertIsNone(anchors.parse_cfg(toks, 4, 8, anchors.PLATFORM_CFG))
+        self.assertEqual(anchors.parse_cfg(toks, 4, 8), Cfg(CfgOp.NOT, args=(WIN,)))
 
     def test_split_item(self):
         self.assertEqual(anchors.split_item("tests/a/r.rs::t"), ("tests/a/r.rs", "t"))
@@ -371,11 +485,12 @@ class FixtureBinaryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dir = Path(tempfile.mkdtemp(prefix="lister_bin_"))
-        members = {"r_ok": ALLOWED, "r1_a": R1_A, "r1_b": R1_B, "r_h": H_MEMBER, "r_hx": HX_MEMBER,
-                   **{s: t for s, t, _ in COMPILED_REFUSALS}}
+        members = {"r_ok": ALLOWED, "r1_a": R1_A, "r1_b": R1_B, "r_h": H_MEMBER, "r_hx": HX_MEMBER, "r_plat": PLATFORM,
+                   "r_d": D_MEMBER, "r_dx": DX_MEMBER, **{s: t for s, t, _ in COMPILED_REFUSALS}}
         root = TOY_PROPTEST
-        for stem, text in {**members, **H_HELPERS}.items():
-            (cls.dir / f"{stem}.rs").write_text(text, encoding="utf-8")
+        for rel, text in {**{f"{s}.rs": t for s, t in {**members, **H_HELPERS}.items()}, **D_FILES}.items():
+            (cls.dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            (cls.dir / rel).write_text(text, encoding="utf-8")
         for stem in members:
             root += f'#[path = "{(cls.dir / stem).as_posix()}.rs"]\nmod {stem};\n'
         (cls.dir / "group.rs").write_text(root, encoding="utf-8")
@@ -410,6 +525,19 @@ class FixtureBinaryTest(unittest.TestCase):
         self.assertEqual(listing("tests/acceptance/r1_b.rs", R1_B), [("tests/acceptance/r1_b.rs::t", IgnoreWhen.NEVER, False)])
         with self.assertRaisesRegex(ListerError, r"\(R1\)$"):  # with a reader too: r1_b.rs is no helper module
             listing("tests/acceptance/r1_a.rs", R1_A, {"tests/acceptance/r1_b.rs": R1_B})
+
+    def test_platform_ids_are_the_binary_names_on_this_host(self):  # P1: rustc compiles out what compiled_on says
+        fns, host = anchors.test_fns("tests/acceptance/r_plat.rs", PLATFORM), anchors.host_os()
+        self.assertEqual({"r_plat::" + f.path for f in fns if f.compiled_on(host)},
+                         {n for n in self.listed if n.startswith("r_plat::")})
+
+    def test_a_helpers_children_resolve_as_rustc_does(self):  # ruling 13
+        read = lambda rel: anchors.dir_reader(self.dir)(rel.removeprefix("tests/acceptance/"))  # noqa: E731
+        self.assertEqual({"r_d::" + f.path for f in anchors.test_fns("tests/acceptance/r_d.rs", D_MEMBER, read)},
+                         {n for n in self.listed if n.startswith("r_d::")})
+        self.assertIn("r_dx::dx_help::more::deep::hidden", self.listed)
+        with self.assertRaisesRegex(ListerError, r"its module tests/acceptance/dx_help/more/deep\.rs, line 1: a test attribute"):
+            anchors.test_fns("tests/acceptance/r_dx.rs", DX_MEMBER, read)
 
     def test_a_helper_module_adds_no_name_and_one_with_a_test_is_refused(self):  # M1
         files = {f"tests/acceptance/{stem}.rs": text for stem, text in H_HELPERS.items()}

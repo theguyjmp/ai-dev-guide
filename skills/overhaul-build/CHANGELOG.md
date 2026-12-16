@@ -1,5 +1,16 @@
 # overhaul-build changelog
 
+## Platform-gated tests list with their platform; helpers are checked at any depth, 2026-12-16
+Ruling 12: a test fn under a leading `#[cfg(windows)]`, `#[cfg(unix)]` or `#[cfg(target_os = "..")]` lists (row P1)
+with that platform (TestFn.platform, a Cfg; CfgGrammar keeps each attribute position's predicates apart, so the
+`cfg_attr(.., ignore)` position is unchanged). Any other cfg on a test fn is refused as before. anchors.host_os names
+this host and anchors.compiled_out is the one answer to which listed tests it compiles out. Their proof is no verdict:
+land.batch_results, red_nodes and run_node raise NoVerdict (never the required red, never a pass); a regression sweep
+and drive's footprint name them and leave them out; plan_validate --run reports each as a problem. Ruling 13: a
+helper module may hold `mod x;` children, file or under an inline `mod`, resolved as rustc does (`entry.rs`'s under
+`entry/`); each is judged as a helper in turn, so no test fn is reachable through a helper at any depth. Tests:
+test_lister (8 new, two proven against rustc --list), test_rust (1 new).
+
 ## A test file's helper module lists, 2026-12-16
 The one test lister (anchors.test_fns) refused every `mod` in a test file, so a plan from overhaul-plan's templates
 (each test file its own `[[test]]`, reaching tests/acceptance/entry/mod.rs through `mod entry;`) listed nothing. One
