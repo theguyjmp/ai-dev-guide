@@ -87,6 +87,10 @@ PROP_MACRO = """macro_rules! proptest {
 }
 
 """
+# A2b build ruling 1: the lister refuses the local macro (a `#[test]` in a `macro_rules!` body, R1)
+REFUSED_MACRO = "test lister: {rel}: the attribute `#[test..]` at line 2: not in the test lister's grammar (R1)"
+# A member's `mod entry;` (R3, C7-1): the grammar names no child module, so the per-file-root layout is refused too
+REFUSED_SUM = "test lister: tests/acceptance/sum.rs: the decl `mod entry` at line 1: not in the test lister's grammar (R3)"
 PROP_F01 = PROP_MACRO + """proptest! {
     #[test]
     fn add_commutes(a in 0i64..5) {
@@ -170,11 +174,27 @@ class RustSrcTest(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix="rs_src_"))
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         write(d, {"a.rs": "fn f() -> i32 { 1 } // todo!()\n", "b.rs": "fn f() -> i32 { unimplemented!() }\n",
-                  "p.rs": PROP_F01 + "#[test]\nfn outside() {}\n"})
+                  "tests/property/p.rs": PROP_F01.removeprefix(PROP_MACRO) + "#[test]\nfn outside() {}\n",
+                  "tests/property/m.rs": PROP_F01 + "#[test]\nfn outside() {}\n"})
         self.assertFalse(pv.rust_stubbed(d / "a.rs"))
         self.assertTrue(pv.rust_stubbed(d / "b.rs"))
-        self.assertEqual(pv.proptest_tests(d / "p.rs"), 1)
-        self.assertEqual(pv.rust_test_fns(d / "p.rs"), {"add_commutes", "outside"})
+        self.assertEqual(pv.proptest_tests(d, "tests/property/p.rs"), 1)
+        self.assertEqual([f.path for f in pv.rust_test_fns(d, "tests/property/p.rs")], ["add_commutes", "outside"])
+        # A2b build ruling 1: the local `macro_rules! proptest` stays refused (a macro decides names the lister
+        # cannot see), pinned by name and class
+        for read in (pv.proptest_tests, pv.rust_test_fns):
+            with self.assertRaises(anchors.ListerError) as e:
+                read(d, "tests/property/m.rs")
+            self.assertEqual(str(e.exception), REFUSED_MACRO.format(rel="tests/property/m.rs"))
+
+    def test_test_block_is_the_listed_test_not_a_helper_of_its_name(self):  # C4-5: by the lister's span
+        rel = "tests/acceptance/a.rs"
+        text = "fn setup() {\n    fn t() {}\n    t();\n}\n\n// checks R9\n#[test]\nfn t() {\n    assert!(true);\n}\n"
+        self.assertEqual(pv.test_block(rel, text, rel + "::t"), "// checks R9\n#[test]\nfn t() {\n    assert!(true);\n}")
+        self.assertEqual(pv.test_block(rel, text, rel + "::u"), "")
+        py = "tests/acceptance/test_a.py"
+        self.assertEqual(pv.test_block(py, "# R9\ndef test_x():\n    pass\n\ndef test_y():\n    pass\n", py + "::test_x"),
+                         "# R9\ndef test_x():\n    pass\n")
 
 
 class RustPathsTest(unittest.TestCase):
@@ -202,14 +222,25 @@ class RustPathsTest(unittest.TestCase):
                                                           "-> std::process::Output { todo!() }\n}")})
         def row(entry, item):
             return {"line": 3, "id": "F01", "entry": entry, "tests": [(item, item.split("::")[1])]}
-        rows = [row("`lib: shop_core::add`", "tests/acceptance/add.rs::adds_two"),
-                row("`cli: shop sum A B`", "tests/acceptance/sum.rs::sums_two")]
-        self.assertEqual(entry_match.entry_problems(d, rows, "F"), [])
-        bad = [row("`cli: shop sum A B`", "tests/acceptance/bare.rs::sums_two"),
-               row("`lib: shop_core::sub`", "tests/acceptance/add.rs::adds_two")]
-        out = entry_match.entry_problems(d, bad, "F")
-        self.assertTrue(any("does not run the built binary" in p for p in out), out)
-        self.assertEqual(len(out), 2, out)
+        self.assertEqual(entry_match.entry_problems(d, [row("`lib: shop_core::add`", "tests/acceptance/add.rs::adds_two")],
+                                                    "F"), [])
+        out = entry_match.entry_problems(d, [row("`lib: shop_core::sub`", "tests/acceptance/add.rs::adds_two")], "F")
+        self.assertEqual([p[:25] for p in out], ["F:3: F01 acceptance never"], out)
+        # sum.rs (`mod entry;`) and bare.rs (an inline `mod`) are R3: pv's row check refuses them with one line and
+        # never hands them to entry_match; the cli half is GroupedTargetsTest's (a group root's helper module)
+        for rel in ("tests/acceptance/sum.rs", "tests/acceptance/bare.rs"):
+            with self.assertRaises(anchors.ListerError) as e:
+                entry_match.entry_problems(d, [row("`cli: shop sum A B`", rel + "::sums_two")], "F")
+            self.assertIn(f"test lister: {rel}: ", str(e.exception))
+            self.assertTrue(str(e.exception).endswith("(R3)"), e.exception)
+
+    def test_entry_match_reads_the_listed_test_by_id(self):  # a helper of its name never stands for it
+        d = Path(tempfile.mkdtemp(prefix="rs_em_"))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        write(d, {"tests/acceptance/x.rs": "fn helper() {\n    fn adds() { shop_core::sub(1, 2); }\n}\n\n"
+                                           "#[test]\nfn adds() {\n    shop_core::add(1, 2);\n}\n"})
+        calls, _, _ = entry_match.read_calls(d, {"tests": [("tests/acceptance/x.rs::adds", "adds")]})
+        self.assertEqual([c[0] for c in calls], ["shop_core::add"])
 
 
 GROUP_ROOT = '//! Acceptance tests: one target, one module per test file.\n\nmod entry;\n\nmod sum;\nmod sub;\n'
@@ -478,10 +509,17 @@ class RustPlanTest(unittest.TestCase):
     def problems(self, root, **kw):
         return pv.validate(root, **kw)[0]
 
-    def test_good_plan_is_plan_ok_with_clippy_and_run(self):
+    def test_fixture_plan_is_refused_only_by_the_lister_grammar(self):
+        # A2b build ruling 1: sum.rs (R3) and the local-macro property files (R1) stay refused, one line each
         root = self.make(toml_text=toml())
-        self.assertEqual(self.problems(root, run=True), [])  # clippy compiles every target; every test is red
+        self.assertEqual(sorted(self.problems(root, run=True)),
+                         [REFUSED_SUM] + [REFUSED_MACRO.format(rel=f"tests/property/test_f0{n}.rs") for n in (1, 2)])
         self.assertFalse((root / "tests" / "conftest.py").exists())
+
+    def test_row_check_matches_the_listed_item_whole(self):
+        root = self.make(table(R1.replace("::adds_two", "::m::adds_two"), R2))
+        self.assertIn("spec/FUNCTIONS.md:5 F01: tests/acceptance/add.rs has no #[test] fn m::adds_two",
+                      self.problems(root))
 
     def test_missing_test_fn(self):
         root = self.make(table(R1.replace("::adds_two", "::adds_three"), R2))

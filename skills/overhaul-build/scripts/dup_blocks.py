@@ -48,8 +48,9 @@ def skipped(toks):
     skip = set()
     for a, b in rust_src.cfg_test_spans(toks):
         skip.update(range(a, b + 1))
+    decls = {i for i, _, k in rust_src.mod_items(toks) if k == "decl"}
     for i, (kind, tok, _) in enumerate(toks):
-        is_mod = tok == "mod" and i + 2 < len(toks) and toks[i + 2][1] == ";"
+        is_mod = i in decls
         is_crate = tok == "extern" and i + 1 < len(toks) and toks[i + 1][1] == "crate"
         if kind == "ident" and (tok == "use" or is_crate or is_mod):
             end = next((k for k in range(i, len(toks)) if toks[k][1] == ";"), len(toks) - 1)

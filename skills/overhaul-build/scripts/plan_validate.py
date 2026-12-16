@@ -28,6 +28,9 @@ overhaul.toml [commands] must hold test, acceptance (with a `{test}` placeholder
   need a shared tests/conftest.py. A clippy lint must hold `-D warnings` and `--all-targets` (or `--tests`).
 Rust plans: each .rs acceptance or property file is a root Cargo.toml `[[test]]` whose name is the file stem
   (`{stem}` in the commands), a test is a `#[test] fn`, and a .rs stub calls `todo!()` or `unimplemented!()`.
+  Its test fns are the one test lister's (anchors.test_fns, a closed grammar), and a Rust acceptance item matches a
+  test id whole. A listed or property .rs file the lister refuses (a `mod` item, a `#[cfg]`, an attribute macro, a
+  `macro_rules!`) is one problem line, the lister's `test lister: <file>: <reason>`, never a traceback.
 
 Problems (each is one line):
   - a row is malformed (cells, id, phase, deps, acceptance, status, duplicate id);
@@ -315,9 +318,10 @@ def rust_tokens(path):
     return rust_src.tokens(Path(path).read_text(encoding="utf-8", errors="replace"))
 
 
-def rust_test_fns(path):
-    """Names of the `#[test]` fns in a Rust file."""
-    return {f["name"] for f in rust_src.functions(rust_tokens(path)) if f["test"]}
+def rust_test_fns(repo, rel):
+    """The test fns of the Rust test file `rel` as cargo names them (anchors.TestFn, the one lister); raises
+    anchors.ListerError for a shape outside the lister's grammar."""
+    return anchors.test_fns(rel, (Path(repo) / rel).read_text(encoding="utf-8", errors="replace"))
 
 
 def rust_stubbed(path):
@@ -327,11 +331,15 @@ def rust_stubbed(path):
                for i, (k, t, _) in enumerate(toks[:-1]))
 
 
-def proptest_tests(path):
-    """The number of `#[test]` fns inside `proptest!` invocations in a Rust file."""
-    toks = rust_tokens(path)
-    spans = rust_src.macro_spans(toks, "proptest")
-    return sum(1 for f in rust_src.functions(toks) if f["test"] and any(a < f["start"] < b for a, b in spans))
+def proptest_tests(repo, rel):
+    """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (rust_test_fns)."""
+    return sum(f.proptest for f in rust_test_fns(repo, rel))
+
+
+def refused(problems, err):
+    """pv's grammar rule: a listed test file the lister refuses is one problem line, `str(err)`, never a traceback."""
+    if str(err) not in problems:
+        problems.append(str(err))
 
 
 def cargo_test_targets(repo):
@@ -349,7 +357,7 @@ def check_cargo_targets(rows, repo, problems, flabel):
     targets, seen = cargo_test_targets(repo), set()
     for r in rows:
         for item in (bare(x) for x in r["acceptance"].split(";")):
-            rel = item.split("::")[0]
+            rel = anchors.test_file(item)
             if rel.endswith(".rs") and ACCEPT.match(item) and rel not in seen and (repo / rel).is_file():
                 seen.add(rel)
                 bad = cargo_target_problem(rel, targets)
@@ -418,23 +426,28 @@ def check_rows(rows, mods, repo, problems, flabel):
         if not any(items):
             problems.append(f"{where}: no acceptance (want tests/acceptance/<f>.py::<test>)")
         for item in filter(None, items):
-            parts = item.split("::")
-            if not ACCEPT.match(item) or ".." in parts[0].split("/"):
+            rel, rest = anchors.split_item(item)
+            if not ACCEPT.match(item) or ".." in rel.split("/"):
                 problems.append(f"{where}: malformed acceptance {item!r} (want tests/acceptance/<f>.py::<test>)")
                 continue
-            src = repo / parts[0]
+            src = repo / rel
             if not src.is_file():
-                problems.append(f"{where}: acceptance file {parts[0]} is missing")
-            elif parts[0].endswith(".rs"):
-                if parts[-1] in rust_test_fns(src):
-                    r["tests"].append((item, parts[-1]))
+                problems.append(f"{where}: acceptance file {rel} is missing")
+            elif rel.endswith(".rs"):  # the listed item is a test id whole: no name is taken out of it
+                try:
+                    fn = next((f for f in rust_test_fns(repo, rel) if f.id == item), None)
+                except anchors.ListerError as e:
+                    refused(problems, e)
+                    continue
+                if fn:
+                    r["tests"].append((item, fn.path))
                 else:
-                    problems.append(f"{where}: {parts[0]} has no #[test] fn {parts[-1]}")
-            elif not re.search(rf"^[ \t]*(?:async[ \t]+)?def[ \t]+{re.escape(parts[-1])}[ \t]*\(",
+                    problems.append(f"{where}: {rel} has no #[test] fn {rest}")
+            elif not re.search(rf"^[ \t]*(?:async[ \t]+)?def[ \t]+{re.escape(py_name(rest))}[ \t]*\(",
                                src.read_text(encoding="utf-8", errors="replace"), re.M):
-                problems.append(f"{where}: {parts[0]} has no def {parts[-1]}")
+                problems.append(f"{where}: {rel} has no def {py_name(rest)}")
             else:
-                r["tests"].append((item, parts[-1]))
+                r["tests"].append((item, py_name(rest)))
     for cyc in find_cycles(graph):
         problems.append(f"{flabel}: dependency cycle {' -> '.join(cyc)}")
 
@@ -523,20 +536,33 @@ MAX_PHASE_SIZE = 40
 TEST_ITEM = re.compile(r"^\s*(?:#\[|@|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s)")
 
 
-def test_block(text, name):
-    """The source of test `name` (a Python def or a Rust fn) with the comment, decorator and attribute lines just
-    above it, up to the next test item; '' if absent."""
+def py_name(rest):
+    """The def a pytest node names: the last segment of its part after the file (`Case::test_x` -> test_x)."""
+    return rest.rsplit("::", 1)[-1]
+
+
+def test_block(rel, text, item):
+    """The source of the listed test `item` of the file `rel` (its text `text`) with the comment, decorator and
+    attribute lines just above it; '' if absent. A Rust test is the lister's fn of that id, to its closing brace
+    (TestFn.span); a Python test is the first def of its name, up to the next test item."""
     lines = text.splitlines()
-    at = next((i for i, ln in enumerate(lines)
-               if re.match(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s+{re.escape(name)}\s*[(<]", ln)), None)
-    if at is None:
-        return ""
+    if rel.endswith(".rs"):
+        fn = next((f for f in anchors.test_fns(rel, text) if f.id == item), None)
+        if fn is None:
+            return ""
+        at, end = fn.span[0] - 1, fn.span[1]
+    else:
+        name = py_name(anchors.split_item(item)[1])
+        at = next((i for i, ln in enumerate(lines) if re.match(
+            rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s+{re.escape(name)}\s*[(<]", ln)), None)
+        if at is None:
+            return ""
+        end = next((i for i in range(at + 1, len(lines)) if TEST_ITEM.match(lines[i])), len(lines))
+        while end < len(lines) and end - 1 > at and re.match(r"^\s*(?:#(?!\[)|//)", lines[end - 1]):
+            end -= 1  # the comments just above the next item are that item's
     start = at
     while start > 0 and re.match(r"^\s*(?:#|//|@)", lines[start - 1]):
         start -= 1
-    end = next((i for i in range(at + 1, len(lines)) if TEST_ITEM.match(lines[i])), len(lines))
-    while end < len(lines) and end - 1 > at and re.match(r"^\s*(?:#(?!\[)|//)", lines[end - 1]):
-        end -= 1  # the comments just above the next item are that item's
     return "\n".join(lines[start:end])
 
 
@@ -576,20 +602,21 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
     ids = {bare(r["id"]) for r in rows}
     sharing = {}  # test file -> the rows whose tests it holds: its head comment speaks for the file's only row
     for r in every or rows:  # deferred rows too: their tests share files as well
-        for path, _ in r.get("tests") or []:
-            sharing.setdefault(path.split("::")[0], set()).add(bare(r["id"]))
+        for item, _ in r.get("tests") or []:
+            sharing.setdefault(anchors.test_file(item), set()).add(bare(r["id"]))
     for r in rows:
         mine = bare(r["id"])
         if r.get("st") == "proven":  # its test is already green: no builder lands it again
             continue
-        for path, name in r.get("tests") or []:
+        for item, _ in r.get("tests") or []:
+            rel = anchors.test_file(item)
             try:
-                text = (repo / path.split("::")[0]).read_text(encoding="utf-8", errors="replace")
+                text = (repo / rel).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            alone = sharing[path.split("::")[0]] == {mine}
+            alone = sharing[rel] == {mine}
             head = head_comment(text) if alone else ""
-            flat = head + "\n" + comment_text(test_block(text, name).splitlines())
+            flat = head + "\n" + comment_text(test_block(rel, text, item).splitlines())
             for named in dict.fromkeys(GREEN_WITH.findall(flat)):
                 if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
                     problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, "
@@ -638,9 +665,10 @@ def check_project_rules(rows, cfg, paths, repo, problems, flabel):
         if not cited or not r.get("tests"):
             continue
         blocks = []
-        for item, name in r["tests"]:
-            src = repo / item.split("::")[0]
-            blocks.append(test_block(src.read_text(encoding="utf-8", errors="replace"), name) if src.is_file() else "")
+        for item, _ in r["tests"]:
+            rel = anchors.test_file(item)
+            src = repo / rel
+            blocks.append(test_block(rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else "")
         text = "\n".join(blocks)
         for rid in cited:
             if not re.search(rf"(?<![A-Za-z0-9]){re.escape(rid)}(?![0-9])", text, re.I):
@@ -791,9 +819,10 @@ def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="
             problems.append(f"{alabel}:{multi[0]} {fid} saves more than once per operation but has no acceptance "
                             "test whose name holds `crash` (make the second save fail, then check the stored state "
                             "is consistent and a retry applies the change exactly once)")
-        for item, name in crash if hook and repo is not None else ():
-            src = Path(repo) / item.split("::")[0]
-            body = test_block(src.read_text(encoding="utf-8", errors="replace"), name) if src.is_file() else ""
+        for item, _ in crash if hook and repo is not None else ():
+            rel = anchors.test_file(item)
+            src = Path(repo) / rel
+            body = test_block(rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else ""
             if hook not in body:
                 problems.append(f"{alabel}:{multi[0]} {fid} crash test {item} does not name the fault hook {hook} "
                                 "(inject the fault through it, so the crash is the product's, not the test's)")
@@ -1308,7 +1337,7 @@ def check_property(rows, cfg, repo, problems, flabel):
     Rust plans: 1 to 3 `#[test]` fns inside `proptest!` in tests/property/test_<id>.rs, a root Cargo.toml [[test]]."""
     if (cfg.get("probe") or {}).get("property_tests") is False:
         return
-    files = [item.split("::")[0] for r in rows for item, _ in r.get("tests", [])]
+    files = [anchors.test_file(item) for r in rows for item, _ in r.get("tests", [])]
     if not any(f.endswith(".py") for f in files):
         if any(f.endswith(".rs") for f in files):
             check_property_rust(rows, repo, problems, flabel)
@@ -1334,7 +1363,11 @@ def check_property_rust(rows, repo, problems, flabel):
         if not ID.match(r["rid"]):
             continue
         rel, where = anchors.property_file(r["rid"], ".rs"), f"{flabel}:{r['line']} {r['rid']}"
-        n = proptest_tests(repo / rel) if (repo / rel).is_file() else None
+        try:
+            n = proptest_tests(repo, rel) if (repo / rel).is_file() else None
+        except anchors.ListerError as e:
+            refused(problems, e)
+            continue
         if n is None:
             problems.append(f"{where}: no property tests: write {rel} with 1 to 3 #[test] fns inside proptest!")
         elif not 1 <= n <= 3:
@@ -1539,7 +1572,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         if len(problems) == before and lint:  # a lax lint config is the problem to fix first
             check_lint_green(repo, cmd["lint"], problems)
 
-    accepted = [bare(x).split("::")[0] for r in rows for x in r["acceptance"].split(";") if bare(x)]
+    accepted = [anchors.test_file(bare(x)) for r in rows for x in r["acceptance"].split(";") if bare(x)]
     rust_only = bool(accepted) and all(f.endswith(".rs") for f in accepted)
     if (repo / "tests" / "acceptance").is_dir() and not rust_only and not (repo / "tests" / "conftest.py").is_file():
         problems.append("tests/conftest.py: missing; scaffold the shared fixtures there, once, for every test file")
@@ -1550,7 +1583,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
                 problems.append(f"overhaul.toml: {k} command exited {code}" + (f": {tail}" if tail else ""))
 
     if run and "acceptance" in cmd:
-        tests = [(r, item, f"{item.split('::')[0]}::{name}") for r in rows for item, name in r.get("tests", [])]
+        tests = [(r, item, f"{anchors.test_file(item)}::{name}") for r in rows for item, name in r.get("tests", [])]
         # one command per test target ({test} = the bare test name, {stem} = the file stem), mapped back to ids
         acc = drive.land_mod.acceptance_template({**cmds, "acceptance": cmd["acceptance"]})
         runner = lambda c: run_cmd(c, repo, timeout, full=True)  # noqa: E731
@@ -1623,7 +1656,7 @@ def feasibility_rows(repo, ids=None):
         cell = list(dict.fromkeys(f.files + drive.module_shared(section) if f.files else own))
         deps = dict.fromkeys(d for d in drive.module_deps(arch, f.module) if d != f.module)
         dep_paths = list(dict.fromkeys(p for d in deps for p in drive.module_paths(drive.module_section(arch, d), d)))
-        files = list(dict.fromkeys(drive.acc_file(a) for a in f.acceptance))
+        files = list(dict.fromkeys(anchors.test_file(a) for a in f.acceptance))
         accept = "\n\n".join(f"`{x}`\n" + ((repo / x).read_text(encoding="utf-8", errors="replace")
                                             if (repo / x).is_file() else "(missing)") for x in files)
         table = f"{f.header}\n|{'---|' * len(drive.cells(f.header))}\n{f.row}"

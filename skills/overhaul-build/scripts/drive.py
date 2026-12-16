@@ -54,6 +54,7 @@ from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anchors  # noqa: E402  beside this script: the one split of a test item
 import drivelock  # noqa: E402  beside this script: one drive per repo, orphans, slot markers
 import feasibility  # noqa: E402  beside this script: a row is checked buildable before its first build
 
@@ -719,10 +720,6 @@ def unit_dirs(cmd: str) -> list[str]:
             if "/" in t and not t.startswith(("-", "<")) and not Path(t).suffix]
 
 
-def acc_file(acceptance: str) -> str:
-    return acceptance.split("::")[0]
-
-
 def lock_path(repo: Path) -> Path:
     return Path(land_mod.lock_path(str(repo)))
 
@@ -948,7 +945,7 @@ class Driver(mainred.MainRed):
         self.arch = self.read_main(arch) or ""
         self.on_main = set(git(self.repo, "ls-tree", "-r", "--name-only", self.main).splitlines())
         prot = {"tests/acceptance/", "overhaul.toml", rel, arch}
-        prot |= {f"{Path(p).parent.as_posix()}/" for p in [rel, arch] + [acc_file(a) for f in fns for a in f.acceptance]}
+        prot |= {f"{Path(p).parent.as_posix()}/" for p in [rel, arch] + [anchors.test_file(a) for f in fns for a in f.acceptance]}
         self.protected = tuple(sorted(p for p in prot if p != "./"))
         self.st = self.disk_state()
         self.st.pop("main_red", None)  # measured again this run (mainred.py)
@@ -986,7 +983,7 @@ class Driver(mainred.MainRed):
         unknown = [d for d in f.deps if d not in self.fns]
         if unknown:
             return f"deps not in FUNCTIONS.md: {', '.join(unknown)}"
-        bad = [a for a in f.acceptance if "::" not in a or acc_file(a) not in self.on_main]
+        bad = [a for a in f.acceptance if "::" not in a or anchors.test_file(a) not in self.on_main]
         if bad or not f.acceptance:
             return f"acceptance must be <file>::<test> committed on {self.main}: {', '.join(bad) or 'none'}"
         return ""
@@ -1644,7 +1641,7 @@ class Driver(mainred.MainRed):
 
     def acceptance_text(self, f: Fn) -> str:
         parts = []
-        for file in dict.fromkeys(acc_file(a) for a in f.acceptance):
+        for file in dict.fromkeys(anchors.test_file(a) for a in f.acceptance):
             src = (self.read_main(file) or "(missing on main)").rstrip()
             parts.append(f"`{file}`\n`````{FENCE.get(Path(file).suffix, '')}\n{src}\n`````")
         return "\n\n".join(parts)
@@ -1679,7 +1676,7 @@ class Driver(mainred.MainRed):
             self.cfg.get("tiers", []), {}
         for g in self.order:
             for node in g.acceptance if g.id in ids else ():
-                if node not in own and node not in out and (g.module in mods or not land_mod.under(acc_file(node),
+                if node not in own and node not in out and (g.module in mods or not land_mod.under(anchors.test_file(node),
                                                                                                   tiers)):
                     out[node] = g.id
         return [(rid, node) for node, rid in out.items()]
@@ -1798,7 +1795,7 @@ class Driver(mainred.MainRed):
                 continue
             # alone, for its own output; a [tiers] bench starved by the builders gets land's extra reruns
             one = land_mod.acceptance_cmds(tmpl, [node])[0][1]
-            tier = land_mod.under(acc_file(node), self.cfg.get("tiers", []))
+            tier = land_mod.under(anchors.test_file(node), self.cfg.get("tiers", []))
             for _ in range(1 + (land_mod.TIER_RERUNS if tier else 0)):
                 code, tail, text = runner(one)
                 if code == 0:
@@ -3948,7 +3945,7 @@ class Driver(mainred.MainRed):
         self.arch = self.read_main(arch) or ""
         self.on_main = set(git(self.repo, "ls-tree", "-r", "--name-only", self.main).splitlines())
         prot = {"tests/acceptance/", "overhaul.toml", rel, arch}
-        prot |= {f"{Path(p).parent.as_posix()}/" for p in [rel, arch] + [acc_file(a) for f in self.order
+        prot |= {f"{Path(p).parent.as_posix()}/" for p in [rel, arch] + [anchors.test_file(a) for f in self.order
                                                                          for a in f.acceptance]}
         self.protected = tuple(sorted(p for p in prot if p != "./"))
         recs, new = self.st["functions"], []

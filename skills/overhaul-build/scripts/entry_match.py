@@ -20,6 +20,7 @@ import ast
 import functools
 import re
 
+import anchors  # beside this script: the one test lister and the one split of a test item
 import rust_src  # beside this script
 import rust_tests  # beside this script: which group root builds a grouped test file
 
@@ -165,15 +166,17 @@ def read_calls(repo, r):
     test file read)."""
     calls, uses, rust_files = [], set(), []
     names = {name for _, name in r.get("tests") or []}
-    for path in sorted({item.split("::")[0] for item, _ in r.get("tests") or []}):
+    items = {item for item, _ in r.get("tests") or []}
+    for path in sorted({anchors.test_file(item) for item in items}):
         try:
             text = (repo / path).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         if path.endswith(".rs"):
             toks = rust_src.tokens(text)
+            spans = {f.span for f in anchors.test_fns(path, text) if f.id in items}  # the listed tests, by id
             for f in rust_src.functions(toks):
-                if f["name"] in names and f["body"]:
+                if f["test"] and (f["line"], f["end_line"]) in spans and f["body"]:
                     calls += rust_src.calls(toks, *f["body"])
             uses |= rust_uses(toks)
             rust_files.append((path, toks, text))
