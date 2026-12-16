@@ -24,6 +24,7 @@ def check(name: str, ok: bool, detail: object = "") -> None:
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
     if not ok:
         FAILS.append(name)
+        raise AssertionError(f"{name}: {detail}")  # loud under pytest; the script runner below counts and goes on
 
 
 def fake_h(root: Path) -> SimpleNamespace:
@@ -433,6 +434,9 @@ def test_cli():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
-            fn()
+            try:
+                fn()
+            except AssertionError:
+                pass  # check() already printed and recorded it
     print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
     sys.exit(1 if FAILS else 0)
