@@ -39,8 +39,10 @@ real_judge = g.judge
 g.h.desk.offload = lambda h: True
 g.h.desk.lease_refusal = lambda h: "desk lease: a higher priority holds the desk"
 real_checkout = g.checkout
-g.checkout = lambda sha: check("checked out on a taken desk", False)
-check("a taken shared desk is no verdict before any review", real_judge("abc", "def")[0] == g.NO_VERDICT)
+checked_out: list[str] = []
+g.checkout = checked_out.append
+check("a taken shared desk is no verdict before any review, nothing checked out",
+      real_judge("abc", "def")[0] == g.NO_VERDICT and not checked_out, checked_out)
 g.h.desk.offload = lambda h: False  # cargo: units fall back to this machine, so the gate still runs
 g.checkout = lambda sha: (_ for _ in ()).throw(RuntimeError("reached the gate"))
 try:
