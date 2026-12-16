@@ -7,6 +7,17 @@
 set -uo pipefail
 S=$(cd "$(dirname "$0")" && pwd)
 PY=${PY:-$(command -v py >/dev/null 2>&1 && echo "py -3" || echo python3)}
+# A check runs the scripts it started on (CYCLE.md "Pinned checks"): this folder's scripts are copied once per content
+# hash and the push re-enters from that copy, so a skill sync or harness push mid-check never changes this push.
+if [ -z "${PUSH_PIN:-}" ]; then
+  pin="${HARNESS_HOME:-.}/state/pins/$(cat "$S"/*.py "$S"/*.sh "$S"/*.json 2>/dev/null | git hash-object --stdin | cut -c1-12)"
+  if [ ! -d "$pin" ]; then
+    mkdir -p "$pin.$$" && cp "$S"/*.py "$S"/*.sh "$S"/*.json "$pin.$$"/ 2>/dev/null
+    mv "$pin.$$" "$pin" 2>/dev/null || rm -rf "$pin.$$"  # another push pinned the same scripts first
+  fi
+  [ -f "$pin/push.sh" ] || { echo "REFUSED no pinned scripts in $pin"; exit 1; }
+  PUSH_PIN=$pin exec bash "$pin/push.sh" "$@"
+fi
 slot=$1; name=$2; shift 2
 receipt="${HARNESS_HOME:-.}/state/trunk/push-$name.receipt"
 mkdir -p "$(dirname "$receipt")"

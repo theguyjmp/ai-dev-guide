@@ -35,6 +35,7 @@ It also fails a function grown into a near copy of a sibling, beyond the shrink-
 - An unknown footprint is logged, never guessed.
 - A session works only listed tasks and never folds an unlisted task into its land.
 - A sent-back task is retaken only while its claim is still its own or listed.
+- The land script asks the listing before its checks, so a task closed meanwhile ends before an hour of checks.
 - One id rule, one owner: every reader of a task or row id uses the planner's definition.
 - A lane listing a task its branch reader cannot name fails loudly (`cloud.collect_lane`); no id shape drops silently.
 
@@ -131,6 +132,7 @@ The collector is a second watchdog process.
 | Step | Detail |
 |---|---|
 | 2 | rebases onto `integ`; runs the writer checks (`FINISH_NO_SUBMIT=1 finish.py`, last line `GATES OK`); logs `CHECKED <sha> <patch-id>`; then `trunk.py push` and `trunk.py mirror` (harness.toml `[trunk] mirrors`; by default origin gets `integ`, `main` and `verified`); retries up to 6 tries |
+| 2 pin | Pinned checks: `push.sh` re-enters from a copy of its scripts keyed by content hash (`state/pins/`), so a sync mid-check never changes it |
 | 2 exits | 0 PUSHED, 1 REFUSED, 3 HELD (waits for the manager), 4 RECHECK, 5 RACE; after 3 or 5 run `PUSH_CHECKED=1 bash $S/push.sh ...` to reuse passed checks (an unchanged patch whose checks all passed only) |
 | 3 | each round runs `trunk.py verify` with `gate_sha.py` as the gate (exit 0 green, 1 red, 2 no verdict; baselines at `verified`) and `trunk.py mirror`; `trunk.py status` shows any hold; `trunk.py unhold --why "<fix>"` clears one |
 

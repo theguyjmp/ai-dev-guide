@@ -89,4 +89,16 @@ with tempfile.TemporaryDirectory() as d:
     check("a changed patch is never reused: the checks run again", r.returncode == 0 and checks() == 5,
           (r.returncode, checks(), r.stdout[-300:]))
 
+    # a skill sync lands mid-check: the push keeps running the scripts it started on (its pinned copy)
+    work("f", "f\n")
+    real_trunk = (kit / "trunk.py").read_bytes()
+    (kit / "finish.py").write_text(f"open({str(kit / 'trunk.py')!r}, 'w').write('raise SystemExit(9)')\n"
+                                   "print('GATES OK')\n", encoding="utf-8")
+    r = push("f")
+    synced = (kit / "trunk.py").read_text(encoding="utf-8")
+    (kit / "trunk.py").write_bytes(real_trunk)
+    check("a check pins its scripts: a sync mid-check changes neither its trunk.py nor its verdict",
+          r.returncode == 0 and synced.startswith("raise") and "f.txt" in git(repo, "ls-tree", "--name-only", "integ"),
+          (r.returncode, r.stdout[-300:], r.stderr[-300:]))
+
 done()
