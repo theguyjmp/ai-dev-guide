@@ -48,6 +48,8 @@ class Lang:
     tree: Callable[[Path], TreeTests] = lambda cwd: TreeTests()  # built once per gate call
     manifests: tuple = ()  # file names whose change can move a package between test and product
     functions: Callable[[list], list] = lambda toks: []  # [(name, body first token, body last token)]
+    is_test: Callable[[str], bool] = lambda rel: False  # a test source file by its path (test dirs, test file names)
+    tests: tuple = ()  # git ls-files pathspecs of test code outside `roots`
 
     def items(self, toks: list) -> list:
         return [(d.name, d.line) for d in self.decls(toks) if d.kind == "type"]
@@ -101,11 +103,20 @@ RUST_TEST_NAME = re.compile(r"(^tests\.rs$|_tests?\.rs$)")
 DECODE = r"\b(?:parse|from_value|from_str|from_slice|from_reader)(?:::<.*?>)?\([^()]*(?:\([^()]*\)[^()]*)*\)"
 
 
+def rust_test_path(parts: list) -> bool:
+    return bool({"tests", "benches"} & set(parts[:-1]) or RUST_TEST_NAME.search(parts[-1]))
+
+
 def rust_product(rel: str) -> bool:
     parts = rel.split("/")
-    if not rel.endswith(".rs") or {"tests", "benches"} & set(parts[:-1]) or RUST_TEST_NAME.search(parts[-1]):
+    if not rel.endswith(".rs") or rust_test_path(parts):
         return False
     return parts[0] == "src" or (parts[0] == "crates" and len(parts) > 3 and parts[2] == "src")
+
+
+def rust_test(rel: str) -> bool:
+    """A .rs test file by its path: in a tests/ or benches/ dir, or named *_test(s).rs."""
+    return rel.endswith(".rs") and rust_test_path(rel.split("/"))
 
 
 def dev_only_crates(cwd) -> tuple:
@@ -240,7 +251,7 @@ RUST = Lang(
     comments=lambda text: [],
     decls=rust_decls, functions=rust_functions,
     skip_spans=lambda toks: qs_import("rust_src").cfg_test_spans(toks),
-    tree=rust_tree, manifests=("Cargo.toml",),
+    tree=rust_tree, manifests=("Cargo.toml",), is_test=rust_test, tests=("tests",),
     code={
         "swallow": (r"^let _=(?!write(?:ln)?!\().*\(",  # writeln! into a String cannot fail
                     r"^(?!let |return\b)[^=]*\.ok\(\);$",  # a statement that only drops the error
@@ -256,7 +267,8 @@ RUST = Lang(
 
 # ------------------------------------------------------------------ JavaScript / TypeScript
 JS_EXTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
-JS_TEST = re.compile(r"(^|/)(tests?|__tests__|node_modules|dist|build|coverage)/|[._-](test|spec)\.[mc]?[jt]sx?$|\.d\.ts$")
+JS_TEST = re.compile(r"(^|/)(tests?|__tests__)/|[._-](test|spec)\.[mc]?[jt]sx?$")
+JS_NOT_SOURCE = re.compile(r"(^|/)(node_modules|dist|build|coverage)/|\.d\.ts$")
 JS_TOKEN = re.compile(r"""(?P<comment>//[^\n]*|/\*.*?\*/)
   | (?P<str>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)
   | (?P<ident>[A-Za-z_$][\w$]*) | (?P<num>\d[\w.]*) | (?P<punct>=>|\?\.|[^\s\w])""", re.X | re.S)
@@ -327,7 +339,8 @@ def js_functions(toks: list) -> list:
 
 
 NODE = Lang(
-    "node", (".",), lambda rel: rel.endswith(JS_EXTS) and not JS_TEST.search(rel),
+    "node", (".",), lambda rel: rel.endswith(JS_EXTS) and not JS_TEST.search(rel) and not JS_NOT_SOURCE.search(rel),
+    is_test=lambda rel: rel.endswith(JS_EXTS) and bool(JS_TEST.search(rel)) and not JS_NOT_SOURCE.search(rel),
     tokens=lambda text: [t for t in js_lex(text) if t[0] != "comment"],
     comments=lambda text: [(t, n) for k, t, n in js_lex(text) if k == "comment"],
     decls=js_decls, functions=js_functions,

@@ -45,6 +45,7 @@ STUB_LINE = re.compile(r"^\S+ (\S+): (?:no stub in|stub file missing:) ")  # a b
 PLAN_MODES = ("off", "spec", "always")  # the gate: always
 CLONE_MIN_TOKENS = 40
 CLONE_COVER = 0.8
+TEST_GROUP = "(tests)"  # test code's one near-copy group: test helpers copy the kits' and each other's across modules
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,12 @@ class TreeCode:
 
     def product(self, rel: str) -> bool:
         return self.lang.is_product(rel) and not self.tree.test(rel)
+
+    def test(self, rel: str) -> bool:
+        """Test code: a test file by its path, or a product-path file the tree makes test (test-only package or
+        module); fixtures are data."""
+        own = self.lang.is_test(rel) or (self.lang.is_product(rel) and self.tree.test(rel))
+        return own and "fixtures" not in rel.split("/")
 
 
 def scan(lang: rl.Lang, rel: str, text: str, arch: Arch | None, rules=None) -> list:
@@ -463,12 +470,17 @@ def cover(a: Body, b: Body) -> float:
     return sum(m.size for m in sm.get_matching_blocks()) / len(short.toks)
 
 
-def close_pairs(bodies: dict, arch: Arch, mine=None) -> dict:
-    """{"<file>::<fn> ~ <file>::<fn>": cover} of the pairs in one module at least CLONE_COVER close; with `mine`
-    ({(file, fn)}) only the pairs holding one of them."""
+def clone_group(code: TreeCode, arch: Arch, rel: str) -> str | None:
+    """The group a file's functions are judged in: its module for product code, TEST_GROUP for test code."""
+    return arch.module_of(rel) if code.product(rel) else TEST_GROUP if code.test(rel) else None
+
+
+def close_pairs(bodies: dict, group, mine=None) -> dict:
+    """{"<file>::<fn> ~ <file>::<fn>": cover} of the pairs in one group (`group(file)`, None for none) at least
+    CLONE_COVER close; with `mine` ({(file, fn)}) only the pairs holding one of them."""
     by = {}
     for rel, fns in sorted(bodies.items()):
-        by.setdefault(arch.module_of(rel), []).extend((rel, n, b) for n, b in fns.items())
+        by.setdefault(group(rel), []).extend((rel, n, b) for n, b in fns.items())
     out = {}
     for m, fns in by.items():
         for i, (rel, name, body) in enumerate(fns if m else ()):
@@ -481,15 +493,18 @@ def close_pairs(bodies: dict, arch: Arch, mine=None) -> dict:
 
 
 def clone_problems(lang: rl.Lang, code: TreeCode, now: Snapshot, was: Snapshot, mine, listed) -> list:
-    """A function the diff adds or changes now CLONE_COVER close to a sibling in its module, unless the pair was that
-    close at base or debt `clones` lists it."""
-    mods = {now.arch.module_of(f) for f in mine}
-    files = [f for f in now.files(lang.roots) if code.product(f) and now.arch.module_of(f) in mods]
-    have, had = bodies_of(lang, now, files), bodies_of(lang, was, files)
+    """A function the diff adds or changes now CLONE_COVER close to a sibling in its group (clone_group), unless the
+    pair was that close at base or debt `clones` lists it. Base bodies are read for `mine` and each hit's pair only."""
+    group = functools.partial(clone_group, code, now.arch)
+    groups = {group(f) for f in mine} - {None}
+    files = [f for f in now.files(lang.roots + lang.tests) if group(f) in groups]
+    have, had = bodies_of(lang, now, files), bodies_of(lang, was, mine)
     grown = {(f, n) for f in mine for n, b in have.get(f, {}).items() if had.get(f, {}).get(n) != b}
     out = []
-    for key, share in sorted(close_pairs(have, now.arch, grown).items() if grown else ()):
-        old = [had.get(f, {}).get(n) for f, n in (x.rsplit("::", 1) for x in key.split(" ~ "))]
+    for key, share in sorted(close_pairs(have, group, grown).items() if grown else ()):
+        pair = [x.rsplit("::", 1) for x in key.split(" ~ ")]
+        base = {**bodies_of(lang, was, [f for f, _ in pair if f not in had]), **had}
+        old = [base.get(f, {}).get(n) for f, n in pair]
         if key not in listed and not (all(old) and cover(*old) >= CLONE_COVER):
             out.append(f"near copy: {key} ({share:.0%} of the shorter body); make one function (a flag or a shared "
                        "step) and call it from both")
@@ -503,11 +518,12 @@ def dup_problems(lang: rl.Lang, code: TreeCode, cwd, base, st, changed) -> list:
     try:
         now = Snapshot(cwd)
         mine = [f for f in changed if code.product(f) and now.arch.module_of(f)]
-        if not mine:
+        tests = [f for f in changed if code.test(f)]
+        if not mine and not tests:
             return []
         was = Snapshot(cwd, base)
         out = name_problems(lang, code, now, was, mine, dups.get("names", {}), conventions(now, was)) \
-            + clone_problems(lang, code, now, was, mine, set(dups.get("clones", ())))
+            + clone_problems(lang, code, now, was, mine + tests, set(dups.get("clones", ())))
     except RuntimeError as e:
         return [f"rules gate: the duplicate check has no verdict: {e}"]
     return [x + hint for x in out]
@@ -519,7 +535,7 @@ def dup_debt(lang: rl.Lang, cwd) -> dict:
     conv = conventions(snap, snap)
     files = [f for f in snap.files(lang.roots) if code.product(f) and snap.arch.module_of(f)]
     return {"names": {n: len(m) for n, m in sorted(pub_names(lang, code, snap).items()) if len(m) > 1 and n not in conv},
-            "clones": sorted(close_pairs(bodies_of(lang, snap, files), snap.arch))}
+            "clones": sorted(close_pairs(bodies_of(lang, snap, files), snap.arch.module_of))}
 
 
 # ------------------------------------------------------------------ the gate

@@ -422,8 +422,19 @@ class Dups(Base):
     def test_pair_close_at_base_passes(self):
         r = self.repo({g.ARCH: ARCH3, "crates/a/src/lib.rs": FIRST + SECOND})
         self.assertEqual(len(g.close_pairs({"crates/a/src/lib.rs": g.fn_bodies(rl.RUST, FIRST + SECOND)},
-                                           g.tree_arch(r))), 1)
+                                           g.tree_arch(r).module_of)), 1)
         self.commit(r, {"crates/a/src/lib.rs": FIRST + SECOND.replace("flush(", "store(")})
+        self.assertEqual(self.dups(r), [])
+
+    def test_test_helper_copying_a_kit_fn_under_another_name(self):
+        kit = {g.ARCH: ARCH3, "crates/a/src/lib.rs": GAUGE, "tests/common/mod.rs": FIRST}
+        r = self.repo(kit)
+        self.commit(r, {"tests/flow.rs": SECOND})
+        p = self.dups(r)
+        self.assertTrue(len(p) == 1 and "near copy: tests/common/mod.rs::first ~ tests/flow.rs::second" in p[0], p)
+        self.tearDown(), self.setUp()
+        r = self.repo(kit)
+        self.commit(r, {"tests/flow.rs": "fn second(src: &str) -> Out {\n    common::first(src, 2, \"x\")\n}\n"})
         self.assertEqual(self.dups(r), [])
 
     def test_no_verdict_is_a_problem(self):
