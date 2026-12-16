@@ -15,7 +15,8 @@ the shapes it can name exactly are listed, every other shape raises ListerError 
 `read` (dir_reader) gives the text of a helper module a test file declares (`mod entry;`), which the lister judges too,
 with every module file the helper declares in turn. A test fn under a platform cfg lists with it (TestFn.platform);
 host_os and compiled_out are the one answer to which listed tests a host compiles out (their proof: no verdict).
-split_item and test_file are the one split of a test item (`<file>::<rest>`).
+helper_fns judges a helper module file on its own (a harness's file below a test dir's top level), and entry_module
+names the file a derived group root's `mod entry;` loads. split_item and test_file are the one split of a test item.
 """
 from __future__ import annotations
 
@@ -255,6 +256,27 @@ def test_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
     toks = rust_src.tokens(rust_tests.strip_derived_include(rel, text))
     return _Walk(rel, toks, rust_tests.derived_include(rel) is not None, read).listing()
 
+
+
+def helper_fns(rel: str, text: str, read: Reader) -> list[TestFn]:
+    """The listing of `rel` as a helper module file, the shape of every file below a test dir's top level (no test
+    target): [] when it holds helpers only (helper_problem, at any depth through `read`), else ListerError."""
+    if bad := helper_problem(rel, text, read, seen=frozenset({rel})):
+        cls, line, shape = bad
+        raise ListerError(rel, f"{shape} at line {line}: not in a helper module's grammar ({cls})")
+    return []
+
+
+def entry_module(rel: str, text: str) -> str | None:
+    """The repo path of the module file a derived group root's `mod entry;` loads (F2: its `#[path]`, joined to the
+    root's dir, else `<dir>/entry/mod.rs`), or None when `rel` declares no `mod entry;`. Read it after test_fns
+    accepted `rel`, so its `#[path]` is F2's."""
+    walk = _Walk(rel, rust_src.tokens(rust_tests.strip_derived_include(rel, text)), True, None)
+    for i, name, kind in walk.mod_items:
+        if (kind, name) == ("decl", "entry"):
+            path = walk.own_path(i, name) or "entry/mod.rs"
+            return posixpath.normpath(posixpath.join(posixpath.dirname(rel), path))
+    return None
 
 
 class _Walk:

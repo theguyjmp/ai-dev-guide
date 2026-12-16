@@ -548,5 +548,24 @@ class FixtureBinaryTest(unittest.TestCase):
             listing("tests/acceptance/r_hx.rs", HX_MEMBER, files)
 
 
+class HarnessSeamsTest(unittest.TestCase):  # the two facts a harness's place rule reads (core A2d, P1)
+    def test_helper_fns_judges_a_helper_module_on_its_own(self):
+        files = {f"tests/acceptance/{stem}.rs": text for stem, text in H_HELPERS.items()}
+        for rel, text in files.items():
+            if "#[test]" not in text:
+                self.assertEqual(anchors.helper_fns(rel, text, reader(files)), [], rel)
+        bad = "#![allow(dead_code)]\npub fn help() {}\n#[test]\nfn hidden() {}\n"
+        with self.assertRaisesRegex(ListerError, r"^test lister: tests/acceptance/entry/mod\.rs: a test attribute at line 3: .+\(R1\)$"):
+            anchors.helper_fns("tests/acceptance/entry/mod.rs", bad, reader({}))
+        self.assertEqual(anchors.helper_fns("tests/acceptance/entry/mod.rs", bad.split("#[test]")[0], reader({})), [])
+
+    def test_entry_module_is_the_file_a_roots_mod_entry_loads(self):
+        self.assertEqual(anchors.entry_module(ROOT, ROOT_TEXT), "tests/acceptance/entry/mod.rs")
+        self.assertEqual(anchors.entry_module(PROP_ROOT, PROP_ROOT_TEXT), "tests/acceptance/entry/mod.rs")
+        self.assertEqual(anchors.entry_module(PROP_ROOT, PROP_ROOT_TEXT.replace("../acceptance/", "../other/")),
+                         "tests/other/entry/mod.rs")
+        self.assertIsNone(anchors.entry_module(MEMBER, "#[test]\nfn t() {}\n"))
+
+
 if __name__ == "__main__":
     unittest.main()
