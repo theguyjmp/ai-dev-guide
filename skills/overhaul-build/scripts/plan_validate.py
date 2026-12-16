@@ -1587,7 +1587,11 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         # one command per test target ({test} = the bare test name, {stem} = the file stem), mapped back to ids
         acc = drive.land_mod.acceptance_template({**cmds, "acceptance": cmd["acceptance"]})
         runner = lambda c: run_cmd(c, repo, timeout, full=True)  # noqa: E731
-        res = drive.land_mod.batch_results(acc, [node for _, _, node in tests], runner)
+        try:
+            res = drive.land_mod.batch_results(acc, [node for _, _, node in tests], runner)
+        except drive.land_mod.MissingTarget as e:  # an error: never the required red, never a pass
+            problems.append(f"overhaul.toml: [commands].acceptance: {e}")
+            tests, res = [], {}
         proven = [node for r, _, node in tests if r["st"] == "proven"]
         for node in settle_flaky(acc, proven, res, runner):
             r, item = next((r, item) for r, item, n in tests if n == node)
@@ -1606,10 +1610,12 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         for r in rows:
             if not r.get("property"):
                 continue
-            code, tail = run_cmd(prop.replace("{file}", r["property"]).replace("{stem}", Path(r["property"]).stem),
-                                 repo, timeout)
+            one = prop.replace("{file}", r["property"]).replace("{stem}", Path(r["property"]).stem)
+            code, tail, output = run_cmd(one, repo, timeout, full=True)
             where = f"{paths['functions']}:{r['line']} {r['rid']}"
-            if r["st"] == "proven" and code:
+            if why := drive.land_mod.missing_target(one, output):  # an error: never the required red, never a pass
+                problems.append(f"{where}: property tests {r['property']}: {why}")
+            elif r["st"] == "proven" and code:
                 problems.append(f"{where}: proven, but its property tests {r['property']} FAIL (exit {code})"
                                 + (f": {tail}" if tail else ""))
             elif r["st"] != "proven" and r["st"] in STATUSES and not code:

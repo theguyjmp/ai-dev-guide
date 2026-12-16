@@ -88,6 +88,21 @@ class LandFail(Exception):
     """One reason line; the land stops and main stays untouched."""
 
 
+class MissingTarget(LandFail):
+    """cargo was asked for a `--test` target that does not exist: an error, never the required red and never a pass
+    (proof-integrity-core ruling 10; resolving a grouped file's target is studio-seams-core B1's)."""
+
+
+NO_TARGET = re.compile(r"^error: no test target named `([^`]+)`", re.M)
+
+
+def missing_target(cmd, output):
+    """The MissingTarget reason when `output` (of `cmd`) is cargo refusing an unknown `--test` target, else ''."""
+    m = NO_TARGET.search(output or "")
+    return f"`{cmd}`: cargo has no test target `{m.group(1)}`; the command names none of the root Cargo.toml's " \
+        "[[test]] targets" if m else ""
+
+
 class LandTimeout(LandFail):
     """The land ran past [harness] land_timeout_min: logged as land_timeout, naming the slowest test."""
 
@@ -656,10 +671,16 @@ def _hit(node, names):
 def batch_results(template, nodes, runner):
     """{node: (exit code, tail, alone)} for every node; runner(cmd) -> (code, tail, full output). A batch that exits
     0 passes every node in it; a failed batch fails the nodes its output names and passes the rest. With no node
-    named or no summary line (a compile error, a crash), each node reruns alone. A timeout fails the batch."""
+    named or no summary line (a compile error, a crash), each node reruns alone. A timeout fails the batch. A run
+    naming no cargo test target raises MissingTarget."""
+    def checked(cmd):
+        code, tail, output = runner(cmd)
+        if why := missing_target(cmd, output):
+            raise MissingTarget(why)
+        return code, tail, output
     res = {}
     for group, cmd in batch_cmds(template, nodes):
-        code, tail, output = runner(cmd)
+        code, tail, output = checked(cmd)
         if len(group) == 1 or code == 0 or code in (-1, 124):
             res.update({n: (code, tail, len(group) == 1) for n in group})
             continue
@@ -668,7 +689,7 @@ def batch_results(template, nodes, runner):
             res.update({n: (code, tail, False) if n in hits else (0, "", False) for n in group})
             continue
         for node, one in acceptance_cmds(template, group):
-            c, t, _ = runner(one)
+            c, t, _ = checked(one)
             res[node] = (c, t, True)
     return res
 

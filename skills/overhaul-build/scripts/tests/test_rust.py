@@ -232,6 +232,16 @@ class RustPathsTest(unittest.TestCase):
         py = land.acceptance_cmds("pytest -q -k {test}", ["tests/acceptance/test_a.py::test_x"])
         self.assertEqual(py[0][1], "pytest -q -k test_x")
 
+    def test_a_run_naming_no_cargo_target_is_an_error(self):  # ruling 10: never the required red, never a pass
+        out = "error: no test target named `sum` in default-run packages\nhelp: available test targets:\n    add\n"
+        nodes = ["tests/acceptance/sum.rs::sums_two", "tests/acceptance/sum.rs::sums_three"]
+        for first in (out, "test result: FAILED. 0 passed; 1 failed"):  # the batch, or a node's rerun alone
+            runs = iter([(101, "x", first), (101, "x", out)])
+            with self.subTest(first=first[:12]), self.assertRaises(land.MissingTarget) as e:
+                land.batch_results(COMMANDS["acceptance"], nodes, lambda cmd: next(runs))
+            self.assertIn("cargo has no test target `sum`", str(e.exception))
+        self.assertEqual(land.missing_target("c", "error: could not compile `shop`"), "")
+
     def test_entry_match_reads_rust_cli_and_lib_tests(self):
         d = Path(tempfile.mkdtemp(prefix="rs_em_"))
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
@@ -587,6 +597,16 @@ class RustPlanTest(unittest.TestCase):
                           "(it must be red before the build)", out)
             self.assertIn(f"spec/FUNCTIONS.md:{line} {fid}: planned, but its property tests {prop} already PASS "
                           "(they must be red before the build)", out)
+
+    def test_run_naming_no_cargo_target_is_a_problem_not_a_red(self):  # ruling 10
+        root = self.make(toml_text=toml(lint=FAST, acceptance="cargo test -q --test no_{stem} -- --exact {test}",
+                                        property="cargo test -q --test no_{stem}"))
+        out = self.problems(root, run=True)
+        self.assertIn("overhaul.toml: [commands].acceptance: `cargo test -q --test no_add -- --exact adds_two`: cargo has "
+                      "no test target `no_add`; the command names none of the root Cargo.toml's [[test]] targets", out)
+        self.assertIn("spec/FUNCTIONS.md:6 F02: property tests tests/property/test_f02.rs: `cargo test -q --test "
+                      "no_test_f02`: cargo has no test target `no_test_f02`; the command names none of the root "
+                      "Cargo.toml's [[test]] targets", out)
 
     def test_row_check_matches_the_listed_item_whole(self):
         root = self.make(table(R1.replace("::adds_two", "::m::adds_two"), R2))

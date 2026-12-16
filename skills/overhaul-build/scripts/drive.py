@@ -1784,7 +1784,11 @@ class Driver(mainred.MainRed):
                 return 124, "timed out", ""
             text = p.stdout + p.stderr
             return p.returncode, " / ".join([ln.strip() for ln in text.splitlines() if ln.strip()][-8:]), text
-        res = land_mod.batch_results(tmpl, list(owner), runner)
+        try:
+            res = land_mod.batch_results(tmpl, list(owner), runner)
+        except land_mod.MissingTarget as e:  # a plan error, not the builder's: land fails on it the same way
+            self.log(fid, "footprint_error", str(e))
+            return ""
         self.log(fid, "footprint", f"{len(owner)} proven tests of {len(set(owner.values()))} rows before review: "
                  f"{sum(1 for c, _, _ in res.values() if c != 0)} red")
         for node, (code, tail, _) in res.items():

@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## A run naming no cargo test target fails closed, 2026-12-16
+cargo exits non-zero when a command names a `--test` target the root Cargo.toml lacks (a grouped file's stem under
+`--test {stem}`), and plan_validate read that as the required red. land.batch_results now raises MissingTarget (a
+LandFail) on cargo's "no test target named" output; plan_validate reports it as a problem line for the acceptance
+and property runs; drive's pre-review footprint logs it and leaves the failure to land. Tests: test_rust (2 new).
+
 ## Rule brevity pass 2026-12-13
 SKILL.md and overhaul-difference/SKILL.md: every rule is at most 19 words. Long rules split in two; commands moved into code blocks, stack tools and supervise exit codes into tables. Dropped detail: "a red main is BAD" (verdict.py states it), the `.overhaul/state.json` attempts note (drive.py), "the function goes needs-plan" on an over-budget brief (Exit 3 intro), "with a brief it generates" (drive.py intro), `start_build` (beside `keep_branch`). The RULE ZERO block is one line; its sentence that every brief quotes it is gone. List items fell from 87 to 39: commands, exit codes and stack tools are in code blocks and tables, details in prose.
 
