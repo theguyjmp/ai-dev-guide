@@ -1,53 +1,126 @@
-"""Step 8 consistency check for a dev-plan spec (a fresh project, no OLD).
+"""The done check for a dev-plan spec (a fresh project, no OLD): overhaul-build's plan_validate.py plus the
+feature-map checks only dev-plan has.
 
-Usage: py -3 fresh_check.py <NEW repo dir> <FLEET dir> [--cap 5200] [--spec-check PATH]
-Runs overhaul-plan's spec_check.py on the spec and drops only the misses that do
-not apply to a fresh project: salvage, quarantine and the old-project fingerprint.
-Prints every other miss, then a one-line summary. Exit 1 if any miss is left.
+Usage: py -3 fresh_check.py <NEW repo dir> [<FLEET dir>] [--plan-validate PATH] [--no-run]
+Prints one `MISS <line>` per problem, then a one-line summary. Exit 0 only with no miss.
+
+1. plan_validate.py --repo NEW --run prints PLAN OK (each of its problem lines is a miss).
+2. prep/FEATURES.md has at least one "now" row.
+3. spec/FEATURE-MAP.md has one row per "now" row (`| # | System | Function | FUNCTIONS ids |`), each naming at
+   least one id that exists in spec/FUNCTIONS.md; every FUNCTIONS id is named by some row (no row without a feature).
+4. spec/LATER.md has one row per "later" and "maybe" row (`| Id | System | Function | When | Seam |`), and each
+   Seam names a module of spec/ARCHITECTURE.md (`## Module <name>`); no LATER row is in FUNCTIONS.md.
+FLEET is accepted for older callers and not read.
 """
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-# Misses about an old project. Anything else spec_check reports still counts.
-NOT_FRESH = re.compile(r"salvag|quarantin|fingerprint|\bold[- ](project|platform|fleet|code)\b", re.I)
-OLD_WORD = re.compile(r"\bOLD\b")
+misses = []
 
 
-def find_spec_check(argv):
-    if "--spec-check" in argv:
-        return Path(argv[argv.index("--spec-check") + 1])
-    # dev-plan/scripts/fresh_check.py -> <skills>/overhaul-plan/scripts/spec_check.py
-    return Path(__file__).resolve().parents[2] / "overhaul-plan" / "scripts" / "spec_check.py"
+def miss(msg):
+    misses.append(msg)
+    print("MISS", msg)
+
+
+def rows(path):
+    """Data rows of the markdown tables in `path`, as lists of stripped cells ([] if the file is missing)."""
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if s.startswith("|") and not re.fullmatch(r"\|[\s:|-]+\|?", s):
+            out.append([c.strip() for c in s.strip("|").split("|")])
+    return out[1:] if out else []  # drop the header row of the first table
+
+
+def norm(text):
+    return re.sub(r"\s+", " ", re.sub(r"[`*_]", "", text)).strip().lower()
+
+
+def find_plan_validate(argv):
+    if "--plan-validate" in argv:
+        return Path(argv[argv.index("--plan-validate") + 1])
+    # dev-plan/scripts/fresh_check.py -> <skills>/overhaul-build/scripts/plan_validate.py
+    return Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts" / "plan_validate.py"
+
+
+def check_plan(repo, argv):
+    tool = find_plan_validate(argv)
+    if not tool.is_file():
+        miss(f"plan_validate.py not found at {tool}")
+        return
+    cmd = [sys.executable, str(tool), "--repo", str(repo)] + ([] if "--no-run" in argv else ["--run"])
+    run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    lines = (run.stdout + run.stderr).splitlines()
+    if run.returncode == 0 and any(l.startswith("PLAN OK") for l in lines):
+        return
+    found = [l for l in lines if l.strip() and not l.startswith("PLAN FAIL") and "critical path" not in l]
+    for line in found or [f"plan_validate.py exited {run.returncode} without PLAN OK"]:
+        miss(f"plan: {line.strip()}")
+
+
+def check_features(repo):
+    features = rows(repo / "prep" / "FEATURES.md")  # | System | Function | When | Source | Notes |
+    now = [(norm(r[0]), norm(r[1])) for r in features if len(r) > 2 and norm(r[2]) == "now"]
+    later = [(norm(r[0]), norm(r[1])) for r in features if len(r) > 2 and norm(r[2]) in ("later", "maybe")]
+    if not now:
+        miss("prep/FEATURES.md has no \"now\" row: run dev-prep first")
+    ids = {r[0] for r in rows(repo / "spec" / "FUNCTIONS.md") if r and re.fullmatch(r"[A-Z]+\d+[a-z]?", r[0])}
+    fmap = rows(repo / "spec" / "FEATURE-MAP.md")  # | # | System | Function | FUNCTIONS ids |
+    mapped, named = set(), set()
+    for r in fmap:
+        if len(r) < 4:
+            continue
+        key = (norm(r[1]), norm(r[2]))
+        refs = set(re.findall(r"[A-Z]+\d+[a-z]?", r[3]))
+        unknown = refs - ids
+        if key not in now:
+            miss(f"spec/FEATURE-MAP.md row `{r[2]}` is not a \"now\" row of prep/FEATURES.md")
+        if not refs:
+            miss(f"spec/FEATURE-MAP.md row `{r[2]}` names no FUNCTIONS id")
+        for u in sorted(unknown):
+            miss(f"spec/FEATURE-MAP.md row `{r[2]}` names {u}, which is not in spec/FUNCTIONS.md")
+        mapped.add(key)
+        named |= refs
+    for key in now:
+        if key not in mapped:
+            miss(f"\"now\" feature `{key[1]}` has no row in spec/FEATURE-MAP.md")
+    for i in sorted(ids - named):
+        miss(f"{i} in spec/FUNCTIONS.md has no feature behind it in spec/FEATURE-MAP.md")
+    modules = set(re.findall(r"^## Module (\S+)", (repo / "spec" / "ARCHITECTURE.md").read_text(
+        encoding="utf-8", errors="replace"), re.M)) if (repo / "spec" / "ARCHITECTURE.md").is_file() else set()
+    seen = set()
+    for r in rows(repo / "spec" / "LATER.md"):  # | Id | System | Function | When | Seam |
+        if len(r) < 5:
+            continue
+        key = (norm(r[1]), norm(r[2]))
+        seen.add(key)
+        if key not in later:
+            miss(f"spec/LATER.md row {r[0]} `{r[2]}` is not a \"later\" or \"maybe\" row of prep/FEATURES.md")
+        if key in now:
+            miss(f"spec/LATER.md row {r[0]} `{r[2]}` is a \"now\" feature")
+        if r[4].strip("` ") not in modules:
+            miss(f"spec/LATER.md row {r[0]} seam `{r[4]}` is not a module of spec/ARCHITECTURE.md")
+    for key in later:
+        if key not in seen:
+            miss(f"\"later\"/\"maybe\" feature `{key[1]}` has no row in spec/LATER.md")
 
 
 def main():
     argv = sys.argv[1:]
-    spec_check = find_spec_check(argv)
-    if "--spec-check" in argv:
-        i = argv.index("--spec-check")
-        argv = argv[:i] + argv[i + 2:]
-    if not spec_check.is_file():
-        print(f"FAIL spec_check.py not found at {spec_check}")
+    args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--plan-validate")]
+    if not args:
+        print(__doc__)
         sys.exit(2)
-    run = subprocess.run([sys.executable, "-I", str(spec_check), *argv],
-                         capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if run.returncode == 2 or "SUMMARY" not in run.stdout:
-        sys.stdout.write(run.stdout + run.stderr)
-        print(f"FAIL spec_check.py exited {run.returncode} without a summary")
-        sys.exit(2)
-    kept, dropped, summary = [], [], ""
-    for line in run.stdout.splitlines():
-        if line.startswith("MISS "):
-            (dropped if NOT_FRESH.search(line) or OLD_WORD.search(line) else kept).append(line)
-        elif line.startswith("SUMMARY"):
-            summary = line
-    for line in kept:
-        print(line)
-    rest = re.sub(r"^SUMMARY misses=\d+\s*", "", summary)
-    print(f"SUMMARY misses={len(kept)} dropped_not_fresh={len(dropped)} {rest}".rstrip())
-    sys.exit(1 if kept else 0)
+    repo = Path(args[0])
+    check_plan(repo, argv)
+    check_features(repo)
+    print(f"SUMMARY misses={len(misses)}")
+    sys.exit(1 if misses else 0)
 
 
 if __name__ == "__main__":

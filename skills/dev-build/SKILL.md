@@ -1,6 +1,6 @@
 ---
 name: dev-build
-description: Start, run or resume the master agent that builds a new project planned by dev-plan, strictly by its spec, through M0, the risk slice, soft launch and gates to a defined finish. Use when the owner says "start the build", "resume the build", "build the new app" or "dev-build", or when dev-plan ends with "Yes, start the build".
+description: Start, run or resume the build of a new project planned by dev-plan, through overhaul-build's drive.py harness, until every FUNCTIONS row is proven and the blind proof-check finds it REAL. Use when the owner says "start the build", "resume the build", "build the new app" or "dev-build", or when dev-plan ends with "Yes, start the build".
 ---
 > **RULE ZERO:** one owner per capability: never a second engine, store, authority or copy of anything.
 
@@ -9,23 +9,20 @@ description: Start, run or resume the master agent that builds a new project pla
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); details: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
 Read `~/.claude/skills/overhaul-build/SKILL.md` in full and follow it, with the differences below.
-Everything else is identical, including its precedence, Agents, Gates, Finish, Never and Pause sections.
+Everything else is identical, including its Preflight, M0, Run, Exit 3, Exit 0, Reporting and Rules sections.
 
 ## Differences
-The spec is the six overhaul files plus spec/FUNCTIONS.md, spec/PATTERNS.md and spec/LATER.md, in the repo dev-plan created.
-FLEET is `<NEW>-fleet` beside it.
-The mechanic only merges audited M0 PRs.
-A moved LATER row gets a ruling adding its FUNCTIONS row and Acceptance, then runs the normal packets.
-Releases still come from `verified`, and the gates, audits and Finish here still hold.
+R is the repo dev-plan created (NEW); FLEET is `<NEW>-fleet` beside it. There is no original project.
 
-- **The spec comes from dev-plan:** on any miss from `py -3 ~/.claude/skills/dev-plan/scripts/fresh_check.py <NEW> <FLEET>`, stop; dev-plan must finish first.
-- **No salvage:** M0 item 8 is only the design notes PLAN.md lists; no salvage PRs, no pinned salvage commit.
-- **No quarantine:** M0 item 6 has no fingerprint index or lint of an old project; every other lint stays.
-- **health.py is written fresh:** no old-fleet context-watch, burn or outcome-watch scripts exist; it measures them from the transcripts.
-- **LATER rows are never dispatched:** a stub counts for nothing; build one only after the owner says now.
-- **Many agents:** after M0 and the risk slice, run `drive.py --repo R --stop`, then follow fleet-train "Run".
-- **Finish:** exactly as overhaul-build's Finish says; with no original, the difference report does not apply.
+- **The spec comes from dev-plan:** Preflight step 3 runs `py -3 ~/.claude/skills/dev-plan/scripts/fresh_check.py <NEW>`
+  instead of plan_validate alone; on any miss, stop: dev-plan must finish first.
+- **Where it runs:** acceptance that drives the real keyboard, mouse, clipboard or windows takes over the screen of
+  the machine it runs on. Run such a build only on a machine or session nobody is using, or with the owner's yes for
+  this one; never pop windows on the owner's working desktop unasked.
+- **LATER rows are never dispatched:** they are not in FUNCTIONS.md. Build one only after the owner says now: a
+  ruling adds its FUNCTIONS row, FEATURE-MAP entry and acceptance (fresh_check 0 misses), then drive.py builds it.
+- **Finish:** exactly as overhaul-build's Exit 0 says; no difference report (there is no original).
 
 ## Never (in addition to overhaul-build's)
-- Dispatch a LATER or maybe row, or a packet for a function not in FUNCTIONS.md.
+- Dispatch a function not in FUNCTIONS.md.
 - Edit the overhaul skills.

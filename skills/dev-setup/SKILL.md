@@ -118,7 +118,7 @@ Say: "Paste this once in PowerShell; it prints `permissions set`."
 3. When they say yes, tell them the build runs from a chat opened on the project folder:
    - Open a new terminal window (PowerShell on Windows), run `cd "<Documents>/AppDevelopment/<name>"`, then `claude`, then type `/dev-build`.
 4. Tip for later, in one line: `/remote-control` lets them watch the build from their phone.
-5. When the build phase runs many agents at once, dev-build hands it to fleet-train.
+5. dev-build runs the whole build through drive.py, which runs builders in parallel itself.
 
 dev-prep asks its own questions, then asks whether to keep brainstorming or start planning.
 Builders can then work in parallel and the chat stays small.

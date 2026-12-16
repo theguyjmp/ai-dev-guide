@@ -9,8 +9,8 @@ Claude Code skills for rebuilding a project, or building a new one, with a fleet
 - `skills/overhaul-difference`: compares the rebuilt project with the original, from measurements only, and publishes the difference as a dashboard.
 - `skills/dev-setup`: installs Git and the GitHub CLI, signs you in, installs these skills, their two hooks and the agent rules, creates your project folder, then walks you through dev-prep, dev-plan and dev-build.
 - `skills/dev-prep`: brainstorms a new project with the owner in multiple-choice rounds plus research into similar apps, and writes a feature map of what to build now, later or maybe.
-- `skills/dev-plan`: turns that feature map into an audited build spec, following overhaul-plan without the old-project steps.
-- `skills/dev-build`: runs the master agent on that spec, following overhaul-build without salvage or quarantine.
+- `skills/dev-plan`: turns that feature map into checked contracts (functions, architecture, failing acceptance tests) in a private repo, following overhaul-plan without the old-project steps; done when `fresh_check.py` reports 0 misses.
+- `skills/dev-build`: builds that plan with overhaul-build's drive.py harness until every function is proven and the blind proof-check finds it real.
 - `skills/devping`: puts a project on the owner's Discord as one card edited in place; owner-important events (blocked on the owner, work stopped, cycle done) show on it, routine progress never does.
 
 How the dev cycle and harness work, with charts: [docs/how-the-dev-cycle-works.md](docs/how-the-dev-cycle-works.md)
@@ -34,7 +34,7 @@ runs every command without asking).
 Other systems: copy the folders in `skills/` into `~/.claude/skills/`, open Claude Code and say "dev-setup".
 
 The path for a new project: `dev-setup` (tools, sign-in, skills, rules, folder) -> `dev-prep` (feature map) ->
-`dev-plan` (audited spec, repo, dashboard) -> `dev-build` (M0 and the risk slice) -> `fleet-train` for the build
-phase with many agents (merge first: a push reaches `main` after its affected checks, the full suite runs behind it
+`dev-plan` (checked contracts, repo) -> `dev-build` (drive.py builds and lands each function); `fleet-train` is the
+alternative for a build with many agents (merge first: a push reaches `main` after its affected checks, the full suite runs behind it
 and moves `verified`; audit findings are fixed by problem class; see `skills/fleet-train/CYCLE.md`, "The minimum
 cycle") -> `devping` for the owner's card. Python 3.10+ and git 2.38+ are needed for the scripts.
