@@ -75,6 +75,9 @@ NEW gets its own CLAUDE.md as overhaul-plan Step 4.1 says, minus the quarantine 
 
 - Audit also checks: "now" rows have FUNCTIONS rows; "later" and "maybe" rows have a LATER.md seam owner.
 - Audit also checks that no FUNCTIONS row lacks a FEATURES row behind it.
+- A plan failing three blind audit rounds whole: audit a CORE of only the steps the next consumer needs; the rest waits unaudited.
+- Stop edge-case churn with a closed grammar: enumerate the allowed shapes, refuse the rest.
+- Audit decisions go into ruling files first; the fix brief applies them; the plan cites them, never restates them.
 
 ### Step 8 (consistency check)
 - Run `py -3 ~/.claude/skills/dev-plan/scripts/fresh_check.py <NEW> <FLEET>` instead of spec_check.py; fix until it reports 0 misses.

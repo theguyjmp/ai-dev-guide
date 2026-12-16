@@ -229,6 +229,9 @@ Shipped: `trunk.py` reverts only an isolated single push; the rest is specified,
 - Revert culprits plus true dependents in ONE commit by CAS; no compiling revert, or a red before it: hold.
 - A revert set over the culprits plus 3 dependents is no revert: hold, raise a fix-forward alarm.
 - Escapes: a failure the culprit's selection did not run is logged and widens the selection index.
+- A run that exits 0 without a test report is no verdict, never a pass.
+- A push that breaks the test build while its parent builds reverts to its writer; only a parent-broken build holds.
+- A push that changes a judge input (test helpers, harness config) proves no rows; gate that change alone against every proven row using it.
 
 ## Native run behind
 When the cloud runs another OS, the native box runs the WHOLE gate on each new `verified`.

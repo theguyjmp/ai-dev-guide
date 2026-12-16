@@ -138,7 +138,10 @@ A step changes in the shared script for every lane.
 
 A gate sharing the machine runs above the lanes (`priority_keeper.ps1`).
 
+- A machine resource cap covers every descendant process of the fleet, walked by parent PID, not only processes matched by name.
+
 - Briefs say: never `git stash`; every wait is one foreground until-loop; lock and timing tests inject the clock.
+- Agents never edit in a shared checkout; each clones or adds its own worktree (commits left in shared clones were lost).
 
 Briefs also say temp dirs come from one test-kit helper (a new empty dir, never named by pid).
 
@@ -185,6 +188,7 @@ A worker idle while work waits is fixed the same way.
 Every beat reads it first and moves the top open item one step, recorded there with the clock time.
 
 - The heartbeat is a health check, not a liveness check; every alarm has a handler in `scripts/alarm_handlers.py`.
+- Background collectors alarm on their own stale output and on stale `index.lock` files; a silent failure is a beat check.
 
 | Alarm rule | Detail |
 |---|---|
@@ -209,6 +213,7 @@ Every beat reads it first and moves the top open item one step, recorded there w
 | Headless `claude -p` runs | use the account the cloud is bound to |
 | Unit runs | the gate caps test threads (4); the writer floor reads the same host baseline as the verifier |
 | `index.lock` older than 10 min | workers and the verifier remove it when no git runs in that repo (specified) |
+| A new config field | expand then contract: the reader first (missing field = today's behaviour), then the data, then its user; older shas stay readable |
 | A document's random id | never enters its content hash |
 
 ## Run
