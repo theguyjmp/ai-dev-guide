@@ -497,20 +497,22 @@ def clone_problems(lang: rl.Lang, code: TreeCode, now: Snapshot, was: Snapshot, 
 
 
 def dup_problems(lang: rl.Lang, code: TreeCode, cwd, base, st, changed) -> list:
-    """Duplicate names and near copies the diff against `base` adds; a failed git call is a problem line."""
+    """Duplicate names and near copies the diff against `base` adds, and the test helpers it adds that another test
+    file or kit has (overhaul-build helper_copies.py); a failed git call is a problem line."""
     debt = load_debt(st)
     dups, hint = debt.get("dups", {}), "" if "dups" in debt else " (no dups debt: run rules_gate.py init on main)"
     try:
+        tests = rl.qs_import("helper_copies").problems(cwd, base, changed)
         now = Snapshot(cwd)
         mine = [f for f in changed if code.product(f) and now.arch.module_of(f)]
         if not mine:
-            return []
+            return tests
         was = Snapshot(cwd, base)
         out = name_problems(lang, code, now, was, mine, dups.get("names", {}), conventions(now, was)) \
             + clone_problems(lang, code, now, was, mine, set(dups.get("clones", ())))
     except RuntimeError as e:
         return [f"rules gate: the duplicate check has no verdict: {e}"]
-    return [x + hint for x in out]
+    return tests + [x + hint for x in out]
 
 
 def dup_debt(lang: rl.Lang, cwd) -> dict:

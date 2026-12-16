@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## Test helpers are in the index; a test helper a change adds that another test file has fails, 2026-12-16
+`index_api.py` writes `spec/index/tests.md` for the test-folder files no module claims (helpers only; test functions
+stay out), so `--find` sees every test helper; the semantic gate still leaves them out. New `helper_copies.py`, run by
+the rules gates: a helper a change adds to a test file or kit fails when another test file or kit has its compound
+name, its one-word name and signature, or its signature and normalized body; the line names that owner. Owners come
+from the committed index plus the change's own helpers and are confirmed in the work tree. Tests: test_helper_copies (5).
+
 ## Platform-gated tests list with their platform; helpers are checked at any depth, 2026-12-16
 Ruling 12: a test fn under a leading `#[cfg(windows)]`, `#[cfg(unix)]` or `#[cfg(target_os = "..")]` lists (row P1)
 with that platform (TestFn.platform, a Cfg; CfgGrammar keeps each attribute position's predicates apart, so the
