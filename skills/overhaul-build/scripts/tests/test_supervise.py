@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tests  # noqa: E402,F401  tests/__init__.py drops an inherited GIT_DIR & co (git hook, rebase -x, bisect run)
+import fntable  # noqa: E402
 import memcap  # noqa: E402
 import plan_validate  # noqa: E402
 import supervise  # noqa: E402
@@ -25,18 +26,23 @@ FUNCTIONS = """# Functions
 | S03 | 1 | gamma | - | `toy c` | tests/acceptance/test_c.py::test_c | proven |
 """
 
-COMMON = r'''
+COMMON = f"SCRIPTS = {str(Path(__file__).resolve().parents[1])!r}\n" + r'''
 import json, os, re, subprocess, sys, time
 from pathlib import Path
+sys.path.insert(0, SCRIPTS)
+import fntable
 ROOT = Path(sys.argv[1])
 SC = json.loads((ROOT / "scenario.json").read_text(encoding="utf-8"))
 def note(kind, **kw):
     with open(ROOT / "calls.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": kind, **kw}) + "\n")
 def rows(text):
-    return [l for l in text.splitlines() if re.match(r"\| [A-Z]\d+ \|", l)]
+    lines = text.splitlines()
+    return [lines[r.line] for r in fntable.read(text).rows]
 def rid(line):
-    return line.split("|")[1].strip()
+    return fntable.cells(line)[0]
+def status(line):
+    return fntable.cells(line)[6]
 def git(cwd, *a):
     return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
 '''
@@ -53,7 +59,7 @@ note("drive", code=code)
 table = rows((repo / "spec" / "FUNCTIONS.md").read_text(encoding="utf-8"))
 fns = {}
 for line in table:
-    st = line.split("|")[7].strip()
+    st = status(line)
     if st == "deferred":
         continue
     status = "needs-plan" if code == 3 and rid(line) in SC.get("needs", []) else (
@@ -99,8 +105,7 @@ if brief.startswith("# Plan fix "):
     time.sleep(1.0)
     if kind == "split":
         text = fn.read_text(encoding="utf-8")
-        old = next(l for l in rows(text) if rid(l) == fid)
-        text = text.replace(old, old.rsplit("|", 2)[0] + "| deferred |")
+        text = fntable.set_cell(text, next(r for r in fntable.read(text).rows if r.id == fid), "status", "deferred")
         text += f"| {new[0]} | 1 | alpha | - | `toy n` | tests/acceptance/test_a.py::test_a | planned |\n"
         fn.write_text(text, encoding="utf-8")
     elif kind == "acceptance":
@@ -178,8 +183,7 @@ class Toy(unittest.TestCase):
 
     def main_rows(self) -> dict[str, str]:
         text = git(self.repo, "show", "main:spec/FUNCTIONS.md")
-        return {ln.split("|")[1].strip(): ln.split("|")[7].strip() for ln in text.splitlines()
-                if ln.startswith("| S")}
+        return {r.id: r.status for r in fntable.read(text).rows if r.id.startswith("S")}
 
 
 class Loop(Toy):

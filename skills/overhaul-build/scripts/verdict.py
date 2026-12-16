@@ -43,6 +43,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader
 import land  # noqa: E402  beside this script: fill, the one expansion of a command's {scripts}
 import router  # noqa: E402  beside this script: failure classes
 
@@ -59,7 +60,6 @@ MAX_REDS = 5
 RATE_WINDOW_H = 3.0
 MUTATION_FLOOR = 0.9  # probe floor when neither the event nor [limits] mutation_floor names one
 BUDGET_RE = re.compile(r"over[ _-]?budget", re.I)
-SEPARATOR_RE = re.compile(r":?-+:?")
 BUILD_MIN_DEFAULT = 8.0
 BUILDS_PER_LAND_TARGET = 1.5
 
@@ -152,41 +152,20 @@ def read_log(path):
     return out
 
 
-def split_row(line):
-    cells = re.split(r"(?<!\\)\|", line.strip())
-    if cells and not cells[0].strip():
-        cells = cells[1:]
-    if cells and not cells[-1].strip():
-        cells = cells[:-1]
-    return [c.strip().replace("\\|", "|") for c in cells]
-
-
 def read_functions(path):
-    """Rows of every table in FUNCTIONS.md whose header has id and status, in plan order (None if no file)."""
+    """(rows, problems) of FUNCTIONS.md through the one reader: rows in plan order as {column: text} with the bare id
+    and status, problems as lines. A row a problem names is not counted. (None, []) if no file."""
     try:
         with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
+            table = fntable.read(f.read())
     except OSError:
-        return None
-    rows, cols = [], None
-    for line in lines:
-        if not line.strip().startswith("|"):
-            cols = None
-            continue
-        cells = split_row(line)
-        if cols is None:
-            low = [c.lower() for c in cells]
-            if "id" in low and "status" in low:
-                cols = low
-            continue
-        if all(SEPARATOR_RE.fullmatch(c) for c in cells):
-            continue
-        row = dict(zip(cols, cells))
-        row["id"] = row.get("id", "").strip("`* ")
-        row["status"] = row.get("status", "").strip("`* ").lower()
-        if row["id"]:
-            rows.append(row)
-    return rows
+        return None, []
+    named = {p.line for p in table.problems}
+    rows = []
+    for r in table.rows:
+        if r.id and r.line not in named:
+            rows.append({**{k: c.text for k, c in r.cells.items()}, "id": r.id, "status": r.status})
+    return rows, [str(p) for p in table.problems]
 
 
 def function_view(rows, state):
@@ -221,9 +200,11 @@ def load_project(repo):
     state = load_json(state_path, {})
     state = state if isinstance(state, dict) else {}
     fpath = paths.get("functions") or "spec/FUNCTIONS.md"
-    every = function_view(read_functions(os.path.join(repo, fpath)), state)
+    rows, problems = read_functions(os.path.join(repo, fpath))
+    every = function_view(rows, state)
     view = [f for f in every if f["status"] != "deferred"]  # planned later: neither proven nor missing
-    return {"repo": repo, "cfg": cfg, "fpath": fpath, "state": state, "view": view, "total": len(view),
+    return {"repo": repo, "cfg": cfg, "fpath": fpath, "table_problems": problems, "state": state, "view": view,
+            "total": len(view),
             "deferred": len(every) - len(view),
             "proven": sum(f["status"] == "proven" for f in view), "odir": odir,
             "log": os.path.join(odir, "log.jsonl"), "verdict": os.path.join(odir, "verdict.json")}
@@ -409,6 +390,8 @@ def judge(p, prev, t_now, checks, events):
     reds = []  # (harm rank, kind, what, action)
     if not total:
         reds.append((0, "plan", f"no functions in {p['fpath']}", "run overhaul-plan: it writes the function table"))
+    for problem in p.get("table_problems", ()):
+        reds.append((0, "plan", f"{p['fpath']} {problem}", "fix the table: a row a problem names is not counted"))
     if checks is not None:
         if not checks:
             reds.append((1, "check", "overhaul.toml has no whole-tree [commands]",

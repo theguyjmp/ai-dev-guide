@@ -16,6 +16,7 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import anchors  # noqa: E402
+import fntable  # noqa: E402
 import plan_validate as pv  # noqa: E402
 
 try:
@@ -160,7 +161,7 @@ class Base(unittest.TestCase):
         if arch is not None:
             files["spec/ARCHITECTURE.md"] = arch
         if props:  # v3: 1 to 3 Hypothesis property tests per function, planned with the acceptance tests
-            for fid in re.findall(r"^\|\s*([A-Za-z0-9][\w.-]*)\s*\|", files["spec/FUNCTIONS.md"], re.M):
+            for fid in (r.id for r in fntable.read(files["spec/FUNCTIONS.md"]).rows):
                 files.setdefault(anchors.property_file(fid), PROP)
         for rel, text in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -612,7 +613,8 @@ class StubsAndNeeds(Base):
 
     @staticmethod
     def drop_columns(text, n):
-        return "\n".join(ln.rsplit("|", n + 1)[0] + "|" if ln.startswith("|") else ln for ln in text.splitlines()) + "\n"
+        return "\n".join("| " + " | ".join(fntable.cells(ln)[:-n]) + " |" if ln.startswith("|") else ln
+                         for ln in text.splitlines()) + "\n"
 
     def test_files_and_needs_columns_are_required(self):
         p = self.problems(self.make(self.drop_columns(table(R1, R2, r3()), 2)))

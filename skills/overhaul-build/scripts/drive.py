@@ -55,6 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import anchors  # noqa: E402  beside this script: the one split of a test item
+import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader and table-row splitter
 import drivelock  # noqa: E402  beside this script: one drive per repo, orphans, slot markers
 import feasibility  # noqa: E402  beside this script: a row is checked buildable before its first build
 
@@ -78,7 +79,7 @@ TEMPLATES = HERE / "templates"
 STANDARD = HERE.parent / "references" / "quality-standard.md"
 AUDIT_BRIEF = TEMPLATES / "audit-brief.md"
 CHECKLIST = HERE.parent / "references" / "checklist.md"
-ITEM_LINE = re.compile(r"- ([A-Z]\d+) \[(P0|P1|nit)\] ([^|]*)\|([^|]+)\|(.+)")
+ITEM_HEAD = re.compile(r"- ([A-Z]\d+) \[(P0|P1|nit)\] (.*)")  # then three cells: letters | question | answer
 BLOCKING = ("P0", "P1")
 NITS_MAX = 5  # nits per pass: logged, never dispatched
 POLISH_ROUNDS_MAX = 3  # pass E: at most 3 checklist fix rounds (default 3), whatever [limits] polish_rounds says
@@ -102,7 +103,7 @@ NEEDS_COLUMN = "needs"  # required FUNCTIONS.md column: which deps must land fir
 RULES_COLUMN = "rules"  # optional FUNCTIONS.md column: the project rule ids (P07, S18) the row must hold
 RULE_PATHS = ("patterns", "standards")  # [paths] keys of the project's rule files (spec/PATTERNS.md, spec/STANDARDS.md)
 RULE_ID = re.compile(r"\b[A-Z]{1,3}\d+\b")
-RULE_DEF = re.compile(r"^[\s|#>*-]*\**([A-Z]{1,3}\d+)\**(?:[.:)|]|\s|$)")
+RULE_DEF = re.compile(r"^[\s#>*-]*\**([A-Z]{1,3}\d+)\**(?:[.:)]|\s|$)")  # a table row: its first cell
 RULE_TEXT_MAX = 700  # characters of one cited rule in a brief
 
 
@@ -112,7 +113,7 @@ def rule_defs(text: str) -> dict[str, str]:
     defs: dict[str, str] = {}
     cur = None
     for line in text.splitlines():
-        m = RULE_DEF.match(line)
+        m = RULE_DEF.match((fntable.cells(line) or [""])[0] if line.lstrip().startswith("|") else line)
         if m and m.group(1) not in defs:
             cur = m.group(1)
             defs[cur] = re.sub(r"\s+", " ", line.strip().strip("|#>*- "))
@@ -365,12 +366,14 @@ def checklist() -> tuple[str, dict[str, Item]]:
     m = re.search(r"^checklist-version:\s*(\S+)", text, re.M)
     items = {}
     for line in text.splitlines():
-        it = ITEM_LINE.match(line)
-        if it:
-            nums = tuple(int(n) for n in re.findall(r"Q(\d+)", it[3]))
-            items[it[1]] = Item(it[1], it[2], nums, it[4].strip(), it[5].strip(),
-                                bool(re.search(r"(?<![A-Za-z])R(?![A-Za-z0-9])", it[3])),
-                                bool(re.search(r"(?<![A-Za-z])W(?![A-Za-z0-9])", it[3])))
+        it = ITEM_HEAD.match(line)
+        parts = fntable.cells(it[3]) if it else []
+        if len(parts) == 3 and parts[1]:
+            letters, question, answer = parts
+            nums = tuple(int(n) for n in re.findall(r"Q(\d+)", letters))
+            items[it[1]] = Item(it[1], it[2], nums, question, answer,
+                                bool(re.search(r"(?<![A-Za-z])R(?![A-Za-z0-9])", letters)),
+                                bool(re.search(r"(?<![A-Za-z])W(?![A-Za-z0-9])", letters)))
     return (m[1] if m else "v?"), items
 
 
@@ -541,52 +544,32 @@ def read_result(path: Path) -> tuple[int | None, int | None, str]:
     return tokens, turns if isinstance(turns, int) else None, str(data.get("result") or "")
 
 
-def cells(line: str) -> list[str]:
-    s = line.strip()
-    s = s[1:] if s.startswith("|") else s
-    s = s[:-1] if s.endswith("|") and not s.endswith("\\|") else s
-    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", s)]
-
-
-def bare(text: str) -> str:
-    return text.strip().strip("`").strip()
+bare = fntable.bare  # the one cell trim
 
 
 def parse_functions(text: str) -> list[Fn]:
-    """Rows of every markdown table whose header has the FUNCTIONS.md columns."""
+    """drive's projection of the one FUNCTIONS reader: every table whose header holds the FUNCTIONS columns. Any table
+    problem, or a table lacking those columns, is a DriveError naming its line (fail closed: nothing launches)."""
+    try:
+        table = fntable.read(text).require()
+    except fntable.FnTableError as e:
+        raise DriveError(str(e)) from e
+    lines = text.lstrip(fntable.BOM).splitlines()
     fns: list[Fn] = []
-    idx: dict[str, int] | None = None
-    names_files: int | None = None
-    names_needs: int | None = None
-    names_rules: int | None = None
-    header = ""
-    for line in text.splitlines():
-        if not line.lstrip().startswith("|"):
-            idx = None
-            continue
-        row = cells(line)
-        names = [c.lower() for c in row]
-        if all(c in names for c in COLUMNS):
-            idx, header = {c: names.index(c) for c in COLUMNS}, line.strip()
-            names_files = names.index(FILES_COLUMN) if FILES_COLUMN in names else None
-            names_needs = names.index(NEEDS_COLUMN) if NEEDS_COLUMN in names else None
-            names_rules = names.index(RULES_COLUMN) if RULES_COLUMN in names else None
-            continue
-        if idx is None or all(set(c) <= set(":- ") for c in row):
-            continue
-        get = {c: (row[i] if i < len(row) else "") for c, i in idx.items()}
-        files = row[names_files] if names_files is not None and names_files < len(row) else ""
-        rules = row[names_rules] if names_rules is not None and names_rules < len(row) else ""
-        deps = [bare(d) for d in get["deps"].split(",") if bare(d) not in ("", "-")]
+    for r in table.rows:
+        lacking = [c for c in COLUMNS if c not in r.cells]
+        if lacking:
+            raise DriveError(f"FUNCTIONS line {table.header_of(r) + 1}: the table lacks {', '.join(lacking)}")
+        deps = [bare(d) for d in r.cell("deps").split(",") if bare(d) not in ("", "-")]
         # no needs column: every dep blocks (the v2 behaviour, so old plans are unchanged)
-        needs = parse_needs(row[names_needs], deps) if names_needs is not None and names_needs < len(row) else None
+        needs = parse_needs(r.cell(NEEDS_COLUMN), deps) if NEEDS_COLUMN in r.cells else None
         fns.append(Fn(
-            id=bare(get["id"]), phase=bare(get["phase"]), module=bare(get["module"]),
-            deps=deps, needs=deps if names_needs is not None and needs is None else needs,
-            entry=get["entry"], acceptance=[bare(a) for a in get["acceptance"].split(";") if bare(a)],
-            status=bare(get["status"]).lower(), header=header, row=line.strip(), order=len(fns),
-            files=[bare(x) for x in re.split(r"[,;]", files) if bare(x) not in ("", "-")],
-            rules=list(dict.fromkeys(RULE_ID.findall(rules)))))
+            id=r.id, phase=bare(r.cell("phase")), module=bare(r.cell("module")),
+            deps=deps, needs=deps if NEEDS_COLUMN in r.cells and needs is None else needs,
+            entry=r.cell("entry"), acceptance=[bare(a) for a in r.cell("acceptance").split(";") if bare(a)],
+            status=r.status, header=lines[table.header_of(r)].strip(), row=lines[r.line].strip(), order=len(fns),
+            files=[bare(x) for x in re.split(r"[,;]", r.cell(FILES_COLUMN)) if bare(x) not in ("", "-")],
+            rules=list(dict.fromkeys(RULE_ID.findall(r.cell(RULES_COLUMN))))))
     return fns
 
 
@@ -1834,7 +1817,7 @@ class Driver(mainred.MainRed):
         return red
 
     def row_table(self, f: Fn) -> str:
-        return f"{f.header}\n|{'---|' * len(cells(f.header))}\n{f.row}"
+        return f"{f.header}\n|{'---|' * len(fntable.cells(f.header))}\n{f.row}"
 
     def start_build(self, f: Fn, rslot: int | None = None) -> None:
         if not self.feas.ok(f):  # its check runs, it was parked infeasible, or its widened claim must wait
@@ -3935,7 +3918,10 @@ class Driver(mainred.MainRed):
         """Re-read the plan on main without a restart: new rows join as planned, changed rows replace their Fn,
         rows now deferred or gone leave unless in flight. '' when done, else why it was refused (nothing changed)."""
         rel, arch = self.cfg["paths"]["functions"], self.cfg["paths"]["architecture"]
-        fns = parse_functions(self.read_main(rel) or "")
+        try:
+            fns = parse_functions(self.read_main(rel) or "")
+        except DriveError as e:
+            return f"{rel} on {self.main}: {e}"
         ids = [f.id for f in fns]
         if not fns:
             return f"{rel} on {self.main} has no function rows"

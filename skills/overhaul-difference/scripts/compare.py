@@ -19,6 +19,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # skills' shared code
+import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader and table-row splitter
+
 MEASURE = Path(__file__).resolve().parents[2] / "overhaul-check" / "scripts" / "measure.py"
 SKIP = {".git", "node_modules", "target", "dist", "build", "out", ".next", ".venv", "venv",
         "__pycache__", ".cache", "coverage", "vendor"}
@@ -77,11 +80,11 @@ def md_table(text, first_header):
             if on and rows:
                 break
             continue
-        cells = [c.strip() for c in s.strip("|").split("|")]
+        cells = fntable.cells(s)
         if not on:
             on = cells and cells[0].lower() == first_header.lower()
             continue
-        if all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+        if fntable.is_separator(cells):
             continue
         rows.append(cells)
     return rows
@@ -171,7 +174,7 @@ def old_scores_from_report(text):
     for line in (text or "").splitlines():
         if not line.strip().startswith("|"):
             continue
-        cells = [c.strip().strip("*") for c in line.strip().strip("|").split("|")]
+        cells = [c.strip("*") for c in fntable.cells(line)]
         dim = None
         for i, c in enumerate(cells[:2]):
             key = c.split("(")[0].strip()
@@ -289,15 +292,19 @@ STATUS = {"landed": "proven", "proven": "proven", "done": "proven", "building": 
 
 
 def functions(new, fleet):
-    rows = md_table(read(Path(new) / "spec" / "FUNCTIONS.md"), "Id")
+    try:  # the one FUNCTIONS reader; a table problem stops the report (no count read past it)
+        rows = fntable.read(read(Path(new) / "spec" / "FUNCTIONS.md") or "").by_id().values()
+    except fntable.FnTableError as e:
+        raise SystemExit(f"compare: spec/FUNCTIONS.md: {e}") from e
     dash = load_json(Path(fleet) / "dash" / "functions.json") or []
     st = {str(r.get("id")): str(r.get("status", "")).lower() for r in dash if isinstance(r, dict)}
     out = []
     for r in rows:
-        if len(r) < 4 or not re.fullmatch(r"[A-Z]+\d+", r[0]):
+        if not re.fullmatch(r"[A-Z]+\d+", r.id):
             continue
-        raw = st.get(r[0])
-        out.append({"id": r[0], "system": r[1], "phase": r[2], "function": r[3],
+        raw = st.get(r.id)
+        out.append({"id": r.id, "system": fntable.bare(r.cell("module")), "phase": fntable.bare(r.cell("phase")),
+                    "function": r.cell("entry"),
                     "status": STATUS.get(raw, "missing"),
                     "dash_status": raw if raw is not None else "not in dashboard"})
     return out, bool(dash)
@@ -398,8 +405,8 @@ def md_table_any(text):
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("|"):
-            cells = [c.strip() for c in s.strip("|").split("|")]
-            if not all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+            cells = fntable.cells(s)
+            if not fntable.is_separator(cells):
                 rows.append(cells)
     return rows
 

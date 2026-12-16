@@ -20,6 +20,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import rules_langs
 from lineset_merge import read, text_merge
 
 Key = tuple
@@ -37,13 +38,13 @@ class Unmergeable(Exception):
 
 
 HEADING = re.compile(r"#{1,6}\s")
-SEPARATOR = re.compile(r"\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 BULLET = re.compile(r"([-*+]|\d+[.)])\s")
 MARKER = re.compile(r"(<{7,}|>{7,})( |$)|={7,}$")  # criss-cross merges nest longer ones
 TEST_NAME = re.compile(r'name\s*=\s*"([^"]+)"')
 
 
 def split_markdown(lines: list[str]) -> list[Unit]:
+    fntable = rules_langs.qs_import("fntable")  # overhaul-build's one table-row splitter
     units: list[Unit] = []
     seen: dict[tuple, int] = {}
     heading: tuple = ("", 0)
@@ -56,13 +57,13 @@ def split_markdown(lines: list[str]) -> list[Unit]:
     i = 0
     while i < len(lines):
         line = lines[i]
-        if line.startswith("|") and i + 1 < len(lines) and SEPARATOR.match(lines[i + 1]):
+        if line.startswith("|") and i + 1 < len(lines) and fntable.is_separator(fntable.cells(lines[i + 1])):
             table = (heading, line, occurrence((heading, line)))
             units.append(Unit(None, (line, lines[i + 1])))
             i += 2
             continue
         if line.startswith("|") and table is not None:
-            units.append(Unit(("row", table, line.split("|")[1].strip()), (line,)))
+            units.append(Unit(("row", table, (fntable.cells(line) or [""])[0]), (line,)))
         elif BULLET.match(line):
             j = i + 1
             while j < len(lines) and lines[j][:1].isspace() and lines[j].strip():
