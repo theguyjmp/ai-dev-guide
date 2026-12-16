@@ -7,6 +7,7 @@ for the proptest crate (its `proptest!` runs each case of a range), so the plan 
 files are written as against the real crate.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -493,6 +494,49 @@ class ProbeTestsTest(unittest.TestCase):
         self.assertEqual(drive.Driver.probe_tests(fake, "core"),
                          ["crates/core/src/m.rs", "crates/core/tests", "tests/property/test_f01.rs"])
         self.assertEqual(drive.Driver.probe_tests(fake, "py"), ["tests/unit/py"])
+
+
+TEMPLATE = SCRIPTS.parents[1] / "overhaul-plan" / "templates" / "rust-tests.md"
+TEMPLATE_BLOCK = re.compile(r"^`([^`]+)`[^\n]*:\n```\w+\n(.*?)```", re.M | re.S)
+
+
+class TemplateLayoutTest(unittest.TestCase):
+    """A2c build ruling 6: a plan made from overhaul-plan's templates/rust-tests.md lists with 0 refusals, maps each
+    test file to its group target, and (with cargo) builds, lints and runs its tests."""
+
+    def make(self):
+        files = dict(TEMPLATE_BLOCK.findall(TEMPLATE.read_text(encoding="utf-8")))
+        d = Path(tempfile.mkdtemp(prefix="rs_template_"))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        toml_text = files.pop("Cargo.toml").replace('proptest = "1"', 'proptest = { path = "crates/proptest" }')
+        write(d, {**files, "Cargo.toml": ROOT_TOML + "\n" + toml_text, "crates/core/Cargo.toml": CORE_TOML,
+                  "crates/core/src/lib.rs": BUILT_LIB, "crates/proptest/Cargo.toml": PROPTEST_TOML,
+                  "crates/proptest/src/lib.rs": PROPTEST_CRATE, "src/main.rs": "//! `shop sum A B`.\n\n" + BUILT_MAIN})
+        return d, files
+
+    def test_template_files_list_with_no_refusal(self):
+        d, files = self.make()
+        listed = {rel: [f.id for f in anchors.test_fns(rel, text)] for rel, text in files.items() if rel.startswith("tests/")}
+        self.assertEqual(listed, {"tests/acceptance/group_f.rs": [], "tests/acceptance/entry/mod.rs": [],
+                                  "tests/property/group_f.rs": [],
+                                  "tests/acceptance/f02_sum.rs": ["tests/acceptance/f02_sum.rs::f02_sums_two"],
+                                  "tests/property/test_f02.rs": ["tests/property/test_f02.rs::f02_adds_zero"]})
+        table = rust_tests.targets(d)
+        self.assertEqual(table["tests/acceptance/f02_sum.rs"], rust_tests.Target("acceptance_f", "f02_sum"))
+        self.assertEqual(table["tests/property/test_f02.rs"], rust_tests.Target("property_f", "test_f02"))
+
+    @unittest.skipUnless(HAVE_CARGO, "cargo is not on PATH")
+    def test_template_plan_builds_lints_and_runs(self):
+        d, _ = self.make()
+        env = dict(os.environ, CARGO_TARGET_DIR=str(d / "target"))
+        def cargo(*args):
+            res = subprocess.run(["cargo", *args], cwd=d, env=env, capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=600)
+            self.assertEqual(res.returncode, 0, res.stdout[-1500:] + res.stderr[-1500:])
+            return res.stdout
+        cargo("clippy", "-q", "--workspace", "--all-targets", "--", "-D", "warnings")
+        self.assertIn("test f02_sum::f02_sums_two ... ok", cargo("test", "--test", "acceptance_f"))
+        self.assertIn("test test_f02::f02_adds_zero ... ok", cargo("test", "--test", "property_f"))
 
 
 @unittest.skipUnless(HAVE_CARGO, "cargo is not on PATH")
