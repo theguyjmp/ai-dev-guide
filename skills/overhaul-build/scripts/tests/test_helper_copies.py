@@ -32,6 +32,25 @@ RENAMED = COPY.replace("fn dimension", "fn dim_id").replace("let d ", "let id ")
 HOMONYM = "use std::path::Path;\n\nfn model(dir: &Path, n: u8) -> u64 {\n    open(dir) + u64::from(n)\n}\n"
 CALLER = "fn wired() -> u64 {\n    kit::dimension()\n}\n"
 TWO_BOXES = "fn two_boxes() -> u8 {\n    2\n}\n"
+KIT = """pub fn patterned_cylinder(dir: &Path, doc: &str, op: &str, params: &Value) -> Value {
+    super::new_part(dir, doc);
+    cylinder(dir, doc, 0.005, 0.01, [0.0; 3]);
+    let mut p = json!({"path": doc, "feature": "Cylinder 1"});
+    let fields = p.as_object_mut().expect("params");
+    fields.extend(params.as_object().expect("pattern params").clone());
+    ok(dir, op, &p)
+}
+"""
+INLINED = """fn linear(dir: &std::path::Path, extra: &Value) {
+    entry::new_part(dir, DOC);
+    entry::shapes::cylinder(dir, DOC, 0.005, 0.01, [0.0; 3]);
+    let mut p = json!({"path": DOC, "feature": "Cylinder 1", "direction": [1.0, 0.0, 0.0]});
+    let params = p.as_object_mut().expect("params");
+    params.extend(extra.as_object().expect("extra").clone());
+    entry::ok(dir, "part.pattern_linear", &p);
+}
+"""
+KIT_CALLER = "fn linear(dir: &std::path::Path, extra: &Value) {\n    entry::shapes::patterned_cylinder(dir, DOC, \"part.pattern_linear\", extra);\n}\n"
 
 
 def git(cwd, *args):
@@ -43,7 +62,8 @@ class TestHelperCopies(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = Path(tmp.name)
-        self.put({"tests/acceptance/owner.rs": OWNER, "tests/acceptance/boxes.rs": TWO_BOXES, "src/lib.rs": "//! a\n"})
+        self.put({"tests/acceptance/owner.rs": OWNER, "tests/acceptance/boxes.rs": TWO_BOXES,
+                  "tests/kit/src/shapes.rs": KIT, "src/lib.rs": "//! a\n"})
         git(self.repo, "init", "-q", "-b", "main")
         for k, v in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"),
                      ("core.autocrlf", "false")):
@@ -76,9 +96,25 @@ class TestHelperCopies(unittest.TestCase):
                 self.assertIn(f"tests/acceptance/new.rs::{name} repeats tests/acceptance/owner.rs:4 `dimension`",
                               got[0])
 
-    def test_a_compound_name_is_refused_and_a_one_word_homonym_passes(self):
-        self.assertIn("(same name)", self.change({"tests/property/p.rs": TWO_BOXES.replace("() -> u8", "(n: u8) -> u8")})[0])
-        self.assertEqual(self.change({"tests/acceptance/h.rs": HOMONYM}), [])
+    def test_a_name_and_signature_copy_is_refused_and_a_compound_name_alone_only_hints(self):
+        self.assertIn("(same name and signature)", self.change({"tests/property/p.rs": TWO_BOXES})[0])
+        hints = []
+        self.put({"tests/property/p.rs": TWO_BOXES.replace("() -> u8", "(n: u8) -> u8")})
+        self.assertEqual(helper_copies.problems(self.repo, "main", ["tests/property/p.rs"], hint=hints.append), [])
+        self.assertEqual(len(hints), 1, hints)
+        self.assertTrue(hints[0].startswith("test copy hint: tests/property/p.rs::two_boxes repeats "
+                                            "tests/acceptance/boxes.rs:1 `two_boxes` (same name)"), hints)
+
+    def test_a_one_word_homonym_passes_without_a_hint(self):
+        self.put({"tests/acceptance/h.rs": HOMONYM})
+        self.assertEqual(helper_copies.copies(self.repo, "main", ["tests/acceptance/h.rs"]), [])
+
+    def test_a_copy_inlining_the_kit_helpers_parameters_is_refused_and_a_caller_passes(self):
+        got = self.change({"tests/acceptance/pattern.rs": INLINED})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("tests/acceptance/pattern.rs::linear repeats tests/kit/src/shapes.rs:1 `patterned_cylinder` "
+                      "(same calls)", got[0])
+        self.assertEqual(self.change({"tests/acceptance/pattern.rs": KIT_CALLER}), [])
 
     def test_a_caller_an_existing_helper_and_a_move_into_the_kit_pass(self):
         self.assertEqual(self.change({"tests/acceptance/new.rs": CALLER}), [])
