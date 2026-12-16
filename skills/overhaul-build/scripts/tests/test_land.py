@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -392,6 +393,20 @@ class TiersAndExtraTest(LandTest):
         before = git(repo, "rev-parse", "main")
         code, out, _ = self.land(repo)
         self.assert_failed(repo, before, code, out, "regression: proven F1 tests/acceptance/test_add.py::test_add")
+
+
+class LockTest(unittest.TestCase):
+    def test_release_waits_out_a_reader_holding_the_lock_open(self):
+        # A waiter's read (lock_is_stale, lock_holder) holds the file open a moment; on Windows a remove then fails
+        # with WinError 32 (a stacked land under load), so release_lock waits for the reader instead of raising.
+        repo = tempfile.mkdtemp(prefix="landlock-")
+        self.addCleanup(shutil.rmtree, repo, True)
+        self.assertTrue(land.acquire_lock(repo, 0))
+        reader = open(land.lock_path(repo), encoding="utf-8")
+        threading.Timer(0.3, reader.close).start()
+        land.release_lock(repo)
+        self.assertFalse(os.path.exists(land.lock_path(repo)))
+        self.assertTrue(reader.closed)
 
 
 class TierHelpersTest(unittest.TestCase):

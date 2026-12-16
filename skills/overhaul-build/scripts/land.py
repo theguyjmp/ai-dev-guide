@@ -214,8 +214,7 @@ def pid_alive(pid):
 
 
 def lock_is_stale(path):
-    """True if the recorded holder pid is gone (a holder killed hard never removes its lock), or if the lock was
-    created but never written for a minute."""
+    """True if the holder pid is gone (a hard kill never removes its lock), or the lock stayed unwritten a minute."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             m = re.search(r"\bpid (\d+)", f.read())
@@ -227,8 +226,7 @@ def lock_is_stale(path):
 
 
 def acquire_lock(repo, wait=30.0, owner="land.py", name="lock", on_wait=None, every=60.0):
-    """Create .overhaul/lock exclusively, waiting up to `wait` seconds. Returns False if another holder keeps it.
-    A lock whose holder is dead is broken."""
+    """Create .overhaul/lock exclusively, waiting up to `wait` s; False if a live holder keeps it, a dead one's breaks."""
     path = lock_path(repo, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     deadline = time.monotonic() + max(wait, 0)
@@ -238,20 +236,13 @@ def acquire_lock(repo, wait=30.0, owner="land.py", name="lock", on_wait=None, ev
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             if lock_is_stale(path):
-                try:
-                    os.remove(path)
-                    continue
-                except OSError:
-                    pass
+                release_lock(repo, name)
+                continue
             if time.monotonic() >= deadline:
                 return False
             if on_wait and time.monotonic() >= next_note:
                 next_note = time.monotonic() + every
-                try:
-                    with open(path, encoding="utf-8", errors="replace") as f:
-                        on_wait(f.read().strip())
-                except OSError:
-                    pass
+                on_wait(lock_holder(repo, name))
             time.sleep(0.2)
             continue
         with os.fdopen(fd, "w") as f:
@@ -259,11 +250,24 @@ def acquire_lock(repo, wait=30.0, owner="land.py", name="lock", on_wait=None, ev
         return True
 
 
-def release_lock(repo, name="lock"):
+def lock_holder(repo, name="lock"):
     try:
-        os.remove(lock_path(repo, name))
-    except FileNotFoundError:
-        pass
+        with open(lock_path(repo, name), encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:  # gone, or a remover has it open this moment
+        return "?"
+
+
+def release_lock(repo, name="lock", tries=100):
+    for n in range(tries):  # a waiter reading the lock (lock_holder, lock_is_stale) has it open; Windows refuses then
+        try:
+            return os.remove(lock_path(repo, name))
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            if n == tries - 1:
+                raise
+            time.sleep(0.05)
 
 
 # ---- FUNCTIONS.md ---------------------------------------------------------------------------------------------------
@@ -1374,12 +1378,7 @@ def main(argv=None):
         return main_stacked(repo, a, stack)
 
     if not acquire_lock(repo, a.wait):
-        try:
-            with open(lock_path(repo), encoding="utf-8") as f:
-                holder = f.read().strip()
-        except OSError:
-            holder = "?"
-        print(f"lock held: .overhaul/lock ({holder})")
+        print(f"lock held: .overhaul/lock ({lock_holder(repo)})")
         return 1
     if a.polish:
         try:
