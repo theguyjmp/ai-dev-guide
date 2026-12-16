@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## One held-reason type: anchors.HeldWhy, 2026-12-16
+`anchors.HeldWhy` (StrEnum: INPUTS, NO_VERDICT, HELPERS) is why a landed row waits unproven (state `held`),
+engine-owned so land.py, the harness and later reasons type theirs with it and add a member, never a type. It has
+no writer yet. `anchors.held_reason_types` finds any enum class with an INPUTS member; tests/test_held_why.py
+refuses one outside anchors.py over skills/*/scripts, and a harness scans its own code with the same function.
+
 ## Test helpers are in the index; a test helper a change adds that another test file has fails, 2026-12-16
 `index_api.py` writes `spec/index/tests.md` for the test-folder files no module claims (helpers only; test functions
 stay out), so `--find` sees every test helper; the semantic gate still leaves them out. New `helper_copies.py`, run by

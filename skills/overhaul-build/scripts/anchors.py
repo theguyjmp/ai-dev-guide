@@ -21,6 +21,7 @@ names the file a derived group root's `mod entry;` loads. split_item and test_fi
 from __future__ import annotations
 
 import argparse
+import ast
 import posixpath
 import re
 import subprocess
@@ -94,6 +95,26 @@ def touched_anchors(repo, base, head, functions="spec/FUNCTIONS.md", plan=""):
         if len(parts) >= 2 and parts[0][:1] in "MDR" and parts[1] in planned:
             out.append(parts[1])
     return sorted(set(out))
+
+
+class HeldWhy(StrEnum):
+    """Why a landed row waits unproven (state `held`): the one held-reason type, engine-owned (ruling N1). land.py's
+    `held`, the harness's RowProof.HELD, J6 and C3 type theirs with it; a new reason is a member here, never a type."""
+    INPUTS = "inputs"  # a judge input changed, the inputs named
+    NO_VERDICT = "no_verdict"  # a proof test not reported passed, its ids and whys named
+    HELPERS = "helpers"  # C3: a helper the proof tests load is not proven yet
+
+
+def held_reason_types(text):
+    """(line, name) of each enum class in Python source `text` with an INPUTS member: a held-reason type, which only
+    HeldWhy may be. The skill's and the harness's tests scan their code with it (no second reason type, N1a)."""
+    def names(node):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        return {t.id for t in targets if isinstance(t, ast.Name)}
+
+    return [(c.lineno, c.name) for c in ast.walk(ast.parse(text)) if isinstance(c, ast.ClassDef)
+            and any((b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")).endswith("Enum") for b in c.bases)
+            and any("INPUTS" in names(s) for s in c.body)]
 
 
 class IgnoreWhen(StrEnum):
