@@ -29,7 +29,7 @@ SHA = "abc123def4567890"
 
 
 sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
-from testcheck import check, done  # noqa: E402
+from testcheck import check, run_tests  # noqa: E402
 
 
 def fake_h(red_local=(), par_secs=0.0):
@@ -85,8 +85,13 @@ def ran_once(calls, desk_tests):
     return sorted(here + sorted(desk_tests)) == sorted(set(T)) and not (set(here) & set(desk_tests))
 
 
+def sample_units():
+    """The units of T every desk test splits: unit 0 parallel, then the solo units, the 400 s one first."""
+    return desk.units(T, SOLO, {"s1": 300.0, "s2": 200.0}, {T[3]: 400}, 8)
+
+
 def test_units_and_pick():
-    us = desk.units(T, SOLO, {"s1": 300.0, "s2": 200.0}, {T[3]: 400}, 8)
+    us = sample_units()
     flat = [t for u in us for t in u["tests"]]
     check("units cover every test exactly once", sorted(flat) == sorted(set(T)) and len(flat) == len(set(flat)))
     check("unit 0 is the parallel unit", us[0]["tests"] == PAR and us[0]["solo"] == []
@@ -104,10 +109,10 @@ def test_units_and_pick():
     check("pick: here takes its own unit first, then the desk's first unstarted one",
           desk.pick(us, [2, 1, 0], "here") == [1] and desk.pick(us, [3, 2], "here") == [2])
     check("pick: desk out, here takes every unit left", desk.pick(us, [3, 1, 2], "here", desk_up=False) == [1, 2, 3])
-    return us
 
 
-def test_run_desk(us):
+def test_run_desk():
+    us = sample_units()
     desk.POLL_SECS = 0.01
     real_load, desk.cpu_load = desk.cpu_load, (lambda secs=0: 5.0)  # an idle machine (this one may be loaded)
     lv = real_load(0.2)
@@ -553,18 +558,5 @@ def test_unit_timeout():
     desk.cpu_load = old_load
 
 
-def main():
-    us = test_units_and_pick()
-    test_run_desk(us)
-    test_throughput()
-    test_unit_timeout()
-    test_desk_poll()
-    test_desk_unit_env()
-    test_switch_and_routing()
-    test_desk_side_and_kit()
-    test_kit_resend()
-    done()
-
-
 if __name__ == "__main__":
-    main()
+    run_tests(globals())
