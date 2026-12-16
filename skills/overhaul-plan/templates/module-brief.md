@@ -13,11 +13,10 @@ Write, for each row:
    exit code, HTTP body) plus at least one error case; read results back only through this entry or a dep's entry.
    More cases are `@pytest.mark.parametrize` cases of the one test. Fixtures come from tests/conftest.py; add none.
 3. Property: tests/property/test_<id>.py with 1 to 3 Hypothesis `@given` tests through `_entry.py`, red now.
-Rust plan: stub bodies are `todo!()`, the files compile (`cargo check --workspace --all-targets`); read
-tests/acceptance/entry/mod.rs instead of _entry.py. Acceptance tests are `#[test] fn`s in tests/acceptance/<id>_<what>.rs
-through `use crate::entry;`; property tests are 1 to 3 `#[test] fn`s inside `proptest!` in tests/property/test_<id>.rs
-(`use proptest::prelude::*;`). build.rs adds each file to its group target: never declare it, and write no `mod`,
-`#[cfg]`, `macro_rules!` or attribute macro in a test file. Check with `cargo test --no-run --workspace` instead of pytest.
+Rust plan: stub bodies are `todo!()`, the files compile (`cargo check --workspace --all-targets`); acceptance tests are
+`#[test] fn`s in tests/acceptance/<f>.rs through `mod entry;` (tests/acceptance/entry/mod.rs), each file a root
+Cargo.toml `[[test]]` named after its stem; property tests are 1 to 3 `#[test] fn`s inside `proptest!` in
+tests/property/test_<id>.rs, also a `[[test]]`. Check with `cargo test --no-run --workspace` instead of pytest.
 One body per entry point: when the registry calls a function, stub and register that function itself (it returns
 the project's not-built refusal until built). Never a second function that only forwards to it (`run` calling
 `apply`): the builder fills the one body, and the packet names it.

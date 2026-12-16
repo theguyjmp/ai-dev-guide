@@ -1,12 +1,5 @@
 # overhaul-plan changelog
 
-## Rust tests in the test lister's layout, 2026-12-16
-The one test lister refuses a `mod` in a test file, so the old per-file `[[test]]` reaching `mod entry;` listed
-nothing. templates/rust-tests.md now holds the one layout: one derived group target per id letter and folder
-(`group_<area>.rs` with `mod entry;` and build.rs's include), test files that reach the product through
-`use crate::entry;`, and `proptest!` from the proptest crate. module-brief.md and overhaul-toml.md point at it.
-Tests: overhaul-build test_rust TemplateLayoutTest (2 new).
-
 ## One body per entry point, 2026-11-18
 A pilot plan stubbed every verb as a `run` that refused until built plus the body `apply`, and told each builder
 "make `run` call `apply`": about 700 one-line forwarding wrappers landed, one per verb, and the plan seam kept
