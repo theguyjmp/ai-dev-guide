@@ -37,6 +37,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 CALLER_HARNESS = bool(os.environ.get("OVERHAUL_HARNESS"))  # before land.py sets it: the guard judges the caller
+import anchors  # noqa: E402  beside this script: the one split of a test item
 import land  # noqa: E402
 import memcap  # noqa: E402
 
@@ -65,10 +66,10 @@ def touched(tree: Path, main: str) -> list[str]:
 def plan_rows(arch: str, rows: dict, files: list[str], fpath: str) -> tuple[set[str], set[str], set[str]]:
     """(proven row ids to rerun, modules touched, rows whose own acceptance file is touched) for a plan commit."""
     proven = {r for r, row in rows.items() if row["status"] == "proven"}
-    owned = {node.partition("::")[0]: set() for row in rows.values() for node in row["acceptance"]}
+    owned = {anchors.test_file(node): set() for row in rows.values() for node in row["acceptance"]}
     for r, row in rows.items():
         for node in row["acceptance"]:
-            owned[node.partition("::")[0]].add(r)
+            owned[anchors.test_file(node)].add(r)
     paths = land.module_paths(arch)
     direct, mods, every = set(), set(), False
     for f in files:

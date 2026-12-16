@@ -22,6 +22,7 @@ import re
 import sys
 import tomllib
 
+import anchors  # beside this script: the one split of a test item
 import rust_src  # beside this script
 import rust_tests  # beside this script: the derived group root layout
 
@@ -174,18 +175,10 @@ def lib_crates(repo):
             continue
         m = re.match(r"lib\s*:\s*`?\s*([\w-]+)", cells[cols[0]], re.I)
         for item in cells[cols[1]].split(";") if m else ():
-            path = item.strip().strip("`").split("::")[0].strip()
+            path = anchors.test_file(item.strip().strip("`")).strip()
             if path:
                 out.setdefault(posixpath.normpath(path), set()).add(m.group(1).replace("-", "_"))
     return out
-
-
-def derived_include(rel):
-    """The one `include!` the test file `rel` may hold when it is a derived group root (`<dir>/group_<area>.rs`):
-    `$OUT_DIR/test_groups/<dir>/<area>.rs`, the `mod` list of its sibling test files (rust_tests.DERIVED); else None."""
-    m = rust_tests.DERIVED_ROOT.fullmatch(posixpath.splitext(posixpath.basename(rel))[0])
-    folder = posixpath.basename(posixpath.dirname(rel))
-    return f'{rust_tests.DERIVED}{folder}/{m.group(1)}.rs"));' if m else None
 
 
 def lint_rust(text, crates, allowed_crates=()):
@@ -245,8 +238,8 @@ def main(argv=None):
     for rel in files:
         with open(os.path.join(repo, rel), encoding="utf-8-sig", errors="replace") as fh:
             text = fh.read()
-        if rel.endswith(".rs") and (own := derived_include(rel)):
-            text = text.replace(own, "", 1)  # its line stays (line numbers hold); any other include! is still found
+        if rel.endswith(".rs"):  # a derived root's one include! goes, its line kept; any other include! is still found
+            text = rust_tests.strip_derived_include(rel, text)
         found = (lint_rust(text, crates, libs.get(rel, ())) if rel.endswith(".rs")
                  else lint_source(rel, text, product))
         out += [f"{rel}:{line}: {msg}" for line, msg in found]

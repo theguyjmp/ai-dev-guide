@@ -19,7 +19,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import anchors  # noqa: E402
-import entry_lint  # noqa: E402
+import remote  # noqa: E402
 import rust_src  # noqa: E402
 import rust_tests  # noqa: E402
 from anchors import Cfg, CfgOp, Ignore, IgnoreWhen, ListerError, TestFn  # noqa: E402
@@ -246,8 +246,7 @@ class ScannerPartsTest(unittest.TestCase):
         self.assertFalse(hasattr(rust_src, "_depth"))
 
     def test_derived_include_moved_beside_its_data(self):
-        for rel in (ROOT, PROP_ROOT, MEMBER, "tests/acceptance/group_x.py", "src/group_y.rs"):
-            self.assertEqual(rust_tests.derived_include(rel), entry_lint.derived_include(rel), rel)
+        self.assertEqual(rust_tests.derived_include(PROP_ROOT), INCLUDE.format(d="property"))
         self.assertEqual(rust_tests.derived_include(ROOT), INCLUDE.format(d="acceptance"))
         self.assertIsNone(rust_tests.derived_include(MEMBER))
         twice = ROOT_TEXT + INCLUDE.format(d="acceptance") + "\n"
@@ -255,6 +254,32 @@ class ScannerPartsTest(unittest.TestCase):
                          twice.replace(INCLUDE.format(d="acceptance"), "", 1))
         self.assertEqual(rust_tests.strip_derived_include(MEMBER, twice), twice)
 
+
+
+def shipped_code():
+    """(rel, line number, line) of every shipped skill script line (remote.SHIP_SKIP leaves out tests and legacy)."""
+    for p in sorted(SCRIPTS.rglob("*.py")):
+        rel = p.relative_to(SCRIPTS)
+        if not any(part in remote.SHIP_SKIP for part in rel.parts):
+            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                yield rel.as_posix(), n, line
+
+
+class KeepChecksTest(unittest.TestCase):
+    """The lister's one-owner checks over the shipped skill (proof-integrity-core A2c): each rule has one home."""
+
+    def hits(self, pattern, allowed):
+        return [f"{rel}:{n}" for rel, n, line in shipped_code() if re.search(pattern, line) and rel not in allowed]
+
+    def test_no_item_split_outside_anchors(self):  # C6-3: anchors.split_item and test_file are the one split
+        self.assertEqual(self.hits(r"""\.split\(["']::["']\)\[0\]|\.partition\(["']::["']\)""", {"anchors.py"}), [])
+
+    def test_derived_include_rule_and_data_only_in_rust_tests(self):  # C6-1: the one rule of which include! passes
+        self.assertEqual(self.hits(r"\bdef derived_include\b|/test_groups/\x27", {"rust_tests.py"}), [])
+
+    def test_mod_item_scan_only_in_rust_src(self):  # C7-3, A2b build ruling 2: rust_src.mod_items is the one scan
+        pattern = r'\b(?:tok|t)\s*==\s*"mod"|\[1\]\s*==\s*"mod"|\("ident",\s*"mod"\)'
+        self.assertEqual(self.hits(pattern, {"rust_src.py", "anchors.py"}), [])
 
 @unittest.skipUnless(HAVE_RUSTC, "rustc not on PATH")
 class FixtureBinaryTest(unittest.TestCase):

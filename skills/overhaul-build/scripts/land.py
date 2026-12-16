@@ -406,7 +406,7 @@ def load_commands(conf):
 def heavy_of(template, node):
     """The heavy runner config when node's test file matches [harness] heavy_tests, else None."""
     heavy = template.get("heavy") if isinstance(template, dict) else None
-    return heavy if heavy and under(node.partition("::")[0].replace("\\", "/"), heavy["globs"]) else None
+    return heavy if heavy and under(anchors.test_file(node).replace("\\", "/"), heavy["globs"]) else None
 
 
 def heavy_run(template, node, wt, out_path, timeout):
@@ -415,7 +415,7 @@ def heavy_run(template, node, wt, out_path, timeout):
     Exit 0 passes, like a local run. A runner that cannot reach its host retries once, then the test runs
     locally. Returns (code, tail)."""
     heavy = heavy_of(template, node)
-    file, _, name = node.partition("::")
+    file, name = anchors.split_item(node)
     sha = git(wt, "rev-parse", "HEAD").stdout.strip()
     slot = os.path.basename(os.environ.get("CARGO_TARGET_DIR", "") or "land") or "land"
     cmd = fill(heavy["runner"], sha=sha, test=name or file, file=file, stem=PurePosixPath(file).stem, node=node,
@@ -443,7 +443,7 @@ def tmpl_for(template, node):
     """The command template for one test id: the first acceptance_by glob matching its file, else the default."""
     if isinstance(template, str):
         return template
-    file = node.partition("::")[0].replace("\\", "/")
+    file = anchors.test_file(node).replace("\\", "/")
     return next((t for g, t in template["by"] if fnmatch.fnmatchcase(file, g)), template["default"])
 
 
@@ -565,7 +565,7 @@ def acceptance_cmds(template, nodes):
     """[(node, command)], one per test id; template is a string or an acceptance_template dict."""
     cmds = []
     for node in nodes:
-        file, _, name = node.partition("::")
+        file, name = anchors.split_item(node)
         tmpl = tmpl_for(template, node)
         if not any(p in tmpl for p in ("{test}", "{file}", "{node}", "{stem}")):
             cmds.append((node, f"{fill(tmpl)} {node}"))
@@ -595,9 +595,9 @@ def batchable(template):
 
 def _joined(template, nodes):
     """The one command for nodes of one target: {file} and {stem} from the first, the test names joined."""
-    file = nodes[0].partition("::")[0]
+    file = anchors.test_file(nodes[0])
     key = fill(template, file=file, stem=PurePosixPath(file).stem)
-    names = [n.partition("::")[2] or n for n in nodes]
+    names = [anchors.split_item(n)[1] or n for n in nodes]
     if "{node}" in key:
         key = key.replace("{node}", " ".join(nodes))
     if "-k {test}" in key:
@@ -618,7 +618,7 @@ def batch_cmds(template, nodes):
         return [([n], c) for n, c in acceptance_cmds(template, nodes)]
     groups = {}
     for node in nodes:
-        file = node.partition("::")[0]
+        file = anchors.test_file(node)
         groups.setdefault(fill(template, file=file, stem=PurePosixPath(file).stem), []).append(node)
     chunks = []
     for group in groups.values():
@@ -644,7 +644,7 @@ def failed_names(output):
 def _hit(node, names):
     """Whether a failed test name belongs to node (file::test): a libtest name may carry a module path, a pytest
     node id a path and parameters, and a pytest -k name matches as a substring."""
-    file, _, name = node.partition("::")
+    file, name = anchors.split_item(node)
     name = name or file
     for got in names:
         last = got.split("::")[-1].split("[")[0]
@@ -689,7 +689,7 @@ def red_nodes(template, nodes, wt, out_path, timeout, alone=True):
     nodes = list(dict.fromkeys(nodes))
     heavy = [n for n in nodes if heavy_of(template, n)]
     local = [n for n in nodes if n not in heavy]
-    labels = {c: (g[0] if len(g) == 1 else f"{g[0].partition('::')[0]} ({len(g)} tests)")
+    labels = {c: (g[0] if len(g) == 1 else f"{anchors.test_file(g[0])} ({len(g)} tests)")
               for g, c in batch_cmds(template, local)} if local else {}
     labels.update({c: n for n, c in acceptance_cmds(template, local)})
 
@@ -895,7 +895,7 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
         rid, node, reason = hit
         row = rows[rid]
         if row.get("module") != rows[fid].get("module"):
-            flake = flake_on_main(ctx, node, node.partition("::")[0], row.get("module", ""),
+            flake = flake_on_main(ctx, node, anchors.test_file(node), row.get("module", ""),
                                   acceptance_cmds(acc, [node])[0][1], timeout, acc)
             if flake:
                 raise LandFail(f"{flake}; on the merged tree: {reason}")
@@ -953,7 +953,7 @@ def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, 
     for rid in ids:
         for node in rows[rid]["acceptance"]:
             if (near is not None and rid not in extra and rows[rid].get("module", "") not in near
-                    and under(node.partition("::")[0], tiers)):
+                    and under(anchors.test_file(node), tiers)):
                 continue
             owner.setdefault(node, rid)
     if not owner:
@@ -976,7 +976,7 @@ def tier_recovered(bad, template, tiers, owner, wt, out_path, timeout):
     Reruns write <out_path>-tier.out, so land.out keeps a failing test's own output."""
     keep, rerun_out = [], os.path.splitext(out_path)[0] + "-tier.out"
     for node, code, tail in bad:
-        if not under(node.partition("::")[0], tiers):
+        if not under(anchors.test_file(node), tiers):
             keep.append((node, code, tail))
             continue
         for k in range(1, TIER_RERUNS + 1):
@@ -1050,8 +1050,8 @@ def crate_dir(wt, crate):
 def unit_test_path(wt, name, output):
     """Best guess at the source file of a failed unit test: a pytest node id's file, or for libtest the module file
     of `name` inside the crate whose `Running` line precedes its failure."""
-    if "::" in name and name.split("::")[0].endswith(".py"):
-        return name.split("::")[0]
+    if "::" in name and anchors.test_file(name).endswith(".py"):
+        return anchors.test_file(name)
     at = output.find(f"---- {name} stdout ----")
     runs = [m for m in RUNNING.finditer(output) if at < 0 or m.start() < at]
     if not runs:

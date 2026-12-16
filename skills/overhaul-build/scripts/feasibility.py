@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anchors  # beside this script: the one split of a test item
 import router
 import worker
 
@@ -441,7 +442,7 @@ class Gate:
         d, dm = self.d, self.dm
         section = dm.module_section(d.arch, f.module)
         paths, unit = d.allowed_lists(f)
-        accept = list(dict.fromkeys(dm.acc_file(a) for a in f.acceptance))
+        accept = list(dict.fromkeys(anchors.test_file(a) for a in f.acceptance))
         plan = {g.id: (g.module, (d.st["functions"].get(g.id) or {}).get("status", g.status), g.entry)
                 for g in d.order}
         return Row(f.id, f.module, list(f.deps), d.row_table(f), d.acceptance_text(f), section, paths,
