@@ -174,7 +174,7 @@ def read_calls(repo, r):
             continue
         if path.endswith(".rs"):
             toks = rust_src.tokens(text)
-            spans = {f.span for f in anchors.test_fns(path, text) if f.id in items}  # the listed tests, by id
+            spans = {f.span for f in anchors.test_fns(path, text, anchors.dir_reader(repo)) if f.id in items}  # the listed tests, by id
             for f in rust_src.functions(toks):
                 if f["test"] and (f["line"], f["end_line"]) in spans and f["body"]:
                     calls += rust_src.calls(toks, *f["body"])

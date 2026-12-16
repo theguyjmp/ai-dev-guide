@@ -149,9 +149,55 @@ REFUSALS = [  # (class, rel, text, line of the reported shape)
     ("R5", MEMBER, "#[test]\nfn t() {}\n#[test]\nfn t() {}\n", 4),
 ]
 
+# Row M1 (proof-integrity-core ruling 11): a member's `mod <name>;` whose module file holds helpers only
+HELPER = """#![allow(dead_code)]
+use std::process::Output;
 
-def listing(rel, text):
-    return [(f.id, f.ignore.when, f.proptest) for f in anchors.test_fns(rel, text)]
+const BIN: &str = concat!("sh", "op");
+
+#[derive(Clone, Copy, Debug)]
+pub struct Opts {
+    pub quiet: bool,
+}
+
+pub fn run(_args: &[&str]) -> Option<Output> {
+    let _ = vec![BIN];
+    None
+}
+
+#[cfg(windows)]
+mod win {
+    pub fn desktop() {}
+}
+"""
+USES_HELPER = "mod entry;\n\n#[test]\nfn t() {\n    let _ = entry::run(&[]);\n}\n"
+PROP_HELPER = '#[path = "../acceptance/entry/mod.rs"]\nmod entry;\n\n#[test]\nfn p() {\n    let _ = entry::run(&[]);\n}\n'
+HELPER_MOD, HELPER_RS = "tests/acceptance/entry/mod.rs", "tests/acceptance/entry.rs"
+HELPER_REFUSALS = [  # (class, helper text, the helper's line of the shape)
+    ("R1", HELPER + "#[test]\nfn hidden() {}\n", 20),
+    ("R1", HELPER.replace("    pub fn desktop", "    #[test]\n    pub fn desktop"), 18),
+    ("R1", HELPER + "#[cfg(test)]\nmod tests {}\n", 20),
+    ("R2", HELPER + "#[rstest]\nfn r() {}\n", 20),
+    ("R2", HELPER + '#[path = "x.rs"]\nfn r() {}\n', 20),
+    ("R3", HELPER + "mod more;\n", 20),
+    ("R3", HELPER.replace("mod win {", "mod win {\n    mod deeper;"), 18),
+    ("R4", HELPER + "macro_rules! m {\n    () => {};\n}\n", 20),
+    ("R4", HELPER + 'include!("x.rs");\n', 20),
+    ("R4", HELPER.replace("    pub fn desktop() {}", "    gen! {}"), 18),
+    ("R4", HELPER + "::other::make! {}\n", 20),
+]
+
+# M1 in a binary: each member reaches its helper module beside it (rustc resolves a `#[path]` module's child there)
+H_MEMBER, HX_MEMBER = USES_HELPER.replace("entry", "h_help"), USES_HELPER.replace("entry", "hx_help")
+H_HELPERS = {"h_help": HELPER, "hx_help": HELPER + "#[test]\nfn hidden() {}\n"}
+
+
+def reader(files):
+    return lambda rel: files.get(rel)
+
+
+def listing(rel, text, files=None):
+    return [(f.id, f.ignore.when, f.proptest) for f in anchors.test_fns(rel, text, None if files is None else reader(files))]
 
 
 class TestFnsGrammarTest(unittest.TestCase):
@@ -183,6 +229,43 @@ class TestFnsGrammarTest(unittest.TestCase):
                 self.assertRegex(str(e.exception), rf"^test lister: {re.escape(rel)}: .+ at line {line}: "
                                                    rf"not in the test lister's grammar \({cls}\)$")
                 self.assertIsInstance(e.exception, ValueError)
+
+    def test_a_member_lists_through_its_helper_module(self):  # M1: bare, at its `#[path]`, as entry.rs or mod.rs
+        prop = "tests/property/test_f01.rs"
+        for helper in (HELPER_MOD, HELPER_RS):
+            with self.subTest(helper=helper):
+                self.assertEqual(listing(MEMBER, USES_HELPER, {helper: HELPER}), [(MEMBER + "::t", IgnoreWhen.NEVER, False)])
+        self.assertEqual(listing(prop, PROP_HELPER, {HELPER_MOD: HELPER}), [(prop + "::p", IgnoreWhen.NEVER, False)])
+        root = Path(tempfile.mkdtemp(prefix="lister_dir_"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "tests/acceptance/entry").mkdir(parents=True)
+        (root / HELPER_MOD).write_text(HELPER, encoding="utf-8")
+        self.assertEqual([f.id for f in anchors.test_fns(MEMBER, USES_HELPER, anchors.dir_reader(root))], [MEMBER + "::t"])
+        self.assertIsNone(anchors.dir_reader(root)(HELPER_RS))
+
+    def test_a_helper_module_holding_more_than_helpers_is_refused(self):
+        for cls, text, line in HELPER_REFUSALS:
+            with self.subTest(cls=cls, text=text[-40:]):
+                with self.assertRaises(ListerError) as e:
+                    listing(MEMBER, USES_HELPER, {HELPER_RS: text})
+                self.assertRegex(e.exception.reason, rf"^the decl `mod entry` \(its module {re.escape(HELPER_RS)}, line "
+                                                     rf"{line}: .+\) at line 1: not in the test lister's grammar \({cls}\)$")
+
+    def test_a_helper_decl_the_lister_cannot_judge_is_refused(self):
+        cases = [  # (text, files, reason before " at line N")
+            (USES_HELPER, None, "the decl `mod entry`"),
+            (USES_HELPER, {}, "the decl `mod entry` with 0 module files"),
+            (USES_HELPER, {HELPER_MOD: HELPER, HELPER_RS: HELPER}, "the decl `mod entry` with 2 module files"),
+            ("pub " + USES_HELPER, {HELPER_RS: HELPER}, "the decl `mod entry`"),
+            ("fn f() {\n    mod entry;\n}\n", {"tests/acceptance/entry.rs": HELPER}, "the decl `mod entry`"),
+            (PROP_HELPER.replace("acceptance/entry", "acceptance/other"), {HELPER_MOD: HELPER}, "the attribute `#[path..]`"),
+        ]
+        for text, files, reason in cases:
+            with self.subTest(text=text[:30], files=files and list(files)):
+                with self.assertRaises(ListerError) as e:
+                    listing(MEMBER, text, files)
+                self.assertRegex(e.exception.reason, rf"^{re.escape(reason)} at line \d+: not in the test lister's grammar "
+                                                     r"\(R[23]\)$")
 
     def test_parse_cfg_only_the_grammar(self):
         toks = rust_src.tokens("not(windows) unix not(unix) all(windows)")
@@ -288,10 +371,12 @@ class FixtureBinaryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dir = Path(tempfile.mkdtemp(prefix="lister_bin_"))
-        members = {"r_ok": ALLOWED, "r1_a": R1_A, "r1_b": R1_B, **{s: t for s, t, _ in COMPILED_REFUSALS}}
+        members = {"r_ok": ALLOWED, "r1_a": R1_A, "r1_b": R1_B, "r_h": H_MEMBER, "r_hx": HX_MEMBER,
+                   **{s: t for s, t, _ in COMPILED_REFUSALS}}
         root = TOY_PROPTEST
-        for stem, text in members.items():
+        for stem, text in {**members, **H_HELPERS}.items():
             (cls.dir / f"{stem}.rs").write_text(text, encoding="utf-8")
+        for stem in members:
             root += f'#[path = "{(cls.dir / stem).as_posix()}.rs"]\nmod {stem};\n'
         (cls.dir / "group.rs").write_text(root, encoding="utf-8")
         exe = cls.dir / ("group.exe" if os.name == "nt" else "group")
@@ -323,6 +408,16 @@ class FixtureBinaryTest(unittest.TestCase):
                 self.assertRaises(ListerError, anchors.test_fns, f"tests/acceptance/{stem}.rs", text)
         self.assertTrue({"r1_a::a", "r1_a::r1_b::t", "r1_b::t"} <= self.listed, self.listed)
         self.assertEqual(listing("tests/acceptance/r1_b.rs", R1_B), [("tests/acceptance/r1_b.rs::t", IgnoreWhen.NEVER, False)])
+        with self.assertRaisesRegex(ListerError, r"\(R1\)$"):  # with a reader too: r1_b.rs is no helper module
+            listing("tests/acceptance/r1_a.rs", R1_A, {"tests/acceptance/r1_b.rs": R1_B})
+
+    def test_a_helper_module_adds_no_name_and_one_with_a_test_is_refused(self):  # M1
+        files = {f"tests/acceptance/{stem}.rs": text for stem, text in H_HELPERS.items()}
+        self.assertEqual({"r_h::" + f.path for f in anchors.test_fns("tests/acceptance/r_h.rs", H_MEMBER, reader(files))},
+                         {n for n in self.listed if n.startswith("r_h::")})
+        self.assertIn("r_hx::hx_help::hidden", self.listed)
+        with self.assertRaisesRegex(ListerError, r"its module tests/acceptance/hx_help\.rs, line 20: a test attribute.+\(R1\)$"):
+            listing("tests/acceptance/r_hx.rs", HX_MEMBER, files)
 
 
 if __name__ == "__main__":

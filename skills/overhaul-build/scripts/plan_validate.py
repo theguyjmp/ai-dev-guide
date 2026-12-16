@@ -321,7 +321,8 @@ def rust_tokens(path):
 def rust_test_fns(repo, rel):
     """The test fns of the Rust test file `rel` as cargo names them (anchors.TestFn, the one lister); raises
     anchors.ListerError for a shape outside the lister's grammar."""
-    return anchors.test_fns(rel, (Path(repo) / rel).read_text(encoding="utf-8", errors="replace"))
+    text = (Path(repo) / rel).read_text(encoding="utf-8", errors="replace")
+    return anchors.test_fns(rel, text, anchors.dir_reader(repo))
 
 
 def rust_stubbed(path):
@@ -541,13 +542,13 @@ def py_name(rest):
     return rest.rsplit("::", 1)[-1]
 
 
-def test_block(rel, text, item):
-    """The source of the listed test `item` of the file `rel` (its text `text`) with the comment, decorator and
-    attribute lines just above it; '' if absent. A Rust test is the lister's fn of that id, to its closing brace
+def test_block(read, rel, text, item):
+    """The source of the listed test `item` of the file `rel` (its text `text`; `read`: anchors.Reader of its repo) with
+    the comment, decorator and attribute lines just above it; '' if absent. A Rust test is the lister's fn of that id, to its closing brace
     (TestFn.span); a Python test is the first def of its name, up to the next test item."""
     lines = text.splitlines()
     if rel.endswith(".rs"):
-        fn = next((f for f in anchors.test_fns(rel, text) if f.id == item), None)
+        fn = next((f for f in anchors.test_fns(rel, text, read) if f.id == item), None)
         if fn is None:
             return ""
         at, end = fn.span[0] - 1, fn.span[1]
@@ -616,7 +617,7 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
                 continue
             alone = sharing[rel] == {mine}
             head = head_comment(text) if alone else ""
-            flat = head + "\n" + comment_text(test_block(rel, text, f"{rel}::{name}").splitlines())
+            flat = head + "\n" + comment_text(test_block(anchors.dir_reader(repo), rel, text, f"{rel}::{name}").splitlines())
             for named in dict.fromkeys(GREEN_WITH.findall(flat)):
                 if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
                     problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, "
@@ -668,7 +669,7 @@ def check_project_rules(rows, cfg, paths, repo, problems, flabel):
         for item, _ in r["tests"]:
             rel = anchors.test_file(item)
             src = repo / rel
-            blocks.append(test_block(rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else "")
+            blocks.append(test_block(anchors.dir_reader(repo), rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else "")
         text = "\n".join(blocks)
         for rid in cited:
             if not re.search(rf"(?<![A-Za-z0-9]){re.escape(rid)}(?![0-9])", text, re.I):
@@ -822,7 +823,7 @@ def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="
         for item, _ in crash if hook and repo is not None else ():
             rel = anchors.test_file(item)
             src = Path(repo) / rel
-            body = test_block(rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else ""
+            body = test_block(anchors.dir_reader(repo), rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else ""
             if hook not in body:
                 problems.append(f"{alabel}:{multi[0]} {fid} crash test {item} does not name the fault hook {hook} "
                                 "(inject the fault through it, so the crash is the product's, not the test's)")

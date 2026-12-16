@@ -58,9 +58,13 @@ fn main() {
     todo!("shop sum A B")
 }
 """
-RUN_SHOP = 'Command::new(env!("CARGO_BIN_EXE_shop")).args(args).output().expect("run shop")'  # the built binary
-DOOR = "use std::process::{Command, Output};\n\npub fn shop(args: &[&str]) -> Output {\n    " + RUN_SHOP + "\n}\n"
-ENTRY = "#![allow(dead_code)]\n" + DOOR
+ENTRY = """#![allow(dead_code)]
+use std::process::{Command, Output};
+
+pub fn shop(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_shop")).args(args).output().expect("run shop")
+}
+"""
 ADD = """use shop_core::add;
 
 #[test]
@@ -75,9 +79,8 @@ fn sums_two() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "5");
 }
 """
-# A member's `mod entry;` (R3, C7-1): the grammar names no child module, so this per-file-root layout is refused
-ENTRY_SUM = "mod entry;\n\n" + SUMS_TWO
-SUM = DOOR + "\n" + SUMS_TWO.replace("entry::shop", "shop")  # its own [[test]] target, the door in the file: listed
+# overhaul-plan's template layout: its own [[test]] target reaching tests/acceptance/entry/mod.rs, a helper module (M1)
+SUM = "mod entry;\n\n" + SUMS_TWO
 PROP_MACRO = """macro_rules! proptest {
     ($(#[test] fn $name:ident($arg:ident in $strat:expr) $body:block)*) => {
         $(#[test] fn $name() { for $arg in $strat { $body } })*
@@ -112,13 +115,13 @@ F01_BLOCK = """proptest! {
 F02_BLOCK = """proptest! {
     #[test]
     fn sum_prints(a in 0i64..3) {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_shop"))
-            .args(["sum", &a.to_string(), "0"]).output().expect("run shop");
+        let out = entry::shop(&["sum", &a.to_string(), "0"]);
         assert!(out.status.success());
     }
 }
 """
-PROP_F01, PROP_F02 = PROPTEST_USE + F01_BLOCK, PROPTEST_USE + F02_BLOCK
+PROP_ENTRY = '#[path = "../acceptance/entry/mod.rs"]\nmod entry;\n\n'  # a property file reaches the same helper
+PROP_F01, PROP_F02 = PROPTEST_USE + F01_BLOCK, PROP_ENTRY + PROPTEST_USE + F02_BLOCK
 ARCH = """# Architecture
 
 ## Module core
@@ -208,10 +211,10 @@ class RustSrcTest(unittest.TestCase):
     def test_test_block_is_the_listed_test_not_a_helper_of_its_name(self):  # C4-5: by the lister's span
         rel = "tests/acceptance/a.rs"
         text = "fn setup() {\n    fn t() {}\n    t();\n}\n\n// checks R9\n#[test]\nfn t() {\n    assert!(true);\n}\n"
-        self.assertEqual(pv.test_block(rel, text, rel + "::t"), "// checks R9\n#[test]\nfn t() {\n    assert!(true);\n}")
-        self.assertEqual(pv.test_block(rel, text, rel + "::u"), "")
+        self.assertEqual(pv.test_block(None, rel, text, rel + "::t"), "// checks R9\n#[test]\nfn t() {\n    assert!(true);\n}")
+        self.assertEqual(pv.test_block(None, rel, text, rel + "::u"), "")
         py = "tests/acceptance/test_a.py"
-        self.assertEqual(pv.test_block(py, "# R9\ndef test_x():\n    pass\n\ndef test_y():\n    pass\n", py + "::test_x"),
+        self.assertEqual(pv.test_block(None, py, "# R9\ndef test_x():\n    pass\n\ndef test_y():\n    pass\n", py + "::test_x"),
                          "# R9\ndef test_x():\n    pass\n")
 
 
@@ -244,23 +247,23 @@ class RustPathsTest(unittest.TestCase):
     def test_entry_match_reads_rust_cli_and_lib_tests(self):
         d = Path(tempfile.mkdtemp(prefix="rs_em_"))
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        write(d, {"tests/acceptance/add.rs": ADD, "tests/acceptance/sum.rs": ENTRY_SUM,
+        write(d, {"tests/acceptance/add.rs": ADD, "tests/acceptance/sum.rs": SUM,
                   "tests/acceptance/entry/mod.rs": ENTRY,
-                  "tests/acceptance/bare.rs": ENTRY_SUM.replace("mod entry;", "mod entry {\n    pub fn shop(_: &[&str]) "
+                  "tests/acceptance/bare.rs": SUM.replace("mod entry;", "mod entry {\n    pub fn shop(_: &[&str]) "
                                                           "-> std::process::Output { todo!() }\n}")})
         def row(entry, item):
             return {"line": 3, "id": "F01", "entry": entry, "tests": [(item, item.split("::")[1])]}
         self.assertEqual(entry_match.entry_problems(d, [row("`lib: shop_core::add`", "tests/acceptance/add.rs::adds_two")],
                                                     "F"), [])
+        self.assertEqual(entry_match.entry_problems(d, [row("`cli: shop sum A B`", "tests/acceptance/sum.rs::sums_two")],
+                                                    "F"), [])  # sum.rs reaches the binary through its helper module
         out = entry_match.entry_problems(d, [row("`lib: shop_core::sub`", "tests/acceptance/add.rs::adds_two")], "F")
         self.assertEqual([p[:25] for p in out], ["F:3: F01 acceptance never"], out)
-        # sum.rs (`mod entry;`) and bare.rs (an inline `mod`) are R3: pv's row check refuses them with one line and
-        # never hands them to entry_match; the cli half is GroupedTargetsTest's (a group root's helper module)
-        for rel in ("tests/acceptance/sum.rs", "tests/acceptance/bare.rs"):
-            with self.assertRaises(anchors.ListerError) as e:
-                entry_match.entry_problems(d, [row("`cli: shop sum A B`", rel + "::sums_two")], "F")
-            self.assertIn(f"test lister: {rel}: ", str(e.exception))
-            self.assertTrue(str(e.exception).endswith("(R3)"), e.exception)
+        # bare.rs (an inline `mod`) is R3: pv's row check refuses it with one line and never hands it to entry_match
+        with self.assertRaises(anchors.ListerError) as e:
+            entry_match.entry_problems(d, [row("`cli: shop sum A B`", "tests/acceptance/bare.rs::sums_two")], "F")
+        self.assertTrue(str(e.exception).startswith("test lister: tests/acceptance/bare.rs: "), e.exception)
+        self.assertTrue(str(e.exception).endswith("(R3)"), e.exception)
 
     def test_entry_match_reads_the_listed_test_by_id(self):  # a helper of its name never stands for it
         d = Path(tempfile.mkdtemp(prefix="rs_em_"))
@@ -272,7 +275,7 @@ class RustPathsTest(unittest.TestCase):
 
 
 GROUP_ROOT = '//! Acceptance tests: one target, one module per test file.\n\nmod entry;\n\nmod sum;\nmod sub;\n'
-GROUPED_SUM = ENTRY_SUM.replace("mod entry;", "use crate::entry;")
+GROUPED_SUM = SUM.replace("mod entry;", "use crate::entry;")
 GROUPED_TOML = ROOT_TOML + ('\n[[test]]\nname = "acceptance"\npath = "tests/acceptance/group.rs"\n'
                             '\n[[test]]\nname = "add"\npath = "tests/acceptance/add.rs"\n')
 
@@ -526,7 +529,7 @@ class RustPlanTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         base = {"Cargo.toml": cargo_toml(), "crates/core/Cargo.toml": CORE_TOML, "crates/core/src/lib.rs": CORE_LIB,
                 "crates/proptest/Cargo.toml": PROPTEST_TOML, "crates/proptest/src/lib.rs": PROPTEST_CRATE,
-                "src/main.rs": MAIN, "tests/acceptance/add.rs": ADD,
+                "src/main.rs": MAIN, "tests/acceptance/add.rs": ADD, "tests/acceptance/entry/mod.rs": ENTRY,
                 "tests/acceptance/sum.rs": SUM, "tests/property/test_f01.rs": PROP_F01,
                 "tests/property/test_f02.rs": PROP_F02, "spec/ARCHITECTURE.md": ARCH,
                 "spec/FUNCTIONS.md": functions or table(R1, R2),
@@ -538,10 +541,17 @@ class RustPlanTest(unittest.TestCase):
     def problems(self, root, **kw):
         return pv.validate(root, **kw)[0]
 
-    def test_fixture_plan_passes(self):
+    def test_fixture_plan_passes(self):  # ruling 11: the template layout (`mod entry;` per test target) lists and runs
         root = self.make(toml_text=toml())
         self.assertEqual(self.problems(root, run=True), [])
         self.assertFalse((root / "tests" / "conftest.py").exists())
+
+    def test_a_helper_module_with_a_test_fn_is_one_problem_per_file(self):  # ruling 11: helpers only
+        root = self.make(tests__acceptance__entry__mod_DOT_rs=ENTRY + "\n#[test]\nfn hidden() {}\n")
+        refused = [p for p in self.problems(root) if p.startswith("test lister: ")]
+        self.assertEqual(refused, [f"test lister: {rel}: the decl `mod entry` (its module tests/acceptance/entry/mod.rs, "
+                                   f"line 8: a test attribute) at line {line}: not in the test lister's grammar (R1)"
+                                   for rel, line in (("tests/acceptance/sum.rs", 1), ("tests/property/test_f02.rs", 2))])
 
     def test_fixture_run_runs_the_sum_and_property_tests(self):  # A2c build ruling 7: built, each one goes green
         root = self.make(crates__core__src__lib_DOT_rs=BUILT_LIB, src__main_DOT_rs=BUILT_MAIN)
@@ -586,7 +596,8 @@ class RustPlanTest(unittest.TestCase):
         self.assertIn("overhaul.toml: [commands].lint (clippy) does not check the tests: add --all-targets", out)
 
     def test_acceptance_that_does_not_run_the_binary(self):
-        root = self.make(tests__acceptance__sum_DOT_rs=SUM.replace(RUN_SHOP, "let _ = args;\n    todo!()"))
+        root = self.make(tests__acceptance__sum_DOT_rs=SUM.replace("mod entry;\n", "").replace("entry::shop", "shop")
+                         + "\nfn shop(_: &[&str]) -> std::process::Output {\n    todo!()\n}\n")
         out = self.problems(root)
         self.assertTrue(any(p.startswith("spec/FUNCTIONS.md:6: F02") and "does not run the built binary" in p
                             for p in out), out)

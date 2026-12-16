@@ -10,19 +10,23 @@ plan commits). New test files are fine. The plan commit is overhaul.toml [probe]
 commit that added the FUNCTIONS file. Prints each touched anchor and exits 1, or exits 0.
 land.py calls touched_anchors() for every land, polish and probe fix included.
 
-test_fns(rel, text) lists the test fns of a Rust test file as cargo names them (TestFn), under a closed grammar: the
-shapes it can name exactly are listed, every other shape raises ListerError with its class (R1-R5), never a guess.
+test_fns(rel, text, read) lists the test fns of a Rust test file as cargo names them (TestFn), under a closed grammar:
+the shapes it can name exactly are listed, every other shape raises ListerError with its class (R1-R5), never a guess.
+`read` (dir_reader) gives the text of a helper module a test file declares (`mod entry;`), which the lister judges too.
 split_item and test_file are the one split of a test item (`<file>::<rest>`).
 """
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 import rust_src  # beside this script: the one Rust token and item scanner (read only inside test_fns)
 import rust_tests  # beside this script: the one rule of which include! a test file may hold
@@ -173,14 +177,26 @@ def test_file(item: str) -> str:
 CLASSES = ("R1", "R2", "R3", "R4", "R5")  # refusal classes; a file reports its first problem of the first class
 N1_DERIVES = {"Debug", "Deserialize", "PartialEq"}
 N1_NAMES = {"serde", "expect"}  # outer attributes allowed on any item but a test fn
-ENTRY_PATH = re.compile(r"\.\./[\w-]+/entry/mod\.rs")  # a group root's one `#[path]` form: a sibling test dir's entry
+MOD_PATH = re.compile(r"\.\./[\w-]+/(\w+)/mod\.rs")  # the one `#[path]` of a `mod <name>;`: `../<d>/<name>/mod.rs`
+# M1: the attributes a helper module may hold: rustc built-ins that add no test (`derive` adds trait impls only)
+HELPER_ATTRS = {"allow", "expect", "warn", "deny", "cfg", "derive", "doc", "inline", "must_use", "repr"}
+Reader = Callable[[str], "str | None"]  # a repo file's text by its repo-relative path, None when there is none
 
 
-def test_fns(rel: str, text: str) -> list[TestFn]:
+def dir_reader(root) -> Reader:
+    """The Reader of the files under the directory `root` (a checkout or a copy of one)."""
+    def read(rel: str) -> str | None:
+        p = Path(root) / rel
+        return p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+    return read
+
+
+def test_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
     """The test fns of the Rust test file `rel`, in source order, as cargo names them; ListerError for any shape
-    outside the grammar (rows F1-F2, T1-T2, A1-A3, N1; refusals R1-R5)."""
+    outside the grammar (rows F1-F2, M1, T1-T2, A1-A3, N1; refusals R1-R5). `read` gives the text of each helper
+    module a member declares (row M1); with no reader a member's `mod` is refused (R3)."""
     toks = rust_src.tokens(rust_tests.strip_derived_include(rel, text))
-    return _Walk(rel, toks, rust_tests.derived_include(rel) is not None).listing()
+    return _Walk(rel, toks, rust_tests.derived_include(rel) is not None, read).listing()
 
 
 
@@ -188,11 +204,11 @@ class _Walk:
     """One pass over a test file's tokens: every attribute, `mod` item, depth-0 macro invocation and `include!`, and
     each test fn's place, attributes and name, judged against the grammar."""
 
-    def __init__(self, rel, toks, root):
-        self.rel, self.toks, self.root = rel, toks, root
-        self.fns = rust_src.functions(toks)
-        self.bangs = [j for j in range(1, len(toks) - 1) if toks[j][:2] == ("punct", "!") and toks[j - 1][0] == "ident"]
-        self.depth = _depths(toks, [f["start"] for f in self.fns] + self.bangs)
+    def __init__(self, rel, toks, root, read):
+        self.rel, self.toks, self.root, self.read = rel, toks, root, read
+        self.fns, self.mod_items = rust_src.functions(toks), rust_src.mod_items(toks)
+        self.bangs = _bangs(toks)
+        self.depth = _depths(toks, [f["start"] for f in self.fns] + self.bangs + [i for i, _, _ in self.mod_items])
         self.problems, self.owned = [], set()
 
     def problem(self, cls, i, shape):
@@ -292,15 +308,16 @@ class _Walk:
             i = f["body"][1] + 1
 
     def mods(self):
-        """A member holds no `mod` item; a derived group root holds exactly one `mod entry;`, bare or under F2's
-        `#[path]`."""
-        items, entry = rust_src.mod_items(self.toks), None
+        """A member's `mod` items are M1 helper decls only; a derived group root holds exactly one `mod entry;`, bare
+        or under F2's `#[path]`."""
+        items, entry = self.mod_items, None
         for i, name, kind in items:
             if self.root and entry is None and kind == "decl" and name == "entry":
                 entry = i
-                attrs = rust_src.item_attrs(self.toks, i)
-                if len(attrs) == 1 and self.entry_path(*attrs[0]):
-                    self.owned.add(attrs[0][0])
+                self.own_path(i, name)
+            elif not self.root and kind == "decl" and self.read and not self.depth[i] \
+                    and (i == 0 or self.toks[i - 1][1] in (";", "}", "]")):
+                self.helper(i, name, self.own_path(i, name))
             else:
                 self.problem("R3", i, f"the {kind} `mod {name}`")
         known = {i for i, _, _ in items}
@@ -310,10 +327,32 @@ class _Walk:
         if self.root and entry is None and not items:
             self.problem("R3", 0, "a derived group root without `mod entry;`")
 
-    def entry_path(self, a, b):
-        toks = self.toks
-        return b == a + 5 and toks[a + 2][:2] == ("ident", "path") and toks[a + 3][1] == "=" \
-            and toks[a + 4][0] == "str" and bool(ENTRY_PATH.fullmatch(toks[a + 4][1]))
+    def own_path(self, i, name):
+        """The `#[path]` of the decl `mod <name>;` at toks[i] when it is the decl's one attribute and in MOD_PATH's
+        form for that name (owned; any other attribute is left to `attributes`), else None."""
+        toks, attrs = self.toks, rust_src.item_attrs(self.toks, i)
+        if len(attrs) != 1:
+            return None
+        a, b = attrs[0]
+        if b == a + 5 and toks[a + 2][:2] == ("ident", "path") and toks[a + 3][1] == "=" and toks[a + 4][0] == "str" \
+                and (m := MOD_PATH.fullmatch(toks[a + 4][1])) and m.group(1) == name:
+            self.owned.add(a)
+            return toks[a + 4][1]
+        return None
+
+    def helper(self, i, name, path):
+        """M1: the module file of a member's `mod <name>;` (beside the member, as rustc resolves a test target's or a
+        `#[path]` module's child, or at its `#[path]`) exists once and holds helpers only (helper_problem)."""
+        here = posixpath.dirname(self.rel)
+        files = [posixpath.normpath(posixpath.join(here, path))] if path else \
+            [posixpath.join(here, f"{name}.rs"), posixpath.join(here, name, "mod.rs")]
+        found = [(f, t) for f in files if (t := self.read(f)) is not None]
+        if len(found) != 1:
+            return self.problem("R3", i, f"the decl `mod {name}` with {len(found)} module files")
+        file, text = found[0]
+        if bad := helper_problem(rust_src.tokens(text)):
+            cls, line, shape = bad
+            self.problem(cls, i, f"the decl `mod {name}` (its module {file}, line {line}: {shape})")
 
     def attributes(self):
         """Every attribute no listed shape owns: N1 by name, a root's `#![expect(..)]`, else R1 (it holds `test`) or R2."""
@@ -334,6 +373,43 @@ class _Walk:
         inner = "!" if self.toks[a + 1][1] == "!" else ""
         cls = "R1" if ("ident", "test") in {t[:2] for t in self.toks[a:b]} else "R2"
         self.problem(cls, a, f"the attribute `#{inner}[{self.toks[a + 2 + len(inner)][1]}..]`{' ' + where if where else ''}")
+
+
+def helper_problem(toks):
+    """The first problem of a helper module's tokens as (class, line, shape), or None. A helper holds no test fn and
+    loads no file: no attribute holding `test` (R1), no attribute but HELPER_ATTRS (R2), no `mod x;` (R3), and no
+    `include!` or macro invocation where an item could stand, at file level or in an inline `mod` body (R4). An inline
+    `mod` is judged with the file, so it is allowed."""
+    problems = [(2, i, f"the decl `mod {name}`") for i, name, kind in rust_src.mod_items(toks) if kind == "decl"]
+    bodies = {i + 2 for i, _, kind in rust_src.mod_items(toks) if kind == "inline"}  # each inline `mod`'s `{`
+    bangs, stack = set(_bangs(toks)), []
+    for j, (kind, t, _) in enumerate(toks):
+        if kind != "punct":
+            continue
+        if t in "([{":
+            stack.append(j in bodies)
+        elif t in ")]}":
+            if stack:
+                stack.pop()
+        elif j in bangs and toks[j + 1][1] != "=" and (toks[j - 1][1] == "include" or all(stack)
+                                                         and (j < 2 or toks[j - 2][1] != "=")):
+            problems.append((3, j - 1, f"the macro invocation `{toks[j - 1][1]}!`"))
+        elif t == "#" and j + 3 < len(toks) and toks[j + 1 + (toks[j + 1][1] == "!")][1] == "[":
+            inner = toks[j + 1][1] == "!"
+            end = rust_src.match_close(toks, j + 1 + inner)
+            if ("ident", "test") in {x[:2] for x in toks[j:end]}:
+                problems.append((0, j, "a test attribute"))
+            elif toks[j + 2 + inner][1] not in HELPER_ATTRS:
+                problems.append((1, j, f"the attribute `#{'!' * inner}[{toks[j + 2 + inner][1]}..]`"))
+    if not problems:
+        return None
+    cls, j, shape = min(problems)
+    return CLASSES[cls], toks[j][2], shape
+
+
+def _bangs(toks):
+    """Token indexes of each `!` after an ident (a macro invocation, or `!=` when `=` follows)."""
+    return [j for j in range(1, len(toks) - 1) if toks[j][:2] == ("punct", "!") and toks[j - 1][0] == "ident"]
 
 
 def _depths(toks, idxs):

@@ -1,5 +1,15 @@
 # overhaul-build changelog
 
+## A test file's helper module lists, 2026-12-16
+The one test lister (anchors.test_fns) refused every `mod` in a test file, so a plan from overhaul-plan's templates
+(each test file its own `[[test]]`, reaching tests/acceptance/entry/mod.rs through `mod entry;`) listed nothing. One
+closed shape is added, row M1: a member's `mod <name>;`, bare or under `#[path = "../<d>/<name>/mod.rs"]`, whose module
+file exists once and holds helpers only (no test attribute, no attribute but rustc's lint, cfg, derive, doc, inline,
+must_use and repr, no `mod x;`, no `include!`, no macro invocation where an item could stand; an inline `mod` is
+judged with the file). test_fns takes a Reader (anchors.dir_reader) for the module file; with none the decl stays
+R3. plan_validate and entry_match pass their repo's. Tests: test_lister (4 new), test_rust (1 new; the fixture plan
+is in the template layout again).
+
 ## A run naming no cargo test target fails closed, 2026-12-16
 cargo exits non-zero when a command names a `--test` target the root Cargo.toml lacks (a grouped file's stem under
 `--test {stem}`), and plan_validate read that as the required red. land.batch_results now raises MissingTarget (a
