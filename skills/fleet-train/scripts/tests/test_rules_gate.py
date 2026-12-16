@@ -362,6 +362,16 @@ class Dups(Base):
         (self.st / g.DEBT).write_text(json.dumps({"rules": {}, "dups": {"names": names or {}, "clones": list(clones)}}),
                                       encoding="utf-8")
 
+    def test_a_test_helper_another_test_file_has_fails_and_a_caller_passes(self):
+        helper = "fn two_boxes(n: u8) -> u8 {\n    n + 1\n}\n"
+        r = self.repo({"spec/ARCHITECTURE.md": ARCH3, "tests/a.rs": helper})
+        rl.qs_import("index_api").write(r, {})  # the owners come from the committed index (spec/index/tests.md)
+        self.commit(r, {"tests/b.rs": "fn uses() -> u8 {\n    3\n}\n"})
+        self.assertEqual(self.dups(r), [])
+        self.commit(r, {"tests/c.rs": helper})
+        p = self.dups(r)
+        self.assertTrue(len(p) == 1 and p[0].startswith("test copy (S1/S6): tests/c.rs::two_boxes repeats tests/a.rs:1"), p)
+
     def test_new_item_named_like_another_modules(self):
         r = self.repo({g.ARCH: ARCH3, "crates/a/src/lib.rs": GAUGE, "crates/b/src/lib.rs": "//! b\n"})
         self.commit(r, {"crates/b/src/lib.rs": "pub fn local() {}\n" + GAUGE})

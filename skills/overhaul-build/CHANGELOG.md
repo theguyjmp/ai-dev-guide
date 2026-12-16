@@ -1,5 +1,15 @@
 # overhaul-build changelog
 
+## Test helpers are in the index; a test helper a change adds that another test file has fails, 2026-12-16
+`index_api.py` writes `spec/index/tests.md` for the test-folder files no module claims (helpers only; test functions
+stay out), so `--find` sees every test helper; the semantic gate still leaves them out. New `helper_copies.py`, run by
+the rules gates, the one owner of test-helper copies: a helper a change adds to a test file or kit fails when another
+test file or kit has its name and signature, its normalized body, or its call sequence (10+ calls, 6+ distinct: the
+same callees in order, arguments, paths and literals dropped, which catches a copy that inlines a kit helper's
+parameters); the line names that owner. A compound name alone is a hint on stderr and refuses nothing. Owners come
+from the committed index plus the change's own helpers and are confirmed in the work tree; a body match is looked
+for only in the files `git grep` finds holding every callee. Tests: test_helper_copies (7).
+
 ## Platform-gated tests list with their platform; helpers are checked at any depth, 2026-12-16
 Ruling 12: a test fn under a leading `#[cfg(windows)]`, `#[cfg(unix)]` or `#[cfg(target_os = "..")]` lists (row P1)
 with that platform (TestFn.platform, a Cfg; CfgGrammar keeps each attribute position's predicates apart, so the
