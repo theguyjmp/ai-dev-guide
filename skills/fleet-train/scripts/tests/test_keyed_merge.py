@@ -18,7 +18,7 @@ HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
 import keyed_merge as km  # noqa: E402
 
-HARNESS = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else HOME / "harness.py"
+HARNESS = Path(sys.argv[1]).resolve() if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "harness.py"
 failures = 0
 
 
