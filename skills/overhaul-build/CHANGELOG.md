@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## A run naming no cargo test target fails closed, 2026-12-16
+cargo exits non-zero when a command names a `--test` target the root Cargo.toml lacks (a grouped file's stem under
+`--test {stem}`), and plan_validate read that as the required red. land.batch_results now raises MissingTarget (a
+LandFail) on cargo's "no test target named" output; plan_validate reports it as a problem line for the acceptance
+and property runs; drive's pre-review footprint logs it and leaves the failure to land. Tests: test_rust (2 new).
+
 ## A drive start reads the process table once, 2026-12-16
 `drivelock.process_table` took parent pids from psutil, whose `ppid()` snapshots every process on Windows per call: the
 orphan scan at each drive start took 16 s with 575 processes running, 1 s now (one Toolhelp snapshot, `_ppids_nt`).
