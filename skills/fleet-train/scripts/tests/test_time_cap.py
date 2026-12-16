@@ -8,13 +8,10 @@ import os, subprocess, sys, tempfile
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 
 
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 with tempfile.TemporaryDirectory() as d:
@@ -36,5 +33,4 @@ with tempfile.TemporaryDirectory() as d:
     check("the reason names the slow-tests class", "slow tests" in
           h.known_red()["tests/property/test_slow.rs::big_case"]["reason"])
 
-print("ALL PASS" if not FAILS else f"FAILED {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

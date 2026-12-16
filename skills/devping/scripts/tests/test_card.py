@@ -11,13 +11,9 @@ os.environ["DEVPING_HOME"] = tempfile.mkdtemp(prefix="devping-card-")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import devping  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail!r}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 block = devping.tile_block((("Done", "**65%** · 2 of 3"), ("Approvals", "last `3:47 PM`\n· 8 waiting"),
@@ -60,5 +56,4 @@ try:
 except devping.ContractError as e:
     check("an empty section breaks the contract", "non-empty" in str(e), str(e))
 
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

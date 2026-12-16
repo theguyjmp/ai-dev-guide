@@ -9,13 +9,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gate_sha as g  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 g.h.known_red_tests = lambda: {"tests/a.rs::known"}
@@ -43,7 +39,7 @@ real_judge = g.judge
 g.h.desk.offload = lambda h: True
 g.h.desk.lease_refusal = lambda h: "desk lease: a higher priority holds the desk"
 real_checkout = g.checkout
-g.checkout = lambda sha: FAILS.append("checked out on a taken desk")
+g.checkout = lambda sha: check("checked out on a taken desk", False)
 check("a taken shared desk is no verdict before any review", real_judge("abc", "def")[0] == g.NO_VERDICT)
 g.h.desk.offload = lambda h: False  # cargo: units fall back to this machine, so the gate still runs
 g.checkout = lambda sha: (_ for _ in ()).throw(RuntimeError("reached the gate"))
@@ -54,5 +50,4 @@ except RuntimeError as e:
     check("a desk that only splits units never stops the gate early", "reached the gate" in str(e), e)
 g.judge = boom
 check("a crash in the gate is no verdict, never red", g.main(["abc"]) == g.NO_VERDICT)
-print("ALL PASS" if not FAILS else f"FAILED {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

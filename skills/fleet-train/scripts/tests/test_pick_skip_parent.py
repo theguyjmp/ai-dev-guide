@@ -16,14 +16,11 @@ os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / 
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS = []
 STARTED: list[list[str]] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, run_tests  # noqa: E402
 
 
 def git(*a):
@@ -112,11 +109,4 @@ def test_exemptions():
 
 
 if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-            except AttributeError as e:  # the old harness has no stacked_on: red, not a crash
-                check(name, False, repr(e))
-    print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-    sys.exit(1 if FAILS else 0)
+    run_tests(globals())

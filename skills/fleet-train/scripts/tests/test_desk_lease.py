@@ -13,13 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import desk_lease as dl
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 PROJECTS = {"projects": {
@@ -162,5 +158,4 @@ check("a free desk is no refusal", desk.lease_refusal(None) == "")
 desk.LEASE = ""
 check("no lease configured: the command unchanged", desk.leased("x") == "x" and desk.lease_refusal(None) == "")
 
-print("ALL PASS" if not FAILS else f"FAILED {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

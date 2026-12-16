@@ -11,15 +11,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 CLAIM_SH = HERE.parent / "cloud" / "claim_task.sh"
-FAILS: list[str] = []
 BASH = shutil.which("bash") or "bash"  # PATH order: on Windows Git bash, not System32 WSL (which CreateProcess finds first)
 OLD = {"GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z", "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z"}
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def run(cwd, *a, env=None, ok=True):
@@ -201,5 +198,4 @@ with tempfile.TemporaryDirectory() as d:
           and "CU-102" in st["fix_landed"] and remote(origin, "refs/heads/cloud/fix-claim-CU-102") is None
           and (cloud.CW / "fix-tasks.txt").read_text(encoding="utf-8").split() == ["CU-103"]
           and not (cloud.CW / "fix-tasks" / "CU-102.md").exists(), out)
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

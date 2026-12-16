@@ -15,13 +15,9 @@ os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / 
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS = []
 
-
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, run_tests  # noqa: E402
 
 
 def git(*a):
@@ -66,7 +62,6 @@ def test_bisect_never_lands_the_rejected_half():
     check("R2 rejected", "R2" in h.load("rejects.json", {}))
 
 
-
 def test_a_requeued_row_never_lands_its_old_sha():
     """A lane requeues R4 in place while the gate runs (a fix of the unit test its old sha breaks): the old sha is not
     landed on that green verdict; the rest is gated again without it and lands; the new sha stays queued, unrejected."""
@@ -101,8 +96,4 @@ def test_a_requeued_row_never_lands_its_old_sha():
 
 
 if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-    print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-    sys.exit(1 if FAILS else 0)
+    run_tests(globals())

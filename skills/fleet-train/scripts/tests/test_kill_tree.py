@@ -10,13 +10,10 @@ import os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def alive(pid: int) -> bool:
@@ -69,5 +66,4 @@ with tempfile.TemporaryDirectory() as d:
     else:
         print("SKIP POSIX process-group checks on Windows (the taskkill /T path is unchanged)")
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

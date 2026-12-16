@@ -12,15 +12,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import devping  # noqa: E402
 import pace  # noqa: E402
 
-FAILS: list[str] = []
 H = 3600.0
 NOW = 1_800_000_000.0
 
 
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail!r}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def feed(agents=10, approved=(), left=800, lines=200.0, window=24) -> pace.Pace:
@@ -152,5 +149,4 @@ try:
 except ValueError as e:
     check("an unknown tile name is refused", "pace.show" in str(e), str(e))
 
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

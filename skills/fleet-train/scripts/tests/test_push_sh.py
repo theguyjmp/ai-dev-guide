@@ -10,13 +10,10 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 BASH = shutil.which("bash") or "bash"  # PATH order: on Windows Git bash, not System32 WSL
-FAILS: list[str] = []
 
 
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(d, *a) -> str:
@@ -92,5 +89,4 @@ with tempfile.TemporaryDirectory() as d:
     check("a changed patch is never reused: the checks run again", r.returncode == 0 and checks() == 5,
           (r.returncode, checks(), r.stdout[-300:]))
 
-print("ALL PASS" if not FAILS else f"FAILED {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

@@ -11,13 +11,10 @@ from types import SimpleNamespace
 HOME = Path(__file__).resolve().parent.parent
 HARNESS = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "harness.py"
 sys.path.insert(0, str(HOME))
-FAILS: list[str] = []
 
 
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def load_harness(root: Path):
@@ -99,5 +96,4 @@ with tempfile.TemporaryDirectory() as d:
     check("parallel red retried alone, red alone fails", fails == [T("r_fast", "test_a")] and T("r_fast", "test_a").split(
         "/")[-1].replace(".rs", "") in alone, (fails, alone))
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

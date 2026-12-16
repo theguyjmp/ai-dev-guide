@@ -11,13 +11,10 @@ import argparse, contextlib, io, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def g(cwd, *a):
@@ -68,5 +65,4 @@ with tempfile.TemporaryDirectory() as d:
     code, out = run(True, ["FAIL"])
     check("a failing regen command fails the check with its text", code == 1 and "exited 3" in out, out)
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

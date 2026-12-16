@@ -11,13 +11,10 @@ import inspect, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def g(cwd, *a):
@@ -101,5 +98,4 @@ with tempfile.TemporaryDirectory() as d:
           h.lowered_list("a.rs 3\r\n# c\r\nb.rs 2\r\n", "a.rs 1\nb.rs 2\n") == ("a.rs 1\r\n# c\r\nb.rs 2\r\n", ["a.rs 3->1"]))
     check("printed counts above the list never raise it", h.lowered_list("a.rs 1\n", "a.rs 4\nz.rs 1\n") == ("a.rs 1\n", []))
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

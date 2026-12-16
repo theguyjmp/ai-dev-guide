@@ -16,13 +16,9 @@ os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / 
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(root, *a):
@@ -118,5 +114,4 @@ if True:
           and [q["row"] for q in landed] == ["P", "D"], rejected, gated)
     git(root, "worktree", "remove", "--force", str(train))
 
-print("FAILED: " + ", ".join(FAILS) if FAILS else "OK")
-sys.exit(1 if FAILS else 0)
+done()

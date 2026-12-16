@@ -11,13 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import beat_alarms  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 now = 100_000.0
@@ -44,5 +40,4 @@ check("cloud.collect_lane records silent releases and fails on a task its lane's
 check("fleet_beat raises it every beat",
       "beat_alarms.lost_work(ev, now)" in (Path(beat_alarms.__file__).parent / "fleet_beat.py").read_text(
           encoding="utf-8"))
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

@@ -17,14 +17,11 @@ os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / 
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS: list[str] = []
 STARTED: list[list[str]] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(*a):
@@ -99,5 +96,4 @@ check("train_once: a gate_rows reject of the child keeps its parent out of the b
 check("the parent stays queued and held", "CLEAN-a" in rows_of(h.load("queue.json", []))
       and h.load("pick-held.json", {}).get("CLEAN-a") == ["R7f"], h.load("pick-held.json", {}))
 
-print("FAILED: " + ", ".join(FAILS) if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

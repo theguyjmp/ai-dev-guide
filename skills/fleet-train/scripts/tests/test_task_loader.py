@@ -10,13 +10,9 @@ HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
 import task_loader as tl  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 PLAN = """
@@ -99,5 +95,4 @@ with tempfile.TemporaryDirectory() as d:
     rc = tl.main(["--plan", str(Path(d, "plan.md")), "--repo", d, "--gate-dir", "gates.txt", "--check"])
     check("--check exits 1 on a plan with refusals", rc == 1)
 
-print("ALL PASS" if not FAILS else f"FAILED {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

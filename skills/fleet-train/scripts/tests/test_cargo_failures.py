@@ -20,16 +20,13 @@ import harness as h  # noqa: E402
 
 cf = h.cf
 FX = HOME / "tests" / "fixtures" / "cargo_test"
-FAILS = []
 DOC, VIEW, LIB = "-p acme-doc --lib", "-p acme-view --lib", "-p acme-library --lib"
 EVAL = "variable_eval::tests::test_a_malformed_expression_is_refused_with_its_field_and_position"
 PROBE = "probe_forced_failure::probe_fails_on_purpose"
 
 
-def check(name, ok, detail=""):
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def fx(name):
@@ -126,5 +123,4 @@ check("build: test names found beat a compile line (a red)",
       not cf.parse(fx("probe_fail") + '\nerror: could not compile `app` (bin "app")\n').build_failed)
 check("build: nothing failed is no build failure", not cf.parse("").build_failed)
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

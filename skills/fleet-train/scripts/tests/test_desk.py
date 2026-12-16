@@ -22,17 +22,14 @@ sys.path.insert(0, str(HERE))
 import desk  # noqa: E402
 import harness as h  # noqa: E402
 
-FAILS = []
 T = [f"tests/acceptance/s{i % 23}.rs::test_s{i % 23}_{i}" for i in range(140)]
 SOLO = {T[3], T[40], T[77], T[101]}
 PAR = sorted(set(T) - SOLO)
 SHA = "abc123def4567890"
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *([] if ok else info))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def fake_h(red_local=(), par_secs=0.0):
@@ -566,9 +563,8 @@ def main():
     test_switch_and_routing()
     test_desk_side_and_kit()
     test_kit_resend()
-    print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-    return 1 if FAILS else 0
+    done()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

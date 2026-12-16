@@ -19,7 +19,8 @@ import alarm_dispatch as D  # noqa: E402
 import alarm_handlers as H  # noqa: E402
 import harness as h  # noqa: E402
 
-check, FAILS = T.check, T.FAILS
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, run_tests  # noqa: E402
 CARGO_ALARM = next(f"{k} x" for k, v in H.TABLE.items() if isinstance(v, D.Agent) and v.slot and not v.per_subject)
 
 
@@ -434,8 +435,4 @@ def test_prescreen_compile():
 
 
 if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-    print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-    sys.exit(1 if FAILS else 0)
+    run_tests(globals())

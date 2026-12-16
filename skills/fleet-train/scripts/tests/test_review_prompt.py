@@ -10,13 +10,10 @@ import argparse, contextlib, io, json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def g(cwd, *a):
@@ -79,5 +76,4 @@ with tempfile.TemporaryDirectory() as d:
     check("batch_review sends the same prompt and parses the answer",
           h.batch_review([], cwd=repo, base=base) == [] and sent.get("stdin") == text)
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

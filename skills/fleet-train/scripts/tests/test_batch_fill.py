@@ -15,16 +15,13 @@ os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / 
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS = []
 T0 = 1_000_000.0
 WAIT = h.FILL_WAIT
 QUEUE = [{"row": f"R{i}", "sha": f"{i:040d}"} for i in range(6)]
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, run_tests  # noqa: E402
 
 
 def idle(ts, why=h.FILLING + "1 clean, 5 out for rebase"):
@@ -87,8 +84,4 @@ def test_fill_wait_end_to_end():
 
 
 if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-    print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-    sys.exit(1 if FAILS else 0)
+    run_tests(globals())

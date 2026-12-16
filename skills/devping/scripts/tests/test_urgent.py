@@ -13,13 +13,9 @@ os.environ["DEVPING_HOME"] = str(HOME)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import devping  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def run(*argv) -> list:
@@ -80,5 +76,4 @@ red, green = (pings(run("tick", "P" + h, "--dry")) for h in ("red", "green"))
 check("the card red and the project chat quiet: the owner is pinged (nobody is handling the stop)",
       len(red) == 1 and "project chat has been quiet" in red[0]["payload"]["content"], red)
 check("the chat quiet while the card is green: no ping (owner 12-09: not for what is already handled)", green == [], green)
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

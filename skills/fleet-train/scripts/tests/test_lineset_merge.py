@@ -10,15 +10,12 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
 HARNESS = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "harness.py"
-FAILS: list[str] = []
 sys.path.insert(0, str(HOME))
 import lineset_merge as lm  # noqa: E402
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(root, *a, ok=True):
@@ -100,5 +97,4 @@ with tempfile.TemporaryDirectory() as d:
     r2 = commit(root, "r2", base, {"code.rs": "x\nY\nz\n"}, "edit y")
     check("Rust source is never set-merged, even when attributes name it", merge_tree(root, r1, r2)[0] == 1)
 
-print("FAILED: " + ", ".join(FAILS) if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

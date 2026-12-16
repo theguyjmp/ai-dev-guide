@@ -11,13 +11,9 @@ HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
 import trunk as tk  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(d, *a) -> str:
@@ -192,5 +188,4 @@ with tempfile.TemporaryDirectory() as d:
     git(repo, "push", "-q", "ci", "+" + commit(repo, "x.txt", "x\n", root) + ":refs/heads/main")  # diverged by hand
     check("a diverged remote is a reported lag, never forced", len(t.mirror(plan)) == 1, t.mirror(plan))
 
-print("ALL PASS" if not FAILS else f"FAILED {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

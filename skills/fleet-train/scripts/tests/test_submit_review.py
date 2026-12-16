@@ -9,13 +9,10 @@ import argparse, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def g(cwd, *a):
@@ -72,5 +69,4 @@ try:
     check("review: an answer with no verdict raises (fail-closed)", False)
 except ValueError:
     check("review: an answer with no verdict raises (fail-closed)", True)
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

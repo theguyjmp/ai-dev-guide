@@ -15,13 +15,9 @@ os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / 
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS = []
 
-
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(*a):
@@ -104,4 +100,4 @@ h.save("queue.json", [INTA, S_])  # a row lands only while queued with its sha (
 got = h.try_batch([INTA, S_], rows, reviewed=True)
 check("a red absorbed test rejects its integration row and the rest lands", got == [S_] and calls == {"reject": ["CLEAN-int"], "finish": [["CLEAN-s"]]}, calls)
 
-sys.exit(1 if FAILS else 0)
+done()

@@ -9,13 +9,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import keepalive as ka  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 with tempfile.TemporaryDirectory() as d:
@@ -42,5 +38,4 @@ with tempfile.TemporaryDirectory() as d:
     check("a percent sign survives cmd.exe", "50%%" in rf, rf)
     check("output appends to <name>.out", rf.rstrip().endswith('spaced.out" 2>&1'), rf)
 
-print("ALL PASS" if not FAILS else f"FAILED {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

@@ -18,14 +18,11 @@ os.environ.pop("CARGO_TARGET_DIR", None)
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS = []
 SEEN = []  # (CARGO_TARGET_DIR, qc-other lock held) per command
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def fake_sh(cmd, cwd=None, check=True, env=None, timeout=None, **kw):
@@ -72,5 +69,4 @@ h.TRAIN_ENV = {k: v for k, v in h.TRAIN_ENV.items() if k != "CARGO_TARGET_DIR"} 
 got = targets(lane, None)
 check("no cargo target in the stack: env untouched, no lock", got and all(t == "" and not held for t, held in got), got)
 os.environ.pop("CARGO_TARGET_DIR", None)
-print(f"{len(FAILS)} failed")
-sys.exit(1 if FAILS else 0)
+done()

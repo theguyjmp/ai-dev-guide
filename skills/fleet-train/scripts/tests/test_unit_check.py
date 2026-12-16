@@ -11,7 +11,6 @@ import argparse, contextlib, io, json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 FAKE = r'''import sys
 from pathlib import Path
 names = [n for n in Path("fails.txt").read_text().split("\n") if n] if Path("fails.txt").exists() else []
@@ -25,10 +24,8 @@ sys.exit(1 if names else 0)
 '''
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def g(cwd, *a):
@@ -105,5 +102,4 @@ with tempfile.TemporaryDirectory() as d:
     check("unit_verdict: a passing run is green and never asks for main's baseline",
           h.unit_verdict(ok, lambda: asked.append(1))[0] is False and not asked)
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

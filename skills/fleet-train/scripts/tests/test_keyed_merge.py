@@ -19,13 +19,10 @@ sys.path.insert(0, str(HOME))
 import keyed_merge as km  # noqa: E402
 
 HARNESS = Path(sys.argv[1]).resolve() if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "harness.py"
-failures = 0
 
 
-def check(what: str, ok: bool, *detail) -> None:
-    global failures
-    print(("ok   " if ok else "FAIL ") + what + ("" if ok else f"  {detail}"))
-    failures += not ok
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def merged(path: str, base: str, ours: str, theirs: str) -> tuple[str, int]:
@@ -146,5 +143,4 @@ with tempfile.TemporaryDirectory() as d:
     landed = git(root, "merge", "-q", "--no-edit", "theirs", ok=False)
     check("git merge (the land and restack path) merges it too", landed.returncode == 0, landed.stderr)
 
-print("FAILED" if failures else "PASSED", failures)
-sys.exit(1 if failures else 0)
+done()

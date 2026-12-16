@@ -11,13 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import beat_alarms  # noqa: E402
 
-FAILS: list[str] = []
 
-
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 now = 100_000.0
@@ -34,5 +30,4 @@ check("no push in the window raises nothing (a quiet project is not slow)",
       beat_alarms.scaling([{"event": "verified", "t": now - 60, "pushes": 1}], 0, now) == [])
 src = (Path(beat_alarms.__file__).parent / "trunk.py").read_text(encoding="utf-8")
 check("trunk.py logs each verified move it makes", '_event("verified", sha=sha, pushes=size' in src)
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

@@ -14,13 +14,9 @@ os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / 
 sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 
-FAILS = []
 
-
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(*a):
@@ -80,5 +76,4 @@ by = {q["row"]: q for q in h.load("queue.json", [])}
 h.disjoint([by[r] for r in ("CLEAN-a1", "CLEAN-a2", "CLEAN-a3")])
 check("the picker holds none of the stack", h.load("pick-held.json", {}) == {}, h.load("pick-held.json", {}))
 
-print("FAILED: " + ", ".join(FAILS) if FAILS else "all passed")
-sys.exit(1 if FAILS else 0)
+done()

@@ -21,13 +21,9 @@ sys.path.insert(0, str(HERE))
 import harness as h  # noqa: E402
 import cargo_slots  # noqa: E402
 
-FAILS = []
 
-
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def test_release_only_own():
@@ -150,5 +146,4 @@ for t in (test_release_only_own, test_timeout_names_holder, test_dead_holder_bre
           test_permission_error_is_contention, test_failed_taker_leaves_no_lock, test_beat_marks_progress,
           test_cargo_replace_retry, test_unit_red_log_names_tests):
     t()
-print(f"{len(FAILS)} failed" if FAILS else "all passed")
-sys.exit(1 if FAILS else 0)
+done()

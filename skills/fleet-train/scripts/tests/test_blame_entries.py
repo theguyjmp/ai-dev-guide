@@ -14,7 +14,6 @@ import json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 TEST = "ext::tests::raw_uses_outside_the_registry_only_shrinks"
 LIST = "crates/store/src/ext/raw_uses.txt"
 LINES = ["crates/ui/src/panel_a.rs 1", "crates/ui/src/panel_c.rs 2", "crates/calc/src/eval.rs 2",
@@ -30,10 +29,8 @@ fn {TEST.rsplit('::', 1)[1]}() {{
 """
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def git(root, *a):
@@ -148,5 +145,4 @@ with tempfile.TemporaryDirectory() as d:
           [q["row"] for q in h.blame_entries(batch, ["unit"], log)[0]] == ["SRC"])
     git(root, "worktree", "remove", "--force", str(h.TRAIN))
 
-print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-sys.exit(1 if FAILS else 0)
+done()

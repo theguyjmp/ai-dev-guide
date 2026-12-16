@@ -24,16 +24,13 @@ import desk  # noqa: E402
 import harness as h  # noqa: E402
 import quarantine  # noqa: E402
 
-FAILS = []
 SHA = "abc123def4567890"
 T = [f"test/k{i}.test.mjs::case {i}" for i in range(6)]
 LOCAL, OPS, REPLIES = [], [], []  # test commands run here; desk jobs (op, spec); queued desk results
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *([] if ok else info))
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def fake_sh(cmd, cwd=None, check=True, env=None, timeout=None, stdin=None):
@@ -215,9 +212,8 @@ def main():
     test_no_verdict_defers()
     test_transport()
     test_desk_side()
-    print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
-    return 1 if FAILS else 0
+    done()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

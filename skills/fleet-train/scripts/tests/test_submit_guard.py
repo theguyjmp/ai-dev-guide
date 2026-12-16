@@ -11,13 +11,10 @@ import argparse, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-FAILS: list[str] = []
 
 
-def check(name, ok, *info):
-    print(("PASS " if ok else "FAIL ") + name, *info)
-    if not ok:
-        FAILS.append(name)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, done  # noqa: E402
 
 
 def g(cwd, *a) -> str:
@@ -107,5 +104,4 @@ with tempfile.TemporaryDirectory() as d:
     msg = run(lambda ns: h.queue_sha(5, "R1", unrelated, 1), None)
     check("cloud path: queue_sha refuses too", bool(msg) and gated[:12] in msg and queued("R1") == before, msg)
     check("the refusal is typed for cloud.py to catch", issubclass(getattr(h, "QueueRefused", type), SystemExit))
-print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-sys.exit(1 if FAILS else 0)
+done()

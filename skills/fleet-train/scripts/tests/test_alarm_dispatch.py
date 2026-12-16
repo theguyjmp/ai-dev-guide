@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 HOME = Path(__file__).resolve().parent.parent
 BEAT = Path(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "fleet_beat.py"
-FAILS: list[str] = []
 sys.path.insert(0, str(HOME))
 import alarm_dispatch as D  # noqa: E402
 import alarm_handlers as H  # noqa: E402
@@ -20,11 +19,8 @@ import alarm_handlers as H  # noqa: E402
 T0 = 1_800_000_000.0
 
 
-def check(name: str, ok: bool, detail: object = "") -> None:
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
-    if not ok:
-        FAILS.append(name)
-        raise AssertionError(f"{name}: {detail}")  # loud under pytest; the script runner below counts and goes on
+sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
+from testcheck import check, run_tests  # noqa: E402
 
 
 def fake_h(root: Path) -> SimpleNamespace:
@@ -342,10 +338,6 @@ def test_free_disk():
             check("free_disk with nothing to delete fails", True)
 
 
-
-
-
-
 def test_stale_slot_records():
     """A slot is protected only by a live attempt (pid alive, deadline ahead) or an open lane brief."""
     with tempfile.TemporaryDirectory() as td:
@@ -432,11 +424,4 @@ def test_cli():
 
 
 if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-            except AssertionError:
-                pass  # check() already printed and recorded it
-    print(f"{len(FAILS)} failed" if FAILS else "ALL PASS")
-    sys.exit(1 if FAILS else 0)
+    run_tests(globals())
