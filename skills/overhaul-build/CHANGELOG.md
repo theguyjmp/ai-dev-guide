@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## A drive start reads the process table once, 2026-12-16
+`drivelock.process_table` took parent pids from psutil, whose `ppid()` snapshots every process on Windows per call: the
+orphan scan at each drive start took 16 s with 575 processes running, 1 s now (one Toolhelp snapshot, `_ppids_nt`).
+The test package turns off pytest plugin autoload for the toy repos' own pytest runs (about 1 s each). A toy drive run
+in test_drive fell from about 38 s to 14 s. Tests: test_single_drive (1 new).
+
 ## A plan land no longer waits on its own lock, 2026-12-16
 `Supervisor.land_plan` holds `plan_land.lock` and then runs `plan_land.py --tests-only`, which waited up to 6 h for that
 same lock: every Exit-3 plan round hung, and test_supervise ran past 15 min. The holder now hands the lock down

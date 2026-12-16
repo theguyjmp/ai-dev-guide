@@ -163,6 +163,15 @@ class OrphanTest(Tmp):
         self.assertEqual([e["event"] for e in events], ["orphan_killed"])
         self.assertIn("pid 201", events[0]["detail"])
 
+    def test_the_process_table_names_a_child_with_its_parent_and_command_line(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "table-probe"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        rows = {pid: (ppid, cmd) for pid, ppid, cmd in drivelock.process_table()}
+        self.assertEqual(rows[child.pid][0], ME)
+        self.assertIn("table-probe", rows[child.pid][1])
+        self.assertIn(child.pid, drivelock.descendants({ME}, drivelock.parents()))
+
     @unittest.skipUnless(os.name == "nt", "Job Objects are Windows only")
     def test_killing_drive_kills_its_children(self):
         pidfile = self.repo / "child.pid"

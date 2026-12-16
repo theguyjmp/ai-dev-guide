@@ -84,14 +84,47 @@ def proc_start(pid: int) -> str | None:
         return ""
 
 
+def _ppids_nt() -> dict[int, int] | None:
+    """pid -> parent pid of every process from one Toolhelp snapshot; None when it cannot be taken. psutil's ppid()
+    takes a whole-system snapshot per process on Windows: 16 s of every drive start with 575 processes running."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):  # PROCESSENTRY32W
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                    ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                    ("ppid", wintypes.DWORD), ("priority", ctypes.c_long), ("flags", wintypes.DWORD),
+                    ("exe", ctypes.c_wchar * 260)]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return None
+    out, e = {}, Entry()
+    e.dwSize = ctypes.sizeof(Entry)
+    try:
+        ok = k32.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            out[e.pid] = e.ppid
+            ok = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k32.CloseHandle(snap)
+    return out
+
+
 def process_table() -> list[tuple[int, int, str]]:
-    """(pid, parent pid, command line) of every running process, in one read: psutil when installed, else CIM
-    (Windows) or /proc. [] when the table cannot be read."""
+    """(pid, parent pid, command line) of every running process, in one read: psutil when installed (parent pids from
+    one snapshot on Windows), else CIM (Windows) or /proc. [] when the table cannot be read."""
     try:
         import psutil
+        ppids = _ppids_nt() if os.name == "nt" else None
         out = []
-        for p in psutil.process_iter(["pid", "ppid", "cmdline"]):
-            out.append((p.info["pid"], p.info.get("ppid") or 0, " ".join(p.info.get("cmdline") or [])))
+        for p in psutil.process_iter(["pid", "cmdline"] if ppids is not None else ["pid", "ppid", "cmdline"]):
+            ppid = ppids.get(p.info["pid"]) if ppids is not None else p.info.get("ppid")
+            out.append((p.info["pid"], ppid or 0, " ".join(p.info.get("cmdline") or [])))
         return out
     except ImportError:
         pass
