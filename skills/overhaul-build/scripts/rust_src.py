@@ -97,27 +97,33 @@ def is_test_attr(toks, i):
     return bool(inner) and inner[-1] == "test" and all(t == "::" or re.fullmatch(r"\w+", t) for t in inner)
 
 
+def item_attrs(toks, i):
+    """(`#`, `]`) token spans of the `#[..]`s before the item keyword toks[i] and its bare qualifiers, in order."""
+    out, j = [], i - 1
+    while j >= 0 and toks[j][0] == "ident" and toks[j][1] in ("pub", "async", "unsafe", "const", "extern"):
+        j -= 1
+    while j >= 0 and toks[j][1] == "]":
+        depth, a = 0, j
+        while a >= 0:
+            depth += {"]": 1, "[": -1}.get(toks[a][1], 0) if toks[a][0] == "punct" else 0
+            if depth == 0:
+                break
+            a -= 1
+        if a > 0 and toks[a - 1][1] == "#":
+            out.append((a - 1, j))
+            j = a - 2
+        else:
+            break
+    return out[::-1]
+
+
 def functions(toks):
-    """[{name, line, end_line, body: (start, end) token span or None, test: bool, start}] for every `fn` item."""
+    """[{name, line, end_line, body: (start, end) or None, test, attrs: item_attrs, start}] for every `fn` item."""
     out = []
     for i, (k, t, ln) in enumerate(toks):
         if not (k == "ident" and t == "fn" and i + 1 < len(toks) and toks[i + 1][0] == "ident"):
             continue
-        test, j = False, i - 1
-        while j >= 0 and toks[j][0] == "ident" and toks[j][1] in ("pub", "async", "unsafe", "const", "extern"):
-            j -= 1
-        while j >= 0 and toks[j][1] == "]":  # walk back over attributes
-            depth, a = 0, j
-            while a >= 0:
-                depth += {"]": 1, "[": -1}.get(toks[a][1], 0) if toks[a][0] == "punct" else 0
-                if depth == 0:
-                    break
-                a -= 1
-            if a > 0 and toks[a - 1][1] == "#":
-                test = test or is_test_attr(toks, a - 1)
-                j = a - 2
-            else:
-                break
+        attrs = item_attrs(toks, i)
         depth, body, m = 0, None, i + 2
         while m < len(toks):
             kk, tt, _ = toks[m]
@@ -131,7 +137,8 @@ def functions(toks):
                 break
             m += 1
         end_line = toks[min(body[1], len(toks) - 1)][2] if body else ln
-        out.append({"name": toks[i + 1][1], "line": ln, "end_line": end_line, "body": body, "test": test, "start": i})
+        out.append({"name": toks[i + 1][1], "line": ln, "end_line": end_line, "body": body,
+                    "test": any(is_test_attr(toks, a) for a, _ in attrs), "attrs": attrs, "start": i})
     return out
 
 
@@ -168,7 +175,7 @@ def calls(toks, start, end):
             close = min(match_close(toks, i), end)
             items, cur = [], []
             for j in range(i + 1, close):
-                if toks[j][1] == "," and toks[j][0] == "punct" and _depth(toks, i + 1, j) == 0:
+                if toks[j][1] == "," and toks[j][0] == "punct" and depth(toks, i + 1, j) == 0:
                     items.append(cur)
                     cur = []
                 else:
@@ -182,7 +189,7 @@ def calls(toks, start, end):
     return out + _arg_chains(toks, start, end)
 
 
-def _depth(toks, a, b):
+def depth(toks, a, b):
     d = 0
     for k, t, _ in toks[a:b]:
         if k == "punct":
@@ -233,10 +240,15 @@ def _arg_chains(toks, start, end):
     return out
 
 
+def mod_items(toks):
+    """[(token index, name, "decl" or "inline")] of every `mod x;` and `mod x { .. }`."""
+    return [(i, toks[i + 1][1], "decl" if toks[i + 2][1] == ";" else "inline") for i in range(len(toks) - 2)
+            if toks[i][:2] == ("ident", "mod") and toks[i + 1][0] == "ident" and toks[i + 2][1] in (";", "{")]
+
+
 def mod_decls(toks):
     """Names of `mod x;` declarations (out-of-line modules)."""
-    return [toks[i + 1][1] for i in range(len(toks) - 2)
-            if toks[i][1] == "mod" and toks[i + 1][0] == "ident" and toks[i + 2][1] == ";"]
+    return [n for _, n, k in mod_items(toks) if k == "decl"]
 
 
 def crate_uses(toks):

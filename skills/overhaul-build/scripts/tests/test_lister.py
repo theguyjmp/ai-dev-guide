@@ -1,0 +1,304 @@
+"""The one test lister (anchors.test_fns) and the scanner parts it reads (rust_src.item_attrs, mod_items, depth;
+rust_tests.derived_include, strip_derived_include). Run from the scripts dir:  py -3 -m unittest tests.test_lister
+
+The lister has a closed grammar: each allowed shape is listed with the name cargo gives it, every other shape raises
+ListerError with its class (R1-R5). The allowed rows, and the refused shapes that compile, are pinned to a fixture
+binary's `--list` (rustc --test, no crates; skipped when rustc is not on PATH): a group root defines a toy `proptest!`
+and loads each fixture as `#[path = <abs>] mod <stem>;`, as a derived group root's generated module list does.
+"""
+import ast
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import anchors  # noqa: E402
+import entry_lint  # noqa: E402
+import rust_src  # noqa: E402
+import rust_tests  # noqa: E402
+from anchors import Cfg, CfgOp, Ignore, IgnoreWhen, ListerError, TestFn  # noqa: E402
+
+HAVE_RUSTC = shutil.which("rustc") is not None
+MEMBER, ROOT, PROP_ROOT = "tests/acceptance/r_x.rs", "tests/acceptance/group_x.rs", "tests/property/group_x.rs"
+INCLUDE = 'include!(concat!(env!("OUT_DIR"), "/test_groups/{d}/x.rs"));'
+ROOT_TEXT = '#![expect(clippy::unwrap_used, reason = "test code")]\n' + INCLUDE.format(d="acceptance") + "\nmod entry;\n"
+PROP_ROOT_TEXT = ('#![expect(clippy::unwrap_used, reason = "test code")]\n' + INCLUDE.format(d="property")
+                  + '\n#[path = "../acceptance/entry/mod.rs"]\nmod entry;\n')
+
+ALLOWED = """use std::fmt;
+
+#[derive(Debug, PartialEq)]
+struct S {
+    v: u8,
+}
+
+#[expect(dead_code, reason = "fixture")]
+fn helper() -> &'static str {
+    let raw = r#"} { fn fake() {} }"#;
+    raw
+}
+
+const X: &str = concat!("a", "b");
+const A: u8 = 1;
+const B: bool = A != 2;
+
+#[test]
+fn plain() {
+    if B { let _ = (X, S { v: 1 }, fmt::Error); }
+}
+
+#[test]
+#[ignore = "slow ] still one string"]
+fn always() {}
+
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "needs a windows host"
+)]
+fn off_host() {}
+
+proptest! {
+    #![proptest_config(Config { cases: 4 })]
+    #[test]
+    fn prop_a(x in 0..3u8) {
+        if x > 9 { panic!("{}", "}"); }
+    }
+
+    #[test]
+    fn prop_b(y in 0..2u8) {}
+}
+
+proptest! {
+    #[test]
+    fn prop_c(z in 0..2u8) {}
+}
+
+/* #[test] fn in_comment() {} /* nested */ #[test] fn still_comment() {} */
+"""
+N1_UNCOMPILED = '#[derive(Debug, Deserialize, PartialEq)]\n#[serde(deny_unknown_fields)]\nstruct C {\n    v: u8,\n}\n'
+
+# refused shapes that compile: (stem, text, a name --list shows that a silent lister would miss)
+COMPILED_REFUSALS = [
+    ("r_inline", "mod m {\n    #[test]\n    fn t() {}\n}\n", "m::t"),
+    ("r_vis", "#[test]\npub(crate) fn t() {}\n", "t"),
+    ("r_paren", "proptest!(\n    #[test]\n    fn t(x in 0..1u8) {}\n);\n", "t"),
+    ("r_raw", "#[test]\nfn r#type() {}\n", "r#type"),
+]
+# C7-1: a member's `mod r1_b;` gives the top-level r1_b.rs's tests a second name
+R1_A, R1_B = "#[test]\nfn a() {}\nmod r1_b;\n", "#[test]\nfn t() {}\n"
+TOY_PROPTEST = """macro_rules! proptest {
+    (#![proptest_config($c:expr)] $($rest:tt)*) => { proptest! { $($rest)* } };
+    ($($(#[$m:meta])* fn $name:ident($($arg:ident in $s:expr),* $(,)?) $body:block)*) => {
+        $($(#[$m])* fn $name() { $(let $arg = $s.start;)* $body })*
+    };
+}
+"""
+
+REFUSALS = [  # (class, rel, text, line of the reported shape)
+    ("R1", MEMBER, "fn h() {\n    #[test]\n    fn t() {}\n}\n", 2),
+    ("R1", MEMBER, "struct S;\nimpl S {\n    #[test]\n    fn t() {}\n}\n", 3),
+    ("R1", MEMBER, "trait T {\n    #[test]\n    fn t() {}\n}\n", 2),
+    ("R1", MEMBER, "mod m {\n    #[test]\n    fn t() {}\n}\n", 2),
+    ("R1", MEMBER, "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n", 1),
+    ("R1", MEMBER, "fn h() {\n    m! {\n        #[test]\n        fn t() {}\n    }\n}\n", 3),
+    ("R1", MEMBER, "fn h() {\n    macro_rules! m {\n        ($n:ident) => {\n            #[test]\n"
+                   "            fn $n() {}\n        };\n    }\n}\n", 4),
+    ("R1", MEMBER, "proptest!(\n    #[test]\n    fn t(x in 0..1u8) {}\n);\n", 2),
+    ("R1", MEMBER, "mod m {\n    proptest! {\n        #[test]\n        fn t(x in 0..1u8) {}\n    }\n}\n", 3),
+    ("R1", MEMBER, "#[test]\npub(crate) fn t() {}\n", 1),
+    ("R1", MEMBER, "#[test]\npub fn t() {}\n", 1),
+    ("R1", MEMBER, '#[test]\nextern "C" fn t() {}\n', 1),
+    ("R1", MEMBER, "#[cfg_attr(unix, test)]\nfn t() {}\n", 1),
+    ("R1", MEMBER, '#[tokio::test(flavor = "current_thread")]\nasync fn t() {}\n', 1),
+    ("R1", ROOT, ROOT_TEXT + "#[test]\nfn t() {}\n", 4),
+    ("R2", MEMBER, "#[cfg(unix)]\n#[test]\nfn t() {}\n", 1),
+    ("R2", MEMBER, "#![cfg(unix)]\n#[test]\nfn t() {}\n", 1),
+    ("R2", MEMBER, "#[cfg(unix)]\nmod x;\n", 1),
+    ("R2", MEMBER, "#[test]\n#[cfg_attr(miri, ignore)]\nfn t() {}\n", 2),
+    ("R2", MEMBER, '#[test]\n#[cfg_attr(unix, ignore = "x")]\nfn t() {}\n', 2),
+    ("R2", MEMBER, "#[test]\n#[ignore]\nfn t() {}\n", 2),
+    ("R2", MEMBER, '#[ignore = "x"]\n#[test]\nfn t() {}\n', 1),
+    ("R2", MEMBER, "#[test]\n#[should_panic]\nfn t() {}\n", 2),
+    ("R2", MEMBER, "#[rstest]\nfn t() {}\n", 1),
+    ("R2", MEMBER, "#[derive(Arbitrary)]\nstruct S;\n", 1),
+    ("R2", MEMBER, "#[allow(dead_code)]\nfn h() {}\n", 1),
+    ("R2", MEMBER, '#[path = "a.rs"]\nmod p;\n', 1),
+    ("R2", ROOT, ROOT_TEXT.replace("mod entry;", '#[path = "../acceptance/r1_x.rs"]\nmod entry;'), 3),
+    ("R2", PROP_ROOT, PROP_ROOT_TEXT.replace("../acceptance/entry", "../../src/entry"), 3),
+    ("R2", PROP_ROOT, PROP_ROOT_TEXT.replace("../acceptance/entry/mod.rs", "/abs/entry/mod.rs"), 3),
+    ("R3", "tests/acceptance/r1_a.rs", R1_A, 3),
+    ("R3", MEMBER, "mod m {\n    fn h() {}\n}\n", 1),
+    ("R3", ROOT, ROOT_TEXT + "mod other;\n", 4),
+    ("R3", ROOT, ROOT_TEXT.replace("mod entry;", "mod helpers;"), 3),
+    ("R3", ROOT, ROOT_TEXT.replace("mod entry;", ""), 1),
+    ("R4", MEMBER, 'include!("x.rs");\n', 1),
+    ("R4", MEMBER, INCLUDE.format(d="acceptance") + "\n", 1),
+    ("R4", ROOT, ROOT_TEXT + INCLUDE.format(d="acceptance") + "\n", 4),
+    ("R4", MEMBER, "macro_rules! m {\n    () => {};\n}\n", 1),
+    ("R4", MEMBER, "::m! {\n    fn h() {}\n}\n", 1),
+    ("R4", MEMBER, "::proptest::proptest! {\n    fn h() {}\n}\n", 1),
+    ("R4", MEMBER, "proptest! {\n    #[test]\n    fn t(x in 0..1u8) {}\n    fn h() {}\n}\n", 4),
+    ("R5", MEMBER, "#[test]\nfn r#type() {}\n", 2),
+    ("R5", MEMBER, "#[test]\nfn t() {}\n#[test]\nfn t() {}\n", 4),
+]
+
+
+def listing(rel, text):
+    return [(f.id, f.ignore.when, f.proptest) for f in anchors.test_fns(rel, text)]
+
+
+class TestFnsGrammarTest(unittest.TestCase):
+    def test_allowed_rows_types_and_spans(self):
+        got = {f.path: f for f in anchors.test_fns(MEMBER, ALLOWED)}
+        self.assertEqual(list(got), ["plain", "always", "off_host", "prop_a", "prop_b", "prop_c"])
+        self.assertEqual(got["plain"], TestFn("plain", MEMBER + "::plain", Ignore(IgnoreWhen.NEVER), (19, 21), False))
+        self.assertEqual(got["always"].ignore, Ignore(IgnoreWhen.ALWAYS))
+        off = got["off_host"].ignore
+        self.assertEqual((off.when, off.cfg, off.cfg.text), (IgnoreWhen.OFF_HOST, Cfg(CfgOp.NOT, args=(Cfg(CfgOp.NAME, "windows"),)), "not(windows)"))
+        self.assertEqual((off.runs_on("windows"), off.runs_on("linux")), (True, False))
+        self.assertEqual((Ignore(IgnoreWhen.NEVER).runs_on("linux"), Ignore(IgnoreWhen.ALWAYS).runs_on("windows")), (True, False))
+        self.assertEqual([got[n].proptest for n in got], [False] * 3 + [True] * 3)
+        self.assertEqual(got["prop_a"].span, (37, 39))
+        self.assertEqual(listing(MEMBER, N1_UNCOMPILED), [])
+
+    def test_group_roots_list_nothing(self):
+        self.assertEqual(listing(ROOT, ROOT_TEXT), [])
+        self.assertEqual(listing(PROP_ROOT, PROP_ROOT_TEXT), [])
+        quoted = 'const T: &str = "include!(concat!(env!(\\"OUT_DIR\\")))";\n// include!("y.rs");\n#[test]\nfn t() {}\n'
+        self.assertEqual(listing(MEMBER, quoted), [(MEMBER + "::t", IgnoreWhen.NEVER, False)])
+
+    def test_each_refused_shape_names_its_class_and_line(self):
+        for cls, rel, text, line in REFUSALS:
+            with self.subTest(cls=cls, text=text):
+                with self.assertRaises(ListerError) as e:
+                    anchors.test_fns(rel, text)
+                self.assertEqual(e.exception.rel, rel)
+                self.assertRegex(str(e.exception), rf"^test lister: {re.escape(rel)}: .+ at line {line}: "
+                                                   rf"not in the test lister's grammar \({cls}\)$")
+                self.assertIsInstance(e.exception, ValueError)
+
+    def test_parse_cfg_only_the_grammar(self):
+        toks = rust_src.tokens("not(windows) unix not(unix) all(windows)")
+        self.assertEqual(anchors.parse_cfg(toks, 0, 4), Cfg(CfgOp.NOT, args=(Cfg(CfgOp.NAME, "windows"),)))
+        self.assertIsNone(anchors.parse_cfg(toks, 4, 5))
+        self.assertIsNone(anchors.parse_cfg(toks, 5, 9))
+        self.assertIsNone(anchors.parse_cfg(toks, 9, 13))
+        self.assertEqual((Cfg(CfgOp.NAME, "windows").on("windows"), Cfg(CfgOp.NAME, "windows").on("linux")), (True, False))
+
+    def test_split_item(self):
+        self.assertEqual(anchors.split_item("tests/a/r.rs::t"), ("tests/a/r.rs", "t"))
+        self.assertEqual(anchors.split_item("tests/a/r.rs::m::t"), ("tests/a/r.rs", "m::t"))
+        self.assertEqual(anchors.split_item("tests/test_a.py::Case::t"), ("tests/test_a.py", "Case::t"))
+        self.assertEqual(anchors.test_file("tests/a/r.rs::m::t"), "tests/a/r.rs")
+
+
+class ListerModulesTest(unittest.TestCase):
+    def test_lister_modules_are_anchors_transitive_skill_imports(self):
+        seen, todo = set(), ["anchors"]
+        while todo:
+            name = todo.pop()
+            seen.add(name)
+            tree = ast.parse((SCRIPTS / f"{name}.py").read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                    [node.module] if isinstance(node, ast.ImportFrom) and node.module else []
+                todo += [n for n in names if (SCRIPTS / f"{n}.py").exists() and n not in seen]
+        self.assertEqual(anchors.LISTER_MODULES[0], "anchors")
+        self.assertEqual(set(anchors.LISTER_MODULES), seen)
+
+    def test_anchors_imports_beside_older_scanner_modules(self):
+        d = Path(tempfile.mkdtemp(prefix="lister_old_"))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        shutil.copyfile(SCRIPTS / "anchors.py", d / "anchors.py")
+        (d / "rust_src.py").write_text("def tokens(text):\n    return []\n", encoding="utf-8")
+        (d / "rust_tests.py").write_text("DERIVED = ''\n", encoding="utf-8")
+        p = subprocess.run([sys.executable, "-c", "import anchors; print(anchors.property_file('F01', '.rs'))"],
+                           cwd=d, capture_output=True, text=True)
+        self.assertEqual(p.stdout.strip(), "tests/property/test_f01.rs", p.stderr)
+
+
+class ScannerPartsTest(unittest.TestCase):
+    def test_functions_attrs_and_unchanged_keys(self):
+        text = '#[test]\n#[ignore = "a ] b"]\npub async fn t() {}\n#[cfg_attr(\n  unix,\n  ignore)]\nconst fn h() {}\nfn n() {}\n'
+        toks = rust_src.tokens(text)
+        fns = rust_src.functions(toks)
+        self.assertEqual([(f["name"], f["test"], f["line"]) for f in fns], [("t", True, 3), ("h", False, 7), ("n", False, 8)])
+        self.assertEqual([[toks[a][2] for a, _ in f["attrs"]] for f in fns], [[1, 2], [4], []])
+        self.assertEqual([f["attrs"] for f in fns], [rust_src.item_attrs(toks, f["start"]) for f in fns])
+        self.assertTrue(all(toks[a][1] == "#" and toks[b][1] == "]" for f in fns for a, b in f["attrs"]))
+
+    def test_mod_items_and_mod_decls(self):
+        toks = rust_src.tokens('mod x;\npub mod y;\nmod z { }\n#[path = ".."]\nmod w;\n')
+        self.assertEqual([(toks[i][2], n, k) for i, n, k in rust_src.mod_items(toks)],
+                         [(1, "x", "decl"), (2, "y", "decl"), (3, "z", "inline"), (5, "w", "decl")])
+        self.assertEqual(rust_src.mod_decls(toks), ["x", "y", "w"])
+
+    def test_depth_is_public(self):
+        toks = rust_src.tokens("fn f() { g([1, (2)]) }")
+        self.assertEqual(rust_src.depth(toks, 0, 6), 1)
+        self.assertFalse(hasattr(rust_src, "_depth"))
+
+    def test_derived_include_moved_beside_its_data(self):
+        for rel in (ROOT, PROP_ROOT, MEMBER, "tests/acceptance/group_x.py", "src/group_y.rs"):
+            self.assertEqual(rust_tests.derived_include(rel), entry_lint.derived_include(rel), rel)
+        self.assertEqual(rust_tests.derived_include(ROOT), INCLUDE.format(d="acceptance"))
+        self.assertIsNone(rust_tests.derived_include(MEMBER))
+        twice = ROOT_TEXT + INCLUDE.format(d="acceptance") + "\n"
+        self.assertEqual(rust_tests.strip_derived_include(ROOT, twice),
+                         twice.replace(INCLUDE.format(d="acceptance"), "", 1))
+        self.assertEqual(rust_tests.strip_derived_include(MEMBER, twice), twice)
+
+
+@unittest.skipUnless(HAVE_RUSTC, "rustc not on PATH")
+class FixtureBinaryTest(unittest.TestCase):
+    """Each allowed id, and each compiled refusal's missed name, as libtest names it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp(prefix="lister_bin_"))
+        members = {"r_ok": ALLOWED, "r1_a": R1_A, "r1_b": R1_B, **{s: t for s, t, _ in COMPILED_REFUSALS}}
+        root = TOY_PROPTEST
+        for stem, text in members.items():
+            (cls.dir / f"{stem}.rs").write_text(text, encoding="utf-8")
+            root += f'#[path = "{(cls.dir / stem).as_posix()}.rs"]\nmod {stem};\n'
+        (cls.dir / "group.rs").write_text(root, encoding="utf-8")
+        exe = cls.dir / ("group.exe" if os.name == "nt" else "group")
+        b = subprocess.run(["rustc", "--test", "--edition", "2021", "-A", "warnings", "group.rs", "-o", exe.name],
+                           cwd=cls.dir, capture_output=True, text=True)
+        if b.returncode:
+            raise AssertionError(b.stderr[-2000:])
+
+        def names(*flags):
+            out = subprocess.run([str(exe), "--list", *flags], capture_output=True, text=True).stdout
+            return {ln[:-len(": test")] for ln in out.splitlines() if ln.endswith(": test")}
+        cls.listed, cls.ignored = names(), names("--ignored")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def test_allowed_ids_are_the_binary_names(self):
+        fns = anchors.test_fns("tests/acceptance/r_ok.rs", ALLOWED)
+        self.assertEqual({"r_ok::" + f.path for f in fns}, {n for n in self.listed if n.startswith("r_ok::")})
+        host = "windows" if os.name == "nt" else "linux"
+        self.assertEqual({"r_ok::" + f.path for f in fns if not f.ignore.runs_on(host)},
+                         {n for n in self.ignored if n.startswith("r_ok::")})
+
+    def test_refused_shapes_hold_names_a_silent_lister_would_miss(self):
+        for stem, text, missed in COMPILED_REFUSALS:
+            with self.subTest(stem=stem):
+                self.assertIn(f"{stem}::{missed}", self.listed)
+                self.assertRaises(ListerError, anchors.test_fns, f"tests/acceptance/{stem}.rs", text)
+        self.assertTrue({"r1_a::a", "r1_a::r1_b::t", "r1_b::t"} <= self.listed, self.listed)
+        self.assertEqual(listing("tests/acceptance/r1_b.rs", R1_B), [("tests/acceptance/r1_b.rs::t", IgnoreWhen.NEVER, False)])
+
+
+if __name__ == "__main__":
+    unittest.main()

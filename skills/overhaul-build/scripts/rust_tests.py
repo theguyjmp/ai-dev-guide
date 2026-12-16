@@ -13,6 +13,7 @@ callers turn it into the cargo command through `Target`.
 """
 from __future__ import annotations
 
+import posixpath
 import re
 import sys
 import tomllib
@@ -34,6 +35,19 @@ def member_area(stem: str, areas) -> str | None:
     rest = stem.removeprefix(MEMBER_LEAD)
     fits = [a for a in areas if rest.startswith(a)]
     return max(fits, key=len) if fits else None
+
+
+def derived_include(rel):
+    """A derived group root's one `include!` (DERIVED); None for any other file."""
+    m = DERIVED_ROOT.fullmatch(posixpath.splitext(posixpath.basename(rel))[0])
+    folder = posixpath.basename(posixpath.dirname(rel))
+    return f'{DERIVED}{folder}/{m.group(1)}.rs"));' if m else None
+
+
+def strip_derived_include(rel, text):
+    """`text` less its derived include (once, its line kept)."""
+    own = derived_include(rel)
+    return text.replace(own, "", 1) if own else text
 
 
 @dataclass(frozen=True)
