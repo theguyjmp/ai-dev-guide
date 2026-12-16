@@ -150,6 +150,9 @@ def state(needs):
     (repo / ".overhaul" / "state.json").write_text(json.dumps({"functions": fns}))
 def pending():
     return sorted(p.name for p in req.iterdir()) if req.is_dir() else []
+def round_ended():  # end_after_round: stop once a live round has ended with no request, not at the wait cap
+    log = repo / ".overhaul" / "supervise.log"
+    return SC.get("end_after_round") and log.exists() and re.search(r"live round L\d+: ", log.read_text(encoding="utf-8"))
 if runs == 0:
     state(SC["needs"])
     if SC.get("land_during"):  # a land moves main after the plan-fix branch was cut
@@ -161,7 +164,7 @@ if runs == 0:
         git(repo, "add", "landed.txt")
         git(repo, "commit", "-q", "-m", "S03: land")
     end = time.time() + SC.get("wait", 60)
-    while time.time() < end and not pending():
+    while time.time() < end and not pending() and not round_ended():
         time.sleep(0.05)
 got = pending()
 note("requests", names=got)
@@ -225,7 +228,7 @@ class Live(ts.Toy):
         self.assertIn("round 1: no plan fix succeeded (S01)", self.log())
 
     def test_a_red_plan_land_keeps_main_and_leaves_the_row_to_exit3(self):
-        sup = self.live(exits=[3], needs=["S01"], kinds={"S01": "acceptance"})
+        sup = self.live(exits=[3], needs=["S01"], kinds={"S01": "acceptance"}, end_after_round=True)
         sup.plan_land_cmd = [sys.executable, "-c", ts.PlanLandGate.RED]
         head = ts.git(self.repo, "rev-parse", "main")
         sup.supervise()
