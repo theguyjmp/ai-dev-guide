@@ -50,7 +50,10 @@ INLINED = """fn linear(dir: &std::path::Path, extra: &Value) {
     entry::ok(dir, "part.pattern_linear", &p);
 }
 """
-KIT_CALLER = "fn linear(dir: &std::path::Path, extra: &Value) {\n    entry::shapes::patterned_cylinder(dir, DOC, \"part.pattern_linear\", extra);\n}\n"
+KIT_CALLER = """fn linear(dir: &std::path::Path, extra: &Value) {
+    entry::shapes::patterned_cylinder(dir, DOC, "part.pattern_linear", extra);
+}
+"""
 
 
 def git(cwd, *args):

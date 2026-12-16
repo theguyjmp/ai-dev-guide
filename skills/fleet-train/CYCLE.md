@@ -21,7 +21,7 @@ A check enforces their currency in the verifier's bookkeeping push.
 ## The owners index and the duplicate check
 The owners index (overhaul-build `index_api.py`) is regenerated on EVERY push; `--check` runs in quality.
 Before adding ANY public item a writer finds its owner with `index_api.py --find "<purpose words>"`, never a raw grep.
-The index lists test helpers; the gate fails one another test file already has: move it to the kit.
+The index lists test helpers; the gate fails a helper another test file or kit already has (name and signature, body or call sequence; a name alone is a hint): call it, or move it to the kit.
 A writer names in its commit each owner reused.
 `rules_gate.py` (`dup_problems`; writer floor, pre-push, quality stage) fails a public item named like another module's.
 It also fails a function grown into a near copy of a sibling, beyond the shrink-only debt (`dups`).

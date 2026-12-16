@@ -188,11 +188,12 @@ def copies(repo, base, changed, kits=()):
     cands, out = owners(tree, new, test_code), []
     for path, it in new:
         b = tree.body(path, it["name"])
-        words = {c.rstrip("!") for c in (b.calls or ())} or {t for t in b.shape or () if re.fullmatch(r"[A-Za-z_]\w*", t)}
+        words = {c.rstrip("!") for c in b.calls or ()} or {t for t in b.shape or () if t.isidentifier()}
         near = tree.holding(words) if words else set()
         hits = sorted({(opath, owner["line"], oname, how) for opath, oname, okey in cands
                        if opath != path and (oname == it["name"] or opath in near)
-                       and (owner := tree.helpers(opath).get(oname)) and (how := match(tree, path, it, opath, oname, okey))},
+                       and (owner := tree.helpers(opath).get(oname))
+                       and (how := match(tree, path, it, opath, oname, okey))},
                       key=lambda h: (h[3] == SAME_NAME, h))
         if hits:
             out.append(Copy(path, it["name"], hits[0][0], hits[0][1], hits[0][2], hits[0][3], len(hits) - 1))
