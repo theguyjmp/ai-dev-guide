@@ -47,6 +47,20 @@ OK, RED = "PLAN LAND OK", "PLAN LAND RED"
 LOCK_NAME = "plan_land.lock"
 LOCK_WAIT_S = 6 * 3600.0
 LOCK_NOTE_S = 60.0
+LOCK_ENV = "OVERHAUL_PLAN_LAND_LOCK"  # the pid of a holder that runs this script under its own hold
+
+
+def held_by_caller(repo: Path) -> bool:
+    """True when the caller holds the plan_land lock and handed it down: LOCK_ENV and the lock file name the same live
+    pid. supervise's plan land runs plan_land.py --tests-only under its hold, where acquiring waited 6 h on itself."""
+    pid = os.environ.get(LOCK_ENV, "")
+    if not pid.isdigit():
+        return False
+    try:
+        holder = Path(land.lock_path(str(repo), LOCK_NAME)).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return re.search(rf"\bpid {pid}\b", holder) is not None and land.pid_alive(int(pid))
 
 
 def load_conf(tree: Path) -> dict:
@@ -290,8 +304,9 @@ def main(argv: list[str] | None = None) -> int:
         m = re.search(r"branch (\S+) pid (\d+)", holder)
         print(f"waiting for plan_land of {m.group(1) if m else '?'} (pid {m.group(2) if m else '?'})", flush=True)
 
-    if not land.acquire_lock(str(repo), wait=LOCK_WAIT_S, owner=f"plan_land.py branch {a.branch}", name=LOCK_NAME,
-                             on_wait=note, every=LOCK_NOTE_S):
+    inherited = held_by_caller(repo)
+    if not inherited and not land.acquire_lock(str(repo), wait=LOCK_WAIT_S, owner=f"plan_land.py branch {a.branch}",
+                                               name=LOCK_NAME, on_wait=note, every=LOCK_NOTE_S):
         print(f"{RED}: {a.branch}: plan_land lock busy", flush=True)
         return 1
     try:
@@ -301,7 +316,8 @@ def main(argv: list[str] | None = None) -> int:
             ok, why = fast_forward(repo, a.branch, a.main)
             code, line = (0, f"{line}; {why}") if ok else (1, f"{RED}: {a.branch}: fast-forward {why}")
     finally:
-        land.release_lock(str(repo), LOCK_NAME)
+        if not inherited:
+            land.release_lock(str(repo), LOCK_NAME)
     print(line, flush=True)
     return code
 

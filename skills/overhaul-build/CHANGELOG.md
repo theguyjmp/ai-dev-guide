@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## A plan land no longer waits on its own lock, 2026-12-16
+`Supervisor.land_plan` holds `plan_land.lock` and then runs `plan_land.py --tests-only`, which waited up to 6 h for that
+same lock: every Exit-3 plan round hung, and test_supervise ran past 15 min. The holder now hands the lock down
+(`plan_land.LOCK_ENV` = its pid); `plan_land.held_by_caller` accepts it only when the lock file names that live pid, and
+the child then neither takes nor releases it. A live round's plan_land still takes the lock itself. supervise's lock
+owner names `branch <b>`, so the wait note reads it. Tests: test_plan_land (2 new), test_supervise (1 new).
+
 ## Rule brevity pass 2026-12-13
 SKILL.md and overhaul-difference/SKILL.md: every rule is at most 19 words. Long rules split in two; commands moved into code blocks, stack tools and supervise exit codes into tables. Dropped detail: "a red main is BAD" (verdict.py states it), the `.overhaul/state.json` attempts note (drive.py), "the function goes needs-plan" on an over-budget brief (Exit 3 intro), "with a brief it generates" (drive.py intro), `start_build` (beside `keep_branch`). The RULE ZERO block is one line; its sentence that every brief quotes it is gone. List items fell from 87 to 39: commands, exit codes and stack tools are in code blocks and tables, details in prose.
 

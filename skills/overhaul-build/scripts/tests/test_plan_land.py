@@ -154,20 +154,50 @@ class Cli(unittest.TestCase):
     def test_a_second_run_waits_for_the_first_instead_of_running_in_parallel(self):
         self.branch("plan/one", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
         import land
-        import time
         self.assertTrue(land.acquire_lock(str(self.repo), 5, "plan_land.py branch plan/first", plan_land.LOCK_NAME))
         p = subprocess.Popen([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
                               "plan/one", "--tests-only", "--timeout", "120"], stdout=subprocess.PIPE, text=True)
         try:
-            time.sleep(2)
+            first = p.stdout.readline()  # its wait note: it reached the held lock
             self.assertIsNone(p.poll(), "ran while the lock was held")
         finally:
             land.release_lock(str(self.repo), plan_land.LOCK_NAME)
-        out = p.communicate(timeout=120)[0]
+        out = first + p.communicate(timeout=120)[0]
         self.assertEqual(p.returncode, 0, out)
         self.assertIn(f"waiting for plan_land of plan/first (pid {os.getpid()})", out)
         self.assertIn("PLAN LAND OK", out)
         self.assertFalse(os.path.exists(land.lock_path(str(self.repo), plan_land.LOCK_NAME)))
+
+    def test_a_holder_hands_its_lock_to_the_plan_land_it_runs(self):
+        self.branch("plan/held", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
+        import land
+        lp = land.lock_path(str(self.repo), plan_land.LOCK_NAME)
+        self.assertTrue(land.acquire_lock(str(self.repo), 5, "supervise round 1 branch plan/held", plan_land.LOCK_NAME))
+        self.addCleanup(land.release_lock, str(self.repo), plan_land.LOCK_NAME)
+        p = subprocess.run([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
+                            "plan/held", "--tests-only", "--timeout", "120"], capture_output=True, text=True,
+                           env={**os.environ, plan_land.LOCK_ENV: str(os.getpid())})
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertNotIn("waiting for plan_land", p.stdout)
+        self.assertIn("PLAN LAND OK", p.stdout)
+        self.assertTrue(os.path.exists(lp), "the child released its caller's lock")
+
+    def test_only_the_lock_holders_own_pid_is_handed_down(self):
+        import land
+        lp = Path(land.lock_path(str(self.repo), plan_land.LOCK_NAME))
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        me = os.getpid()
+        cases = {"no lock": (None, str(me), False), "no env": (me, None, False),
+                 "another pid": (me, str(me + 1), False), "the holder": (me, str(me), True),
+                 "a dead holder": (999999, "999999", False)}
+        for name, (holder, env, want) in cases.items():
+            lp.unlink(missing_ok=True)
+            if holder is not None:
+                lp.write_text(f"supervise round 1 branch b pid {holder} since now\n")
+            with mock.patch.dict(os.environ, {plan_land.LOCK_ENV: env} if env else {}):
+                if env is None:
+                    os.environ.pop(plan_land.LOCK_ENV, None)
+                self.assertEqual(plan_land.held_by_caller(self.repo), want, name)
 
     def test_a_dead_holders_lock_is_broken(self):
         self.branch("plan/two", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})

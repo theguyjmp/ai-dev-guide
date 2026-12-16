@@ -411,6 +411,16 @@ class PlanLandGate(Toy):
         self.assertEqual(git(self.repo, "rev-parse", "main"), head)
         self.assertEqual(self.calls("reset"), [])
 
+    def test_the_plan_land_child_runs_under_the_rounds_lock_never_waiting_on_it(self):
+        self.make(exits=[3, 0], needs=["S01"], kinds={"S01": "acceptance"})
+        sup = self.sup()
+        held = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import plan_land; "
+                "r = Path(sys.argv[sys.argv.index('--repo') + 1]); ok = plan_land.held_by_caller(r); "
+                "print('PLAN LAND OK: held' if ok else 'PLAN LAND RED: not held'); sys.exit(0 if ok else 1)")
+        sup.plan_land_cmd = [sys.executable, "-c", held, str(Path(supervise.__file__).parent)]
+        self.assertEqual(sup.supervise(), 0, self.log())
+        self.assertIn("plan_land plan/fixes-r1: PLAN LAND OK: held", self.log())
+
     def test_a_green_plan_land_is_logged_before_main_moves(self):
         self.make(exits=[3, 0], needs=["S01"], kinds={"S01": "acceptance"})
         self.assertEqual(self.sup().supervise(), 0, self.log())

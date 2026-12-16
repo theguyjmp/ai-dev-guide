@@ -176,13 +176,15 @@ class Supervisor:
             raise Stop(f"git {' '.join(args[:3])}: {last_line(p.stderr + p.stdout)}")
         return p.stdout
 
-    def run(self, cmd: list[str], out: Path, cwd: Path | None = None, timeout: float | None = None) -> tuple[int, str]:
-        """cmd in the foreground, output to out; (exit code, last line)."""
+    def run(self, cmd: list[str], out: Path, cwd: Path | None = None, timeout: float | None = None,
+            extra: dict[str, str] | None = None) -> tuple[int, str]:
+        """cmd in the foreground, output to out, extra added to its environment; (exit code, last line)."""
         out.parent.mkdir(parents=True, exist_ok=True)
+        env = {**self.child_env(cmd), **(extra or {})}
         try:
             with open(out, "wb") as fo:
                 p = subprocess.run(cmd, check=False, cwd=cwd or self.repo, stdin=subprocess.DEVNULL, stdout=fo,
-                                   stderr=subprocess.STDOUT, env=worker.env(cmd, self.child_env(cmd)), timeout=timeout)
+                                   stderr=subprocess.STDOUT, env=worker.env(cmd, env), timeout=timeout)
         except FileNotFoundError as e:
             raise Stop(f"cannot start {cmd[0]}: {e}") from e
         except subprocess.TimeoutExpired:
@@ -485,12 +487,13 @@ class Supervisor:
                 continue
         return False
 
-    def plan_tests(self, branch: str, merge_wt: Path, work: Path, rnd: int | str) -> None:
+    def plan_tests(self, branch: str, merge_wt: Path, work: Path, rnd: int | str, held: bool = False) -> None:
         """plan_land.py --tests-only on the merged branch: the proven acceptance tests the plan commit can break.
-        Red: Stop, main never moves (pilot 2026-11-10: phase-10 stubs failed proven tests, main red 03:30-05:20)."""
+        Red: Stop, main never moves (pilot 2026-11-10: phase-10 stubs failed proven tests, main red 03:30-05:20).
+        held: this call runs under our plan_land lock (land_plan), handed to the child so it does not wait on us."""
         code, line = self.run([*self.plan_land_cmd, "--repo", str(self.repo), "--branch", branch, "--main", self.main,
                                "--wt", str(merge_wt), "--tests-only", "--timeout", f"{self.test_timeout:.0f}"],
-                              work / "plan-land.txt")
+                              work / "plan-land.txt", extra={plan_land.LOCK_ENV: str(os.getpid())} if held else None)
         self.log(f"plan_land {branch}: {line}")
         if code:
             raise Stop(f"round {rnd}: {branch} fails proven tests (main would go red): {line}")
@@ -634,7 +637,7 @@ class Supervisor:
         """land_plan_unlocked under plan_land.py's per-repo lock, so a live round, the manager's plan_land and an
         agent's plan_land never race to fast-forward main (pilot 2026-11-10 22:33: 3 plan lands at once)."""
         repo = str(self.repo)
-        if not plan_land.land.acquire_lock(repo, wait=3600.0, owner=f"supervise round {rnd} {branch}",
+        if not plan_land.land.acquire_lock(repo, wait=3600.0, owner=f"supervise round {rnd} branch {branch}",
                                            name=plan_land.LOCK_NAME,
                                            on_wait=lambda who: self.log(f"round {rnd}: waiting for plan_land of {who}")):
             raise Stop(f"round {rnd}: plan_land lock busy for an hour")
@@ -652,7 +655,7 @@ class Supervisor:
         if code or not line.startswith("PLAN OK"):
             raise Stop(f"round {rnd}: {branch} is not PLAN OK: {line}")
         self.static_gates(branch, merge_wt, work, rnd)
-        self.plan_tests(branch, merge_wt, work, rnd)
+        self.plan_tests(branch, merge_wt, work, rnd, held=True)
         self.fast_forward(branch)
         self.log(f"main -> {branch} {self.git('rev-parse', '--short=12', 'HEAD').strip()}")
         out = work / "validate-run.txt"
