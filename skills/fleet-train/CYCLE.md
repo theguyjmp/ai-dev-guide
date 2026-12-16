@@ -19,7 +19,9 @@ Generate such files from the files that exist; agents never hand-edit them; a br
 A check enforces their currency in the verifier's bookkeeping push.
 
 ## The owners index and the duplicate check
-The owners index (overhaul-build `index_api.py`) is regenerated on EVERY push; `--check` runs in quality.
+The owners index (overhaul-build `index_api.py`) is generated at land only: the landing step regenerates it on the
+rebased tree as the push's last commit. Writers never commit it (a writer commit touching it refuses), so it can neither
+go stale nor conflict; old regen commits on a branch are dropped before its rebase (specified in the shipped scripts).
 Before adding ANY public item a writer finds its owner with `index_api.py --find "<purpose words>"`, never a raw grep.
 A writer names in its commit each owner reused.
 `rules_gate.py` (`dup_problems`; writer floor, pre-push, quality stage) fails a public item named like another module's.
@@ -152,6 +154,12 @@ The verifier lifts it once the head with the fix is green; never unhold beside a
 
 ## Writer: the affected checks, then push
 One script is the only push path; cloud and local writers run the same one.
+One floor: `PUSH_CHECK_ONLY=1 bash push.sh ...` runs every check of that path and pushes nothing (last line `CHECKED`).
+Briefs point at it; a brief never lists its own checks, which drift from the push's and turn into reds at landing.
+One landing step: every push that lands, local or cloud, goes through the same landing review on its range rebased
+onto `integ`'s tip (caps and size scans, spec limits, the duplicate verdict, compiles of what integ changed under it).
+A push rebased after its check is rechecked there, never landed on the check of an older base (specified: the shipped
+`push.sh` hands the CAS straight to `trunk.py push`; the cloud collector's `review_dup` is the step to extend).
 1. Clean tree; rebase onto `integ` (a conflict refuses); refuse unformatted files.
 2. Selection is specified: the shipped `finish.py` runs only the `--tests` it is given and its path pins.
 3. The checks run cheapest first, against the trunk commit it rebased onto.

@@ -89,6 +89,16 @@ with tempfile.TemporaryDirectory() as d:
     check("a changed patch is never reused: the checks run again", r.returncode == 0 and checks() == 5,
           (r.returncode, checks(), r.stdout[-300:]))
 
+    # the one floor: a check-only run runs every check and pushes nothing; the push after it reuses that check
+    work("g", "g\n")
+    r = push("g", PUSH_CHECK_ONLY="1")
+    check("PUSH_CHECK_ONLY=1 runs the checks, ends CHECKED and pushes nothing", r.returncode == 0 and checks() == 6
+          and r.stdout.strip().splitlines()[-1].startswith("CHECKED g ")
+          and "g.txt" not in git(repo, "ls-tree", "--name-only", "integ"), (r.returncode, checks(), r.stdout[-300:]))
+    r = push("g", PUSH_CHECKED="1")
+    check("the push after a check-only run reuses its checks", r.returncode == 0 and checks() == 6
+          and "g.txt" in git(repo, "ls-tree", "--name-only", "integ"), (r.returncode, checks(), r.stdout[-300:]))
+
     # a skill sync lands mid-check: the push keeps running the scripts it started on (its pinned copy)
     work("f", "f\n")
     real_trunk = (kit / "trunk.py").read_bytes()
