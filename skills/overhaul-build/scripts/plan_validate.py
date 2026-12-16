@@ -608,7 +608,7 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
         mine = bare(r["id"])
         if r.get("st") == "proven":  # its test is already green: no builder lands it again
             continue
-        for item, _ in r.get("tests") or []:
+        for item, name in r.get("tests") or []:
             rel = anchors.test_file(item)
             try:
                 text = (repo / rel).read_text(encoding="utf-8", errors="replace")
@@ -616,7 +616,7 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
                 continue
             alone = sharing[rel] == {mine}
             head = head_comment(text) if alone else ""
-            flat = head + "\n" + comment_text(test_block(rel, text, item).splitlines())
+            flat = head + "\n" + comment_text(test_block(rel, text, f"{rel}::{name}").splitlines())
             for named in dict.fromkeys(GREEN_WITH.findall(flat)):
                 if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
                     problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, "
