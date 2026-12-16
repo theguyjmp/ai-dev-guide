@@ -2,8 +2,9 @@
 fixture. Run from the scripts dir:  py -3 -m unittest tests.test_rust
 
 The cargo cases build a toy workspace in a temp dir (root package `shop` with bin `shop` and [[test]] targets, plus
-`crates/core` = shop-core) and skip when cargo is not on PATH. No crates are downloaded: the property files define a
-tiny local `proptest!` macro, so the plan compiles offline.
+`crates/core` = shop-core) and skip when cargo is not on PATH. No crates are downloaded: `crates/proptest` stands in
+for the proptest crate (its `proptest!` runs each case of a range), so the plan compiles offline and its property
+files are written as against the real crate.
 """
 import os
 import shutil
@@ -57,13 +58,9 @@ fn main() {
     todo!("shop sum A B")
 }
 """
-ENTRY = """#![allow(dead_code)]
-use std::process::{Command, Output};
-
-pub fn shop(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_shop")).args(args).output().expect("run shop")
-}
-"""
+RUN_SHOP = 'Command::new(env!("CARGO_BIN_EXE_shop")).args(args).output().expect("run shop")'  # the built binary
+DOOR = "use std::process::{Command, Output};\n\npub fn shop(args: &[&str]) -> Output {\n    " + RUN_SHOP + "\n}\n"
+ENTRY = "#![allow(dead_code)]\n" + DOOR
 ADD = """use shop_core::add;
 
 #[test]
@@ -71,15 +68,16 @@ fn adds_two() {
     assert_eq!(add(2, 3), 5);
 }
 """
-SUM = """mod entry;
-
-#[test]
+SUMS_TWO = """#[test]
 fn sums_two() {
     let out = entry::shop(&["sum", "2", "3"]);
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "5");
 }
 """
+# A member's `mod entry;` (R3, C7-1): the grammar names no child module, so this per-file-root layout is refused
+ENTRY_SUM = "mod entry;\n\n" + SUMS_TWO
+SUM = DOOR + "\n" + SUMS_TWO.replace("entry::shop", "shop")  # its own [[test]] target, the door in the file: listed
 PROP_MACRO = """macro_rules! proptest {
     ($(#[test] fn $name:ident($arg:ident in $strat:expr) $body:block)*) => {
         $(#[test] fn $name() { for $arg in $strat { $body } })*
@@ -89,16 +87,29 @@ PROP_MACRO = """macro_rules! proptest {
 """
 # A2b build ruling 1: the lister refuses the local macro (a `#[test]` in a `macro_rules!` body, R1)
 REFUSED_MACRO = "test lister: {rel}: the attribute `#[test..]` at line 2: not in the test lister's grammar (R1)"
-# A member's `mod entry;` (R3, C7-1): the grammar names no child module, so the per-file-root layout is refused too
-REFUSED_SUM = "test lister: tests/acceptance/sum.rs: the decl `mod entry` at line 1: not in the test lister's grammar (R3)"
-PROP_F01 = PROP_MACRO + """proptest! {
+PROPTEST_CRATE = """//! A stand-in for the proptest crate, offline: `proptest!` runs its body for each value of a range.
+
+#[macro_export]
+macro_rules! proptest {
+    ($(#[test] fn $name:ident($arg:ident in $strat:expr) $body:block)*) => {
+        $(#[test] fn $name() { for $arg in $strat { $body } })*
+    };
+}
+
+pub mod prelude {
+    pub use crate::proptest;
+}
+"""
+PROPTEST_TOML = '[package]\nname = "proptest"\nversion = "0.1.0"\nedition = "2021"\n'
+PROPTEST_USE = "use proptest::prelude::*;\n\n"
+F01_BLOCK = """proptest! {
     #[test]
     fn add_commutes(a in 0i64..5) {
         assert_eq!(shop_core::add(a, 1), shop_core::add(1, a));
     }
 }
 """
-PROP_F02 = PROP_MACRO + """proptest! {
+F02_BLOCK = """proptest! {
     #[test]
     fn sum_prints(a in 0i64..3) {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_shop"))
@@ -107,6 +118,7 @@ PROP_F02 = PROP_MACRO + """proptest! {
     }
 }
 """
+PROP_F01, PROP_F02 = PROPTEST_USE + F01_BLOCK, PROPTEST_USE + F02_BLOCK
 ARCH = """# Architecture
 
 ## Module core
@@ -132,6 +144,12 @@ Multi-store writes: -
 Boundaries: -
 Domain rules: -
 """
+BUILT_LIB = "/// The sum of two amounts.\npub fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n"
+BUILT_MAIN = """fn main() {
+    let args: Vec<i64> = std::env::args().skip(2).map(|a| a.parse().expect("a number")).collect();
+    println!("{}", shop_core::add(args[0], args[1]));
+}
+"""
 R1 = "| F01 | 1 | core | - | `lib: shop_core::add` | tests/acceptance/add.rs::adds_two | planned | crates/core/src/lib.rs | stub |"
 R2 = "| F02 | 1 | app | F01 | `cli: shop sum A B` | tests/acceptance/sum.rs::sums_two | planned | src/main.rs | stub |"
 COMMANDS = {
@@ -149,7 +167,7 @@ def table(*rows):
 
 
 def cargo_toml(targets=TARGETS):
-    return ROOT_TOML + "".join(f'\n[[test]]\nname = "{Path(t).stem}"\npath = "{t}"\n' for t in targets)
+    return ROOT_TOML + '\n[dev-dependencies]\nproptest = { path = "crates/proptest" }\n' + "".join(f'\n[[test]]\nname = "{Path(t).stem}"\npath = "{t}"\n' for t in targets)
 
 
 def toml(**over):
@@ -174,8 +192,8 @@ class RustSrcTest(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix="rs_src_"))
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         write(d, {"a.rs": "fn f() -> i32 { 1 } // todo!()\n", "b.rs": "fn f() -> i32 { unimplemented!() }\n",
-                  "tests/property/p.rs": PROP_F01.removeprefix(PROP_MACRO) + "#[test]\nfn outside() {}\n",
-                  "tests/property/m.rs": PROP_F01 + "#[test]\nfn outside() {}\n"})
+                  "tests/property/p.rs": F01_BLOCK + "#[test]\nfn outside() {}\n",
+                  "tests/property/m.rs": PROP_MACRO + F01_BLOCK + "#[test]\nfn outside() {}\n"})
         self.assertFalse(pv.rust_stubbed(d / "a.rs"))
         self.assertTrue(pv.rust_stubbed(d / "b.rs"))
         self.assertEqual(pv.proptest_tests(d, "tests/property/p.rs"), 1)
@@ -216,9 +234,9 @@ class RustPathsTest(unittest.TestCase):
     def test_entry_match_reads_rust_cli_and_lib_tests(self):
         d = Path(tempfile.mkdtemp(prefix="rs_em_"))
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        write(d, {"tests/acceptance/add.rs": ADD, "tests/acceptance/sum.rs": SUM,
+        write(d, {"tests/acceptance/add.rs": ADD, "tests/acceptance/sum.rs": ENTRY_SUM,
                   "tests/acceptance/entry/mod.rs": ENTRY,
-                  "tests/acceptance/bare.rs": SUM.replace("mod entry;", "mod entry {\n    pub fn shop(_: &[&str]) "
+                  "tests/acceptance/bare.rs": ENTRY_SUM.replace("mod entry;", "mod entry {\n    pub fn shop(_: &[&str]) "
                                                           "-> std::process::Output { todo!() }\n}")})
         def row(entry, item):
             return {"line": 3, "id": "F01", "entry": entry, "tests": [(item, item.split("::")[1])]}
@@ -244,7 +262,7 @@ class RustPathsTest(unittest.TestCase):
 
 
 GROUP_ROOT = '//! Acceptance tests: one target, one module per test file.\n\nmod entry;\n\nmod sum;\nmod sub;\n'
-GROUPED_SUM = SUM.replace("mod entry;", "use crate::entry;")
+GROUPED_SUM = ENTRY_SUM.replace("mod entry;", "use crate::entry;")
 GROUPED_TOML = ROOT_TOML + ('\n[[test]]\nname = "acceptance"\npath = "tests/acceptance/group.rs"\n'
                             '\n[[test]]\nname = "add"\npath = "tests/acceptance/add.rs"\n')
 
@@ -497,7 +515,8 @@ class RustPlanTest(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix="pv_rust_"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         base = {"Cargo.toml": cargo_toml(), "crates/core/Cargo.toml": CORE_TOML, "crates/core/src/lib.rs": CORE_LIB,
-                "src/main.rs": MAIN, "tests/acceptance/entry/mod.rs": ENTRY, "tests/acceptance/add.rs": ADD,
+                "crates/proptest/Cargo.toml": PROPTEST_TOML, "crates/proptest/src/lib.rs": PROPTEST_CRATE,
+                "src/main.rs": MAIN, "tests/acceptance/add.rs": ADD,
                 "tests/acceptance/sum.rs": SUM, "tests/property/test_f01.rs": PROP_F01,
                 "tests/property/test_f02.rs": PROP_F02, "spec/ARCHITECTURE.md": ARCH,
                 "spec/FUNCTIONS.md": functions or table(R1, R2),
@@ -509,12 +528,21 @@ class RustPlanTest(unittest.TestCase):
     def problems(self, root, **kw):
         return pv.validate(root, **kw)[0]
 
-    def test_fixture_plan_is_refused_only_by_the_lister_grammar(self):
-        # A2b build ruling 1: sum.rs (R3) and the local-macro property files (R1) stay refused, one line each
+    def test_fixture_plan_passes(self):
         root = self.make(toml_text=toml())
-        self.assertEqual(sorted(self.problems(root, run=True)),
-                         [REFUSED_SUM] + [REFUSED_MACRO.format(rel=f"tests/property/test_f0{n}.rs") for n in (1, 2)])
+        self.assertEqual(self.problems(root, run=True), [])
         self.assertFalse((root / "tests" / "conftest.py").exists())
+
+    def test_fixture_run_runs_the_sum_and_property_tests(self):  # A2c build ruling 7: built, each one goes green
+        root = self.make(crates__core__src__lib_DOT_rs=BUILT_LIB, src__main_DOT_rs=BUILT_MAIN)
+        out = self.problems(root, run=True)
+        for line, fid, item in ((5, "F01", "tests/acceptance/add.rs::adds_two"),
+                                (6, "F02", "tests/acceptance/sum.rs::sums_two")):
+            prop = f"tests/property/test_{fid.lower()}.rs"
+            self.assertIn(f"spec/FUNCTIONS.md:{line} {fid}: planned, but its acceptance {item} already PASSES "
+                          "(it must be red before the build)", out)
+            self.assertIn(f"spec/FUNCTIONS.md:{line} {fid}: planned, but its property tests {prop} already PASS "
+                          "(they must be red before the build)", out)
 
     def test_row_check_matches_the_listed_item_whole(self):
         root = self.make(table(R1.replace("::adds_two", "::m::adds_two"), R2))
@@ -538,8 +566,7 @@ class RustPlanTest(unittest.TestCase):
         self.assertIn("overhaul.toml: [commands].lint (clippy) does not check the tests: add --all-targets", out)
 
     def test_acceptance_that_does_not_run_the_binary(self):
-        root = self.make(tests__acceptance__sum_DOT_rs=SUM.replace("mod entry;\n", "").replace("entry::shop", "shop")
-                         + "\nfn shop(_: &[&str]) -> std::process::Output {\n    todo!()\n}\n")
+        root = self.make(tests__acceptance__sum_DOT_rs=SUM.replace(RUN_SHOP, "let _ = args;\n    todo!()"))
         out = self.problems(root)
         self.assertTrue(any(p.startswith("spec/FUNCTIONS.md:6: F02") and "does not run the built binary" in p
                             for p in out), out)
