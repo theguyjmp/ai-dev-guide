@@ -1,30 +1,24 @@
-"""fleet-train harness v2: claim / submit / release for builder agents, and a batch land train (merge all, gate
-once, bisect on red). No LLM in here.
+"""fleet-train harness v2: claim / release for builder agents, the writers' checks and the verifier's gate (gate_sha.py
+calls `gate`); landing is CYCLE.md's cycle (push.sh, trunk.py). No LLM in here.
 
   py -3 harness.py frontier            # JSON summary of buildable rows
   py -3 harness.py claim --slot N [--wait S]
-  py -3 harness.py submit --slot N --row R
   py -3 harness.py release --slot N --row R --reason "..."
-  py -3 harness.py train [--loop]      # land queued branches
   py -3 harness.py status              # one-line rate
   py -3 harness.py note "<text>"       # append a line to <HARNESS_HOME>/notes/log/YYYY-MM.md
 """
 from __future__ import annotations
 
 import argparse, json, os, re, shutil, subprocess, sys, threading, time
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from queue import SimpleQueue
 
 QS = Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"
 sys.path.append(str(QS))
 SKILLS = QS.parents[1]
 
-import batch, cargo_failures as cf, desk, quarantine, rules_gate, rules_langs
+import batch, cargo_failures as cf, desk, quarantine, rules_gate
 import fntable
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
@@ -258,13 +252,6 @@ def parse_spec(text: str) -> dict:
     return rows
 
 
-def owner_tests(rows: dict, changed) -> list:
-    """Proven `rows`' tests on `changed` files (a planned row's are red by design)."""
-    changed = set(changed)
-    return sorted(t for r in rows.values() if r["status"] == "proven" for t in r["tests"]
-                  if changed & set(r["file_list"]) or t.split("::")[0] in changed)
-
-
 def main_spec() -> dict:
     return parse_spec(git("show", f"{SPEC_REF}:{SPEC}").stdout)
 
@@ -419,16 +406,6 @@ def env_for(slot) -> dict:
     return stack_env(P["slot_env"], slot=slot)
 
 
-# ---------------------------------------------------------------- commands
-def reexec_argv() -> list:
-    """The argv a restarted train runs: the project's run_train.py wrapper, else this file."""
-    wrap = Path(__file__).with_name("run_train.py")
-    if wrap.exists():
-        pyw = Path(sys.executable).with_name("pythonw.exe")
-        return [str(pyw if pyw.exists() else sys.executable), "-u", str(wrap), "train", "--loop"]
-    return [sys.executable, "-u", __file__, "train", "--loop"]
-
-
 def cmd_frontier(a):
     rows = main_spec()
     claims, queue, attempts = load("claims.json", {}), load("queue.json", []), load("attempts.json", {})
@@ -530,23 +507,6 @@ def queue_sha(slot, row, sha, since, replace=False) -> int:
     save("claims.json", claims)
     event("submit", slot=slot, row=row, sha=sha, secs=round(now() - since))
     return len(queue)
-
-
-def cmd_submit(a):
-    why = submit_dup(slot_wt(a.slot))  # takes minutes: run before the state lock
-    if why:
-        sys.exit(why)
-    with lock("state"):
-        c = load("claims.json", {}).get(str(a.slot))
-        if not c or c["row"] != a.row:
-            sys.exit(f"slot {a.slot} does not hold {a.row}")
-        p = slot_wt(a.slot)
-        if git("status", "--porcelain", cwd=p).stdout.strip():
-            sys.exit("worktree has uncommitted changes; commit first")
-        sha = git("rev-parse", "HEAD", cwd=p).stdout.strip()
-        if git("rev-list", "--count", f"main..{sha}").stdout.strip() == "0":
-            sys.exit("no commits on top of main")
-        print(json.dumps({"ok": True, "queued": queue_sha(a.slot, a.row, sha, c["ts"], replace=a.replace)}))
 
 
 def cmd_release(a):
@@ -760,12 +720,6 @@ def mark_proven(text: str, ids) -> str:
         if r.id in ids:
             text = fntable.set_cell(text, r, "status", "proven")
     return text
-
-
-def tests_cmd(tests):
-    stems = sorted({Path(t.split("::")[0]).stem for t in tests})
-    names = sorted({t.split("::")[1] for t in tests})
-    return stems, names
 
 
 def run_tests(tests, timeout=1800, solo=None):
@@ -1177,8 +1131,6 @@ def owner_copies(cwd) -> set:
     return found
 
 
-
-
 def file_line_cap(rel: str) -> int:
     """The S8 cap for repo path `rel`: test files (profile test_file_re) get TEST_FILE_LINES."""
     return TEST_FILE_LINES if re.search(P["test_file_re"], rel) else FILE_LINES
@@ -1322,16 +1274,6 @@ def cmd_self_review(a):
     print(json.dumps({"duplicates": dups}, indent=1))
 
 
-def cmd_clean_submit(a):
-    p = slot_wt(a.slot)
-    if git("status", "--porcelain", cwd=p).stdout.strip():
-        sys.exit("commit first")
-    sha = git("rev-parse", "HEAD", cwd=p).stdout.strip()
-    with lock("state"):
-        queue_clean(a.name, sha, a.slot, front=a.front, absorbs=a.absorbs.split(",") if a.absorbs else None, replace=a.replace)
-    print(json.dumps({"ok": True}))
-
-
 def queue_clean(name, sha, slot, front=False, absorbs=None, replace=False) -> None:
     """Queue sha as row CLEAN-<name> (caller holds the state lock). front: ahead of every row (ts = oldest - 1).
     absorbs: rows it lands too (lands_rows), each verified against sha; None keeps the queued entry's."""
@@ -1446,68 +1388,6 @@ def gate(new_rows, rows, quick=False):
     return (not fails), fails, log
 
 
-def build_train(batch, rows):
-    """Merge every queued sha onto main in the train worktree; (merged, conflicted). Superseded entries are left out
-    (neither merged nor rejected) for a later train."""
-    if stale := superseded(batch):
-        event("train_superseded", rows=[q["row"] for q in stale], shas=[q["sha"][:12] for q in stale], at="build")
-        batch = [q for q in batch if q not in stale]
-    if not (TRAIN / ".git").exists():
-        git("worktree", "add", "-f", "--detach", str(TRAIN), "main")
-    git("reset", "-q", "--hard", cwd=TRAIN, check=False)
-    git("checkout", "-q", "--detach", "main", cwd=TRAIN)
-    git("reset", "-q", "--hard", "main", cwd=TRAIN)
-    copy_assets(TRAIN)
-    merged, conflicted = [], []
-    for q in batch:
-        r = git("merge", "-q", "--no-ff", "--no-edit", "-m", f"train: land {q['row']}", q["sha"], cwd=TRAIN, check=False)
-        if r.returncode != 0:
-            git("merge", "--abort", cwd=TRAIN, check=False)
-            conflicted.append(q)
-        else:
-            merged.append(q)
-    # one hot file can reject most of a train: resolve a few here; the gate still tests the result
-    for q in list(conflicted[:RESOLVE_MAX]):
-        if resolve_conflict(q):
-            conflicted.remove(q)
-            merged.append(q)
-    return merged, conflicted
-
-
-RESOLVE_MAX = int(os.environ.get("HARNESS_RESOLVE_MAX", "12"))  # conflicted rows per train given to the resolver
-RESOLVE_PROMPT = """You are resolving a git merge conflict in the current folder (the land train's tree; main is already proven).
-Row {row}'s branch is being merged onto main. Conflicted files: {files}
-1. Open only the conflicted hunks (grep -n '<<<<<<<\\|>>>>>>>' then read those line ranges). Keep BOTH sides: main's code must
-   keep all its behaviour; apply the row's additions on top of it. Where both sides changed the same function, combine them.
-2. Remove every conflict marker. Touch other files only if needed to compile.
-3. Run `@CHECK@` and fix errors until it is clean.
-4. Do NOT commit, abort the merge, or run tests. Reply DONE, or FAIL with one line why. Keep tool output small.""".replace(
-    "@CHECK@", P["check_hint"])
-
-
-def resolve_conflict(q):
-    """Merge q again with a short Sonnet pass resolving the conflict; accept only with no markers left and cargo
-    check passing."""
-    t0 = now()
-    git("merge", "-q", "--no-ff", "--no-edit", "-m", f"train: land {q['row']} (conflict resolved)", q["sha"], cwd=TRAIN, check=False)
-    files = git("diff", "--name-only", "--diff-filter=U", cwd=TRAIN, check=False).stdout.split()
-    ok = bool(files) and len(files) <= 4 and all(f.endswith(tuple(P["src_exts"])) for f in files)
-    if ok:
-        sh([CLAUDE_BIN, "-p", "--model", "sonnet", "--max-turns", "30", "--dangerously-skip-permissions"], cwd=TRAIN,
-           check=False, env=run_env(TRAIN_ENV), timeout=600, stdin=RESOLVE_PROMPT.format(row=q["row"], files=" ".join(files)))
-        marked = git("grep", "-l", "-E", "^(<<<<<<<|>>>>>>>) ", "--", *files, cwd=TRAIN, check=False).stdout.strip()
-        ok = not marked and all(sh(c, cwd=TRAIN, check=False, env=run_env(TRAIN_ENV), timeout=900).returncode == 0
-                                for c in expand(P["check"], [f for f in files if f.endswith(tuple(P["check_exts"]))]))
-    if ok:
-        git("add", "-A", cwd=TRAIN, check=False)
-        ok = git("commit", "-q", "--no-edit", cwd=TRAIN, check=False).returncode == 0
-    if not ok:
-        git("merge", "--abort", cwd=TRAIN, check=False)
-        git("reset", "-q", "--hard", "HEAD", cwd=TRAIN, check=False)
-    event("resolve", row=q["row"], ok=ok, files=files[:4], secs=round(now() - t0))
-    return ok
-
-
 # A proven row's prose is dead text (its test is the contract): the proven commit deletes it.
 PACKETS = "spec/packets"
 BULLET_RE = re.compile(r"^- ([A-Za-z0-9][\w.-]*): ")
@@ -1612,25 +1492,10 @@ def tighten_shrink_lists(tree, base) -> list:
     return cut
 
 
-def reject(q, reason, locked=False):
-    """Record the reject AND dequeue the row (every reject path), so it is never picked again. locked=True: the
-    caller holds the state lock."""
-    with nullcontext() if locked else lock("state"):
-        rj = load("rejects.json", {})
-        rj.setdefault(q["row"], []).append({"t": iso(), "by": "train", "sha": q["sha"], "reason": reason[:1500]})
-        save("rejects.json", rj)
-        save("queue.json", [x for x in load("queue.json", []) if x["sha"] != q["sha"]])
-    event("reject", row=q["row"], reason=reason[:300])
-
-
 def dup_text(dups) -> str:
     """The one refusal text for duplicates (pick time, submit time, cloud collect)."""
     why = "; ".join(f"{d['file']}::{d['fn']} duplicates {d['existing']} ({d.get('why', '')[:120]})" for d in dups)
     return ("duplicate capability (STANDARDS S1/S6): reuse or extend the owner, delete your copy: " + why) if why else ""
-
-
-def dup_reason(q, dups) -> str:
-    return dup_text([d for d in dups if adds_fn(q, d)])
 
 
 def submit_dup(cwd) -> str:
@@ -1643,16 +1508,6 @@ def submit_dup(cwd) -> str:
     except ReviewUnavailable as e:
         print(f"submit: duplicate reviewer unavailable twice ({e}); queued, the pick-time review decides", file=sys.stderr)
         return ""
-
-
-def adds_fn(q, d) -> bool:
-    """True when branch q itself adds fn d["fn"] in d["file"], not merely touches it."""
-    diff = git("diff", "-U0", f"main...{q['sha']}", "--", d["file"], check=False).stdout
-    return re.search(r"^\+.*" + P["fn_def_re"].replace("{name}", re.escape(d["fn"])), diff, re.M) is not None
-
-
-def branch_files(q) -> set:
-    return set(git("diff", "--name-only", f"main...{q['sha']}", check=False).stdout.split())
 
 
 REVIEW_PROMPT = """You are the duplicate-capability reviewer for the rebuild (@LANG@). Your cwd is the merged train tree.
@@ -1730,486 +1585,7 @@ def batch_review(merged, cwd=None, base="main") -> list:
     raise ReviewUnavailable(last)
 
 
-GREEN = {"head": ""}  # last gate-verified train head; never HEAD, which keeps a bisect's rejected right half
-
-
-def train_spec(rows: dict) -> dict:
-    """`rows` (main's spec) overlaid with the train tree's spec rows, so a batch rewriting a row's acceptance is gated
-    on what it lands."""
-    p = TRAIN / SPEC
-    return {**rows, **parse_spec(p.read_text(encoding="utf-8", errors="replace"))} if p.is_file() else rows
-
-
-def try_batch(batch, rows, depth=0, quick=False, reviewed=False):
-    """Land as much of batch as possible; the landed queue entries."""
-    merged, conflicted = build_train(batch, rows)
-    for q in conflicted:
-        reject(q, "merge conflict with main or another branch in the same train; merge main into your branch and resolve")
-    if not merged:
-        return []
-    rows = train_spec(rows)
-    # review first (a minute): a duplicate found after the gate costs a second gate
-    if not quick and not reviewed:
-        dups = batch_review(merged)
-        why = {q["sha"]: dup_reason(q, dups) for q in merged}
-        guilty = [q for q in merged if why[q["sha"]]]
-        if guilty:
-            for q in guilty:
-                reject(q, why[q["sha"]])
-            event("review_reject", rows=[q["row"] for q in guilty])
-            rest = [q for q in merged if q not in guilty]
-            return try_batch(rest, rows, depth + 1, quick=False, reviewed=True) if rest else []
-    ids = sorted(landing_ids(merged))
-    ok, fails, log = gate(ids, rows, quick)
-    if not ok and fails:  # the one known-red rule
-        kept = [t for t in fails if t not in known_red_tests()]
-        ok, fails = (True, []) if not kept else (False, kept)
-    if ok:
-        return land_verdict(merged, ids, rows, depth)
-    own = {i for i in ids for t in rows[i]["tests"] if t in fails}
-    if fails not in (["clippy"], ["unit"], ["quality"]) and own and all(any(t in rows[i]["tests"] for i in own) for t in fails):
-        # only the batch's own tests failed: eject those rows, retry the rest
-        for q in merged:  # an absorbed row's red test is its integration entry's
-            if mine := [t for i in lands_rows(q) for t in rows[i]["tests"] if t in fails]:
-                reject(q, "own acceptance failed on merged tree: " + ", ".join(mine))
-        rest = [q for q in merged if not own & set(lands_rows(q))]
-        return try_batch(rest, rows, depth + 1, quick=True) if rest else []
-    # before blame and probe, which pin a main-red test on an innocent row
-    head = git("rev-parse", "HEAD", cwd=TRAIN, check=False).stdout.strip()  # gated_tree_intact compares it
-    if healed := quarantine.heal(sys.modules[__name__], merged, rows, fails, ids):
-        if healed.covers(fails) and gated_tree_intact(head):  # the verdict stands
-            event("accept_main_red_only", tests=sorted(fails)[:10], rows=[q["row"] for q in merged])
-            return land_verdict(merged, ids, rows, depth)
-        return try_batch(merged, rows, depth + 1, reviewed=True)
-    # blame by file
-    if P["strip_root"]:  # absolute paths in the log -> repo-relative
-        for root in {str(TRAIN), TRAIN.as_posix()}:
-            log = (log or "").replace(root + chr(92), "").replace(root + "/", "")
-    if len(merged) > 1:
-        group, entries, lists = blame_entries(merged, fails, log)
-        if group and len(group) < len(merged):  # one shared cause's rows in one step, the rest gated as one run
-            why = (f"gate red ({fails[:3]}): your branch changes an entry the failing assert diff names "
-                   f"({sorted(entries)[:4]}), as does every row ejected with it: {[q['row'] for q in group]}; "
-                   f"lists read: {sorted(lists)[:3]} :: {log[-1200:]}")
-            for q in group:
-                reject(q, why)
-            event("blame_entries", ejected=[q["row"] for q in group], entries=sorted(entries)[:10], lists=sorted(lists)[:5])
-            return try_batch([q for q in merged if q not in group], rows, depth + 1, reviewed=True)
-        guilty, named, own = blame_by_file(merged, rows, fails, log)
-        if len(guilty) == 1:
-            q = guilty[0]
-            reject(q, f"gate red ({fails[:3]}) in a file your branch changed: {sorted(touching(own[q['row']], named))[:5]} :: {log[-1200:]}")
-            event("blame_by_file", ejected=[q["row"]], named=sorted(named)[:10])
-            return try_batch([x for x in merged if x is not q], rows, depth + 1)
-        if guilty:
-            event("blame_suspects", rows=[q["row"] for q in guilty], named=sorted(named)[:10])
-    if len(merged) > 1 and fails and not set(fails) & {"clippy", "unit", "quality"}:
-        bad = probe_culprit(merged, rows, fails)
-        if bad is not None:
-            reject(bad, f"gate red: {fails[:3]} fail with only your branch merged on main (probe bisect) :: {log[-1200:]}")
-            return try_batch([q for q in merged if q is not bad], rows, depth + 1, reviewed=True)
-    if len(merged) == 1:
-        reject(merged[0], f"gate red on merged tree: {fails[:8]} {log[-1500:]}")
-        return []
-    mid = len(merged) // 2
-    left = try_batch(merged[:mid], rows, depth + 1)
-    if left:
-        promote(left)
-    return left + try_batch(merged[mid:], rows, depth + 1)
-
-
-def land_verdict(merged, ids, rows, depth) -> list:
-    """The one landing of a verdict that holds for the train tree."""
-    if stale := superseded(merged):  # requeued in place while gated: the verdict is for code nobody queues now
-        event("train_superseded", rows=[q["row"] for q in stale], shas=[q["sha"][:12] for q in stale], at="green")
-        rest = [q for q in merged if q not in stale]
-        return try_batch(rest, rows, depth + 1, reviewed=True) if rest else []
-    finish_spec(ids)
-    GREEN["head"] = git("rev-parse", "HEAD", cwd=TRAIN).stdout.strip()
-    return merged
-
-
-def gated_tree_intact(head) -> bool:
-    """The train tree still sits at the gated `head` and main is in it."""
-    return (git("rev-parse", "HEAD", cwd=TRAIN).stdout.strip() == head
-            and git("merge-base", "--is-ancestor", "main", head, check=False).returncode == 0)
-
-
-LAND_SUBJECT = re.compile(r"^train: land (\S+)")  # build_train's merge subject
-
-
-def assert_diff_files(log: str) -> set:
-    """Paths an assertion's two sides (profile assert_sides_re) name on one side only or with another value."""
-    out = set()
-    for left, right in (re.findall(P["assert_sides_re"], log or "", re.M) if P["assert_sides_re"] else []):
-        sides = []
-        for side in (left, right):
-            if side.count("{") + side.count("[") + side.count("(") != side.count("}") + side.count("]") + side.count(")"):
-                break
-            sides.append(Counter((p.replace("\\\\", "/").replace(chr(92), "/"), (v or "").strip()) for p, v in
-                                 re.findall("\"" + P["path_re"] + r"\"(?:\s*[:,]\s*([^,\"}\])\s][^,}\])]*))?", side)))
-        if len(sides) == 2:
-            out |= {p for p, _ in (sides[0] - sides[1]) + (sides[1] - sides[0])}
-    return out
-
-
-def blame_named(rows, fails, log, tree=TRAIN) -> set:
-    """Files a red gate names: an assertion diff's alone, else the log's paths, failing crates, failing tests' row
-    files and an unowned failing test's reads."""
-    named = assert_diff_files(log)
-    if named:
-        return named
-    named = set(m.replace(chr(92), "/") for m in re.findall(P["path_re"], log or ""))
-    m = re.search(r"failing crates: ([^\n]*)", log or "")
-    if m:
-        named |= set(m.group(1).split())
-    for r_ in rows.values():  # a failing test points at its row's declared files
-        if any(t in fails for t in r_["tests"]):
-            named |= set(r_["file_list"])
-    for t in fails:  # an unowned test (quality, regression) points at the repo files it reads
-        src = tree / t.split("::")[0]
-        if "::" in t and src.is_file():
-            import posixpath  # a relative import ("../x.js") resolves against the test file's folder
-            named |= set(posixpath.normpath(posixpath.join(posixpath.dirname(t.split("::")[0]), p)) if p.startswith(".") else p
-                         for p in re.findall(P["quoted_path_re"], src.read_text(encoding="utf-8", errors="replace")))
-    return named
-
-
-def own_ranges(merged, tree=TRAIN) -> dict:
-    """{row: (range, cwd)}: its land merge over its first parent (a stacked row never owns its parent's change)."""
-    land = {}
-    for line in git("log", "--first-parent", "--format=%H%x09%s", "main..HEAD", cwd=tree, check=False).stdout.splitlines():
-        c, _, subj = line.partition(chr(9))
-        if (m := LAND_SUBJECT.match(subj)) and m.group(1) not in land:
-            land[m.group(1)] = c
-    return {q["row"]: (([f"{c}^1", c], tree) if (c := land.get(q["row"])) else ([f"main...{q['sha']}"], REPO))
-            for q in merged}
-
-
-def own_files(merged, tree=TRAIN) -> dict:
-    """{row: files} of own_ranges."""
-    return {row: set(git("diff", "--name-only", *rng, cwd=cwd, check=False).stdout.split())
-            for row, (rng, cwd) in own_ranges(merged, tree).items()}
-
-
-def touching(files, named) -> set:
-    """files in named, a named dir/ matching all under it."""
-    return {f for f in files if f in named or any(d.endswith("/") and f.startswith(d) for d in named)}
-
-
-def test_lists(fails, log, tree=TRAIN) -> set:
-    """Files the failing tests include (include_re, include_const_re), e.g. a shrink-only list."""
-    import posixpath
-    if not P["include_re"]:
-        return set()
-    m = re.search(r"failing crates: ([^\n]*)", log or "")
-    crate_srcs = [p for d in (m.group(1).split() if m else []) for p in (tree / d).rglob(f"*{P['src_exts'][0]}")]
-    out = set()
-    for t in [*cf.captured(log), *(t for t in fails if "::" in t)]:
-        own, name = tree / t.split("::")[0], t.rsplit("::", 1)[-1]
-        for src in [own] if own.is_file() else crate_srcs:
-            text = src.read_text(encoding="utf-8", errors="replace")
-            fn = re.search(r"^([ \t]*)(?:\S.*?)?" + P["fn_def_re"].replace("{name}", re.escape(name)), text, re.M)
-            if not fn:
-                continue
-            end = re.compile(rf"^{fn.group(1)}\}}", re.M).search(text, fn.end())
-            body = text[fn.start():end.end() if end else len(text)]
-            paths = re.findall(P["include_re"], body) + [p for c, p in re.findall(P["include_const_re"], text)
-                                                         if re.search(rf"\b{c}\b", body)]
-            base = src.parent.relative_to(tree).as_posix()
-            out |= {posixpath.normpath(f"{base}/{p}") for p in paths}
-    return out
-
-
-def names_entry(diff: str, entries) -> bool:
-    """A changed line of diff names an entry as a whole path."""
-    return any(re.search(rf"(?<![\w/.-]){re.escape(e)}(?![\w/.-])", line[1:]) for line in diff.splitlines()
-               if line[:1] in "+-" and line[:3] not in ("+++", "---") for e in entries)
-
-
-def blame_entries(merged, fails, log, tree=TRAIN):
-    """(rows, entries, lists): every row whose own change includes an assert-diff entry: its file or its list line."""
-    entries = assert_diff_files(log)
-    if not entries:
-        return [], entries, set()
-    lists, ranges, out = test_lists(fails, log, tree), own_ranges(merged, tree), []
-    for q in merged:
-        rng, cwd = ranges[q["row"]]
-        files = set(git("diff", "--name-only", *rng, cwd=cwd, check=False).stdout.split())
-        if touching(files, entries) or any(names_entry(git("diff", "-U0", *rng, "--", f, cwd=cwd, check=False).stdout,
-                                                       entries) for f in sorted(files & lists)):
-            out.append(q)
-    return out, entries, lists
-
-
-def blame_by_file(merged, rows, fails, log, tree=TRAIN):
-    """(entries whose own files touch a named file, named, own), after blame_entries. One is ejected, more bisect."""
-    named = blame_named(rows, fails, log, tree)
-    if not named:
-        return [], named, {}
-    own = own_files(merged, tree)
-    return [q for q in merged if touching(own[q["row"]], named)], named, own
-
-
-def probe_culprit(merged, rows, fails):
-    """The one row that alone reproduces the failing tests (bisected with only those); None for an interaction."""
-    cand, t0 = list(merged), now()
-    while len(cand) > 1:
-        mid = len(cand) // 2
-        for half in (cand[:mid], cand[mid:]):
-            m, _ = build_train(half, rows)
-            if m and run_tests(fails):
-                cand = m
-                break
-        else:
-            event("probe_none", rows=[q["row"] for q in cand], secs=round(now() - t0))
-            return None
-    event("probe_found", row=cand[0]["row"], tests=fails[:5], secs=round(now() - t0))
-    return cand[0]
-
-
-class UnprovenLand(RuntimeError):
-    """promote refused: an entry it would land is no longer queued with its sha."""
-
-
-def superseded(entries) -> list:
-    """Entries no longer queued with their own sha (queue.json now): the one rule that a row lands only with its
-    queued sha (build_train, try_batch, promote)."""
-    queued = {(q["row"], q["sha"]) for q in load("queue.json", [])}
-    return [q for q in entries if (q["row"], q["sha"]) not in queued]
-
-
-def promote(landed):
-    """Fast-forward main to GREEN (the last gate-verified head); no-op when there. UnprovenLand when an entry not on
-    main is no longer queued with its sha."""
-    head = GREEN["head"]
-    before = git("rev-parse", "main").stdout.strip()
-    if not head or head == before:
-        return
-    pending = [q for q in landed if git("merge-base", "--is-ancestor", q["sha"], before, check=False).returncode != 0]
-    if stale := [q["row"] for q in superseded(pending)]:
-        raise UnprovenLand(f"promote {head[:12]}: superseded {stale}")
-    if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-        git("update-ref", "refs/heads/main", head)  # main checkout dirty: move the ref only
-    else:
-        git("merge", "-q", "--ff-only", head)
-    git("push", "-q", "origin", "main", check=False)
-    event("land", rows=sorted(landing_ids(landed)), sha=head)
-    tighten_rules_debt(before, head)
-
-
-def tighten_rules_debt(before, head):
-    """Lower the rules debt to the landed files' counts; an error is an event, never a failed land."""
-    files = git("diff", "--name-only", "--no-renames", before, head, check=False).stdout.split()
-    try:
-        with lock("rules-debt"):
-            cut = rules_gate.tighten(rules_langs.LANGS[STACK], ST, TRAIN, sorted(f for f in files if (TRAIN / f).exists()))
-    except (OSError, ValueError) as e:
-        event("rules_debt_error", error=str(e)[:300])
-        return
-    if cut:
-        event("rules_debt_tightened", changes=cut[:20], n=len(cut))
-
-
-TRAIN_CODE = ("harness.py", "desk.py", "quarantine.py", "rules_gate.py", "rules_langs.py", "plan_cache.py")  # what the train imports
-
-
-def train_code() -> dict:
-    """{path: mtime} of the train's own modules: any change restarts it between trains."""
-    here = Path(__file__).resolve().parent
-    return {p: p.stat().st_mtime for p in (here / n for n in TRAIN_CODE) if p.exists()}
-
-
-def cmd_train(a):
-    missing = [v for v in P["require_env"] if not os.environ.get(v)]
-    if missing:  # without it every native test fails and innocent rows are rejected
-        sys.exit(f"train: {', '.join(missing)} not set (started from Git Bash?): start the train from PowerShell or cmd")
-    if a.loop:  # restart and kill scripts use this pid, never a command-line pattern
-        (ST / "train.pid").write_text(str(os.getpid()), encoding="utf-8")
-    born = train_code()
-    while True:
-        if a.loop and (now_code := train_code()) != born and all(
-                sh([sys.executable, "-c", f"compile(open(r'{p}',encoding='utf-8').read(),'m','exec')"], check=False).returncode == 0
-                for p in now_code):  # code changed and parses: restart between trains
-            print(f"{iso()} train: {', '.join(p.name for p in now_code if now_code[p] != born.get(p))} changed, re-exec", flush=True)
-            os.execv(sys.executable, reexec_argv())
-        try:
-            did = train_once()
-        except Exception as e:  # noqa: BLE001 - never let one bad train stop the loop
-            deferred = isinstance(e, desk.Unavailable)
-            event("desk_deferred" if deferred else "train_error", error=str(e)[-800:])
-            print(f"{iso()} train {'deferred, desk' if deferred else 'error'}: {str(e)[-400:]}", flush=True)
-            for n in ("train", "state"):
-                release_lock(n)
-            if deferred and a.loop:
-                time.sleep(DESK_RETRY_SECS)
-            did = False
-        if not a.loop:
-            return
-        if not did:
-            time.sleep(30)
-
-
-DESK_RETRY_SECS = 300
-MIN_BATCH = int(os.environ.get("HARNESS_MIN_BATCH", "8"))
-BATCH_WAIT_BUSY = int(os.environ.get("HARNESS_BATCH_WAIT_BUSY", str(25 * 60)))  # max wait for MIN_BATCH while claims are in flight
-BATCH_WAIT = 600
-# bigger batches land less: one bad row or clash per ~10 rows
-BATCH_CAP = int(os.environ.get("HARNESS_BATCH_CAP", "20"))
-
-
-FILL_MIN = int(os.environ.get("HARNESS_FILL_MIN", "5"))  # 5 / 10 min fit a ~25-min gate cycle; ~45 min: 8 / 20
-FILL_WAIT = int(os.environ.get("HARNESS_FILL_WAIT", str(10 * 60)))  # 0 = off
-FILL_GAP_MIN = 300  # a short FILL_WAIT must not restart a hold
-FILLING = "filling: "
 CLOUD_STATE = "cloud.json"  # owned here, written by cloud.py
-
-
-def fill_hold(clean: int, out: int, fix_row: bool, since: float | None, t: float) -> bool:
-    """Hold the train: few clean picks, rows out for rebase, no CLEAN-* pick, hold under FILL_WAIT old."""
-    if FILL_WAIT <= 0 or fix_row or not out or clean >= FILL_MIN:
-        return False
-    return since is None or t - since < FILL_WAIT
-
-
-def fill_since(events: list, t: float) -> float | None:
-    """Start of the fill hold running at t, else None; a train_start, other idle or a long gap ends it."""
-    since = last = None
-    gap = max(FILL_WAIT, FILL_GAP_MIN)
-    for e in events:
-        kind = e.get("event")
-        if kind == "train_idle" and str(e.get("reason", "")).startswith(FILLING):
-            if since is None or e["ts"] - last > gap:
-                since = e["ts"]
-            last = e["ts"]
-        elif kind in ("train_start", "train_idle"):
-            since = last = None
-    return since if last is not None and t - last <= gap else None
-
-
-def rebase_out(queue: list, picks: list, sent: dict) -> int:
-    """Queued rows, not picked, whose current sha cloud.py sent to the rebasers."""
-    picked = {q["sha"] for q in picks}
-    return sum(1 for q in queue if q["sha"] not in picked and sent.get(q["row"]) == q["sha"])
-
-
-def fill_wait(queue: list, picks: list) -> bool:
-    """True, logging a train_idle, while fill_hold() holds the train."""
-    t, events = now(), read_events()
-    sent = {r: v.get("rebase_sent") for r, v in load(CLOUD_STATE, {"rows": {}}).get("rows", {}).items()}
-    out = rebase_out(queue, picks, sent)
-    fix_row = any(q["row"].startswith(quarantine.FIX_PREFIX) for q in picks)
-    if not fill_hold(len(picks), out, fix_row, fill_since(events, t), t):
-        return False
-    event("train_idle", queued=len(queue), reason=f"{FILLING}{len(picks)} clean, {out} out for rebase")
-    return True
-
-
-SKIP_PARENT = "pick-skip-parent.json"  # {row: sha}: queued rows whose pick_skip_parent is already logged
-
-
-def stacked_on(picks: list, blockers: dict, base: str = "main") -> list:
-    """[(q, parent sha)] for picks whose sha carries a blocker's unlanded commit (base..q): landing q would land the
-    parent's rejected or unjudged code. Exempt: a blocker that is a pick, or whose row a pick lands (lands_rows): the
-    child rides with its parent. A skipped pick blocks its own descendants and re-lands none of its row's shas
-    (fixpoint). Rejected parent first."""
-    left, out = list(picks), []
-    carried = {q["sha"]: set(git("rev-list", f"{base}..{q['sha']}").stdout.split()) for q in picks}
-    while True:
-        picked = {q["sha"] for q in left}
-        relands = {s for p in left for s in carried[p["sha"]] & blockers.keys() if blockers[s][0] in lands_rows(p)}
-        hits = []
-        for q in left:
-            par = sorted((not blockers[s][1], blockers[s][0], s) for s in carried[q["sha"]] & blockers.keys()
-                         if s not in picked and s not in relands)
-            if par:
-                hits.append((q, par[0][2]))
-        if not hits:
-            return out
-        out += hits
-        left = [q for q in left if all(q is not x for x, _ in hits)]
-
-
-def pick_blockers(picks: list) -> dict:
-    """{sha: (row, rejected)} picks must not carry: every rejected sha (rejects.json) and every queued row
-    (queue.json, not the filtered pick copy) outside the picks."""
-    picked = {q["sha"] for q in picks}
-    out = {r["sha"]: (row, True) for row, rs in load("rejects.json", {}).items() for r in rs if r.get("sha")}
-    out.update({q["sha"]: (q["row"], False) for q in load("queue.json", []) if q["sha"] not in picked})
-    return out
-
-
-def skip_stacked(picks: list) -> list:
-    """The picks stacked_on a blocker: they stay queued until the parent lands or they are restacked. Each (row, sha)
-    logs pick_skip_parent once."""
-    blockers = pick_blockers(picks)
-    hits = stacked_on(picks, blockers)
-    with lock("state"):
-        seen, live = load(SKIP_PARENT, {}), {q["row"]: q["sha"] for q in load("queue.json", [])}
-        for q, p in hits:
-            if seen.get(q["row"]) != q["sha"]:
-                seen[q["row"]] = q["sha"]
-                event("pick_skip_parent", row=q["row"], sha=q["sha"][:12], parent=blockers[p][0], parent_sha=p[:12],
-                      rejected=blockers[p][1])
-        save(SKIP_PARENT, {r: sha for r, sha in seen.items() if sha == live.get(r)})
-    return [q for q, _ in hits]
-
-
-MERGE_DRIVERS = {  # name -> (description, command) of each .gitattributes driver
-    "lineset": ("three-way merge of a line-set data file (fleet-train harness)",
-                f"{PY} {(HOME / 'lineset_merge.py').as_posix()} %O %A %B %P"),
-    "keyed": ("three-way merge of a keyed spec file by row, bullet or [[test]] entry (fleet-train harness)",
-              f"{PY} {(HOME / 'keyed_merge.py').as_posix()} %O %A %B %L %P"),
-}
-
-
-def ensure_merge_drivers() -> None:
-    """Register every MERGE_DRIVERS driver in the repo config, shared by every local merge and merge-tree. Another
-    clone runs the same `git config` lines once (SKILL.md)."""
-    for name, (description, command) in MERGE_DRIVERS.items():
-        if git("config", "--get", f"merge.{name}.driver", check=False).stdout.strip() != command:
-            git("config", f"merge.{name}.name", description)
-            git("config", f"merge.{name}.driver", command)
-
-
-def disjoint(queue: list) -> list:
-    """Oldest first, the rows that merge cleanly onto main plus every earlier pick (git merge-tree). Fixed point: a row
-    stays a candidate while candidates land each unproven row it carries (lands_rows), so a stack goes whole or waits
-    (state/pick-held.json)."""
-    ensure_merge_drivers()
-    main = git("rev-parse", "main").stdout.strip()
-    spec = main_spec()
-    proven = {i for i, r in spec.items() if r["status"] == "proven"}
-    dep = [carried_rows(q, spec) - proven for q in queue]
-    dropped = set()
-
-    def stable(cand: set) -> set:
-        while bad := {i for i in cand if dep[i] - landing_ids(queue[j] for j in cand)}:
-            cand = cand - bad
-        return cand
-
-    while True:
-        cand = stable(set(range(len(queue))) - dropped)
-        acc, out, clashed = main, [], set()
-        for i in sorted(cand):
-            r = git("merge-tree", "--write-tree", acc, queue[i]["sha"], check=False)
-            if r.returncode == 1:  # conflicts: next batch
-                clashed.add(i)
-                continue
-            if r.returncode != 0 or not r.stdout.split():
-                return _disjoint_files(queue)
-            c = git("commit-tree", r.stdout.split()[0], "-p", acc, "-p", queue[i]["sha"], "-m", "train pick",
-                    check=False).stdout.strip()
-            if not c:
-                return _disjoint_files(queue)
-            acc = c
-            out.append(queue[i])
-        if stable(cand - clashed) == cand - clashed:
-            break
-        dropped |= clashed
-    provided = landing_ids(out)
-    save("pick-held.json", {queue[i]["row"]: sorted(dep[i] - provided) for i in range(len(queue)) if dep[i] - provided})
-    return out
 
 
 def lands_rows(q) -> list:
@@ -2236,32 +1612,6 @@ def absorbs_unverified(sha: str, absorbs) -> list:
         tip = git("rev-parse", "--verify", "-q", f"h/{r}", check=False).stdout.strip()
         if r not in carried or (tip and git("merge-base", "--is-ancestor", tip, sha, check=False).returncode != 0):
             bad.append(r)
-    return bad
-
-
-def gate_rows(entries, rows) -> list:
-    """Fill rows (main's spec) with each row the entries land that main's spec lacks: a CLEAN-* row as a test-less
-    stub, an absorbed spec row from the entry's spec as "absorbed" (gated, then marked proven by finish_spec). Rows the
-    branch marks proven and main does not (q["proves"]) are gated too. Returns [(entry, why)] for entries landing a spec
-    row with no acceptance tests."""
-    bad = []
-    for q in entries:
-        q.pop("proves", None)
-        branch = parse_spec(git("show", f"{q['sha']}:{SPEC}", check=False).stdout)
-        own = set(lands_rows(q))
-        q["proves"] = sorted(i for i, r in branch.items() if r["status"] == "proven" and i not in own
-                             and rows.get(i, {}).get("status") != "proven")
-        for i in lands_rows(q):
-            if i.startswith("CLEAN-"):
-                rows.setdefault(i, {"id": i, "tests": [], "status": "cleanup", "file_list": [], "deps": [], "module": "cleanup"})
-                continue
-            if i == q["row"]:
-                continue
-            if i not in rows and i in branch:
-                rows[i] = dict(branch[i], status="absorbed")
-            if not rows.get(i, {}).get("tests"):
-                bad.append((q, f"landed spec row {i} has no acceptance tests in {SPEC} (main or the branch): it cannot be proven"))
-                break
     return bad
 
 
@@ -2311,449 +1661,10 @@ def absorb_own_rows(q: dict, queue: list) -> list:
     return add
 
 
-def _disjoint_files(queue: list) -> list:
-    """Oldest first, the rows whose changed files overlap no earlier pick."""
-    taken, out = set(), []
-    for q in queue:
-        files = set(git("diff", "--name-only", f"main...{q['sha']}", check=False).stdout.split())
-        if files & taken:
-            continue
-        out.append(q)
-        taken |= files
-    return out
-
-
-# ---------------------------------------------------------------- pick check: no-build checks before a row enters a batch
-PICK_WT = WT / "pick"  # the one compile worktree (warm target)
-PICK_CACHE = "pick-verdicts.json"  # {sha: {row, base, checks, built, reviewed}}: static pass per sha, compile per main
-PICK_CHECKS = 2  # bump when the static pick checks change: older passes run again
-PICK_IDLE_SECS = 120
-PICK_BUILD_TIMEOUT = int(os.environ.get("HARNESS_PICK_BUILD_TIMEOUT", "600"))
-PICK_BUILD_RED = "pick check: gate red (['unit']): the unit stage's compile fails on main + this row: "
-PICK_PARALLEL = int(os.environ.get("HARNESS_PICK_PARALLEL", "3"))  # rows pick_screen checks at once
-PICK_BUILD_BASE = "pick-build-base.json"  # {base sha: compiles}
-PICK_BACKGROUND_PID = "pick-background.pid"  # priority_keeper.ps1 reads it
-PICK_BUILD_LOCK = threading.Lock()
-
-
-class NoVerdict(Exception):
-    pass
-
-
-@dataclass(frozen=True)
-class PickSlot:
-    """One row's worktree for regen, static checks and review; the compile stays on PICK_WT (one warm target)."""
-    wt: Path
-
-
-def pick_slot(i: int) -> PickSlot:
-    return PickSlot(WT / f"pick-static-{i}")
-
-
-def pick_checkout(commit: str, wt: Path = PICK_WT) -> None:
-    if not (wt / ".git").exists():
-        git("worktree", "add", "-q", "--detach", str(wt), commit)
-    else:
-        git("checkout", "-q", "-f", "--detach", commit, cwd=wt)
-        git("clean", "-q", "-f", "-d", cwd=wt)
-
-
-def merged_commit(base: str, sha: str) -> str | None:
-    r = git("merge-tree", "--write-tree", base, sha, check=False)
-    if r.returncode != 0 or not r.stdout.split():
-        return None
-    return git("commit-tree", r.stdout.split()[0], "-p", base, "-p", sha, "-m", "pick check").stdout.strip()
-
-
-def main_static_clean(base: str, cache: dict) -> bool:
-    """A main failing the static checks itself rejects no row."""
-    if cache.get("_main", {}).get("sha") != base:
-        wt = pick_slot(0).wt
-        pick_checkout(base, wt)
-        cache["_main"] = {"sha": base, "clean": not static_problems(wt, base, plan="off")}
-    return cache["_main"]["clean"]
-
-
 def proc_start(pid: int) -> str:
     """pid's start time ('' if gone), from overhaul-build's drivelock."""
     import drivelock
     return drivelock.proc_start(pid) or ""
-
-
-def in_acceptance() -> bool:
-    mark = load(TRAIN_STAGE, {})
-    return mark.get("stage") == "acceptance" and bool(mark.get("pid")) and pid_alive(mark["pid"])
-
-
-def pick_compile(commit: str, background: bool = False) -> tuple:
-    """(ok, error lines) of P["pick_build"] at `commit` in PICK_WT; NoVerdict on a timeout, and in acceptance unless
-    background (PICK_BACKGROUND_PID)."""
-    if not background and in_acceptance():
-        raise NoVerdict("the train is in its acceptance stage")
-    pick_checkout(commit)
-    mark = ST / PICK_BACKGROUND_PID
-    try:
-        r = sh(P["pick_build"], cwd=PICK_WT, check=False, env=run_env(stack_env(P["pick_env"])), timeout=PICK_BUILD_TIMEOUT,
-               low=background, on_start=(lambda pid: mark.write_text(str(pid), encoding="utf-8")) if background else None)
-    except subprocess.TimeoutExpired:
-        raise NoVerdict(f"pick build over {PICK_BUILD_TIMEOUT} s") from None
-    finally:
-        if background:
-            mark.unlink(missing_ok=True)
-    out, blocks, cur = r.stdout + r.stderr, [], None
-    for line in out.splitlines():
-        if P["pick_err_re"] and re.match(P["pick_err_re"], line):
-            cur = [line]
-            blocks.append(cur)
-        elif cur is not None and line.strip():
-            cur.append(line)
-        else:
-            cur = None
-    return r.returncode == 0, chr(10).join(chr(10).join(b) for b in blocks) or out[-1500:]
-
-
-def pick_build(base: str, merged: str, background: bool = False) -> str:
-    """'' or the compile errors of `merged` that `base` lacks; one compile at a time."""
-    if not P["pick_build"]:
-        return ""
-    with PICK_BUILD_LOCK:
-        t0 = now()
-        ok, errs = pick_compile(merged, background)
-        event("pick_compile", ok=ok, secs=round(now() - t0, 1), **({"background": True} if background else {}))
-        if ok:
-            return ""
-        built = load(PICK_BUILD_BASE, {})
-        if base not in built:
-            built = {**dict(list(built.items())[-3:]), base: pick_compile(base, background)[0]}
-            save(PICK_BUILD_BASE, built)
-    return PICK_BUILD_RED + errs[-3000:] if built[base] else ""
-
-
-def compiled_for(entry: dict, base: str) -> bool:
-    """The cached compile holds on `base` (code_same)."""
-    built = entry.get("built")
-    return bool(built) and (built == base or code_same(built, base))
-
-
-def prescreened(entry: dict) -> bool:
-    """The static pass and review are cached."""
-    return entry.get("checks") == PICK_CHECKS and bool(entry.get("reviewed"))
-
-
-def passed(entry: dict, base: str) -> bool:
-    """The whole pick check is cached for `base`."""
-    return prescreened(entry) and compiled_for(entry, base)
-
-
-def pick_verdict(q: dict, base: str, cache: dict, slot: PickSlot | None = None, build: bool = True,
-                 background: bool = False) -> str:
-    """'' or the reject reason of queued row q on commit `base` (a conflict is ''); raises ReviewUnavailable.
-    Checks run in `slot`; build=False: no compile."""
-    merged = merged_commit(base, q["sha"])
-    if merged is None:
-        return ""
-    entry, wt = cache.setdefault(q["sha"], {"row": q["row"]}), (slot or pick_slot(0)).wt
-    pick_checkout(merged, wt)
-    if entry.get("checks") != PICK_CHECKS:
-        # regenerate first, as the train does: its fixable drift never rejects
-        log = chr(10).join(x for x in (regen_tree(wt), static_problems(wt, base, plan="off"),
-                                       *rules_gate.row_plan_problems(wt, base, WT, (q["row"],))) if x)
-        if log:
-            return "pick check: gate red (['quality']): " + log[-1500:]
-        entry["base"], entry["checks"] = base, PICK_CHECKS
-    if build and not compiled_for(entry, base):
-        why = pick_build(base, merged, background)
-        if why:
-            return why
-        entry["built"] = base
-    if not entry.get("reviewed"):
-        why = dup_reason(q, batch_review([q], cwd=wt, base=base))
-        if why:
-            return "pick check: " + why
-        entry["reviewed"] = True
-    return ""
-
-
-# Pick acceptance (`harness.py pick-accept`, on while <state>/pick-accept-on exists): each queued row's owner_tests on
-# the desk, merged onto what the next pick sees. Never during acceptance (desk.pick_stop). pick_screen rejects a red
-# verdict while main's code equals its base; no verdict leaves the row to the gate.
-PICK_ACCEPT_ON = "pick-accept-on"
-PICK_ACCEPT = "pick-accept.json"  # {sha: {row, base, ok, fails, tests, log, secs, send_secs}}
-PICK_ACCEPT_PID = "pick-accept.pid"
-
-
-def code_same(a: str, b: str) -> bool:
-    r = git("diff", "--name-only", a, b, check=False)
-    return r.returncode == 0 and all(f == SPEC for f in r.stdout.split())
-
-
-def pick_accept_red(sha: str, base: str) -> str:
-    v = load(PICK_ACCEPT, {}).get(sha) if (ST / PICK_ACCEPT_ON).exists() else None
-    if not v or v["ok"] or not code_same(v["base"], base):
-        return ""
-    return (f"pick check: gate red ({v['fails'][:5]}) in acceptance on main + this row (desk, main {v['base'][:12]}, "
-            f"{len(v['tests'])} tests of rows sharing your files): " + v["log"][-1200:])
-
-
-def pick_accept_base() -> str:
-    for e in reversed(read_events()[-3000:]):
-        if e.get("event") == "train_end":
-            break
-        if e.get("event") == "train_start" and (TRAIN / ".git").exists():
-            return git("rev-parse", "HEAD", cwd=TRAIN).stdout.strip()
-    return git("rev-parse", "main").stdout.strip()
-
-
-def pick_accept_check(q: dict, base: str, run=None) -> dict | None:
-    """Row q's verdict on `base`; None on a conflict, a row already in base, or no verdict."""
-    merged = merged_commit(base, q["sha"])
-    if merged is None or git("merge-base", "--is-ancestor", q["sha"], base, check=False).returncode == 0:
-        return None
-    files = git("diff", "--name-only", "--no-renames", base, merged).stdout.split()
-    kr = known_red_tests()
-    tests = [t for t in owner_tests(parse_spec(git("show", f"{base}:{SPEC}").stdout), files) if t not in kr]
-    v, t0 = {"row": q["row"], "base": base, "ok": True, "fails": [], "tests": tests, "log": "", "secs": 0,
-             "send_secs": 0}, now()
-    if tests:
-        try:
-            res = (run or (lambda c, ts: desk.pick_run(sys.modules[__name__], c, ts)))(merged, tests)
-        except NoVerdict as e:
-            event("pick_accept", row=q["row"], ok=None, why=str(e)[-200:], tests=len(tests))
-            return None
-        fails = sorted(set(res.get("fails") or []) - kr)
-        v.update(ok=not fails, fails=fails, log=res.get("log", "") if fails else "", send_secs=res["send_secs"],
-                 secs=round(now() - t0))
-    event("pick_accept", row=q["row"], ok=v["ok"], tests=len(tests), fails=v["fails"][:5], secs=v["secs"],
-          send_secs=v["send_secs"])
-    return v
-
-
-def pick_accept_queue(max_rows: int = 6, check=pick_accept_check) -> int:
-    """Queued rows with no verdict on pick_accept_base(), oldest first, one desk run at a time; rows checked."""
-    lock_f = ST / PICK_ACCEPT_PID
-    held = lock_f.read_text().strip() if lock_f.exists() else ""
-    if not (ST / PICK_ACCEPT_ON).exists() or (held.isdigit() and pid_alive(int(held))):
-        return 0
-    lock_f.write_text(str(os.getpid()))
-    try:
-        n = 0
-        for q in sorted(load("queue.json", []), key=lambda x: x["ts"]):
-            if n >= max_rows or in_acceptance():
-                break
-            base, have = pick_accept_base(), load(PICK_ACCEPT, {}).get(q["sha"])
-            if q.get("proof") or (have and code_same(have["base"], base)):
-                continue
-            got = check(q, base)
-            live = {x["sha"] for x in load("queue.json", [])}
-            v = {k: x for k, x in load(PICK_ACCEPT, {}).items() if k in live}
-            if got is not None:
-                v[q["sha"]], n = got, n + 1
-            save(PICK_ACCEPT, v)
-        return n
-    finally:
-        lock_f.unlink(missing_ok=True)
-
-
-def gate_reject(picks: list, rows: dict) -> set:
-    """Reject and dequeue the `picks` gate_rows refuses (a landed spec row with no acceptance tests); their shas."""
-    bad = gate_rows(picks, rows)
-    for q, why in bad:
-        reject(q, why)
-    return {q["sha"] for q, _ in bad}
-
-
-def pick_screen(picks: list, budget: float = float("inf"), workers: int = PICK_PARALLEL) -> set:
-    """Reject and dequeue, in pick order, the `picks` failing the pick check; their shas."""
-    cache = load(PICK_CACHE, {})
-    base = git("rev-parse", "main").stdout.strip()
-    bad = {q["sha"]: why for q in picks if (why := pick_accept_red(q["sha"], base))}  # before the cached-pass skip
-    todo = [q for q in picks if q["sha"] not in bad and not passed(cache.get(q["sha"], {}), base)]
-    if todo and main_static_clean(base, cache):
-        bad.update(pick_rows(todo, base, cache, now() + budget, workers))
-    with lock("state"):
-        for q in picks:
-            if q["sha"] in bad:
-                reject(q, bad[q["sha"]], locked=True)
-        queue = load("queue.json", [])
-    live = {q["sha"] for q in queue} | {"_main"}
-    save(PICK_CACHE, {k: v for k, v in cache.items() if k in live})
-    return set(bad)
-
-
-def pick_rows(todo: list, base: str, cache: dict, deadline: float, workers: int) -> dict:
-    """{sha: reason} of the failing `todo` rows, `workers` at once, each in a PickSlot on a copy of its cache entry;
-    only this thread writes `cache`, saved per verdict."""
-    slots = [pick_slot(i) for i in range(max(1, min(workers, len(todo))))]
-    for s in slots:  # serially: parallel worktree adds race
-        if not (s.wt / ".git").exists():
-            pick_checkout(base, s.wt)
-    free = SimpleQueue()
-    for s in slots:
-        free.put(s)
-    own = {q["sha"]: ({q["sha"]: dict(cache[q["sha"]])} if q["sha"] in cache else {}) for q in todo}
-
-    def check(q: dict) -> tuple:
-        """(started, reason) of row q in a free slot; an error is no verdict."""
-        if now() > deadline:
-            return False, ""
-        slot = free.get()
-        try:
-            return True, pick_verdict(q, base, own[q["sha"]], slot)
-        except Exception as e:  # noqa: BLE001 - no verdict
-            event("pick_error", row=q["row"], error=f"{type(e).__name__}: {str(e)[-300:]}")
-            return False, ""
-        finally:
-            free.put(slot)
-
-    bad = {}
-    with ThreadPoolExecutor(len(slots), thread_name_prefix="pick") as ex:
-        futures = {ex.submit(check, q): q for q in todo}
-        for f in as_completed(futures):
-            q = futures[f]
-            started, why = f.result()
-            if why:
-                bad[q["sha"]] = why
-                cache.pop(q["sha"], None)
-            if q["sha"] in own[q["sha"]] and not why:
-                cache[q["sha"]] = own[q["sha"]][q["sha"]]
-            if started:
-                event("pick_check", row=q["row"], ok=not why)
-            save(PICK_CACHE, cache)
-    return bad
-
-
-PRESCREEN_POLL = 60  # s between queue looks
-
-
-def owes_prescreen(entry: dict, head: str) -> bool:
-    """Static checks and review owed, or (head set) the compile on head."""
-    return not prescreened(entry) or bool(head) and not compiled_for(entry, head)
-
-
-def prescreen(skip, stop, poll: float = PRESCREEN_POLL, accepting=None, head=None) -> int:
-    """Warm the pick cache while a batch gates: rows outside `skip` that owe it, oldest first, until `stop`: static
-    checks and review on main, in acceptance the compile on the batch head. Never rejects or locks. Rows passed."""
-    accepting, head = accepting or in_acceptance, head or pick_accept_base
-    tried, red, n = set(), set(skip), 0  # tried: (sha, compile base)
-    while not stop.is_set():
-        try:
-            build = accepting()
-            base = head() if build else git("rev-parse", "main").stdout.strip()
-            at = base if build else ""
-            cache = load(PICK_CACHE, {})
-            q = next((x for x in sorted(load("queue.json", []), key=lambda x: x["ts"]) if x["sha"] not in red
-                      and (x["sha"], at) not in tried and owes_prescreen(cache.get(x["sha"], {}), at)), None)
-            if q is None:
-                stop.wait(poll)
-                continue
-            tried.add((q["sha"], at))
-            t0 = now()
-            why = pick_verdict(q, base, cache, pick_slot(0), build=build, background=True)
-            if why:
-                cache.pop(q["sha"], None)
-                red.add(q["sha"])
-            n += not why
-            event("pick_prescreen", row=q["row"], ok=not why, secs=round(now() - t0, 1), **({"built": at[:12]} if at else {}))
-            live = {x["sha"] for x in load("queue.json", [])} | {"_main"}
-            save(PICK_CACHE, {k: v for k, v in cache.items() if k in live})
-        except Exception as e:  # noqa: BLE001 - no verdict
-            event("pick_prescreen", ok=None, error=f"{type(e).__name__}: {str(e)[-300:]}")
-            stop.wait(poll)
-    return n
-
-
-@contextmanager
-def prescreening(batch: list):
-    """prescreen in a thread while `batch` gates; joined after the land."""
-    stop = threading.Event()
-    t = threading.Thread(target=prescreen, args=({q["sha"] for q in batch}, stop), name="prescreen", daemon=True)
-    t.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        t.join()
-
-
-def train_once():
-    with lock("train", wait=5):
-        with lock("state"):
-            queue = load("queue.json", [])
-        if not queue:
-            return False
-        rows = main_spec()
-        proven = {i for i, r in rows.items() if r["status"] == "proven"}
-        if any(q["row"] in proven for q in queue):
-            with lock("state"):
-                queue = [q for q in load("queue.json", []) if q["row"] not in proven]
-                save("queue.json", queue)
-        if (ST / "clean-only").exists():  # owner: land the cleanup before anything else
-            queue = [q for q in queue if q["row"].startswith("CLEAN-")]
-            if not queue:
-                return False
-        # a gate costs ~15-20 min at any size: while builders hold claims wait up to BATCH_WAIT_BUSY for MIN_BATCH
-        # rows; with no claims nothing more is coming: go now
-        in_flight = len(load("claims.json", {}))
-        wait = BATCH_WAIT_BUSY if in_flight else 0
-        queue = sorted(queue, key=lambda q: q["ts"])
-        if not queue or (len(queue) < MIN_BATCH and now() - queue[0]["ts"] < wait):
-            pick_screen(queue, PICK_IDLE_SECS)
-            return False
-        queue = quarantine.train_queue(sys.modules[__name__], queue)  # a cap pause leaves only CLEAN-* rows
-        if not queue:
-            return False
-        batch = disjoint(queue)[:BATCH_CAP]
-        skipped = []
-        while batch:  # skip a pick on a rejected or unpicked parent, screen, gate_rows; each drop re-picks
-            if stacked := skip_stacked(batch):
-                skipped += stacked
-                bad = {q["sha"] for q in stacked}
-            elif not (bad := pick_screen(batch) or gate_reject(batch, rows)):
-                break
-            queue = [q for q in queue if q["sha"] not in bad]
-            batch = disjoint(queue)[:BATCH_CAP]
-        if not batch:  # every queued row conflicts: normal conflict handling, then idle (never an empty train)
-            for q in queue:  # skipped rows already left this list: they stay queued for their parents
-                reject(q, "merge conflict with main; merge main into your branch and resolve")
-            ride = f"; {len(skipped)} ride on a rejected or queued parent" if skipped else ""
-            event("train_idle", queued=len(load("queue.json", [])), reason=f"no row merges cleanly with main{ride}")
-            return False
-        if fill_wait(queue, batch):
-            return False
-        t0 = now()
-        event("train_start", rows=[q["row"] for q in batch])
-        GREEN["head"] = ""
-        with prescreening(batch):
-            return land_batch(batch, rows, t0)
-
-
-def land_batch(batch: list, rows: dict, t0: float) -> bool:
-    """Gate, promote and dequeue the picked batch (the train lock is held)."""
-    try:
-        landed = try_batch(batch, rows)
-    except ReviewUnavailable as e:  # never land unreviewed: keep every row queued, retry the batch later
-        event("review_deferred", rows=[q["row"] for q in batch], error=str(e)[-300:])
-        print(f"{iso()} train: reviewer unavailable, batch deferred", flush=True)
-        time.sleep(300)  # the loop calls train_once again; nothing was removed from the queue
-        return True
-    except quarantine.MainBroken as e:  # rows stay queued
-        print(f"{iso()} train: {e}", flush=True)
-        return True
-    if landed:
-        promote(landed)
-    with lock("state"):
-        queue = load("queue.json", [])
-        done = {q["sha"] for q in batch}
-        save("queue.json", [q for q in queue if q["sha"] not in done])
-    event("train_end", landed=sorted(landing_ids(landed)), tried=len(batch), secs=round(now() - t0))
-    for gen in ("dash.py",):  # dashboards are regenerated by the train, never by memory
-        if (HOME / gen).exists():
-            # detached: a slow dashboard inside the train lock blocked every next batch
-            subprocess.Popen([*PY.split(), str(HOME / gen)], cwd=HOME, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=NO_WINDOW)
-    print(f"{iso()} train: landed {len(landed)}/{len(batch)} in {round(now() - t0)}s", flush=True)
-    quarantine.release(sys.modules[__name__])
-    return True
 
 
 def read_events() -> list:
@@ -2822,10 +1733,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("frontier")
     p = sp.add_parser("claim"); p.add_argument("--slot", type=int, required=True); p.add_argument("--wait", type=float, default=0)
-    p = sp.add_parser("submit"); p.add_argument("--slot", type=int, required=True); p.add_argument("--row", required=True)
-    p.add_argument("--replace", action="store_true", help="replace another slot's queued sha this one does not contain")
     p = sp.add_parser("release"); p.add_argument("--slot", type=int, required=True); p.add_argument("--row", required=True); p.add_argument("--reason", required=True)
-    p = sp.add_parser("train"); p.add_argument("--loop", action="store_true")
     sp.add_parser("status")
     p = sp.add_parser("quality-check"); p.add_argument("--dir", default=""); p.add_argument("--base", default="")
     p.add_argument("--regen", action="store_true", help="run the profile's regen commands first, as the train does")
@@ -2837,20 +1745,12 @@ def main():
     p.add_argument("--dir", required=True); p.add_argument("--out", required=True)
     p = sp.add_parser("unit-check", help="the train's unit verdict on a tree against a unit-baseline file")
     p.add_argument("--dir", required=True); p.add_argument("--baseline", required=True)
-    p = sp.add_parser("clean-submit"); p.add_argument("--slot", type=int, required=True); p.add_argument("--name", required=True)
-    p.add_argument("--absorbs", default="", help="row ids this integration row lands with it, comma separated; each is "
-                   "verified in the branch")
-    p.add_argument("--front", action="store_true", help="queue ahead of every row (a fix the owner wants first)")
-    p.add_argument("--replace", action="store_true", help="replace another slot's queued sha this one does not contain")
     sp.add_parser("note", help="append one line to the dated log").add_argument("text")
     sp.add_parser("pin", help="print the pinned skills folder push.sh re-enters from (this skill and its Requires:)")
-    sp.add_parser("pick-accept", help="desk acceptance of queued rows (on: state/pick-accept-on)")
     a = ap.parse_args()
-    {"frontier": cmd_frontier, "claim": cmd_claim, "submit": cmd_submit, "release": cmd_release,
-     "train": cmd_train, "status": cmd_status, "note": cmd_note, "pin": cmd_pin, "pick-accept": lambda a: print(pick_accept_queue()),
-     "clean-start": cmd_clean_start, "self-review": cmd_self_review, "review-prompt": cmd_review_prompt,
-     "unit-baseline": cmd_unit_baseline, "unit-check": cmd_unit_check,
-     "quality-check": cmd_quality_check, "clean-submit": cmd_clean_submit}[a.cmd](a)
+    {"frontier": cmd_frontier, "claim": cmd_claim, "release": cmd_release, "status": cmd_status, "note": cmd_note,
+     "pin": cmd_pin, "clean-start": cmd_clean_start, "self-review": cmd_self_review, "review-prompt": cmd_review_prompt,
+     "unit-baseline": cmd_unit_baseline, "unit-check": cmd_unit_check, "quality-check": cmd_quality_check}[a.cmd](a)
 
 
 if __name__ == "__main__":

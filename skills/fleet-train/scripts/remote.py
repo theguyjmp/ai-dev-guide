@@ -1,5 +1,5 @@
 """Desktop builder loop, run on the laptop: claim a row here, build it on a second machine (ssh host HARNESS_REMOTE_HOST) with `claude -p`,
-fetch the branch back, submit it to the train.   py -3 remote.py --slot 100
+fetch the branch back, push it through push.sh (CYCLE.md's one push path).   py -3 remote.py --slot 100
 """
 import argparse, json, subprocess, sys, time
 from pathlib import Path
@@ -67,8 +67,8 @@ def main():
         run(["git", "-C", lw, "reset", "-q", "--hard", f"desk/{br}"])
         ahead = run(["git", "-C", REPO, "rev-list", "--count", f"main..desk/{br}"]).stdout.strip()
         if tail[0].startswith("DONE") and ahead not in ("", "0"):
-            s = hz("submit", "--slot", str(a.slot), "--row", row)
-            print(f"s{a.slot} {row} submitted {round(time.time()-t0)}s {s.stdout.strip()[:80]} {s.stderr.strip()[:120]}", flush=True)
+            s = run(["bash", str(H / "push.sh"), str(a.slot), row, row], cwd=lw)
+            print(f"s{a.slot} {row} pushed {round(time.time()-t0)}s {s.stdout.strip()[:80]} {s.stderr.strip()[:120]}", flush=True)
         else:
             hz("release", "--slot", str(a.slot), "--row", row, "--reason", f"desktop builder: {tail[0][:400]} {f.stderr[:200]}")
             print(f"s{a.slot} {row} released: {tail[0][:120]}", flush=True)
