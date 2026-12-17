@@ -1,8 +1,8 @@
 """plan_land.py: a plan commit reruns the proven acceptance tests its files can break before main moves to it."""
+import json
 import os
 import shutil
 import subprocess
-import json
 import sys
 import tempfile
 import unittest
@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import affected  # noqa: E402
 import plan_land  # noqa: E402
 
 ARCH = """# Architecture
@@ -81,6 +82,35 @@ class PlanRows(unittest.TestCase):
         self.assertEqual(self.pick(["Cargo.toml"]), {"P1", "P2", "P3"})
 
 
+def make_repo(repo: Path) -> Path:
+    """The plan_land fixture repo: ARCH, FUNCTIONS and P1-P3's passing acceptance tests on main."""
+    py = sys.executable.replace("\\", "/")
+    put(repo / "overhaul.toml", f'[limits]\nproc_mem_gb = 0\n\n[commands]\nacceptance = '
+                                f'\'"{py}" -m pytest -q -p no:cacheprovider {{node}}\'\n')
+    put(repo / "spec" / "ARCHITECTURE.md", ARCH)
+    put(repo / "spec" / "FUNCTIONS.md", FUNCTIONS)
+    put(repo / ".gitignore", ".overhaul/\n")
+    for fid, mod in (("p1", "alpha"), ("p2", "beta"), ("p3", "gamma")):
+        put(repo / "src" / mod / "schema.json", '{"type": "object"}\n')
+        put(repo / "tests" / "acceptance" / f"test_{fid}.py", TEST.format(id=fid, mod=mod))
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "t@t")
+    git(repo, "config", "user.name", "t")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "m0")
+    return repo
+
+
+def branch(repo: Path, name: str, files: dict[str, str]) -> None:
+    """Commit `files` on a new branch `name` off main; main stays checked out."""
+    git(repo, "checkout", "-q", "-b", name)
+    for rel, text in files.items():
+        put(repo / rel, text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", f"plan: {name}")
+    git(repo, "checkout", "-q", "main")
+
+
 GOLDEN = json.loads((Path(__file__).resolve().parent / "fixtures" / "plan_rows_golden.json").read_text(encoding="utf-8"))
 
 
@@ -95,33 +125,31 @@ class PlanRowsGolden(unittest.TestCase):
                 self.assertEqual([sorted(x) for x in got], [case["rows"], case["modules"], case["direct"]])
 
 
+class RecordedSetsAreInAffected(unittest.TestCase):
+    """M5f's old-behaviour test: on each recorded fixture tree, plan_rows's rows, modules and direct rows are in the
+    one selector's (the footprint rerun's selection)."""
+
+    def test_each_recorded_set_is_a_subset_of_affected(self):
+        root = Path(tempfile.mkdtemp(prefix="plan-golden-")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        repo = make_repo(root / "repo")
+        settings = affected.Settings.from_conf(plan_land.load_conf(repo))
+        for k, case in enumerate(GOLDEN["cases"]):
+            with self.subTest(case["name"]):
+                branch(repo, f"plan/g{k}", case["files"])
+                got = affected.affected(repo, "main", f"plan/g{k}", (), settings)
+                self.assertLessEqual(set(case["rows"]) | set(case["direct"]), set(got.rows))
+                self.assertLessEqual(set(case["modules"]), got.modules)
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="plan-land-")).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
-        repo = self.repo = self.root / "repo"
-        py = sys.executable.replace("\\", "/")
-        put(repo / "overhaul.toml", f'[limits]\nproc_mem_gb = 0\n\n[commands]\nacceptance = '
-                                    f'\'"{py}" -m pytest -q -p no:cacheprovider {{node}}\'\n')
-        put(repo / "spec" / "ARCHITECTURE.md", ARCH)
-        put(repo / "spec" / "FUNCTIONS.md", FUNCTIONS)
-        put(repo / ".gitignore", ".overhaul/\n")
-        for fid, mod in (("p1", "alpha"), ("p2", "beta"), ("p3", "gamma")):
-            put(repo / "src" / mod / "schema.json", '{"type": "object"}\n')
-            put(repo / "tests" / "acceptance" / f"test_{fid}.py", TEST.format(id=fid, mod=mod))
-        git(repo, "init", "-q", "-b", "main")
-        git(repo, "config", "user.email", "t@t")
-        git(repo, "config", "user.name", "t")
-        git(repo, "add", "-A")
-        git(repo, "commit", "-q", "-m", "m0")
+        self.repo = make_repo(self.root / "repo")
 
     def branch(self, name: str, files: dict[str, str]) -> None:
-        git(self.repo, "checkout", "-q", "-b", name)
-        for rel, text in files.items():
-            put(self.repo / rel, text)
-        git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", f"plan: {name}")
-        git(self.repo, "checkout", "-q", "main")
+        branch(self.repo, name, files)
 
     def run_cli(self, branch: str) -> tuple[int, str]:
         p = subprocess.run([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
@@ -137,6 +165,17 @@ class Cli(unittest.TestCase):
         self.assertIn("proven P1", line)
         self.assertEqual(git(self.repo, "rev-parse", "main"), head)
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)  # its worktree is gone
+
+    def test_a_stub_that_breaks_a_proven_rows_property_test_is_red(self):
+        put(self.repo / "src" / "alpha" / "prop.json", '{"p": 1}\n')
+        put(self.repo / "tests" / "property" / "test_p1.py", 'import json\nfrom pathlib import Path\n\n\n'
+            'def test_prop_p1():\n    assert json.loads(Path("src/alpha/prop.json").read_text())\n')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "m1: P1's property test")
+        self.branch("plan/prop", {"src/alpha/prop.json": "{not json\n"})
+        code, line = self.run_cli("plan/prop")
+        self.assertEqual(code, 1, line)
+        self.assertIn("proven P1 tests/property/test_p1.py::test_prop_p1", line)
 
     def test_a_clean_plan_commit_is_green_on_main_merged_in(self):
         self.branch("plan/good", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
