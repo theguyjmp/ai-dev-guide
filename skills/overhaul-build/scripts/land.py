@@ -1214,7 +1214,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
 
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn_sha}").stdout.splitlines()
     bar = judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, fid, arch_path(conf))
-    held = landed_held(repo, main_sha, rows, fpath) - {fid}
+    held = held_rows(rows) - {fid}
     if dup := semantic_dup(repo, conf, main_sha, fn_sha, touched):
         raise LandFail(dup)
 
@@ -1493,7 +1493,7 @@ def commit_land(repo, ctx, main, timeout):
         if not same:  # main moved by something the gate did not see: judge and gate the real tree, under the lock
             ctx["main_now"] = cur
             ctx["bar"] = judge_gate(repo, cur, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid, ctx["apath"])
-            ctx["held"] = landed_held(repo, cur, now, fpath) - {fid}
+            ctx["held"] = held_rows(now) - {fid}
             regate(repo, ctx, cur, now, timeout)
         ctx["main_sha"] = cur
 
@@ -1518,14 +1518,6 @@ def stack_ok(before: dict, after: dict, stacked) -> bool:
     newly = {r for r, row in after.items() if row["status"] == PROVEN} - \
         {r for r, row in before.items() if row["status"] == PROVEN}
     return bool(stacked) and newly == set(stacked)
-
-
-def landed_held(repo, main_sha, rows, fpath) -> frozenset[str]:
-    """held_rows at main_sha with state.json as it is (fail closed: an unreadable record or git refuses the land)."""
-    try:
-        return held_rows(rows)
-    except (OSError, ValueError, anchors.AnchorsGitError) as e:
-        raise LandFail(f"held rows unreadable: {e}") from e
 
 
 def regate(repo, ctx, cur, now, timeout):
@@ -1589,7 +1581,7 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     bar = judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath, rows, touched, apath=arch_path(conf))
     if not touched:
         raise LandFail(f"{branch} changes nothing")
-    held = sorted(landed_held(repo, main_sha, rows, fpath))
+    held = sorted(held_rows(rows))
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", fn.stdout.strip())
     merged = git(wt, "merge", "-q", "--no-edit", "-m", f"polish {fid}: merge {main} into {branch}", main_sha,
@@ -1622,10 +1614,10 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
     state = read_state(state_path(repo))
     if not fids and state.get("reproved") == main_sha:
-        held = sorted(landed_held(repo, main_sha, rows, fpath))
+        held = sorted(held_rows(rows))
         raise LandFail(f"reprove already ran at {main_sha[:12]}; held: " + ", ".join(
             f"{r} ({state['functions'].get(r, {}).get('held_why', '?')})" for r in held))
-    targets = sorted(fids) if fids else sorted(landed_held(repo, main_sha, rows, fpath))
+    targets = sorted(fids) if fids else sorted(held_rows(rows))
     for rid in targets:
         if rid not in rows:
             raise LandFail(f"unknown function {rid} in {fpath}")
@@ -1752,10 +1744,7 @@ def wait_stack(repo, main, fpath, stack, log_at, timeout, clock=time.monotonic, 
                         failed.add(rec.get("fn"))
         except OSError:
             pass
-        try:
-            held = landed_held(repo, main, rows, fpath)
-        except LandFail:  # unreadable: keep waiting; commit_land refuses fail closed under the lock
-            held = frozenset()
+        held = held_rows(rows)
         if all(s in failed or s in held or rows.get(s, {}).get("status") == PROVEN for s in stack):
             return
         sleep(0.5)

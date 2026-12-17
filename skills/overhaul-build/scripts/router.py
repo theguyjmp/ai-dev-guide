@@ -59,6 +59,8 @@ import sys
 import threading
 from pathlib import Path
 
+import stack  # stage_of: the one reader of a record's stage
+
 CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "main_flake", "load_flake", "oversized",
            "review_quality", "other")
 PLAN_CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "oversized")
@@ -543,7 +545,7 @@ class Watch:
         """One round for up to plan_fix_parallel routed needs-plan functions. True when one ran."""
         sup = self.sup
         recs = sup.state()
-        todo = [r for r in routes(sup.ov) if recs.get(r["id"], {}).get("status") == "needs-plan"]
+        todo = [r for r in routes(sup.ov) if stack.stage_of(recs.get(r["id"])) is stack.Stage.NEEDS_PLAN]
         todo = todo[:sup.parallel]
         if not todo:
             return False
@@ -693,7 +695,7 @@ def apply_requests(sup) -> list[str]:
     for p in sorted(req.glob("reset-*")):
         fid = p.name[len("reset-"):]
         recs = sup.state()
-        if recs.get(fid, {}).get("status") == "needs-plan":
+        if stack.stage_of(recs.get(fid)) is stack.Stage.NEEDS_PLAN:
             code, line = sup.run([*sup.drive_cmd, "--repo", str(sup.repo), "--reset", fid],
                                  sup.ov / "supervise" / f"reset-{fid}.txt")
             sup.log(f"router reset {fid}: " + ("ok" if not code else line))

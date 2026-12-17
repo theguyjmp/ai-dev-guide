@@ -526,7 +526,7 @@ class Supervisor:
 
     def needs_plan(self) -> list[str]:
         active = {f.id for f in self.rows() if f.status != drive.DEFERRED}
-        return [fid for fid, rec in self.state().items() if rec.get("status") == "needs-plan" and fid in active]
+        return [fid for fid, rec in self.state().items() if stack.stage_of(rec) is stack.Stage.NEEDS_PLAN and fid in active]
 
     # ---- exit 3 ----
     def exit3(self, rnd: int) -> None:
