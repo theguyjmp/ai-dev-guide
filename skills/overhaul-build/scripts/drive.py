@@ -1151,7 +1151,7 @@ class Driver(mainred.MainRed):
                     self.cycle(why)
                 if self.dirty:
                     self.save()  # a write that had to wait for land.py's lock
-                if not self.busy() and self.reprove_step():
+                if (not self.busy() or self.dep_ready()) and self.reprove_step():
                     continue  # a held row proven: launch again
                 if not self.busy() or self.red_done():
                     return self.finish()
@@ -1167,6 +1167,15 @@ class Driver(mainred.MainRed):
         except BaseException:  # a crash: detached builds keep running for the next drive to re-adopt
             self.abort()
             raise
+
+    def dep_ready(self) -> bool:
+        """--reprove's trigger widened from "nothing in flight" (PB18): no landing queued or running, and a row held
+        DEPS whose every dep is now proven (by another landing's re-evaluation), so a dependant is never stranded."""
+        if self.land_queue or self.land_jobs():
+            return False
+        recs = self.st["functions"]
+        return any(recs[f]["status"] == land_mod.HELD and recs[f].get("held_why") == anchors.HeldWhy.DEPS.value
+                   and not stack.unproven_deps(stack.drive_deps(self, self.fns[f])) for f in self.fns)
 
     def reprove_step(self) -> bool:
         """With no next landing (nothing in flight, a row `held`), land.py's --reprove: the held rows' proof sets rerun
@@ -3163,7 +3172,7 @@ class Driver(mainred.MainRed):
         if not acquire_lock(self.repo, LOCK_WAIT_S):
             return False
         try:
-            tree = git(self.repo, "rev-parse", f"{good}^{{tree}}").strip()
+            tree = land_mod.settled_tree(str(self.repo), good)  # a re-planned proven row's dependants demoted (PB18)
             new = git(self.repo, "commit-tree", tree, "-p", head, "-m", message).strip()
             land_mod.advance(str(self.repo), self.main, new, head)
             return True

@@ -254,6 +254,10 @@ def fast_forward(repo: Path, branch: str, main: str = "main", harness: bool | No
         return True, f"{main} already at {branch}"
     if _g(repo, "merge-base", "--is-ancestor", old, new).returncode:
         return False, f"{branch} is not ahead of {main} (rebase it onto {main} first)"
+    try:  # the plan commit carries the demotions its re-planned rows cause (PB18): its tip over the settled tree
+        new = settle_tip(repo, branch, new)
+    except land.LandFail as e:
+        return False, f"refused, {main} and the checkout unchanged: {e}"
     try:  # `proven` has one writer, land.py (the fix-10 ruling): judged before any ref or file moves
         bad = land.hand_proven(str(repo), old, new, writer="plan")
     except (anchors.AnchorsGitError, anchors.JudgeConfigError, fntable.FnTableError) as e:
@@ -277,6 +281,25 @@ def fast_forward(repo: Path, branch: str, main: str = "main", harness: bool | No
             _g(repo, "update-ref", "-m", "plan_land: undo", f"refs/heads/{main}", old, new, env=_git_env(True))
             return _unchanged(wt, before, False, f"checkout did not update, {main} put back: {_last(p.stderr)}")
     return True, f"{main} -> {branch} {new[:12]}"
+
+
+def settle_tip(repo: Path, branch: str, tip: str) -> str:
+    """`tip` itself when its FUNCTIONS is settled, else the same commit (parents, message, author) over
+    land.settled_tree, `branch` moved to it: a plan commit re-planning a proven row demotes its proven dependants
+    in that commit (stack.mark's settle, the one rule). LandFail on a table or git problem."""
+    tree = land.settled_tree(str(repo), tip)
+    if tree == _g(repo, "rev-parse", f"{tip}^{{tree}}").stdout.strip():
+        return tip
+    parents = [x for p in _g(repo, "rev-parse", f"{tip}^@").stdout.split() for x in ("-p", p)]
+    name, email, date, msg = _g(repo, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%B", tip).stdout.split("\0", 3)
+    env = {**os.environ, "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": date}
+    p = _g(repo, "commit-tree", tree, *parents, "-m", msg.rstrip("\n"), env=env)
+    if p.returncode or not (new := p.stdout.strip()):
+        raise land.LandFail(f"settle commit: {_last(p.stderr)}")
+    ref = _g(repo, "rev-parse", "--symbolic-full-name", branch).stdout.strip()
+    if ref.startswith("refs/heads/") and _g(repo, "update-ref", ref, new, tip).returncode:
+        raise land.LandFail(f"settle commit: {branch} moved")
+    return new
 
 
 def _unchanged(wt: Path | None, before: str, ok: bool, line: str) -> tuple[bool, str]:

@@ -281,6 +281,12 @@ def ready_held(rows: Mapping[str, str], deps: Mapping[str, Sequence[str]], candi
     return ready
 
 
+def unproven_at(t: RowTable, rid: str) -> list[str]:
+    """The proof term at a table as written: `rid`'s deps not proven there (term 2, `needs: stub` deps included,
+    N2), so a row written proven in the same text counts (dep order within one outcome)."""
+    return unproven_deps(proof_states(t.deps.get(rid, ()), t.cells))
+
+
 def settle(rows: Mapping[str, str], deps: Mapping[str, Sequence[str]],
            stubs: Mapping[str, Sequence[str]] = NO_STUBS) -> Settle:
     """When a row may stay proven, over a whole table (pure, no test run), in dep order to a fixpoint: a proven row

@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## The dep term lands rows held DEPS; every landing cell goes through stack.mark, 2026-12-17
+land.write_proven writes a landing's cells through stack.mark (land.set_status deleted): a row proves only with every
+dep proven, in dep order within one outcome (RowLanding.unproven, PB18 term 2), else it lands `held` DEPS. A FAIL
+waiting on a dep lands held DEPS, uncharged; a DEPS row's own FAIL with every dep proven is written `planned` in
+that commit and charged (J1 clauses 2-4). DEPS rows run only when stack.ready_held admits them (gated_held). A plan
+commit (plan_land.settle_tip) and drive's revert carry settle's demotions in the same commit (land.settled_tree).
+drive runs --reprove when a DEPS row is ready and no landing is queued.
+
 ## stack.mark, the one status writer, settles the table it writes, 2026-12-17
 stack.py gains the pure row-state rule (parallel-build PB18, first commit): `mark` writes status cells through
 fntable.set_cell, proving only the ids whose deps are proven or proven with them (a chain proves together), and

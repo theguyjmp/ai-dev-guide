@@ -58,12 +58,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import PurePosixPath
+from types import MappingProxyType
+from typing import NamedTuple
 
 import anchors  # beside this script
 import codewatch  # beside this script: refuse while the drive that started us runs other code
@@ -292,8 +296,11 @@ def parse_functions(text):
     return rows
 
 
-def set_status(text, row, status):
-    return fntable.set_cell(text, row["row"], "status", status)
+def _stack():
+    """stack.py, the row-state owner (its mark, settle and ready_held), imported on use: stack imports land for the
+    row states at import time, so a module-level import here would run before they exist."""
+    import stack  # noqa: PLC0415
+    return stack
 
 
 FID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -451,16 +458,21 @@ PROVEN, PLANNED, HELD = "proven", "planned", "held"  # HELD: landed, not proven 
 class RowState:
     status: str  # PROVEN, PLANNED or HELD
     held_why: anchors.HeldWhy | None = None  # set exactly when HELD
-    names: tuple[str, ...] = ()  # the inputs (INPUTS) or `<id>: <why>` (NO_VERDICT) behind a held state
+    names: tuple[str, ...] = ()  # the inputs (INPUTS), `<id>: <why>` (NO_VERDICT) or unproven deps (DEPS)
+    charged: bool = False  # PLANNED back to its builder on its own FAIL: an attempt counts (J1 clause 2, PB18)
 
 
 @dataclass(frozen=True)
 class RowLanding:
     """One row's landing: the judge's verdict, whether its proof tests ran and passed, by id, and the stub markers
-    keyed to it in the landed tree (`path:line`, write_proven attaches them: parallel-build term 1, PB12)."""
+    keyed to it in the landed tree (`path:line`, write_proven attaches them: parallel-build term 1, PB12), the deps
+    not proven at that tree once this outcome's proofs count (write_proven attaches them, in dep order: term 2, PB18)
+    and the reason the row was held for before this run (`prior`; DEPS reworks a FAIL, J1 clause 2)."""
     call: anchors.JudgeCall
     ran: anchors.RanCall
     marks: tuple[str, ...] = ()
+    unproven: tuple[str, ...] = ()
+    prior: anchors.HeldWhy | None = None
 
     @property
     def row(self) -> str:
@@ -469,15 +481,21 @@ class RowLanding:
     @property
     def state(self) -> RowState:
         """The one rule (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is proven, or
-        held STUB while markers keyed to the row remain (N48); NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held
-        INPUTS; UNCHANGED but not PASSED is held NO_VERDICT."""
+        held STUB while markers keyed to the row remain (N48), or held DEPS while a dep is not proven (PB18);
+        NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held INPUTS. A FAIL while a dep is not proven is held DEPS,
+        uncharged (its verdict waits on that dep); a DEPS row's FAIL with every dep proven is its own: planned, charged.
+        Any other UNCHANGED but not PASSED is held NO_VERDICT."""
         verdict = self.call.verdict
         if verdict is anchors.Judge.NO_PROOF_TEST:
             return RowState(PLANNED)
         if verdict in (anchors.Judge.INPUT_CHANGE, anchors.Judge.UNKNOWN):
             return RowState(HELD, anchors.HeldWhy.INPUTS, tuple(sorted(self.call.inputs)))
+        dep_wait = RowState(HELD, anchors.HeldWhy.DEPS, self.unproven)
         if self.ran.verdict is anchors.Ran.PASSED:
-            return RowState(HELD, anchors.HeldWhy.STUB, self.marks) if self.marks else RowState(PROVEN)
+            return RowState(HELD, anchors.HeldWhy.STUB, self.marks) if self.marks else \
+                dep_wait if self.unproven else RowState(PROVEN)
+        if self.ran.verdict is anchors.Ran.FAILED and (self.unproven or self.prior is anchors.HeldWhy.DEPS):
+            return dep_wait if self.unproven else RowState(PLANNED, charged=True)
         return RowState(HELD, anchors.HeldWhy.NO_VERDICT,
                         tuple(f"{i}: {why.value if why else 'fail'}" for i, why in self.ran.ids))
 
@@ -487,15 +505,19 @@ class LandOutcome:
     sha: str
     rows: tuple[RowLanding, ...]  # the landing's own row (none for a polish or --reprove) and every held row
     cells: int  # the proven cells of FUNCTIONS at `sha`: proven_history's count
+    demoted: Mapping[str, RowState] = MappingProxyType({})  # proven rows stack.mark's settle moved in that commit
 
 
 def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
     """Write a landing's row states into state.json's record: the one writer of `proven` and `held` there. It takes
-    only a LandOutcome, so no `proven` is written without a RanCall; proven_history counts the proven cells."""
-    for landing in outcome.rows:
-        rs = landing.state
-        entry = state["functions"].setdefault(landing.row, {"status": PLANNED, "attempts": 0})
+    only a LandOutcome, so no `proven` is written without a RanCall; proven_history counts the proven cells. The
+    states are those write_proven wrote as cells through stack.mark, its settle's demotions included; a charged
+    row's attempt counts (drive relaunches it)."""
+    for row, rs in [*((landing.row, landing.state) for landing in outcome.rows), *outcome.demoted.items()]:
+        entry = state["functions"].setdefault(row, {"status": PLANNED, "attempts": 0})
         entry["status"] = rs.status
+        if rs.charged:
+            entry["attempts"] = entry.get("attempts", 0) + 1
         if rs.status == HELD:
             entry.update(held_why=rs.held_why.value, held_names=list(rs.names))
         else:
@@ -507,12 +529,13 @@ def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
 
 
 def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUNCTIONS_DEFAULT) -> frozenset[str]:
-    """The rows landed `held` (the one reader): a planned cell whose state.json record is `held`, or, with no record
-    (state.json is untracked), whose newest land subject on main since the plan commit is a HELD one."""
+    """The rows landed `held` (the one reader): a `held` cell (stack.mark's DEPS write), a planned cell whose
+    state.json record is `held`, or, with no record (state.json is untracked), whose newest land subject on main
+    since the plan commit is a HELD one."""
     plan = anchors.plan_commit(repo, main, fpath)
-    out = set()
+    out = {fid for fid, row in rows.items() if row["status"] == HELD}
     for fid, row in rows.items():
-        if row["status"] == PROVEN:
+        if row["status"] in (PROVEN, HELD):
             continue
         rec = state["functions"].get(fid)
         if rec is not None:
@@ -584,9 +607,32 @@ def run_proofs(repo, wt, rows, rids, commands, out_path, timeout):
     return proof, {i: res.get(i, absent) for i in ids}
 
 
-def refuse_red(proof, results, own=""):
-    """A proof id reported FAIL refuses: the own row's is still red, a held row's is a regression (a NONE is not)."""
+def gated_held(rows, held, candidate) -> frozenset[str]:
+    """The held rows a gate runs beside `candidate`: every INPUTS and NO_VERDICT row, and a DEPS row (a `held` cell)
+    only when stack.ready_held admits it (every dep proven, in the candidate or itself run here: transitive)."""
+    st = _stack()
+    cells = {r: HELD if r in held else row["status"] for r, row in rows.items()}
+    deps = {r: st.parse_deps(row["row"].cell("deps"), r) for r, row in rows.items()}
+    ready = st.ready_held(cells, deps, candidate)
+    return frozenset(r for r in held if rows[r]["status"] != HELD or r in ready)
+
+
+def dep_waits(rows, proof, results) -> frozenset[str]:
+    """The rows of a run whose FAIL refuses nothing (J1 clause 2, PB18): a DEPS row (no verdict to break) and a row
+    with a dep not proven at this tree, the run's passing rows counted proven (dep order in one outcome)."""
+    st = _stack()
+    cells = {r: row["status"] for r, row in rows.items()}
+    passed = {r for r, ids in proof.items() if anchors.proof_ran(r, ids, results).verdict is anchors.Ran.PASSED}
+    return frozenset(r for r in proof if cells.get(r) == HELD or st.unproven_deps(
+        st.proof_states(st.parse_deps(rows[r]["row"].cell("deps"), r), cells, passed)))
+
+
+def refuse_red(proof, results, own="", waits=frozenset()):
+    """A proof id reported FAIL refuses: the own row's is still red, a held row's is a regression (a NONE is not);
+    a row in `waits` (dep_waits) refuses nothing."""
     for rid, ids in proof.items():
+        if rid in waits:
+            continue
         bad = [i for i in sorted(ids) if results[i].outcome is anchors.IdOutcome.FAIL]
         if bad:
             raise LandFail(f"acceptance still red after merge: {bad[0]}" if rid == own else
@@ -627,10 +673,12 @@ def stub_gate(repo, wt, base, rows, own, touched) -> None:
                            + ", ".join(f"{m.path}:{m.line}" for m in ms[:5]))
 
 
-def landed_rows(rids, proof, bar, results) -> tuple[RowLanding, ...]:
-    """Each row's landing: the judge's call under `bar` and whether its proof tests ran and passed, by id."""
-    return tuple(RowLanding(anchors.judge_call(r, proof[r], bar), anchors.proof_ran(r, proof[r], results))
-                 for r in rids)
+def landed_rows(rids, proof, bar, results, rows=None) -> tuple[RowLanding, ...]:
+    """Each row's landing: the judge's call under `bar` and whether its proof tests ran and passed, by id; a row whose
+    cell in `rows` (the gated table) is `held` was held DEPS before this run."""
+    deps = {r for r, row in (rows or {}).items() if row["status"] == HELD}
+    return tuple(RowLanding(anchors.judge_call(r, proof[r], bar), anchors.proof_ran(r, proof[r], results),
+                            prior=anchors.HeldWhy.DEPS if r in deps else None) for r in rids)
 
 
 def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
@@ -641,12 +689,20 @@ def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
     return head + (f"; proven {' '.join(others)}" if others else "")
 
 
-def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> tuple[RowLanding, ...]:
-    """The one proven writer: a landing's proven cells, written in the land commit's tree, one per row whose state is
-    PROVEN once the stub markers keyed to it in that tree are attached (parallel-build term 1, PB12: rust_tests.
-    stub_rows, the lister's one pass). A row they keep from proven, whatever its prior state, refuses a landing or a
-    polish (LandFail, to its builder); with `hold_marked` (--reprove) it stays held STUB and the rest prove (N48).
-    Returns the rows as landed: the outcome's, so state.json and the subject agree with the cells."""
+class Written(NamedTuple):
+    rows: tuple[RowLanding, ...]  # the rows as landed
+    demoted: Mapping[str, RowState]  # proven rows the write's settle moved (LandOutcome.demoted)
+
+
+def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> Written:
+    """The one proven writer: a landing's cells, written in the land commit's tree through stack.mark, the one status
+    writer. A row PASSED is asked proven once the stub markers keyed to it in that tree are attached (parallel-build
+    term 1, PB12: rust_tests.stub_rows, the lister's one pass); a row they keep from proven, whatever its prior state,
+    refuses a landing or a polish (LandFail, to its builder); with `hold_marked` (--reprove) it stays held STUB and
+    the rest prove (N48). mark proves them in dep order, so a chain proves together, and writes `held` each a dep not
+    proven keeps (term 2, DEPS). Then, against that table, a FAIL waiting on a dep is written `held` DEPS and a DEPS
+    row's own FAIL `planned` (charged). Every write settles the table: its demotions come back with the rows as
+    landed, the outcome's, so state.json and the subject agree with the cells."""
     fp = os.path.join(wt, fpath)
     with open(fp, encoding="utf-8", newline="") as f:
         text = f.read()
@@ -655,12 +711,25 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> 
     stuck = [r for r in rows if r.state.held_why is anchors.HeldWhy.STUB]
     if stuck and not hold_marked:
         raise stub_refusal(stuck[0].row, stuck[0].state.names)
-    for rid in proven_ids(rows):
-        text = set_status(text, parse_functions(text)[rid], PROVEN)
+    st = _stack()
+    try:
+        writes = [st.mark(text, proven_ids(rows), PROVEN)]
+        holds = writes[0].held
+        rows = tuple(replace(r, unproven=holds[r.row].names) if r.row in holds else r for r in rows)
+        t = st.table(writes[0].text)
+        rows = tuple(replace(r, unproven=tuple(st.unproven_at(t, r.row)))
+                     if r.ran.verdict is anchors.Ran.FAILED else r for r in rows)
+        writes.append(st.mark(writes[-1].text, [r.row for r in rows if r.state.held_why is anchors.HeldWhy.DEPS],
+                              HELD))
+        writes.append(st.mark(writes[-1].text, [r.row for r in rows if r.state.charged], PLANNED))
+    except (st.MarkError, fntable.FnTableError) as e:
+        raise LandFail(f"status write: {e}") from e
+    demoted = {r: RowState(HELD, h.why, h.names) for w in writes for r, h in w.demoted.held.items()} | \
+        {r: RowState(PLANNED) for w in writes for r in w.demoted.planned}
     with open(fp, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+        f.write(writes[-1].text)
     git(wt, "add", "--", fpath)
-    return rows
+    return Written(rows, MappingProxyType(demoted))
 
 
 def proven_ids(rows: tuple[RowLanding, ...]) -> list[str]:
@@ -1200,7 +1269,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
 
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn_sha}").stdout.splitlines()
     bar = judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, fid, arch_path(conf))
-    held = landed_held(repo, main_sha, rows, fpath) - {fid}
+    held = gated_held(rows, landed_held(repo, main_sha, rows, fpath) - {fid}, [fid])
     if dup := semantic_dup(repo, conf, main_sha, fn_sha, touched):
         raise LandFail(dup)
 
@@ -1259,8 +1328,8 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
     acc = acceptance_template(commands)
     proof, results = run_proofs(ctx["repo"], wt, rows, [fid, *sorted(ctx["held"] & rows.keys())], commands, out_path,
                                 timeout)
-    refuse_red(proof, results, fid)
-    ctx["proof"], ctx["results"] = proof, results
+    refuse_red(proof, results, fid, dep_waits(rows, proof, results))
+    ctx["proof"], ctx["results"], ctx["table"] = proof, results, rows
     keep = [rid for rid, row in rows.items() if (row["status"] == "proven" or rid in extra) and rid != fid
             and (only is None or rid in only or rid in extra)]
     near = (set(ctx.get("near", ())) | {rows[fid].get("module", "")} | {rows[r].get("module", "") for r in extra}
@@ -1479,14 +1548,14 @@ def commit_land(repo, ctx, main, timeout):
         if not same:  # main moved by something the gate did not see: judge and gate the real tree, under the lock
             ctx["main_now"] = cur
             ctx["bar"] = judge_gate(repo, cur, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid, ctx["apath"])
-            ctx["held"] = landed_held(repo, cur, now, fpath) - {fid}
+            ctx["held"] = gated_held(now, landed_held(repo, cur, now, fpath) - {fid}, [fid])
             regate(repo, ctx, cur, now, timeout)
         ctx["main_sha"] = cur
 
     # The land commit: the outcome's proven cells (none for a held row), then main and the branch fast-forward to it
     main_sha, fn_sha = ctx["main_sha"], ctx["fn_sha"]
-    rows = write_proven(wt, fpath, landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)], ctx["proof"],
-                                               ctx["bar"], ctx["results"]))
+    rows, demoted = write_proven(wt, fpath, landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)],
+                                                        ctx["proof"], ctx["bar"], ctx["results"], ctx["table"]))
     stage_index(wt, ctx.get("apath", "spec/ARCHITECTURE.md"))
     git(wt, "commit", "-q", "--allow-empty", "-m", landing_subject(fid, rows))
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
@@ -1495,7 +1564,7 @@ def commit_land(repo, ctx, main, timeout):
         advance(repo, branch, new, fn_sha)
     except LandFail:
         pass  # main has landed; a busy builder worktree keeps its branch where it is
-    return LandOutcome(new, rows, proven_cells(wt, fpath))
+    return LandOutcome(new, rows, proven_cells(wt, fpath), demoted)
 
 
 def stack_ok(before: dict, after: dict, stacked) -> bool:
@@ -1547,7 +1616,7 @@ def gate_merged(repo, wt, rows, held, commands, out_path, timeout):
         if not passes(cmd, code):
             raise LandFail(f"{name} failed (exit {code}) on merged tree: {tail}")
     proof, results = run_proofs(repo, wt, rows, held, commands, out_path, timeout)
-    refuse_red(proof, results)
+    refuse_red(proof, results, waits=dep_waits(rows, proof, results))
     hit = regression(rows, [r for r, row in rows.items() if row["status"] == "proven"], commands, wt, out_path,
                      timeout)
     if hit:
@@ -1575,7 +1644,7 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     bar = judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath, rows, touched, apath=arch_path(conf))
     if not touched:
         raise LandFail(f"{branch} changes nothing")
-    held = sorted(landed_held(repo, main_sha, rows, fpath))
+    held = sorted(gated_held(rows, landed_held(repo, main_sha, rows, fpath), ()))
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", fn.stdout.strip())
     merged = git(wt, "merge", "-q", "--no-edit", "-m", f"polish {fid}: merge {main} into {branch}", main_sha,
@@ -1585,14 +1654,41 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
         raise LandFail(f"merge conflict merging {main} into {branch}")
     stub_gate(repo, wt, main_sha, rows, (), touched)
     proof, results = gate_merged(repo, wt, rows, held, commands, os.path.join(ovh, "land.out"), timeout)
-    out = write_proven(wt, fpath, landed_rows(held, proof, bar, results))
+    out, demoted = write_proven(wt, fpath, landed_rows(held, proof, bar, results, rows))
     proven = proven_ids(out)
-    if stage_index(wt, arch_path(conf)) or proven:
+    if stage_index(wt, arch_path(conf)) or proven or staged(wt, fpath):
         git(wt, "commit", "-q", "-m", f"polish {fid}: regenerate INDEX" + (f"; proven {' '.join(proven)}" if proven
                                                                            else ""))
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
-    return LandOutcome(new, out, proven_cells(wt, fpath))
+    return LandOutcome(new, out, proven_cells(wt, fpath), demoted)
+
+
+def settled_tree(repo, rev: str) -> str:
+    """The tree of `rev` with its FUNCTIONS settled by stack.mark (no ids: the writer's own recheck), so a commit that
+    re-plans a proven row (a plan commit, a revert) carries its dependants' demotions itself (PB18). Written through a
+    private index; the tree of `rev` itself when nothing is due. LandFail on a table or git problem (fail closed)."""
+    try:
+        fpath = anchors.functions_at(repo, rev)
+        text = anchors.show_at(repo, rev, fpath)
+        tree = anchors.git_checked(repo, "rev-parse", f"{rev}^{{tree}}").strip()
+        if text is None or (out := _stack().mark(text, (), PROVEN).text) == text:
+            return tree
+        mode = anchors.git_checked(repo, "ls-tree", rev, "--", fpath).split()[0]
+        blob = subprocess.run(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=out.encode("utf-8"),
+                              capture_output=True, check=True).stdout.decode().strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+            git(repo, "read-tree", tree, env=env)
+            git(repo, "update-index", "--cacheinfo", f"{mode},{blob},{fpath}", env=env)
+            return git(repo, "write-tree", env=env).stdout.strip()
+    except (anchors.AnchorsGitError, fntable.FnTableError, subprocess.CalledProcessError, LandFail) as e:
+        raise LandFail(f"settle at {rev[:12]}: {e}") from e
+
+
+def staged(wt, fpath) -> bool:
+    """Whether the status write staged a change of FUNCTIONS (a DEPS hold or a rework, with no row proven)."""
+    return git(wt, "diff", "--cached", "--quiet", "--", fpath, check=False).returncode != 0
 
 
 def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
@@ -1611,7 +1707,7 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
         held = sorted(landed_held(repo, main_sha, rows, fpath))
         raise LandFail(f"reprove already ran at {main_sha[:12]}; held: " + ", ".join(
             f"{r} ({state['functions'].get(r, {}).get('held_why', '?')})" for r in held))
-    targets = sorted(fids) if fids else sorted(landed_held(repo, main_sha, rows, fpath))
+    targets = sorted(fids) if fids else sorted(gated_held(rows, landed_held(repo, main_sha, rows, fpath), ()))
     for rid in targets:
         if rid not in rows:
             raise LandFail(f"unknown function {rid} in {fpath}")
@@ -1624,15 +1720,16 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     git(wt, "checkout", "-q", "--detach", main_sha)
     proof, results = run_proofs(repo, wt, rows, targets, commands, os.path.join(repo, ".overhaul", "land.out"),
                                 timeout)
-    out = write_proven(wt, fpath, landed_rows(targets, proof, frozenset(), results), hold_marked=True)
+    out, demoted = write_proven(wt, fpath, landed_rows(targets, proof, frozenset(), results, rows), hold_marked=True)
     proven = proven_ids(out)
-    if not proven:
-        return LandOutcome(main_sha, out, proven_cells(wt, fpath))
+    if not proven and not staged(wt, fpath):
+        return LandOutcome(main_sha, out, proven_cells(wt, fpath), demoted)
     why = f" (evidence {evidence})" if evidence else ""
-    git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}{why}")
+    git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}{why}" if proven else
+        "reprove: status " + " ".join(r.row for r in out if r.state.status != PROVEN))
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
-    return LandOutcome(new, out, proven_cells(wt, fpath))
+    return LandOutcome(new, out, proven_cells(wt, fpath), demoted)
 
 
 def main_reprove(repo, a):

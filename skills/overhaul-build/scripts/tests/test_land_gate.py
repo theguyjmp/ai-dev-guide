@@ -6,7 +6,6 @@ stand-in) and its FUNCTIONS has the files column plan_validate requires.
 Run from the scripts dir:  py -3 -m unittest tests.test_land_gate
 """
 import ast
-import inspect
 import json
 import os
 import pathlib
@@ -218,9 +217,8 @@ class GateTest(unittest.TestCase):
         with open(os.path.join(repo, ".git", "land-marker.log"), encoding="utf-8") as f:
             self.assertIn(git(repo, "rev-parse", "main"), f.read().split())
 
-    def test_commit_status_is_gone_and_set_status_needs_a_status(self):
+    def test_commit_status_is_gone(self):  # set_status's signature half went with it (PB18, N38)
         self.assertFalse(hasattr(land, "commit_status"))
-        self.assertIs(inspect.signature(land.set_status).parameters["status"].default, inspect.Parameter.empty)
 
 
 def proven_writes(path):
