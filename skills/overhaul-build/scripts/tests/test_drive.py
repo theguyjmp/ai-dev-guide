@@ -1186,13 +1186,13 @@ class TestLock(Toy):
         drv = drive.Driver(repo, drive.load_config(repo))
         drv.load()
         st = self.state(repo)
-        st["functions"]["F1"]["status"] = "proven"  # what land.py writes
+        st["functions"]["F1"].update(held_why="inputs", held_names=["file:notes/x.txt"])  # what land.py writes (RS1)
         put(repo / ".overhaul" / "state.json", json.dumps(st))
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         put(drive.lock_path(repo), f"land.py pid {dead.pid} since long ago\n")  # land.py killed hard
         self.assertTrue(drv.save())
-        self.assertEqual(drv.st["functions"]["F1"]["status"], "proven")
+        self.assertEqual(drv.st["functions"]["F1"]["held_why"], "inputs")
         put(drive.lock_path(repo), f"land.py pid {os.getpid()} since now\n")  # a live holder is respected
         self.assertFalse(drive.acquire_lock(repo, 0))
         drive.release_lock(repo)
