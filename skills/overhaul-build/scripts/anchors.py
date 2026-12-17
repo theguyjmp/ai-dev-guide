@@ -31,16 +31,17 @@ import re
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 import rust_src  # beside this script: the one Rust token and item scanner (read only inside test_fns)
 import rust_tests  # beside this script: the one rule of which include! a test file may hold
+import index_api  # beside this script: a leaf over rust_src (imports no anchors); its stub items feed red_kind
 
 # every skill module anchors reads (the lister's scanners; entry_match and fntable inside row_class and
 # acceptance_items): its code identity
@@ -1172,6 +1173,50 @@ def red_kind(node: str, text: str, stub_of: StubOf | None) -> Red:
     sites = panic_sites(text) if stub_of else []
     deps = [stub_of(s.path, s.line) for s in sites] if stub_of else []
     return StubRed(node, deps[0], sites[0]) if deps and all(deps) else Fail(node)
+
+
+class StubSpan(Protocol):
+    """One stub item as index_api.items_by_row gives it (PB3's StubItem): its file and 1-based line span."""
+    path: str
+    line: int
+    end: int
+
+
+class StubItems(Protocol):
+    """index_api.items_by_row's result (PB3's StubIndex): `of(row)` is the stub items the marker grammar gives row."""
+    def of(self, row: str) -> Sequence[StubSpan]: ...
+
+
+def stub_index(tree: Path, owners: Mapping[str, Sequence[str]]) -> StubItems | None:
+    """The stub items of the files `owners` ({row: its files}) holds in `tree`, the tree the run's panic lines name;
+    None while index_api has no items_by_row (before PB3), so every red stays a Fail."""
+    # Tags: stub, red, index, span, marker, items, tree, required-red, lookup
+    by_row = getattr(index_api, "items_by_row", None)  # SEAM(PB3): index_api.items_by_row (wip/build-PB3-1)
+    if by_row is None or not owners:
+        return None
+    files = sorted({f for fs in owners.values() for f in fs if (tree / f).is_file()})
+    return by_row([(f, (tree / f).read_text(encoding="utf-8", errors="replace")) for f in files], owners)
+
+
+def stub_lookup(index: StubItems | None, rows: Sequence[str]) -> StubOf | None:
+    """red_kind's StubOf over the stub items `index` gives `rows` (the deps a row stacked on as stubs; at plan time
+    every unproven row), the first row in order naming a line's item; None when they hold none."""
+    # Tags: stub, red, lookup, span, panic, site, dep, required-red
+    spans = [(it.path, it.line, it.end, r) for r in rows for it in index.of(r)] if index is not None else []
+    if not spans:
+        return None
+    return lambda path, line: next((r for p, lo, hi, r in spans if p == path and lo <= line <= hi), None)
+
+
+def stub_reds(reporter: Reporter | None, output: str, code: int, stub_of: StubOf | None) -> dict[str, str]:
+    """{reported name: dep} of a red run whose every failed test is a StubRed (red_kind), the required red of a row
+    built on stubs; {} when a failed test is a Fail, none failed, the run crashed or no reporter reads it."""
+    # Tags: stub, red, run, failed, required-red, route, review, gate
+    if reporter is None or stub_of is None or crashed(reporter, output, code):
+        return {}
+    reds = [red_kind(n, reporter.failure(output, n), stub_of) for n, f in reporter.read(output).items()
+            if f is IdFact.FAILED]
+    return {r.node: r.dep for r in reds} if reds and all(isinstance(r, StubRed) for r in reds) else {}
 
 
 def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRun | None = None,

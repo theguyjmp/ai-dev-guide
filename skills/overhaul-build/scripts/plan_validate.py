@@ -1595,7 +1595,11 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
                     problems.append(f"{paths['functions']}:{r['line']} {r['rid']}: its acceptance {item}: "
                                     f"{drive.land_mod.no_verdict({node: off[node]})}")
             tests = [t for t in tests if t[2] not in off]
-            res = drive.land_mod.run_ids(acc, [node for _, _, node in tests], repo, os.devnull, timeout, runner=runner)
+            # the plan-time required red is red_kind's (PB16): a red inside an unproven row's stub item is STUB_RED
+            owners = {r["rid"]: row_files(r) for r in rows if r["st"] != "proven"}
+            stub_of = anchors.stub_lookup(anchors.stub_index(repo, owners), list(owners))
+            res = drive.land_mod.run_ids(acc, [node for _, _, node in tests], repo, os.devnull, timeout, runner=runner,
+                                         stub_of=stub_of)
         except drive.land_mod.LandFail as e:  # an error: never the required red, never a pass
             problems.append(f"overhaul.toml: [commands].acceptance: {e}")
             tests, res = [], {}
@@ -1616,7 +1620,8 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
                                 + (f": {tail}" if tail else ""))
             elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.PASS:
                 problems.append(f"{where}: {r['st']}, but its acceptance {item} already PASSES (it must be red before the build)")
-            elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.NONE:
+            elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.NONE and \
+                    got.why is not anchors.IdWhy.STUB_RED:  # a red at a stub item is the required red
                 problems.append(f"{where}: {r['st']}, but its acceptance {item} has no verdict ({got.why}); it must "
                                 "be red before the build")
     prop = cmds.get("property") if isinstance(cmds.get("property"), str) else ""

@@ -276,6 +276,13 @@ def keep(rec: dict, on: list[StackBase]) -> None:
         rec["stacked_on"] = {b.dep: {"kind": b.kind.value, "sha": b.sha} for b in on}
 
 
+def stub_owners(drv, fid: str) -> dict[str, list[str]]:
+    """{dep: its files} of the deps row fid builds on as stubs (PB4s: StackMode `stubs`, StackBase kind `stub`), in
+    merge order: the brief's stub note and the stub items anchors.red_kind reads. None before PB4s."""
+    # Tags: stub, dep, stack, files, owners, row, mode, required-red
+    return {}  # SEAM(PB4s): the record's stub bases, or on a new start the deps `buildable` admits as stubbed
+
+
 def brief_note(deps, stubs=()) -> str:
     """The build brief's stack note: the reviewed deps merged in, and the stub deps built on (PB16, ruling a), whose
     stub items may leave the row's acceptance red only at their markers (anchors.red_kind's StubRed)."""

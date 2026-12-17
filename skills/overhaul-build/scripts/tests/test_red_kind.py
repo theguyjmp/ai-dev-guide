@@ -2,15 +2,14 @@
 A test of a row stacked on a stub dep that panics inside that dep's stub item is a StubRed, which id_results reports
 NONE STUB_RED; every other red (the row's own `todo!("Fdep")`, a dep the row did not stack on, a runner that cannot
 split its output) is a plain FAIL, as before. router.STUB's marker half is the lister's grammar, and stack.brief_note
-names the stub deps. Run from the scripts dir:  py -3 -m unittest tests.test_red_kind
+names the stub deps (the one-body check is skill_lint.red_owner, tests.test_required_red).
+Run from the scripts dir:  py -3 -m unittest tests.test_red_kind
 """
-import ast
 import sys
 import unittest
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-SKILLS = SCRIPTS.parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import anchors  # noqa: E402
 import router  # noqa: E402
@@ -119,20 +118,6 @@ class MarkerGrammarTest(unittest.TestCase):
         note = stack.brief_note([], ["F2", "F3"])
         self.assertIn("Built on stub deps: F2, F3.", note)
         self.assertIn("red only at their markers", note)
-
-
-class OneOwnerTest(unittest.TestCase):
-    def test_no_red_kind_or_panic_site_body_outside_anchors(self):
-        found = []
-        for f in sorted(SKILLS.glob("*/scripts/**/*.py")):
-            if f.name == "anchors.py" or "tests" in f.relative_to(SKILLS).parts:
-                continue
-            text = f.read_text(encoding="utf-8")
-            defs = {n.name for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
-            found += [(f.name, d) for d in defs & {"red_kind", "panic_sites", "StubRed", "PanicSite"}]
-            if "panicked at (" in text:  # a regex reading the site; mutate.RUST_CEX only asks whether one panicked
-                found.append((f.name, "panicked at ("))
-        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":
