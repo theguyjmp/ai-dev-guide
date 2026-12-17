@@ -304,9 +304,9 @@ def settle(rows: Mapping[str, str], deps: Mapping[str, Sequence[str]],
 
 def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = MarkSettings()) -> Marked:
     """The one status writer: `text` with each of `ids` written `status` (proven, held or planned) through
-    fntable.set_cell, then the whole table settled in the same text. A write of `proven` keeps only the ids the terms
-    admit, in dep order to a fixpoint over the ids given, so a chain given together proves together; each other id is
-    written `held_as` with its Hold (STUB, else DEPS). With no ids it only settles (the writer's own recheck); a
+    fntable.set_cell, then the whole table settled in the same text. A write of `proven` keeps only the ids `settle`
+    admits, over the table with every id given proven, so a chain given together proves together; each other id is
+    written `held_as` with settle's Hold (STUB or DEPS). With no ids it only settles (the writer's own recheck); a
     settled table comes back byte-equal. MarkError on an unknown status or id, fntable.FnTableError on a table
     problem: nothing is written then."""
     if status not in WRITES:
@@ -316,18 +316,13 @@ def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = Ma
     if unknown := sorted(i for i in want if i not in t.rows):
         raise MarkError(f"no FUNCTIONS row {', '.join(unknown)}")
     order = dep_order(t.deps)
-    cells, held = dict(t.cells), {}
-    for r in (r for r in order if r in want):
-        if status != land.PROVEN:
-            cells[r] = settings.held_as if status == land.HELD else status
-        elif names := tuple(settings.stubs.get(r, ())):
-            cells[r], held[r] = settings.held_as, Hold(anchors.HeldWhy.STUB, names)
-        elif miss := unproven_deps(proof_states(t.deps[r], cells)):
-            cells[r], held[r] = settings.held_as, Hold(anchors.HeldWhy.DEPS, tuple(miss))
-        else:
-            cells[r] = land.PROVEN
-    demoted = settle(cells, t.deps, settings.stubs)
-    cells.update({r: land.PLANNED for r in demoted.planned} | {r: settings.held_as for r in demoted.held})
+    asked = settings.held_as if status == land.HELD else status
+    cells = {**t.cells, **{r: asked for r in want}}
+    found = settle(cells, t.deps, settings.stubs)  # the one body of the terms: an asked id it demotes is held
+    held = {r: h for r, h in (found.planned | found.held).items() if r in want}
+    demoted = Settle(MappingProxyType({r: h for r, h in found.planned.items() if r not in want}),
+                     MappingProxyType({r: h for r, h in found.held.items() if r not in want}))
+    cells.update({r: land.PLANNED for r in demoted.planned} | {r: settings.held_as for r in [*demoted.held, *held]})
     out = text
     for r, row in t.rows.items():
         if cells[r] != t.cells[r]:
