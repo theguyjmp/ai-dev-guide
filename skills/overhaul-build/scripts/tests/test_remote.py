@@ -436,10 +436,10 @@ class TestHosts(unittest.TestCase):
         self.assertEqual(remote.host_of({"name": "c", "kind": "cloud"}).kind, remote.HostKind.CLOUD)
 
     def test_probed_lanes_stay_within_the_owner_cap(self):
-        h = self.host("worker2", "windows", lanes=4)
-        facts = remote.HostFacts("worker2", "win32", "C:\\", {"C:\\": int(100e9)}, 1, {"cargo": 2})
+        h = self.host("desk2", "windows", lanes=4)
+        facts = remote.HostFacts("desk2", "win32", "C:\\", {"C:\\": int(100e9)}, 1, {"cargo": 2})
         self.assertEqual((h.probed(facts).lanes, h.probed(facts).desktops), (2, 1))
-        roomy = remote.HostFacts("worker2", "win32", "C:\\", {"C:\\": int(100e9)}, 1, {})
+        roomy = remote.HostFacts("desk2", "win32", "C:\\", {"C:\\": int(100e9)}, 1, {})
         self.assertEqual(h.probed(roomy).lanes, 4)  # the probe's 13 lanes never lift the configured cap
 
 
