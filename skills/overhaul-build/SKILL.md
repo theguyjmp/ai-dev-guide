@@ -74,12 +74,12 @@ To stop a build, run `drive.py --repo R --stop`, which kills builders too; never
 Never poll or read its logs while it runs; a still-running notice gets no tool call. Asked for status meanwhile, copy the VERDICT line from `.overhaul/verdict.json`. Never run verdict.py by hand: it compares against its own last run. A foreground call is cut at 10 minutes otherwise.
 
 While drive runs, the harness handles failures itself. `router.py` classes each failed attempt: a plan class goes to a plan-fix agent, a flake is held or uncharged. `feasibility.py` parks an unbuildable row before its first build.
-supervise.py runs live re-plan rounds for needs-plan rows, critical path first. verdict.py's `failures` line names any class over 30% of the last hour; fix that bottleneck, not each function.
+supervise.py runs live re-plan rounds for needs-plan rows, critical path first. A plan fix is a scoped, live plan push: it resets only the rows it touches and stops no other row. verdict.py's `failures` line names any class over 30% of the last hour; fix that bottleneck, not each function.
 
 | drive exit | What happens |
 |---|---|
 | 0 | every non-deferred row is proven: supervise.py runs the blind proof-check (below) and stops |
-| 3 | after any live round in flight finishes, one Exit-3 round (below), then drive.py again; at most `--max-rounds` (default 12) |
+| 3 | rare: after any live round in flight finishes, one Exit-3 round (below), then drive.py again; at most `--max-rounds` (default 12) |
 | 3 naming no function | supervise.py stops with drive's line; fix it, then start supervise.py again |
 | other | drive.py once more; the same failure twice stops with its error line, a harness defect: report it, never do its work by hand |
 
@@ -98,15 +98,16 @@ supervise.py runs live re-plan rounds for needs-plan rows, critical path first. 
 
 ## Polish and gates (inside drive.py)
 drive.py by itself runs review, polish, phase audits, parallel lands, remote builders, stacked starts and periodic gates. It also enforces the disk and memory limits. references/harness.md lists each mechanism and its `[harness]`, `[limits]` and `[gates.periodic]` keys. You need only this:
-Each function gets one blind review against the fixed checklist (references/checklist.md). A verifier must reproduce each blocking NO; an unreproduced NO never blocks.
-Phase barrier: no phase N+1 function starts while a phase <=N one is unproven. A finished phase gets its polish and arch audit before the next starts.
+Each function gets one blind review against the fixed checklist (references/checklist.md). A verifier must reproduce each blocking NO; an unreproduced NO never blocks. Reviews run in parallel, beside the builds.
+With `stacked_starts = "stubs"` every row builds at once against its dependencies' plan stubs, and `phase_barrier = true` is refused with it. Reviewed rows land in batches: one candidate, one gate, `land_batch` rows at most. A row stacked on a stub proves only after its dependencies are proven (`held` until then). The wall is set by the hosts and compile lanes, not by the dependency order (references/harness.md, `T(N)`).
+Otherwise the phase barrier holds: no phase N+1 function starts while a phase <=N one is unproven. A finished phase gets its polish and arch audit before the next starts.
 Once every function is proven, polish runs the checklist plus a dedup role over the whole tree. Polish makes at most 2 fix rounds; a round that raises the verified count is reverted.
 VERDICT GOOD needs every function proven, the gates green and 0 verified P0 or P1. When probes ran, each module must also be at its mutation floor. Nits and the open-audit trend never gate. A red periodic gate bisects to its culprit land. An unavailable gate or a `gate_config` line is an owner item.
 On `process memory cap N GB hit`, shrink the fixture; never raise the cap. Disk under `min_free_gb` stops new builds (`disk_low`).
 A restart keeps work: builders run detached and the next drive re-adopts them. Under supervise a skill install restarts drive by itself (scripts/codewatch.py), and a land under the old drive exits NOT_NOW, uncharged. For a config fix, run `--stop --keep-builders`, then start supervise again.
 
 ## Exit 3: needs-plan functions
-drive.py exits 3 when nothing is READY and some function is needs-plan. A function is needs-plan when its retries are used up, its brief is over budget or it cannot land.
+drive.py exits 3 only when nothing is READY and some function is needs-plan; other rows keep building and landing through every plan fix. A function is needs-plan when its retries are used up, its brief is over budget or it cannot land.
 supervise.py runs the round: each needs-plan function (up to `[harness] plan_fix_parallel` at once) gets a `claude -p --model opus` plan-fix agent. The agent's brief is `templates/plan-fix-brief.md`; its branch is `plan/fix-<id>`.
 One integrator merges the branches; supervise.py checks PLAN OK, fast-forwards main and resets each fixed id. Each agent reads only the function's row, its review reason (`.overhaul/reviews/<id>.txt`) and its last events (`grep <id> .overhaul/log.jsonl | tail -n 3`).
 It never reads the diff. It makes one plan fix by overhaul-plan's rules:
@@ -116,7 +117,7 @@ It never reads the diff. It makes one plan fix by overhaul-plan's rules:
 
 An oversized function counts as fixed only as a split (router.split_ok checks it). Each new row has one module, one entry and its own acceptance test that fails now. Each row is one function or one verb behaviour in at most 3 files; plan_validate.py checks it.
 Its ARCHITECTURE bullet carries a work packet (overhaul-plan Step 4). Deps keep the phase order. Acceptance needs fixing when the test already passes on main, reaches an internal, or is flaky. Change nothing else: no other function's row or test, no re-cut of modules or phases.
-Raise no limit, loosen no check, and edit no harness state. Then plan_validate must print PLAN OK; commit `plan: <id> split|acceptance|architecture: <why>`. A function at needs-plan again after two plan fixes: stop and report it as the deciding item. A third `--reset` is refused.
+Raise no limit, loosen no check, and edit no harness state. A fix resets only the rows it touches (`stack.check` scopes the reset). Then plan_validate must print PLAN OK; commit `plan: <id> split|acceptance|architecture: <why>`. A function at needs-plan again after two plan fixes: stop and report it as the deciding item. A third `--reset` is refused.
 Commit every plan fix: drive.py refuses to start on uncommitted tracked changes.
 
 State changes go only through drive.py's own commands, never by editing `.overhaul/state.json`; each exits at once:
@@ -172,4 +173,4 @@ Acceptance entries: a CLI runs by subprocess, HTTP through a started server, UI 
 Repeated failures of one reason are systemic (verdict.py).
 
 ## Scaling
-Big projects: more parallel builders and more machines keep every contract; how, in references/harness.md, Scaling.
+Big projects: more parallel builders, hosts and compile lanes keep every contract and shorten the wall; the one limit that stays is compile lanes per host. The model `T(N)` is in `.overhaul/verdict.json` (`wall`), per host count; how, in references/harness.md, Scaling.
