@@ -271,6 +271,15 @@ check("a cursor whose line was rotated out reads the archive after it with archi
 check("without the archives that cursor reads the whole live file", [e.row for e in tl.read(moved, cursor=at3).events]
       == [e.row for e in tl.read(moved).events])
 
+ledger = TMP / "perf-debt.jsonl"
+write_lines(ledger, [{"t": 100.0, "test": "a", "out": "x" * 50}, {"t": 9000.0, "test": "b", "out": "y"}])
+slimmed = tl.slim_if_over(ledger, tl.archive_dir(ledger), 10, 3600, 9000.0, lambda r: r.get("t"),
+                          lambda r: {k: v for k, v in r.items() if k != "out"} if "out" in r else None)
+rows = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+check("a ledger's rotation slims its old records in place, the full lines archived, no line moved",
+      slimmed is not None and rows == [{"t": 100.0, "test": "a"}, {"t": 9000.0, "test": "b", "out": "y"}]
+      and b'"out"' in gzip.decompress(slimmed.read_bytes()), rows)
+
 import subprocess as sp  # noqa: E402
 repo = TMP / "door"
 sp.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
