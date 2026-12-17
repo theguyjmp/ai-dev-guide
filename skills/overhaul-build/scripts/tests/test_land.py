@@ -13,13 +13,15 @@ import threading
 import unittest
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LAND = os.path.join(SCRIPTS, "land.py")
+# land.py's CLI with the pytest_lite.py stand-in registered as a project reporter (N39: never a built-in entry)
+LAND = os.path.join(SCRIPTS, "tests", "lite_reporter.py")
 sys.path.insert(0, SCRIPTS)
 import land  # noqa: E402
 
 PY = sys.executable
 
-# A stand-in for pytest: PATH [NAME]; exit 0 pass, 1 fail, 5 no tests collected.
+# A stand-in for pytest: PATH [NAME]; exit 0 pass, 1 fail, 5 no tests collected. Each test it runs prints a
+# `PASS <id>` or `FAIL <id>: <error>` line, which its reporter (tests/lite_reporter.py) reads by id.
 PYTEST_LITE = '''import pathlib, runpy, sys
 path = pathlib.Path(sys.argv[1]); name = sys.argv[2] if len(sys.argv) > 2 else None
 files = sorted(path.glob("test_*.py")) if path.is_dir() else ([path] if path.exists() else [])
@@ -30,9 +32,10 @@ for f in files:
             ran += 1
             try:
                 fn()
+                print(f"PASS {f.as_posix()}::{key}")
             except Exception as e:
                 failed += 1
-                print(f"FAIL {f}::{key}: {e!r}")
+                print(f"FAIL {f.as_posix()}::{key}: {e!r}")
 print(f"{ran} ran, {failed} failed")
 sys.exit(5 if ran == 0 else 1 if failed else 0)
 '''
@@ -221,7 +224,7 @@ class LandTest(unittest.TestCase):
                                       "tests/acceptance/test_mul.py": "def test_mul():\n    pass\n"})
         before = git(repo, "rev-parse", "main")
         code, out, _ = self.land(repo)
-        self.assert_failed(repo, before, code, out, "fn/F2 edits plan files: tests/acceptance/test_mul.py")
+        self.assert_failed(repo, before, code, out, "fn/F2 changes proof tests: tests/acceptance/test_mul.py::test_mul")
 
     def test_lock_held(self):
         repo = self.make_repo()

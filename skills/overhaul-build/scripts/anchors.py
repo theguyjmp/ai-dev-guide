@@ -994,7 +994,7 @@ class IdResult:
     why: IdWhy | None = None
 
 
-def _fold(facts: dict[str, IdFact], name: str, fact: IdFact) -> None:
+def fold_fact(facts: dict[str, IdFact], name: str, fact: IdFact) -> None:
     """One name reported more than once (two targets, a parametrized node's instances): FAILED wins, then IGNORED;
     OK only when every report is OK."""
     old = facts.get(name)
@@ -1011,12 +1011,12 @@ LIBTEST_FACT = {"ok": IdFact.OK, "FAILED": IdFact.FAILED, "ignored": IdFact.IGNO
 def libtest_read(output: str) -> dict[str, IdFact]:
     facts: dict[str, IdFact] = {}
     for name, word in LIBTEST_LINE.findall(output):
-        _fold(facts, name, LIBTEST_FACT[word])
+        fold_fact(facts, name, LIBTEST_FACT[word])
     names = set(LIBTEST_STDOUT.findall(output))
     for block in LIBTEST_FAILURES.findall(output):
         names.update(x.strip() for x in block.splitlines() if x.strip())
     for name in names:
-        _fold(facts, name, IdFact.FAILED)
+        fold_fact(facts, name, IdFact.FAILED)
     return facts
 
 
@@ -1037,9 +1037,9 @@ def pytest_read(output: str) -> dict[str, IdFact]:
     facts: dict[str, IdFact] = {}
     for word, node in PYTEST_LINE.findall(output):
         fact = PYTEST_FACT[word]
-        _fold(facts, node, fact)
+        fold_fact(facts, node, fact)
         if node.endswith("]") and "[" in node:
-            _fold(facts, node[:node.index("[")], fact)
+            fold_fact(facts, node[:node.index("[")], fact)
     return facts
 
 
@@ -1053,7 +1053,7 @@ def tap_read(output: str) -> dict[str, IdFact]:
         if name:
             fact = IdFact.IGNORED if directive.lower() in ("skip", "todo") else \
                 IdFact.OK if status == "ok" else IdFact.FAILED
-            _fold(facts, name, fact)
+            fold_fact(facts, name, fact)
     return facts
 
 
@@ -1086,6 +1086,15 @@ NODE_TEST = Reporter("node-test", re.compile(r"\bnode\b.*\s--test\b"),
                      re.compile(r"^\s*1\.\.\d+", re.M), selector_name)
 REPORTERS = (LIBTEST, PYTEST, NODE_TEST)
 TIMEOUT_CODES = (-1, 124)
+
+
+def register_reporter(reporter: Reporter) -> None:
+    """Add a runner's reporter to REPORTERS, the one seam (built-in runners and a project's own alike); a second
+    entry under a name already present is refused, so no runner is read two ways."""
+    global REPORTERS
+    if any(r.name == reporter.name for r in REPORTERS):
+        raise ValueError(f"reporter {reporter.name!r} is already registered")
+    REPORTERS = (*REPORTERS, reporter)
 
 
 def reporter_for(cmd: str) -> Reporter | None:

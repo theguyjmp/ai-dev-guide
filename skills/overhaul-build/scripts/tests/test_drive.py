@@ -1139,6 +1139,16 @@ class TestLock(Toy):
         self.assertFalse(drive.acquire_lock(repo, 0))
         drive.release_lock(repo)
 
+    def test_save_keeps_the_reproved_sha_land_wrote(self):
+        repo = self.make_repo()
+        drv = drive.Driver(repo, drive.load_config(repo))
+        drv.load()
+        st = self.state(repo)
+        st["reproved"] = "abc123"  # land.py --reprove's once-per-main-sha mark (N39)
+        put(repo / ".overhaul" / "state.json", json.dumps(st))
+        drv.set("F1", status="building")
+        self.assertEqual((self.state(repo)["reproved"], drv.st["reproved"]), ("abc123", "abc123"))
+
     def test_land_py_breaks_a_dead_holders_lock_and_respects_live_and_fresh_ones(self):
         import land
         repo = self.make_repo()

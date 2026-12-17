@@ -846,7 +846,9 @@ class Driver(mainred.MainRed):
         return data
 
     def absorb(self, disk: dict) -> None:
-        """Adopt the proven and held marks and the history that land.py or verdict.py wrote."""
+        """Adopt the proven and held marks, the history and `--reprove`'s main sha that land.py or verdict.py wrote."""
+        if "reproved" in disk:  # land.py is its one writer; a drive save never drops it (N39)
+            self.st["reproved"] = disk["reproved"]
         for fid, rec in disk["functions"].items():
             mine = self.st["functions"].get(fid)
             if mine is None or mine["status"] == land_mod.PROVEN or \
