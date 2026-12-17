@@ -66,6 +66,7 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 
 import anchors  # beside this script
+import affected  # beside this script: the one affected-test selector and [tiers] reader
 import archmap  # beside this script: the one ARCHITECTURE reader
 import codewatch  # beside this script: refuse while the drive that started us runs other code
 import drivelock  # beside this script: NOT_NOW
@@ -820,14 +821,7 @@ def gate_cmds(commands, names=WHOLE_TREE):
     return [(n, str(commands[n])) for n in names if isinstance(commands.get(n), str) and commands[n]] +         extra_cmds(commands)
 
 
-def tier_globs(conf):
-    """Every glob of every [tiers] list (scale, gpu, ...): test files whose proven tests rerun only by footprint."""
-    tiers = conf.get("tiers")
-    if not isinstance(tiers, dict):
-        return []
-    return [str(g) for v in tiers.values() for g in (v if isinstance(v, list) else [v]) if str(g).strip()]
-
-
+tier_globs = affected.tier_globs  # the one [tiers] reader (drive reads it as land.tier_globs)
 under = archmap.under  # the one path-pattern match (drive and plan_land read it as land.under)
 
 
