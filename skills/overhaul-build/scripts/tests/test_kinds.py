@@ -147,11 +147,10 @@ class PropertyFileTest(unittest.TestCase):
         self.assertEqual(anchors.property_file("F01", BUILTIN["python"]), "tests/property/test_f01.py")
         self.assertEqual(anchors.property_file("RS51", KINDS["playwright"]), "apps/studio/tests/property/rs51.spec.ts")
 
-    def test_str_suffix_is_the_builtin_kind(self):
-        for k in BUILTIN.values():
-            self.assertEqual(anchors.property_file("F01", k.suffix), anchors.property_file("F01", k))
+    def test_non_kind_is_refused(self):
         self.assertEqual(anchors.property_file("F01"), anchors.property_file("F01", BUILTIN["python"]))
-        self.assertRaises(KindError, anchors.property_file, "F01", ".ts")
+        for bad in (".rs", ".py", ".ts", None):
+            self.assertRaises(KindError, anchors.property_file, "F01", bad)
 
 
 PY = '''\

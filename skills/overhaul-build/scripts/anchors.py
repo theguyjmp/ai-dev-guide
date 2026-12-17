@@ -423,18 +423,14 @@ def kind_of_row(row, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     return found.pop() if len(found) == 1 and None not in found and next(iter(found)).name in BUILTIN else None
 
 
-def property_file(fid, kind: Kind | str = BUILTIN[PYTHON]):
+def property_file(fid, kind: Kind = BUILTIN[PYTHON]):
     """The plan's property file for function `fid` under `kind`: <property_dir>/<property_name with {id} = slug>
-    <suffix>, slug lower-case with other runs `_` (F01 -> tests/property/test_f01.py; cargo .rs). A `str` is read as
-    the built-in Kind of that suffix (rollover R7b: harness code still passing ".rs")."""
-    if isinstance(kind, str):
-        kind = next((k for k in BUILTIN.values() if k.suffix == kind), None) or _no_suffix(fid, kind)
+    <suffix>, slug lower-case with other runs `_` (F01 -> tests/property/test_f01.py; cargo .rs). A `kind` that is
+    not a Kind (a suffix `str`, say) is refused with KindError, never read as a suffix."""
+    if not isinstance(kind, Kind):
+        raise KindError(str(fid), f"property_file takes a Kind, not {kind!r}")
     slug = re.sub(r"[^a-z0-9]+", "_", fid.lower()).strip("_")
     return f"{kind.property_dir}/{kind.property_name.format(id=slug)}{kind.suffix}"
-
-
-def _no_suffix(fid, suffix):
-    raise KindError(str(fid), f"no built-in kind has the suffix {suffix!r}")
 
 
 def parse_cfg(toks, a, b, grammar: CfgGrammar = IGNORE_CFG) -> Cfg | None:
