@@ -59,7 +59,8 @@ class DriveDeferred(Toy):
         self.assertEqual(drv.plan_problem(drv.fns["F1"]), "")
 
     def test_polish_does_not_wait_for_the_deferred_rows(self):  # C4 ruling: deferred rows are out of the plan
-        drv = self.driver(DEFERRED3.replace("| planned |", "| proven |"))  # F1 and F2 proven on main, F3 deferred
+        drv = self.driver(DEFERRED3.replace("| beta | F3 |", "| beta | - |"))  # F2 off deferred F3: the owner proves it
+        self.land_cells(drv, ["F1", "F2"])
         drv.polish_rounds, drv.probe_on, drv.phase_polish = 1, False, False
         calls = []
         drv.start_gap_pass = lambda: False

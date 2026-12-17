@@ -4012,7 +4012,8 @@ class Driver(mainred.MainRed):
         except fntable.FnTableError as e:
             raise DriveError(f"{rel} on {self.main} after a landing: {e}") from e
         for fid, f in self.fns.items():
-            f.status = cells.get(fid, f.status)
+            if cells.get(fid) in stack.WRITES:  # a row state; a cell turned deferred is a plan change
+                f.status = cells[fid]
 
     def reload(self) -> str:
         """Re-read the plan on main without a restart: new rows join as planned, changed rows replace their Fn,
