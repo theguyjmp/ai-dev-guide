@@ -686,10 +686,11 @@ def planned_rows(text) -> list:
     return [r for r in pv.parse_functions(text, [], FUNCTIONS) if pv.bare(r["status"]) != pv.DEFERRED]
 
 
-def stub_lines(rows, repo) -> list:
+def stub_lines(rows, repo, added=(), ids=None) -> list:
+    """check_stubs' lines on `rows`; `added` and `ids` as check_stubs takes them."""
     out = []
     import plan_validate
-    plan_validate.check_stubs(rows, Path(repo), out, FUNCTIONS)
+    plan_validate.check_stubs(rows, Path(repo), out, FUNCTIONS, added=added, ids=ids)
     return sorted(LINE_NO.sub(r"\1", x) for x in out)
 
 
@@ -703,12 +704,15 @@ def row_plan_problems(cwd, base, scratch, landing=()) -> list:
         raise RuntimeError(f"git diff against {base} failed in {cwd}: {r.stderr[-300:]}")
     changed = set(r.stdout.split())
     cells = lambda row: {k: v for k, v in row.items() if k != "line"}  # noqa: E731
-    was_rows = {pv.bare(x["id"]): cells(x) for x in planned_rows(git(cwd, "show", f"{base}:{FUNCTIONS}").stdout)} \
-        if FUNCTIONS in changed else {}
+    was_text = git(cwd, "show", f"{base}:{FUNCTIONS}").stdout if FUNCTIONS in changed else ""
+    was_rows = {pv.bare(x["id"]): cells(x) for x in planned_rows(was_text)} if FUNCTIONS in changed else {}
     p = Path(cwd) / FUNCTIONS
-    rows = [x for x in planned_rows(p.read_text(encoding="utf-8", errors="replace") if p.is_file() else "")
+    text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+    rows = [x for x in planned_rows(text)
             if changed & set(pv.row_files(x)) or (FUNCTIONS in changed and was_rows.get(pv.bare(x["id"])) != cells(x))]
-    now = stub_lines(rows, cwd)
+    # the rows the plan adds: none when FUNCTIONS did not change (was_rows is then {}, not the base table)
+    added = pv.added_ids(rows, was_text) if FUNCTIONS in changed else frozenset()
+    now = stub_lines(rows, cwd, added, {pv.bare(x["id"]) for x in pv.parse_functions(text, [], FUNCTIONS)})
     if not new_plan_lines(now, [], landing):
         return []
     ids, sha = {pv.bare(x["id"]) for x in rows}, git(cwd, "rev-parse", base).stdout.strip()

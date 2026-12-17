@@ -127,10 +127,12 @@ def proven_check(tree: Path, main: str, conf: dict, timeout: float, out: Path) -
     return True, f"{len(ids)} proven rows green: {' '.join(sorted(ids)[:12])}{' ...' if len(ids) > 12 else ''}"
 
 
-def static_check(tree: Path, conf: dict, out_dir: Path) -> str:
-    """'' when plan_validate says PLAN OK and the dup and literals gates pass in tree, else the first problem."""
+def static_check(tree: Path, conf: dict, out_dir: Path, base: str = "") -> str:
+    """'' when plan_validate says PLAN OK and the dup and literals gates pass in tree, else the first problem. `base`
+    (main): the rows of tree's FUNCTIONS it lacks are the ones the plan adds (plan_validate --base)."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    p = subprocess.run([sys.executable, str(HERE / "plan_validate.py"), "--repo", str(tree)], check=False,
+    p = subprocess.run([sys.executable, str(HERE / "plan_validate.py"), "--repo", str(tree),
+                        *(["--base", base] if base else [])], check=False,
                        capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
     line = _last(p.stdout) or _last(p.stderr)  # plan_validate notes go to stderr; the PLAN line ends stdout
     if p.returncode or not line.startswith("PLAN OK"):
@@ -191,7 +193,7 @@ def check(repo: Path, branch: str, main: str, wt: Path | None, tests_only: bool,
         if why:
             return 1, f"{RED}: {why}"
         conf = load_conf(tree)
-        if not tests_only and (why := static_check(tree, conf, out.parent)):
+        if not tests_only and (why := static_check(tree, conf, out.parent, main)):
             return 1, f"{RED}: {branch} {why}"
         if tests_only and (why := lint_check(tree, conf, out.parent)):  # --tests-only never skips lint: two plan lands
             return 1, f"{RED}: {branch} {why}"  # without it turned main lint-red (pilot 2026-11-10 20:36, 21:20)

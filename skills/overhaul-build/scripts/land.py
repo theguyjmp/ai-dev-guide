@@ -72,6 +72,7 @@ import fntable  # beside this script: the one FUNCTIONS reader
 import index_api  # beside this script: the capability INDEX files and the semantic duplicate gate
 import memcap  # beside this script: [limits] proc_mem_gb
 import priority  # beside this script: Windows process priority classes
+import rust_tests  # beside this script: the lister's stub markers (stub_rows), keyed by row id
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 os.environ.setdefault("OVERHAUL_HARNESS", "land")  # the main guard lets only the harness move main's code
@@ -587,6 +588,29 @@ def refuse_red(proof, results, own=""):
         if bad:
             raise LandFail(f"acceptance still red after merge: {bad[0]}" if rid == own else
                            f"regression: held {rid} {bad[0]} fails")
+
+
+def stub_gate(repo, wt, base, rows, own, landed, touched) -> None:
+    """Parallel-build term 1 (PB12) on the tree checked out in wt, before any outcome: a row of `own` is refused while
+    any file of the tree holds a stub marker keyed to it (rust_tests.stub_rows, the lister's one pass), and a change
+    that adds a marker keyed to a `landed` row (proven, held or stacked) is refused as a regression, never a demotion.
+    Added: more of that row's markers in the changed Rust files `touched` than they hold at `base`, so a marker a
+    table carries from before the term refuses no landing (PB18's settle demotes its row). LandFail = refused."""
+    owners = {r: row["files"] for r, row in rows.items()}
+    now = rust_tests.stub_rows(wt, owners)
+    for rid in own:
+        if ms := now.get(rid):
+            raise LandFail(f"{rid} still holds stub markers: {', '.join(f'{m.path}:{m.line}' for m in ms[:5])}")
+    rs = sorted({f for f in touched if f.endswith(".rs")})
+    try:
+        was = rust_tests.keyed_rows(((f, t) for f in rs if (t := anchors.show_at(repo, base, f)) is not None), owners)
+    except anchors.AnchorsGitError as e:
+        raise LandFail(f"stub markers at {base[:12]} unreadable: {e}") from e
+    for rid in sorted(set(landed) - set(own)):
+        ms = [m for m in now.get(rid, ()) if m.path in rs]
+        if len(ms) > len(was.get(rid, ())):
+            raise LandFail(f"regression: adds a stub marker keyed to landed {rid}: "
+                           + ", ".join(f"{m.path}:{m.line}" for m in ms[:5]))
 
 
 def landed_rows(rids, proof, bar, results) -> tuple[RowLanding, ...]:
@@ -1192,6 +1216,9 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
     then every proven row (and every stacked row in `extra`) still passes. With `only` (a re-gate after main
     moved) just those proven rows rerun, with `near_add` modules added to the [tiers] footprint."""
     wt, out_path, commands, fid = ctx["wt"], ctx["out_path"], ctx["commands"], ctx["fid"]
+    landed = {rid for rid, row in rows.items() if row["status"] == PROVEN} | set(extra) | set(ctx["held"])
+    base = ctx.get("main_now") or ctx["main_sha"]  # main_now: the main a regate merged
+    stub_gate(ctx["repo"], wt, base, rows, [fid], landed, ctx["touched"])
     for name, cmd in gate_cmds(commands):
         cmd = fill(cmd)
         code, tail = run(cmd, wt, out_path, timeout)
@@ -1531,6 +1558,8 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     if merged.returncode != 0:
         git(wt, "merge", "--abort", check=False)
         raise LandFail(f"merge conflict merging {main} into {branch}")
+    landed = {r for r, row in rows.items() if row["status"] == PROVEN} | set(held)
+    stub_gate(repo, wt, main_sha, rows, (), landed, touched)
     proof, results = gate_merged(repo, wt, rows, held, commands, os.path.join(ovh, "land.out"), timeout)
     out = landed_rows(held, proof, bar, results)
     proven = write_proven(wt, fpath, out)
@@ -1569,6 +1598,7 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     wt = os.path.join(repo, ".overhaul", "wt", "land")
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", main_sha)
+    stub_gate(repo, wt, main_sha, rows, targets, (), ())
     proof, results = run_proofs(repo, wt, rows, targets, commands, os.path.join(repo, ".overhaul", "land.out"),
                                 timeout)
     out = landed_rows(targets, proof, frozenset(), results)

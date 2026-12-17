@@ -471,6 +471,14 @@ def unkeyed_stubs(rid, rs, repo, ids, where):
             f'{m.macro}!("{rid}: ...")' for f in rs for m in rust_tests.file_markers(f, read(f), ids) if m.row is None]
 
 
+def added_ids(rows, was_text) -> frozenset[str]:
+    """The ids of `rows` a plan adds: the ones the FUNCTIONS text `was_text` (the table before the plan, '' for none)
+    has no row of, deferred rows included. check_stubs' `added`, for its every caller (plan_validate --base and
+    fleet-train's row_plan_problems)."""
+    was = {bare(r["id"]) for r in parse_functions(was_text, [], "")} if was_text.strip() else set()
+    return frozenset(bare(r["id"]) for r in rows) - was
+
+
 def check_stubs(rows, repo, problems, flabel, timeout=120, added=(), ids=None):
     """The plan commit lands an interface stub for every function: each unproven row's files exist, its .py files
     raise NotImplementedError somewhere (the stub bodies) and import cleanly, its .rs files call todo!() or
@@ -1470,8 +1478,9 @@ def check_packets(rows, arch_text, cfg, repo, problems, notes, flabel):
             (problems if hard else notes).append(line)
 
 
-def validate(repo, run=False, timeout=600, notes=None, lint=True):
-    """Returns (problems, n functions). `repo` is the rebuild repo root."""
+def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
+    """Returns (problems, n functions). `repo` is the rebuild repo root; `base` (a rev of it, '' for none) is the tree
+    the plan lands on: a row its FUNCTIONS lacks is one the plan adds (check_stubs' unkeyed-marker refusal)."""
     repo, problems = Path(repo), []
     cfg, paths, toml_ok = {}, dict(DEFAULT_PATHS), False
     toml = repo / "overhaul.toml"
@@ -1538,7 +1547,13 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         check_deferred_green(rows, repo, problems, paths["functions"], waits_on_fn(rows), every)
         check_control_chars(repo, problems)
         problems += entry_match.cross_problems(repo, rows, paths["functions"], waits_on_fn(rows))
-        check_stubs(rows, repo, problems, paths["functions"])
+        try:
+            was = (anchors.show_at(repo, base, paths["functions"]) or "") if base else None
+        except anchors.AnchorsGitError as e:
+            problems.append(f"--base {base}: unreadable ({str(e)[:100]})")
+            was = None
+        check_stubs(rows, repo, problems, paths["functions"], added=added_ids(rows, was) if was is not None else (),
+                    ids={bare(r["id"]) for r in every})
         check_property(rows, cfg, repo, problems, paths["functions"])
         check_packets(rows, packet_text(repo, arch_file, paths["packets"]), cfg, repo, problems,
                       notes if notes is not None else [], paths["functions"])
@@ -1691,6 +1706,8 @@ def main(argv=None):
     ap.add_argument("--feasibility", nargs="?", const="all", default="",
                     help="also ask feasibility.py whether each planned row (or the comma-separated ids) is buildable "
                          "against the code at HEAD: one cheap agent call per row, cached in .overhaul/feasibility/")
+    ap.add_argument("--base", default="", help="the rev the plan lands on (plan_land.py passes main): an unkeyed stub "
+                    "marker in a row its FUNCTIONS lacks is refused")
     ap.add_argument("--no-lint", action="store_true", help="skip running the lint command (drive's live plan reload: "
                     "a whole-tree clippy timed out at 300 s under build load; lint gates every land and plan land)")
     a = ap.parse_args(argv)
@@ -1698,7 +1715,7 @@ def main(argv=None):
         print(f"plan_validate: --repo {a.repo} is not a directory", file=sys.stderr)
         return 2
     notes = []
-    problems, n = validate(a.repo, a.run, a.timeout, notes, lint=not a.no_lint)
+    problems, n = validate(a.repo, a.run, a.timeout, notes, lint=not a.no_lint, base=a.base)
     if a.feasibility and not problems:  # a malformed plan first; the agent calls only on a plan that parses
         ids = set() if a.feasibility == "all" else {x.strip() for x in a.feasibility.split(",") if x.strip()}
         problems += feasibility_rows(Path(a.repo), ids)

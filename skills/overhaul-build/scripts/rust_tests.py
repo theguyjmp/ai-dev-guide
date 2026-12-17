@@ -21,7 +21,7 @@ import posixpath
 import re
 import sys
 import tomllib
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -191,19 +191,26 @@ def tree_files(tree) -> list[str]:
 
 
 def stub_rows(tree, owners: Mapping[str, Sequence[str]]) -> Mapping[str, tuple[Marker, ...]]:
-    """{row id: its stub markers} over every Rust file of `tree`, in one pass: a keyed marker counts for its row
-    wherever it sits (another row's file included), an unkeyed one for every row of `owners` ({row id: its files})
-    owning its file. A row with no marker is not a key."""
+    """{row id: its stub markers} over every Rust file of `tree`, in one pass (keyed_rows)."""
+    tree = Path(tree)
+    return keyed_rows(((rel, (tree / rel).read_text(encoding="utf-8", errors="replace")) for rel in tree_files(tree)),
+                      owners)
+
+
+def keyed_rows(texts: Iterable[tuple[str, str]],
+               owners: Mapping[str, Sequence[str]]) -> Mapping[str, tuple[Marker, ...]]:
+    """{row id: its stub markers} of the Rust files `texts` (repo-relative path, text): a keyed marker counts for its
+    row wherever it sits (another row's file included), an unkeyed one for every row of `owners` ({row id: its
+    files}) owning its file. A row with no marker is not a key. land.py reads a landing's files at main through it."""
     held: dict[str, list[str]] = {}  # file: the rows owning it
     for rid, files in owners.items():
         for f in files:
             if rid not in (rows := held.setdefault(_norm(f), [])):
                 rows.append(rid)
     out: dict[str, list[Marker]] = {}
-    for rel in tree_files(tree):
-        text = (Path(tree) / rel).read_text(encoding="utf-8", errors="replace")
-        for m in file_markers(rel, text, owners.keys()):
-            for rid in [m.row] if m.row else held.get(rel, ()):
+    for rel, text in texts:
+        for m in file_markers(_norm(rel), text, owners.keys()):
+            for rid in [m.row] if m.row else held.get(m.path, ()):
                 out.setdefault(rid, []).append(m)
     return MappingProxyType({rid: tuple(ms) for rid, ms in out.items()})
 
