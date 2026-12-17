@@ -244,7 +244,7 @@ class Settings(Tree):
     def test_settings_read_from_overhaul_toml(self):
         conf = {"paths": {"functions": "spec/F.md"}, "tiers": {"scale": ["tests/scale/"]},
                 "affected": {"full_on_files": ["Cargo.lock"], "pin_dirs": ["tests/acceptance"]}}
-        s = affected.settings(conf)
+        s = affected.Settings.from_conf(conf)
         self.assertEqual((s.functions, s.tiers, s.full_on_files, s.pin_dirs),
                          ("spec/F.md", ("tests/scale/",), ("Cargo.lock",), ("tests/acceptance",)))
         self.assertEqual(land.tier_globs(conf), list(s.tiers))

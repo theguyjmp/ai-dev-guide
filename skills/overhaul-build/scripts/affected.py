@@ -76,6 +76,20 @@ class Settings:
     pin_dirs: tuple[str, ...] = ()
     pin_roots: tuple[str, ...] = ()
 
+    @classmethod
+    def from_conf(cls, conf: dict) -> Settings:
+        """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds] and [affected]."""
+        paths, own = conf.get("paths", {}), conf.get("affected", {})
+
+        def strs(key):
+            return tuple(str(x) for x in own.get(key, ()) if str(x).strip())
+
+        return cls(functions=paths.get("functions", anchors.FUNCTIONS_DEFAULT),
+                   architecture=paths.get("architecture", ARCHITECTURE_DEFAULT), tiers=tuple(tier_globs(conf)),
+                   kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
+                   full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
+                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"))
+
 
 def tier_globs(conf: dict) -> list[str]:
     """Every glob of every [tiers] list (scale, gpu, ...): test files whose proven tests rerun only by footprint."""
@@ -83,20 +97,6 @@ def tier_globs(conf: dict) -> list[str]:
     if not isinstance(tiers, dict):
         return []
     return [str(g) for v in tiers.values() for g in (v if isinstance(v, list) else [v]) if str(g).strip()]
-
-
-def settings(conf: dict) -> Settings:
-    """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds] and [affected]."""
-    paths, own = conf.get("paths", {}), conf.get("affected", {})
-
-    def strs(key):
-        return tuple(str(x) for x in own.get(key, ()) if str(x).strip())
-
-    return Settings(functions=paths.get("functions", anchors.FUNCTIONS_DEFAULT),
-                    architecture=paths.get("architecture", ARCHITECTURE_DEFAULT), tiers=tuple(tier_globs(conf)),
-                    kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
-                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
-                    pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"))
 
 
 @dataclass(frozen=True)
