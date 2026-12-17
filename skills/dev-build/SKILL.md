@@ -21,6 +21,10 @@ R is the repo dev-plan created (NEW); FLEET is `<NEW>-fleet` beside it. There is
   this one; never pop windows on the owner's working desktop unasked.
 - **LATER rows are never dispatched:** they are not in FUNCTIONS.md. Build one only after the owner says now: a
   ruling adds its FUNCTIONS row, FEATURE-MAP entry and acceptance (fresh_check 0 misses), then drive.py builds it.
+- **Target measure:** the target is the wall `T(N)` in verdict.json `wall` (overhaul-build's references/harness.md); report
+  the measured wall beside it, never a composed estimate.
+- **Final retest:** after the last batch, drive runs one full regate of the whole suite; a red one sends the row back
+  with its log, and Exit 0 follows only a green one.
 - **Finish:** exactly as overhaul-build's Exit 0 says; no difference report (there is no original).
 
 ## Never (in addition to overhaul-build's)
