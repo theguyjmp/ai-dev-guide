@@ -412,6 +412,229 @@ class TestRanking(unittest.TestCase):
         self.assertFalse(any("[purpose: " in ln for ln in lines))
 
 
+# TG1: stable item ids, spans and content hashes (function-tags plan section 1).
+SER_RS = """//! Key bindings.
+
+pub struct Bindings {
+    keys: Vec<u8>,
+}
+
+pub struct Other {
+    keys: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl Serialize for Bindings {
+    /// Write the bindings out.
+    fn serialize(&self, out: &mut Vec<u8>) {
+        out.extend(&self.keys);
+    }
+}
+
+#[cfg(windows)]
+impl Serialize for Bindings {
+    /// Write the bindings out.
+    fn serialize(&self, out: &mut Vec<u8>) {
+        out.extend(&self.keys);
+    }
+}
+
+impl Serialize for Other {
+    /// Write the bindings out.
+    fn serialize(&self, out: &mut Vec<u8>) {
+        out.extend(&self.keys);
+    }
+}
+
+impl From<(u8, u8)> for Other {
+    fn from(pair: (u8, u8)) -> Self {
+        Other { keys: vec![pair.0, pair.1] }
+    }
+}
+
+/// Encodes a value.
+pub trait Encode {
+    /// The encoded size.
+    fn size(&self) -> usize;
+
+    /// Encode with the default layout.
+    fn encode(&self) -> Vec<u8> {
+        secret_default_body(self)
+    }
+}
+"""
+REPORT_PY = '''"""Reports."""
+
+
+class Report:
+    """Lines of a report."""
+
+    title = "report"
+
+    @staticmethod
+    def add(line: str) -> None:
+        """Append one line."""
+        secret_member_body(line)
+
+
+def helper(x):
+    """Doubles x by calling helper's twin."""
+    return helper_twin(x) * 2
+'''
+BOX_JS = """/** A box. */
+export class Box {
+  open(lid) {
+    secretJsBody(lid);
+  }
+}
+
+/** Sum two numbers. */
+export function $sum(a, b) {
+  return a + b;
+}
+"""
+TG1_FILES = {"crates/core/src/bindings.rs": SER_RS, "tools/report.py": REPORT_PY, "web/box.js": BOX_JS}
+
+
+def by_label(path, text):
+    return {index_api.label(it): it for it in index_api.items_of(path, text)}
+
+
+def hash_of(path, text, lab):
+    return index_api.content_hash(by_label(path, text)[lab], text)
+
+
+class TestItemIds(unittest.TestCase):
+    RS = "crates/core/src/bindings.rs"
+
+    def test_two_serialize_in_one_file_get_distinct_ids_in_their_index_lines(self):
+        mods = {"core": ["crates/core/"], "tools": ["tools/"], "web": ["web/"]}
+        built = index_api.build(TG1_FILES.__getitem__, sorted(TG1_FILES), mods)
+        items = [it for v in built.values() for it in v]
+        files = index_api.render(built, mods)
+        lines = [m for t in files.values() for ln in t.splitlines() if (m := index_api.INDEX_LINE.match(ln))]
+        from_lines = [index_api.ItemId.parse(f"skill:{m['path']}:{m['label']}") for m in lines]
+        self.assertEqual(sorted(map(str, from_lines)), sorted(str(index_api.ItemId.of("skill", it)) for it in items))
+        self.assertEqual(len(set(from_lines)), len(items))  # every line carries a distinct id
+        core = files["spec/index/core.md"]
+        self.assertIn(":15  pub method Bindings<Serialize>::serialize(&self, out: &mut Vec<u8>)", core)
+        self.assertIn(":23  pub method Bindings<Serialize>::serialize#2(&self, out: &mut Vec<u8>)", core)
+        self.assertIn("pub method Other<From>::from(pair: (u8, u8)) -> Self", core)
+        self.assertIn("pub trait fn Encode::size(&self) -> usize", core)  # a trait's own items keep `Trait::name`
+
+    def test_two_owners_serialize_differ_in_id_and_hash(self):
+        got = by_label(self.RS, SER_RS)
+        a, b = got["Bindings<Serialize>::serialize"], got["Other<Serialize>::serialize"]
+        self.assertNotEqual(index_api.ItemId.of("skill", a), index_api.ItemId.of("skill", b))
+        self.assertNotEqual(index_api.content_hash(a, SER_RS), index_api.content_hash(b, SER_RS))
+        twin = got["Bindings<Serialize>::serialize#2"]  # one owner, the same body: the same tags (plan section 1)
+        self.assertEqual(index_api.content_hash(a, SER_RS), index_api.content_hash(twin, SER_RS))
+
+    def test_ids_render_with_the_repo_key_and_parse_round_trips(self):
+        it = by_label(self.RS, SER_RS)["Bindings<Serialize>::serialize#2"]
+        iid = index_api.ItemId.of("skill", it)
+        self.assertEqual(str(iid), "skill:crates/core/src/bindings.rs:Bindings<Serialize>::serialize#2")
+        self.assertEqual(iid, index_api.ItemId("skill", self.RS, "Bindings<Serialize>::serialize", 2))
+        for text in (str(iid), "skill:crates/core/src/bindings.rs:Encode::size", "harness:web/box.js:$sum"):
+            self.assertEqual(str(index_api.ItemId.parse(text)), text)
+        self.assertEqual(index_api.ItemId.parse("skill:a.py:f"), index_api.ItemId("skill", "a.py", "f", 1))
+
+    def test_a_path_holding_a_colon_and_a_malformed_id_are_refused(self):
+        for args in (("skill", "C:/x.rs", "f"), ("", "a.rs", "f"), ("sk:ill", "a.rs", "f"), ("skill", "", "f"),
+                     ("skill", "a.rs", "f#2"), ("skill", "a.rs", "a b"), ("skill", "a.rs", "f", 0),
+                     ("skill", "a.rs", "f", True)):
+            with self.subTest(args=args), self.assertRaises(index_api.IdError):
+                index_api.ItemId(*args)
+        for text in ("skill:C:/x.rs:f", "skill:a.rs", "skill:a.rs:f#1", "skill:a.rs:f#0", "skill:a.rs:f#x", "a.rs:f"):
+            with self.subTest(text=text), self.assertRaises(index_api.IdError):
+                index_api.ItemId.parse(text)
+        with self.assertRaises(index_api.IdError):
+            index_api.ItemId.of("skill", dict(by_label("tools/report.py", REPORT_PY)["helper"], path="C:/r.py"))
+
+    def test_moving_an_item_40_lines_keeps_id_and_hash(self):
+        moved = SER_RS.replace("pub struct Other", "\n" * 40 + "pub struct Other", 1)
+        before, after = by_label(self.RS, SER_RS), by_label(self.RS, moved)
+        self.assertEqual(sorted(before), sorted(after))
+        for lab in ("Other<Serialize>::serialize", "Bindings<Serialize>::serialize#2", "Encode", "Encode::encode"):
+            with self.subTest(lab=lab):
+                self.assertEqual(after[lab]["line"], before[lab]["line"] + 40)
+                self.assertEqual(index_api.ItemId.of("skill", after[lab]), index_api.ItemId.of("skill", before[lab]))
+                self.assertEqual(index_api.content_hash(after[lab], moved),
+                                 index_api.content_hash(before[lab], SER_RS))
+
+    def test_editing_a_body_changes_the_hash_only_and_a_rename_keeps_it(self):
+        lab, head = "Other<Serialize>::serialize", "impl Serialize for Other {\n    /// Write the bindings out.\n"
+        edited = SER_RS.replace(head + "    fn serialize(&self, out: &mut Vec<u8>) {\n        out.extend(&self.keys);",
+                                head + "    fn serialize(&self, out: &mut Vec<u8>) {\n        out.push(0);", 1)
+        self.assertNotEqual(edited, SER_RS)
+        before, after = by_label(self.RS, SER_RS), by_label(self.RS, edited)
+        self.assertEqual(index_api.ItemId.of("skill", after[lab]), index_api.ItemId.of("skill", before[lab]))
+        self.assertNotEqual(index_api.content_hash(after[lab], edited), index_api.content_hash(before[lab], SER_RS))
+        for other in ("Bindings<Serialize>::serialize", "Encode::size", "Encode"):  # nothing else re-tags
+            self.assertEqual(hash_of(self.RS, edited, other), hash_of(self.RS, SER_RS, other))
+        spaced = SER_RS.replace("out.extend(&self.keys);", "out.extend(  &self.keys\n  );")
+        self.assertEqual(hash_of(self.RS, spaced, lab), hash_of(self.RS, SER_RS, lab))  # whitespace runs collapse
+        renamed = REPORT_PY.replace("def helper(", "def aide(").replace("calling helper's", "calling aide's")
+        old, new = by_label("tools/report.py", REPORT_PY)["helper"], by_label("tools/report.py", renamed)["aide"]
+        self.assertNotEqual(index_api.ItemId.of("skill", old), index_api.ItemId.of("skill", new))
+        self.assertEqual(index_api.content_hash(new, renamed), index_api.content_hash(old, REPORT_PY))
+        twin = REPORT_PY.replace("helper_twin", "other_twin")  # `helper_twin` is no mention of the name
+        self.assertNotEqual(hash_of("tools/report.py", twin, "helper"), index_api.content_hash(old, REPORT_PY))
+
+    def test_a_container_span_holds_no_member_body(self):
+        rep = by_label("tools/report.py", REPORT_PY)
+        span = index_api.span(rep["Report"], REPORT_PY)
+        self.assertIn('class Report:\n    """Lines of a report."""', span)
+        self.assertIn('title = "report"', span)
+        self.assertIn("    @staticmethod\n    def add(line: str) -> None:", span)
+        self.assertNotIn("secret_member_body", span)
+        self.assertNotIn("Append one line", span)
+        self.assertIn("secret_member_body", index_api.span(rep["Report::add"], REPORT_PY))
+        self.assertEqual(index_api.span(rep["helper"], REPORT_PY).splitlines()[-1], "    return helper_twin(x) * 2")
+        rs = by_label(self.RS, SER_RS)
+        trait = index_api.span(rs["Encode"], SER_RS)
+        self.assertTrue(trait.startswith("/// Encodes a value.\npub trait Encode {"), trait)
+        self.assertIn("    fn encode(&self) -> Vec<u8> {", trait)
+        self.assertNotIn("secret_default_body", trait)
+        self.assertTrue(trait.endswith("\n}"), trait)
+        self.assertIn("secret_default_body", index_api.span(rs["Encode::encode"], SER_RS))
+        self.assertEqual(index_api.span(rs["Bindings"], SER_RS), "pub struct Bindings {\n    keys: Vec<u8>,\n}")
+        self.assertTrue(index_api.span(rs["Bindings<Serialize>::serialize"], SER_RS).startswith(
+            "    /// Write the bindings out.\n    fn serialize("))
+        js = by_label("web/box.js", BOX_JS)
+        box = index_api.span(js["Box"], BOX_JS)
+        self.assertTrue(box.startswith("/** A box. */\nexport class Box {\n  open(lid) {"), box)
+        self.assertNotIn("secretJsBody", box)
+        self.assertTrue(box.endswith("\n}"), box)
+        self.assertEqual(index_api.span(js["$sum"], BOX_JS).splitlines()[-1], "}")
+
+
+class TestRepoKey(Repo):
+    def check(self, key, *args):
+        if key is not None:
+            put(self.repo / "overhaul.toml", f'[index]\nrepo = "{key}"\n')
+        index_api.write(self.repo, self.mods)
+        return index_api.main([str(self.repo), "--check", *args])
+
+    def commit_key(self, key):
+        put(self.repo / "overhaul.toml", f'[index]\nrepo = "{key}"\n')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "key")
+
+    def test_a_first_key_passes_and_a_changed_key_is_refused_against_the_base(self):
+        self.assertEqual(self.check(None, "--base", "main"), 0)  # no key at base or head: nothing to compare
+        self.assertEqual(self.check("skill", "--base", "main"), 0)  # the first key
+        self.commit_key("skill")
+        self.assertEqual(self.check("skill", "--base", "main"), 0)
+        self.assertEqual(self.check("harness", "--base", "main"), 1)
+        self.assertEqual(self.check("harness"), 0)  # no base: only the INDEX is judged
+        self.assertIn("harness", index_api.key_change("skill", "harness"))
+        self.assertEqual(index_api.key_change(None, "skill"), "")
+        self.assertEqual(index_api.key_change("skill", "skill"), "")
+        self.assertIn("removed", index_api.key_change("skill", None))
+        self.assertIn("C:", index_api.key_change(None, "C:"))  # a key that cannot prefix an id
+
+
 class TestBriefs(Toy):
     def test_build_and_review_briefs_list_ranked_index_lines(self):
         repo = self.make_repo()
