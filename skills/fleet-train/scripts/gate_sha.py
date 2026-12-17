@@ -51,6 +51,8 @@ def judge(sha: str, base: str) -> tuple:
     h.save(h.CAPPED, {})
     ok, fails, log = h.gate([], rows)
     capped = {t: tail for t, tail in h.load(h.CAPPED, {}).items() if t in fails}
+    if not ok:  # a test red alone at the base too is quarantined (quarantine.heal), not the candidate's
+        h.quarantine.heal(h, rows, [t for t in fails if t not in capped], f"gating {sha[:12]}")
     slow = {}
     if capped:
         checkout(base)
