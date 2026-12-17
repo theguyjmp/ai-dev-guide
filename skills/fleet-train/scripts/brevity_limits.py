@@ -254,10 +254,13 @@ SIMPLE = {
 }
 
 
+BUILT_IN = frozenset(SIMPLE)
+
+
 def register_measure(name: str, fn: Callable[[str, Ctx], float]) -> None:
-    """A host's measure; never replaces one."""
-    if SIMPLE.get(name, fn) is not fn:
-        raise ValueError(f"measure {name} is already registered")
+    """A host's measure; never a built-in one."""
+    if name in BUILT_IN:
+        raise ValueError(f"measure {name} is built in")
     SIMPLE[name] = fn
 
 

@@ -130,7 +130,7 @@ class Settings(unittest.TestCase):
                                                                              "tree: FAIL never"])
         self.assertEqual(bc.tree_breaches(self.a, "main", project=self.project), [])
 
-    def test_register_measure_adds_a_measure_and_never_replaces_one(self):
+    def test_register_measure_adds_a_measure_and_never_replaces_a_built_in(self):
         bc.register_measure("missing_x", lambda t, c: int("X" not in t))
         self.assertEqual(bc.measure("no", {"missing_x": 0}, bc.Ctx()), {"missing_x": 1})
         with self.assertRaises(ValueError):
