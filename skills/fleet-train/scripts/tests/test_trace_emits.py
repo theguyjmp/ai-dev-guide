@@ -138,4 +138,11 @@ g.h.event("claimed", kind="claim", row="R1", started=123.0, end=124.0)
 e = tracelog.read(g.h.ST / "events.jsonl")[-1]
 check("harness.event types a kind and takes its start", e.kind is Kind.CLAIM and e.start == 123.0 and e.end == 124.0
       and e.row == "R1", e)
+g.h.event("desk_replay", kind="unit", row="R1")
+e = tracelog.read(g.h.ST / "events.jsonl")[-1]
+check("a `kind` key that names no trace kind is read as before (untyped, kept)", e.kind is None
+      and e.extra.get("kind") == "unit", e)
+long = tracelog.TraceEvent(Kind.VERDICT, name="verified", start=1000.0, end=4000.0, extra={"pushes": 2})
+check("a long round's `verified` mark is when it moved (its end), not when the round started",
+      beat_alarms.trunk_marks([long]) == [{"event": "verified", "t": 4000.0, "pushes": 2}], beat_alarms.trunk_marks([long]))
 done()
