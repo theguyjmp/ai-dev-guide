@@ -4,6 +4,7 @@ reads them here (skill_lint.arch_parsers refuses a second reader). A leaf: it im
 drive, plan_validate, check_cycles and the other skills can all read through it."""
 from __future__ import annotations
 
+import fnmatch
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -19,6 +20,18 @@ OWNER_LINE = re.compile(r"^[\s>*-]*\**\s*(forbidden[ _-]types|why[ _-]new|capabi
 OVERLAP_ITEM = re.compile(r"`?([\w./-]+\.\w+::\w+)`?")  # `<path>::<Name>`: a type two modules may both define
 NO_ENTRY = frozenset({"", "-", "--", "none", "n/a", "na", "tbd", "todo", "?"})  # an empty cell or key, any table
 NO_DEPS = ("-", "none")
+
+
+def under(path: str, pats) -> bool:
+    """Whether a repo path lies in one of pats (a file, a directory with or without /, or a glob): the one match of a
+    path against a Paths list, a [tiers] list or any other path-pattern setting."""
+    for p in pats:
+        if any(c in p for c in "*?["):
+            if fnmatch.fnmatchcase(path, p):
+                return True
+        elif path == p or path.startswith(p.rstrip("/") + "/"):
+            return True
+    return False
 
 
 def derived_paths(name: str) -> tuple[str, ...]:
@@ -71,6 +84,22 @@ class ArchMap:
     def dep_graph(self) -> dict[str, set[str]]:
         """{module: the modules its `Depends on:` line names} for every `## Module` section."""
         return {n: set(m.named_deps()) for n, m in self.modules.items()}
+
+    def modules_of(self, path: str) -> frozenset[str]:
+        """The modules whose declared Paths hold `path` (a derived default is a guess, never a claim on a file)."""
+        return frozenset(n for n, m in self.modules.items() if m.declared and under(path, m.paths))
+
+    def dependents(self, mods) -> frozenset[str]:
+        """mods plus every module that depends on one of them, directly or through others (`Depends on:`)."""
+        graph, out = self.dep_graph(), set(mods)
+        grew = True
+        while grew:
+            grew = False
+            for m, on in graph.items():
+                if m not in out and on & out:
+                    out.add(m)
+                    grew = True
+        return frozenset(out)
 
     def section(self, name: str) -> str:
         """The text of the first heading section that names `name` (to the next heading of its level or above), or
