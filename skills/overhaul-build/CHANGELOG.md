@@ -1,5 +1,16 @@
 # overhaul-build changelog
 
+## lanegit.py: the lane's one patch key and rebase, 2026-12-17
+Agent-tools plan section 3, AT4a. `patch_key(base, sha, cwd, exclude=anchors.INDEX_PATHS)` is the change's one
+freshness key (`--no-renames --full-index`, `git patch-id --stable` through tracelog.diff_patch_id; `exclude=()` is
+integ's receipt id). `rebase(repo, target, pin, names, action)` starts, continues or aborts a lane's rebase and returns
+a typed `RebaseResult` (target, base before and after, outcome clean, conflict or aborted, each `Conflict` with its
+marker hunks, the commit being applied and the upstream commits with their push names from a `NameSource`). A start
+refuses a dirty tree, a stopped rebase and a target whose .claude/ or .mcp.json differs from the pin commit. Settings:
+overhaul.toml `[tools] trunk` (missing: `NO TRUNK set [tools] trunk in overhaul.toml`) and `[tools] names`, a kind
+registered through `register_names` (built in: `receipts`). CLI `lanegit.py rebase [--continue|--abort] [--json]`,
+traced as a `check` step rebase; `verb_argv` is the verb's argv.
+
 ## Kind gains verified and note, 2026-12-17
 RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's
 verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old
