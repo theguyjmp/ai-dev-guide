@@ -16,6 +16,10 @@ was alive). They overwrote each other's .overhaul/state.json (manager resets "di
   slot. A slot whose marker names another live drive is never handed out; a job whose slot marker names another job
   rebuilds before its acceptance runs, and a red whose binary came from another dir or whose slot changed hands during
   the run is a rebuild, never a red.
+- Lanes: every CARGO_TARGET_DIR under .overhaul/target is a lane `<kind>-<k>` (kind slot, land or plan: a builder, a
+  land, a plan check) handed out by take_lane only, under .overhaul/target/lanes.lock, and marked as above. A lane
+  whose marker names another live holder is never handed out; a dead holder's lane is reused. take_lane is the one
+  place a target dir is assigned (PB13); fleet-train's cargo_slots only caps concurrent compiles and assigns none.
 - Detached jobs: a local builder runs outside drive's kill-on-close job (worker.py's launcher) and has a pid file
   .overhaul/jobs/<id>.json (pid, start, kind, out, rc, started, slot, attempt, model). A new drive re-adopts a live one
   as a running job (Adopted: a Popen-like handle on a pid it did not start) instead of killing it; kill_orphans keeps
@@ -33,6 +37,7 @@ import os
 import re
 import subprocess
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +45,9 @@ ENV = "OVERHAUL_DRIVE_LOCK"
 LOCK = "drive.lock"
 MARKER = ".overhaul-slot"
 NOT_NOW = 3  # exit code: not now, the caller retries later (a stale-code land, a busy desk lease)
+LANES_LOCK = "lanes.lock"  # .overhaul/target/lanes.lock: held only while a lane is picked and marked
+LANE_KINDS = ("slot", "land", "plan")  # a builder's, a land's and a plan check's CARGO_TARGET_DIR
+LANE_SPAN = 64  # free lanes looked at past the busy ones
 REQUESTS = "requests"  # live re-plan's .overhaul/requests/reset-<id> (branch live-replan), when drive.py has it
 
 
@@ -407,9 +415,80 @@ def owns(slot_dir: Path, drive_id: str, fid: str) -> bool:
     return rec.get("drive") == drive_id and rec.get("fid") == fid
 
 
+@dataclass(frozen=True)
+class Lane:
+    """A job's own CARGO_TARGET_DIR: `<target>/<kind>-<k>`, marked for (holder, job) unless the holder is unnamed.
+    `waited_s` is the time spent waiting for lanes.lock (PB0 reads the lane wait from it).
+
+    tags: lane, target dir, cargo, build, slot, compile, worker, concurrency, lock, marker
+    """
+    kind: str
+    k: int
+    dir: Path
+    waited_s: float = 0.0
+
+    def env(self) -> dict[str, str]:
+        """The environment entry that puts every cargo command of the job in this lane.
+
+        tags: lane, env, environment, cargo, target dir, build, compile, variable
+        """
+        return {"CARGO_TARGET_DIR": str(self.dir)}
+
+
+def lane_dir(target: Path, kind: str, k: int) -> Path:
+    """The one name of lane k of `kind` under `target` (.overhaul/target).
+
+    tags: lane, target dir, path, name, slot, land, plan, cargo, build
+    """
+    if kind not in LANE_KINDS:
+        raise ValueError(f"lane kind {kind!r}: not one of {', '.join(LANE_KINDS)}")
+    return Path(target) / f"{kind}-{int(k)}"
+
+
+def take_lane(target: Path, kind: str, holder: str, job: str, busy: frozenset[int] | set[int] = frozenset(),
+              prefer: int | None = None, wait: float = 30.0) -> Lane:
+    """Hand `job` of `holder` ('<pid> <start>', me() or a drive's id) a lane of `kind`: `prefer` while it is not in
+    `busy` (the holder's own running jobs' lanes) and no other live holder marks it, else the lowest such k. The pick
+    and the marker are made under lanes.lock, so two processes never take one lane; a lane this job already marks is
+    returned without the lock. An unnamed holder ('') picks without marking. Raises Held past `wait` seconds or with
+    no free lane.
+
+    tags: lane, assign, claim, target dir, slot, cargo, build, compile, concurrency, lock, marker, pick
+    """
+    target = Path(target)
+
+    def free(i: int) -> bool:
+        return i not in busy and not held_by_other(lane_dir(target, kind, i), holder)
+    if prefer is not None and holder and free(prefer) and owns(lane_dir(target, kind, prefer), holder, job):
+        return Lane(kind, prefer, lane_dir(target, kind, prefer))
+    lock, t0 = target / LANES_LOCK, time.monotonic()
+    while True:
+        try:
+            take(lock, f"lane {kind} for {job}", why="one pick of a lane at a time")
+            break
+        except Held:
+            if time.monotonic() - t0 > wait:
+                raise
+            time.sleep(0.05)
+    waited = time.monotonic() - t0
+    try:
+        k = prefer if prefer is not None and free(prefer) else next(
+            (i for i in range(len(busy) + LANE_SPAN) if free(i)), None)
+        if k is None:
+            raise Held(f"no free {kind} lane under {target.as_posix()} ({len(busy)} busy)")
+        if holder and not owns(lane_dir(target, kind, k), holder, job):
+            claim(lane_dir(target, kind, k), holder, job)
+        return Lane(kind, k, lane_dir(target, kind, k), round(waited, 3))
+    finally:
+        drop(lock)
+
+
 def check_slots(slots: dict, target: Path, drive_id: str) -> tuple[dict[str, int], list[str]]:
     """The persisted fid -> k map, checked at start: one fid per slot, and no slot another live drive holds.
-    Returns (kept, dropped notes)."""
+    Returns (kept, dropped notes).
+
+    tags: slot, lane, check, restore, persist, start, drive, marker, target dir
+    """
     kept: dict[str, int] = {}
     notes = []
     for fid, k in (slots or {}).items():
@@ -420,8 +499,9 @@ def check_slots(slots: dict, target: Path, drive_id: str) -> tuple[dict[str, int
             continue
         if k in kept.values():
             notes.append(f"{fid}: slot-{k} already given to another job")
-        elif held_by_other(Path(target) / f"slot-{k}", drive_id):
-            notes.append(f"{fid}: slot-{k} is held by live drive {read_marker(Path(target) / f'slot-{k}').get('drive')}")
+        elif held_by_other(lane_dir(target, "slot", k), drive_id):
+            other = read_marker(lane_dir(target, "slot", k)).get("drive")
+            notes.append(f"{fid}: slot-{k} is held by live drive {other}")
         else:
             kept[str(fid)] = k
     return kept, notes

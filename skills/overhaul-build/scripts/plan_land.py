@@ -10,7 +10,7 @@ R/.overhaul/plan-land/ that merges main and is removed afterwards):
 2. the proven acceptance tests the commit can break: each proven row whose acceptance file it touches, every proven
    row of a module it touches or of a module depending on one (land.py's footprint_rows), and every proven row when it
    touches a file outside every module's Paths that is neither spec/*.md nor an acceptance file. Batched like a land
-   (land.regression), CARGO_TARGET_DIR R/.overhaul/target/plan.
+   (land.regression), CARGO_TARGET_DIR its own plan lane R/.overhaul/target/plan-<k> (drivelock.take_lane).
 3. green with --wt (B checked out there): regenerate the capability INDEX (land.commit_index, the helper land.py
    uses) and commit it on B, so main fast-forwards to a plan commit whose spec/index matches its tree. Without
    --wt the merged tree is thrown away, so the next land regenerates it.
@@ -312,7 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     if why := codewatch.not_now(repo, [HERE]):  # an old drive must not land a plan with new code
         print(why, flush=True)
         return drivelock.NOT_NOW
-    os.environ["CARGO_TARGET_DIR"] = str(repo / ".overhaul" / "target" / "plan")
+    # its own plan lane (.overhaul/target/plan-<k>, drivelock.take_lane): two plan checks never share test binaries
+    lane = drivelock.take_lane(repo / ".overhaul" / "target", "plan", drivelock.me(), f"plan {a.branch}")
+    os.environ.update(lane.env())
     if not os.environ.get(memcap.ENV):  # run by a planner by hand: the same [limits] proc_mem_gb cap as a land
         memcap.cap_self(land.proc_mem_gb(str(repo)))
     # One plan_land per repo at a time: parallel runs collided on shared test binaries (pilot 2026-11-10, 80 min).

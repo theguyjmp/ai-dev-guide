@@ -43,7 +43,8 @@ Writes the untracked R/.overhaul/state.json (functions[ID]: status proven on suc
 are drive.py's) and appends one line to R/.overhaul/log.jsonl. Any failure prints one reason line, exits 1 and leaves
 main untouched. Started under a drive that loaded other code (an install since it started), it exits
 drivelock.NOT_NOW at once with a `NOT NOW:` line (codewatch.not_now); drive requeues the row, not charged. The failing command's full output stays in R/.overhaul/land.out. CARGO_TARGET_DIR is set to
---target-dir (default R/.overhaul/target/land), reused by every land and never shared with a concurrent one.
+--target-dir (default: this process's own drivelock land lane, R/.overhaul/target/land-<k>), reused by every land
+and never shared with a concurrent one.
 
 --polish lands a polish fix branch fn/<ID> (no FUNCTIONS row, no red-before): steps 1, 3 and 4, then every proven row
 still passes and main fast-forwards to the merged commit. It logs polish_land_ok or polish_land_fail and writes no
@@ -1747,11 +1748,17 @@ def wait_stack(repo, main, fpath, stack, log_at, timeout, clock=time.monotonic, 
         sleep(0.5)
 
 
-def target_dir(repo, given, stacked_fid=""):
+def target_dir(repo, given, job="land"):
     """The cargo target dir this land reuses across lands: never shared with a builder slot or another land that
-    runs at the same time, so a land worktree does not cold-build the workspace."""
-    path = given or os.path.join(repo, ".overhaul", "target", f"land-{stacked_fid}" if stacked_fid else "land")
-    return os.path.abspath(path if os.path.isabs(path) else os.path.join(repo, path))
+    runs at the same time, so a land worktree does not cold-build the workspace. `given` (drive's --target-dir, a
+    lane drive took) wins; otherwise this process takes its own land lane through drivelock.take_lane.
+
+    tags: land, lane, target dir, cargo, build, assign, merge, reuse, path
+    """
+    if not given:
+        return str(drivelock.take_lane(os.path.join(os.path.abspath(repo), ".overhaul", "target"), "land",
+                                       drivelock.me(), job or "land").dir)
+    return os.path.abspath(given if os.path.isabs(given) else os.path.join(repo, given))
 
 
 def proc_mem_gb(repo):
@@ -1782,7 +1789,7 @@ def main(argv=None):
     ap.add_argument("--stack", default="", help="ids of in-flight lands (disjoint footprints) to gate on top of; "
                     "the gate runs without the lock, which is taken only to commit")
     ap.add_argument("--target-dir", default="", help="CARGO_TARGET_DIR for every command (default "
-                    ".overhaul/target/land, or land-<ID> when stacked); drive.py passes one per concurrent land")
+                    "a drivelock land lane .overhaul/target/land-<k>); drive.py passes one per concurrent land")
     ap.add_argument("--parallel", action="store_true", help="gate on main outside the lock in its own worktree, "
                     "take the lock only to commit; if main moved meanwhile, re-merge and rerun only the tests the "
                     "newly landed footprints affect (drive.py runs up to [harness] land_parallel of these)")
@@ -1796,7 +1803,7 @@ def main(argv=None):
     stack = [x.strip() for x in a.stack.split(",") if x.strip()]
     priority.set_self(priority.NORMAL)  # a land outranks the BELOW_NORMAL builders even if started from one
     own = (bool(stack) or a.parallel) and not a.polish
-    os.environ["CARGO_TARGET_DIR"] = target_dir(repo, a.target_dir, a.fid if own else "")
+    os.environ["CARGO_TARGET_DIR"] = target_dir(repo, a.target_dir, a.fid if own else "land")
     if not os.environ.get(memcap.ENV):  # run by hand, not under drive.py: take the same [limits] proc_mem_gb cap
         memcap.cap_self(proc_mem_gb(repo))
     start_budget(0 if a.polish else land_timeout_min(main_conf(repo, a.main)))

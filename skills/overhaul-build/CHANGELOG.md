@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## One lane owner: every CARGO_TARGET_DIR is a drivelock lane, 2026-12-17
+drivelock.take_lane (PB13) hands every job its own target dir `.overhaul/target/<kind>-<k>` (kind slot, land or plan),
+picked and marked under .overhaul/target/lanes.lock; a lane another live holder marks is skipped, a dead holder's is
+reused. drive's builder slots, its lands and polish lands (Driver.land_lane), land.py run by hand (`land-<k>`, was
+`land` or `land-<ID>`) and plan_land's plan check (`plan-<k>`, was the shared `plan`) all take theirs there;
+drivelock.lane_dir is the one lane name. `Lane.waited_s` is the lane wait PB0 reads. plan_land.lock stays (PB9b).
+fleet-train's cargo_slots keeps only its compile cap and assigns no dir. Tests: test_lanes (new), test_windows_locks.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new

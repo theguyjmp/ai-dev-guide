@@ -162,6 +162,41 @@ def test_cargo_write_setting():
           and not any(d.glob("slots.json*")))
 
 
+def test_cargo_cap_n_builders_k_slots():
+    """PB13: N builders racing for K compile slots never run more than K compiles at once, every one runs in the end,
+    and a holder records no target dir (lanes are drivelock's)."""
+    import threading
+    d = TMP / "cap"
+    d.mkdir()
+    running, peak, done_n, guard = set(), [0], [0], threading.Lock()
+    slots = cargo_slots.CargoSlots(lambda pid, start: pid in running, path=d / "slots.json", cap=3)
+
+    def builder(pid: int) -> None:
+        def spawn():
+            with guard:
+                running.add(pid)
+                peak[0] = max(peak[0], len(running))
+            return pid, "s"
+        while True:
+            try:
+                slots.claim("f", f"b{pid}", spawn)
+                break
+            except cargo_slots.Full:
+                time.sleep(0.01)
+        time.sleep(0.02)  # the compile
+        with guard:
+            running.discard(pid)
+            done_n[0] += 1
+    threads = [threading.Thread(target=builder, args=(100 + i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    rec = json.loads((d / "slots.json").read_text(encoding="utf-8"))
+    check("8 builders on 3 slots: at most 3 compile at once and all 8 ran", peak[0] == 3 and done_n[0] == 8, str(peak))
+    check("a holder names no target dir", all(set(x) == {"pid", "start", "fleet", "tag", "t"} for x in rec))
+
+
 def test_unit_red_log_names_tests():
     out = "x" * 9000 + "\nnot ok 3 - kit loads its manifest\n  ---\n  error: boom\n" + "y" * 7000
     r = h.unit_red_log(out)
@@ -172,6 +207,7 @@ def test_unit_red_log_names_tests():
 for t in (test_release_only_own, test_timeout_names_holder, test_dead_holder_breaks_at_once, test_unknown_holder_stays_held,
           test_permission_error_is_contention, test_failed_taker_leaves_no_lock, test_beat_marks_progress,
           test_cargo_replace_retry, test_cargo_replace_gives_up, test_cargo_write_setting,
+          test_cargo_cap_n_builders_k_slots,
           test_unit_red_log_names_tests):
     t()
 done()

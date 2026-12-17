@@ -1074,7 +1074,7 @@ class Driver(mainred.MainRed):
         """Cargo's incremental caches under .overhaul/target, oldest first; a running job's or land's dir is kept."""
         root = self.ov / "target"
         busy = [self.slot_dir(self.slots[fid]) for fid in self.jobs if fid in self.slots]
-        busy += [root / f"land-{j.slot}" for j in self.land_jobs()]
+        busy += [drivelock.lane_dir(root, "land", j.slot) for j in self.land_jobs()]
         found = [d for pat in INCREMENTAL for d in root.glob(pat)
                  if d.is_dir() and not any(d.is_relative_to(b) for b in busy)]
 
@@ -1350,7 +1350,7 @@ class Driver(mainred.MainRed):
                 self.reap_polish(job)
             elif job.kind == "land":
                 if job.slot >= 0:
-                    self.prune_slot(self.ov / "target" / f"land-{job.slot}")
+                    self.prune_slot(drivelock.lane_dir(self.ov / "target", "land", job.slot))
                 if job is self.land_job:
                     self.land_job = None
                 else:
@@ -2099,22 +2099,33 @@ class Driver(mainred.MainRed):
     def slot(self, fid: str) -> int:
         """The parallel slot whose CARGO_TARGET_DIR fid's worktree commands reuse, so a worktree does not
         cold-build: fid keeps its slot while no other running job holds it, else takes the lowest free one. Two
-        processes that run at once never share a slot."""
+        processes that run at once never share a slot: drivelock.take_lane picks and marks it.
+
+        tags: slot, lane, assign, target dir, cargo, build, worker, reuse, drive, claim
+        """
         held = {self.slots[j] for j in [*self.jobs, *self.gating] if j != fid and j in self.slots}
-        me = getattr(self, "drive_id", "")
-        k = self.slots.get(fid)
-        if k is None or k in held or drivelock.held_by_other(self.slot_dir(k), me):
-            k = next(i for i in range(len(held) + 64) if i not in held and
-                     not drivelock.held_by_other(self.slot_dir(i), me))
+        k = drivelock.take_lane(self.ov / "target", "slot", getattr(self, "drive_id", ""), fid, busy=held,
+                                prefer=self.slots.get(fid)).k
+        if self.slots.get(fid) != k:
             self.slots[fid] = k
             if hasattr(self, "st"):  # persisted with the next save; checked at start
                 self.st.setdefault("slots", {})[fid] = k
-        if me and not drivelock.owns(self.slot_dir(k), me, fid):
-            drivelock.claim(self.slot_dir(k), me, fid)
         return k
 
     def slot_dir(self, k: int) -> Path:
-        return self.ov / "target" / f"slot-{k}"
+        """Builder slot k's target dir (drivelock's one lane name).
+
+        tags: slot, lane, target dir, path, cargo, build, worker, name
+        """
+        return drivelock.lane_dir(self.ov / "target", "slot", k)
+
+    def land_lane(self, fid: str, busy: set[int]) -> int:
+        """The land lane (CARGO_TARGET_DIR .overhaul/target/land-<k>) for fid's land: the lowest k no running land of
+        this drive (`busy`) and no other live holder uses, reused across lands.
+
+        tags: land, lane, assign, target dir, cargo, build, merge, concurrency, claim, slot
+        """
+        return drivelock.take_lane(self.ov / "target", "land", getattr(self, "drive_id", ""), fid, busy=busy).k
 
     def single_start(self) -> None:
         """One drive per repo, at start (the lock is held): restore the persisted slot map (dropping a slot given
@@ -2167,7 +2178,7 @@ class Driver(mainred.MainRed):
     def slot_env(self, fid: str) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items()  # builders never move main (the guard) nor run under the lock
                if k not in ("OVERHAUL_HARNESS", drivelock.ENV)}
-        return {**env, "CARGO_TARGET_DIR": str(self.ov / "target" / f"slot-{self.slot(fid)}")}
+        return {**env, "CARGO_TARGET_DIR": str(self.slot_dir(self.slot(fid)))}
 
     def sh(self, cmd: str, wt: Path, fid: str = "") -> subprocess.CompletedProcess[str] | None:
         """One gate command in a worktree, on fid's slot target dir; None on timeout."""
@@ -2641,9 +2652,9 @@ class Driver(mainred.MainRed):
         # land.py takes .overhaul/lock itself (a stacked land only to commit), so drive.py holds nothing meanwhile.
         cmd = [sys.executable, str(self.scripts / "land.py"), "--repo", str(self.repo), "--fn", fid,
                "--main", self.main, "--parallel"]
-        used = {j.slot for j in flying}
-        k = next(i for i in range(len(used) + 1) if i not in used)
-        cmd += ["--target-dir", str(self.ov / "target" / f"land-{k}")]  # one per concurrent land, reused
+        k = self.land_lane(fid, {j.slot for j in flying})
+        # one lane per concurrent land, reused
+        cmd += ["--target-dir", str(drivelock.lane_dir(self.ov / "target", "land", k))]
         log = self.ov / "log.jsonl"
         log_at = log.stat().st_size if log.exists() else 0
         start = time.monotonic()
@@ -3310,11 +3321,12 @@ class Driver(mainred.MainRed):
             return False
         fid = self.polish_lands.pop(0)
         out = self.ov / "runs" / f"{fid}-land.out"
+        k = self.land_lane(fid, set())  # no other land runs: land-0 unless another live holder marks it
         cmd = [sys.executable, str(self.scripts / "land.py"), "--repo", str(self.repo), "--fn", fid,
-               "--main", self.main, "--polish", "--target-dir", str(self.ov / "target" / "land-0")]
+               "--main", self.main, "--polish", "--target-dir", str(drivelock.lane_dir(self.ov / "target", "land", k))]
         start = time.monotonic()
         self.land_job = Job(fid, "polish_land", spawn(cmd, self.repo, out), out, start,
-                            start + 2 * self.timeout_s, 0, slot=0)
+                            start + 2 * self.timeout_s, 0, slot=k)
         return True
 
     def after_polish_land(self, job: Job) -> None:
