@@ -1,0 +1,164 @@
+"""tracelog.py, the one trace owner (RELEASE-harness-next section 3, T1): the typed event and its refusals, the one
+writer (concurrent writers included), the one reader over today's drive and fleet-train records, and drive's readers
+(verdict, watchdog, dash's source) reading what the writer writes as they read the old lines.
+
+  py -3 tests/test_tracelog.py
+"""
+from __future__ import annotations
+
+import dataclasses, json, sys, tempfile, threading
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import tracelog as tl  # noqa: E402
+import verdict  # noqa: E402
+import watchdog  # noqa: E402
+from testcheck import check, done  # noqa: E402
+
+K = tl.Kind
+TMP = Path(tempfile.mkdtemp(prefix="test-tracelog-"))
+# Lines in today's shapes, as main's writers wrote them before T1 (drive, land, verdict; fleet-train harness.event).
+DRIVE_OLD = [
+    {"t": "2026-12-17T10:00:00-06:00", "fn": "A1", "event": "build_start", "detail": "slot 1", "seconds": 0.0,
+     "tokens": None},
+    {"t": "2026-12-17T10:20:00-06:00", "fn": "A1", "event": "land_ok", "detail": "landed", "seconds": 61.2,
+     "tokens": None},
+    {"t": "2026-12-17T10:30:00-06:00", "fn": "-", "event": "verdict", "detail": "GOOD", "seconds": 3.0, "tokens": 0},
+    {"t": "2026-12-17T10:31:00-06:00", "fn": None, "event": "watchdog", "detail": "starved", "seconds": 0.0,
+     "tokens": None},
+]
+EVENTS_OLD = [
+    {"t": "2026-12-17T16:00:00Z", "ts": 1797523200.0, "event": "claim", "row": "B2", "sha": "abc123"},
+    {"t": "2026-12-17T16:05:00Z", "ts": 1797523500.0, "event": "land", "rows": ["B2", "B3"], "sha": "def456"},
+    {"t": "2026-12-17T16:06:00Z", "ts": 1797523560.0, "event": "reject", "row": "B4", "kind": "refuse",
+     "reason": "an old line that names no rule"},
+]
+
+
+def write_lines(path: Path, recs: list, tail: str = "") -> Path:
+    path.write_text("".join(json.dumps(r) + "\n" for r in recs) + tail, encoding="utf-8")
+    return path
+
+
+def refused(make) -> str:
+    try:
+        make()
+    except tl.TraceRefused as e:
+        return str(e)
+    return ""
+
+
+# ---- the typed event ----
+check("Kind is the plan's ten kinds", [k.value for k in K] == ["claim", "build", "check", "verdict", "land", "revert",
+                                                               "refuse", "held", "defer", "overrule"], list(K))
+check("TraceEvent has the plan's twelve fields first, in order",
+      [f.name for f in dataclasses.fields(tl.TraceEvent)][:12] == ["kind", "row", "sha", "host", "step", "start", "end",
+                                                                   "outcome", "rule", "inputs", "run", "lane"])
+ev = tl.TraceEvent(K.LAND, row="A1", sha="abc", start=1.0)
+try:
+    ev.row = "A2"  # type: ignore[misc]
+    frozen = False
+except dataclasses.FrozenInstanceError:
+    frozen = True
+check("a TraceEvent is frozen", frozen)
+check("a typed event's name is its kind", ev.name == "land" and ev.record()["event"] == "land", ev.record())
+for kind in (K.REFUSE, K.HELD):
+    for label, kw in (("no rule", {"inputs": ("FUNCTIONS.md",)}), ("no inputs", {"rule": "RULES.md 62"}),
+                      ("neither", {})):
+        check(f"a {kind} event with {label} is refused at construction",
+              "names its rule and the inputs" in refused(lambda: tl.TraceEvent(kind, row="A1", **kw)))
+    ok = tl.TraceEvent(kind, row="A1", rule="HeldWhy.DEP", inputs=["spec/FUNCTIONS.md:A0"])
+    check(f"a {kind} event with its rule and inputs is built, inputs a tuple", ok.inputs == ("spec/FUNCTIONS.md:A0",))
+check("an empty input is refused", "non-empty strings" in refused(
+    lambda: tl.TraceEvent(K.REFUSE, rule="R", inputs=("",))))
+check("a kind given as a bare string is refused", "not a trace Kind" in refused(lambda: tl.TraceEvent("land")))
+check("an event with no kind and no name is refused", "legacy name" in refused(lambda: tl.TraceEvent(None)))
+check("extra may not repeat a set typed field", "repeats row" in refused(
+    lambda: tl.TraceEvent(K.LAND, row="A1", extra={"row": "A2"})))
+check("extra may not carry a stamp key", "repeats t" in refused(lambda: tl.TraceEvent(K.LAND, extra={"t": "x"})))
+try:
+    ev.extra["x"] = 1  # type: ignore[index]
+    sealed = False
+except TypeError:
+    sealed = True
+check("extra is read-only", sealed)
+
+# ---- one writer, one reader ----
+log = TMP / "one" / ".overhaul" / "log.jsonl"
+typed = tl.TraceEvent(K.REFUSE, row="A3", sha="0123abcd", host=tl.host_id(), step="clippy", start=1797523200.5,
+                      end=1797523260.0, outcome="REFUSED", rule="RULES.md 41", inputs=("src/a.rs",), run="r1",
+                      lane="l2", extra={"detail": "an unwrap"})
+tl.emit(log, typed)
+back = tl.read(log)
+check("emit makes the folder and read gives back the equal typed event", back == [typed], back)
+rec = json.loads(log.read_text(encoding="utf-8"))
+check("the record writes t, ts and event first, then the set fields by name, then extra",
+      list(rec)[:3] == ["t", "ts", "event"] and rec["rule"] == "RULES.md 41" and rec["inputs"] == ["src/a.rs"]
+      and rec["detail"] == "an unwrap" and "kind" in rec, rec)
+check("a line ends in LF only", not log.read_bytes().count(b"\r"))
+
+drive_old = write_lines(TMP / "old-log.jsonl", DRIVE_OLD, '{"t": "2026-12-17T10:40:00-06:00", "fn": "A2", "ev')
+got = tl.read(drive_old)
+check("drive's old lines load as typed legacy events; the half-written last line is skipped", len(got) == 4, got)
+check("land_ok and build_start load as land and build; verdict as verdict; watchdog has no kind",
+      [e.kind for e in got] == [K.BUILD, K.LAND, K.VERDICT, None], [e.kind for e in got])
+check("a drive line's fn fills row ('-' and null are no row) and stays in extra for drive's readers",
+      [e.row for e in got] == ["A1", "A1", None, None] and got[0].extra["fn"] == "A1" and got[2].extra["fn"] == "-")
+check("a drive line's detail, seconds and tokens stay as they were", got[1].extra["detail"] == "landed"
+      and got[1].extra["seconds"] == 61.2 and got[1].extra["tokens"] is None)
+check("a drive line's start is its local ISO t", abs(got[0].start - 1797523200.0) < 1, got[0].start)
+check("read(since) keeps the events from since on", [e.name for e in tl.read(drive_old, 1797524400.0)]
+      == ["land_ok", "verdict", "watchdog"])
+
+events_old = write_lines(TMP / "events.jsonl", EVENTS_OLD, "\n\nnot json\n[1, 2]\n")
+got = tl.read(events_old)
+check("fleet-train's old lines load: blank, non-JSON and non-object lines skipped", len(got) == 3, got)
+check("a fleet-train line's ts is its start and its row and sha fill the typed fields",
+      got[0].start == 1797523200.0 and got[0].kind == K.CLAIM and (got[0].row, got[0].sha) == ("B2", "abc123"))
+check("keys outside the schema (rows) stay in extra", got[1].kind == K.LAND and got[1].extra["rows"] == ["B2", "B3"])
+check("an old refuse line without its rule loads, untyped, its kind key kept", got[2].kind is None
+      and got[2].extra["kind"] == "refuse" and got[2].extra["reason"].startswith("an old line"), got[2])
+check("a missing trace file reads as no events", tl.read(TMP / "none.jsonl") == [])
+
+# ---- drive's readers read what log_event writes as they read the old line ----
+ov = TMP / "proj" / ".overhaul"
+new_log = ov / "log.jsonl"
+for old in DRIVE_OLD:
+    at = verdict.parse_t(old["t"]).timestamp()
+    tl.log_event(new_log, old["fn"], old["event"], old["detail"], old["seconds"], old["tokens"], at=at)
+seen = verdict.read_log(str(new_log))
+keys = ("fn", "event", "detail", "seconds", "tokens")
+check("verdict.read_log sees each old line's fn, event, detail, seconds and tokens",
+      [{k: e[k] for k in keys} for e in seen] == [{k: o[k] for k in keys} for o in DRIVE_OLD], seen)
+check("each new line's t parses to the old line's time", [verdict.parse_t(e["t"]) for e in seen]
+      == [verdict.parse_t(o["t"]) for o in DRIVE_OLD])
+wd = watchdog.events(ov)
+check("watchdog's tail reader gets each line's ts from its t", [round(e["ts"]) for e in wd]
+      == [round(verdict.parse_t(o["t"]).timestamp()) for o in DRIVE_OLD], wd)
+more = tl.log_event(new_log, "A9", "land_timeout", "slow", 9.04, slowest="cargo test", slowest_s=8.0)
+check("log_event keeps a writer's own keys after drive's and returns the event written",
+      json.loads(new_log.read_text(encoding="utf-8").splitlines()[-1])["slowest"] == "cargo test"
+      and more.extra["seconds"] == 9.0 and more.row == "A9")
+
+# ---- concurrent writers ----
+busy = TMP / "busy" / "events.jsonl"
+N_THREADS, N_EACH = 8, 60
+
+
+def writer(i: int) -> None:
+    for j in range(N_EACH):
+        tl.emit(busy, tl.TraceEvent(K.CHECK, row=f"R{i}", step=f"s{j}", extra={"pad": "x" * 2000}))
+
+
+threads = [threading.Thread(target=writer, args=(i,)) for i in range(N_THREADS)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+lines = busy.read_text(encoding="utf-8").splitlines()
+check("concurrent writers of one file leave every line whole", len(lines) == N_THREADS * N_EACH
+      and len(tl.read(busy)) == N_THREADS * N_EACH, len(lines))
+
+check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
+done()
