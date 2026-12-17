@@ -499,6 +499,13 @@ class RustTestGroupsTest(unittest.TestCase):
         self.assertEqual(rust_tests.member_area("test_r0530", ["r0", "r", "s"]), "r0")
         self.assertIsNone(rust_tests.member_area("group_r0", ["r0", "g"]))
 
+    def test_a_five_digit_row_stem_joins_the_area_of_its_lead(self):
+        # plan B2: phase 101's rows (R10101) take 5 digits; the product's roots are f, q, r0-r5 and s, so
+        # r10101_bridge falls in r1 by the longest-prefix rule build.rs shares, and test_r10101 too
+        areas = ["f", "q", "r0", "r1", "r2", "r3", "r4", "r5", "s"]
+        self.assertEqual(rust_tests.member_area("r10101_bridge", areas), "r1")
+        self.assertEqual(rust_tests.member_area("test_r10101", areas), "r1")
+
     def test_derived_root_gains_no_mod_line_and_loses_merged_ones(self):
         d = self.make(self.own("tests/acceptance/a02_two.rs"), tests__acceptance__a02_two_DOT_rs=self.USES)
         self.derive(d)
