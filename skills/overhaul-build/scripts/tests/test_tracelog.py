@@ -97,6 +97,7 @@ check("the record writes t, ts and event first, then the set fields by name, the
       list(rec)[:3] == ["t", "ts", "event"] and rec["rule"] == "RULES.md 41" and rec["inputs"] == ["src/a.rs"]
       and rec["detail"] == "an unwrap" and "kind" in rec, rec)
 check("a line ends in LF only", not log.read_bytes().count(b"\r"))
+check("t is UTC in one format, Z, as the harness's own stamps", rec["t"] == "2026-12-17T16:00:00Z", rec["t"])
 
 drive_old = write_lines(TMP / "old-log.jsonl", DRIVE_OLD, '{"t": "2026-12-17T10:40:00-06:00", "fn": "A2", "ev')
 got = tl.read(drive_old)

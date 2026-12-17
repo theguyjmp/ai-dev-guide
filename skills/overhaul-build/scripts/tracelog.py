@@ -9,7 +9,7 @@ refuses any other append) and `read` loads both today's records and new ones as 
 Why new: four writers kept their own shapes (drive `Driver.log`, land.py's two lines, watchdog, verdict; fleet-train
 `harness.event`) and no reader joined them. Their bodies are here now; they call `log_event` or `emit`.
 
-On disk a record is one JSON line: `t` (local ISO time) and `ts` (epoch seconds) from `start`, `event` (the name
+On disk a record is one JSON line: `t` (UTC ISO time, Z) and `ts` (epoch seconds) from `start`, `event` (the name
 today's readers key on), then each set typed field under its own name, then `extra` (a legacy record's other keys,
 such as drive's fn, detail, seconds and tokens). A key is written once: `extra` never repeats a set typed field.
 Readers that read the raw lines (dash, verdict, watchdog, router, fleet_beat) see the keys they saw before.
@@ -125,7 +125,7 @@ class TraceEvent:
 
     def record(self) -> dict[str, object]:
         """The JSON object `emit` writes (see the module docstring)."""
-        t = datetime.fromtimestamp(self.start, timezone.utc).astimezone().isoformat(timespec="seconds")
+        t = datetime.fromtimestamp(self.start, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # one format: UTC Z
         return {"t": t, "ts": round(self.start, 3), "event": self.name, **self._set(), **self.extra}
 
 
