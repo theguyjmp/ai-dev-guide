@@ -125,6 +125,9 @@ def test_names_and_messages() -> None:
     v = leaks.check_range(r, mid, head, leaks.load_terms(TERMS))
     check("only added lines are judged: a term already on the base is not re-flagged", v.ok, v)
     check("the hit names path and line", range_verdict({"d/e.md": "x\ny " + IP + "\n"}).hits[0].where == "d/e.md:2")
+    v = range_verdict({"d/f.md": "++ a nested diff line " + IP + "\nok\n--- b\n" + IP + "\n"})
+    check("an added line starting `++ ` or `-- ` is judged, and later lines keep their place",
+          [h.where for h in v.hits] == ["d/f.md:1", "d/f.md:4"], v)
 
 
 def test_term_list() -> None:
