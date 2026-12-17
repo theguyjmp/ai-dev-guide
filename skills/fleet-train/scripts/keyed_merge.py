@@ -9,6 +9,13 @@ other line; a .toml `[[test]]` block keyed by `name`. Per base unit one side's c
 conflict on that unit only. Added units follow their predecessor, ours first; a key both sides add differently
 conflicts. Exit 0 clean, 1 with conflicts. A moved key, input markers, a duplicated key or an error falls back to
 git's text merge.
+
+Settings (Settings, flags before the five git arguments, each off or the default when absent; one test each):
+  --table-key=header   a row is keyed by its table's header line and first cell; default `heading`: also the heading
+                       above the table, so a heading edit re-keys its rows
+  --merge-lines        one line both sides edited merges by token when the edits do not overlap, else it conflicts
+  --common-start       an add/add (empty base) merges onto the sides' common leading units
+  --rust-mods          a .rs file splits into units too: a `mod <file>;` line is keyed by its file
 """
 from __future__ import annotations
 
@@ -26,6 +33,37 @@ from lineset_merge import read, text_merge
 
 Key = tuple
 Lines = tuple[str, ...]
+TABLE_KEYS = ("heading", "header")
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The merge's per-project choices; the defaults are the skill's own behaviour."""
+    table_key: str = "heading"
+    merge_lines: bool = False
+    common_start: bool = False
+    rust_mods: bool = False
+
+    def __post_init__(self) -> None:
+        if self.table_key not in TABLE_KEYS:
+            raise ValueError(f"table_key {self.table_key!r} is not one of {TABLE_KEYS}")
+
+    @classmethod
+    def parse(cls, flags: list[str]) -> "Settings":
+        """From driver flags (`--table-key=header`, `--merge-lines`, `--common-start`); an unknown flag raises."""
+        kw: dict = {}
+        for f in flags:
+            name, eq, value = f.removeprefix("--").partition("=")
+            field_ = name.replace("-", "_")
+            if not f.startswith("--") or field_ not in cls.__dataclass_fields__:
+                raise ValueError(f"unknown keyed_merge flag {f}")
+            kw[field_] = value if eq else True
+        return cls(**kw)
+
+    def flags(self) -> list[str]:
+        """The driver flags that parse back to this (the harness builds its driver command from it)."""
+        return [*([f"--table-key={self.table_key}"] if self.table_key != "heading" else []),
+                *(f"--{n.replace('_', '-')}" for n in ("merge_lines", "common_start", "rust_mods") if getattr(self, n))]
 
 
 @dataclass(frozen=True)
@@ -44,7 +82,7 @@ MARKER = re.compile(r"(<{7,}|>{7,})( |$)|={7,}$")  # criss-cross merges nest lon
 TEST_NAME = re.compile(r'name\s*=\s*"([^"]+)"')
 
 
-def split_markdown(lines: list[str]) -> list[Unit]:
+def split_markdown(lines: list[str], settings: Settings = Settings()) -> list[Unit]:
     units: list[Unit] = []
     seen: dict[tuple, int] = {}
     heading: tuple = ("", 0)
@@ -58,7 +96,7 @@ def split_markdown(lines: list[str]) -> list[Unit]:
     while i < len(lines):
         line = lines[i]
         if line.startswith("|") and i + 1 < len(lines) and fntable.is_separator(fntable.cells(lines[i + 1])):
-            table = (heading, line, occurrence((heading, line)))
+            table = ((heading, line, occurrence((heading, line))) if settings.table_key == "heading" else line)
             units.append(Unit(None, (line, lines[i + 1])))
             i += 2
             continue
@@ -80,7 +118,7 @@ def split_markdown(lines: list[str]) -> list[Unit]:
     return units
 
 
-def split_toml(lines: list[str]) -> list[Unit]:
+def split_toml(lines: list[str], settings: Settings = Settings()) -> list[Unit]:
     units: list[Unit] = []
     i = 0
     while i < len(lines):
@@ -99,19 +137,29 @@ def split_toml(lines: list[str]) -> list[Unit]:
     return units
 
 
+MOD_LINE = re.compile(r"mod (\w+);")
+
+
+def split_rust_mods(lines: list[str], settings: Settings = Settings()) -> list[Unit]:
+    """A `mod <file>;` line is keyed by its file (a tests/*/group_*.rs list); any other line aligns by content."""
+    return [Unit(("mod", m.group(1)) if (m := MOD_LINE.fullmatch(line.strip())) else None, (line,)) for line in lines]
+
+
 SPLITTERS = {".md": split_markdown, ".toml": split_toml}
+OPT_IN_SPLITTERS = {"rust_mods": (".rs", split_rust_mods)}  # a Settings flag adds each
 
 
-def split(path: str, lines: list[str]) -> list[Unit]:
+def split(path: str, lines: list[str], settings: Settings = Settings()) -> list[Unit]:
     """The units of a file; a repeated key carries its occurrence, so every key is unique."""
-    splitter = SPLITTERS.get(Path(path).suffix)
+    extra = dict(ext_fn for flag, ext_fn in OPT_IN_SPLITTERS.items() if getattr(settings, flag))
+    splitter = {**SPLITTERS, **extra}.get(Path(path).suffix)
     if splitter is None:
         raise Unmergeable(f"no splitter for {path}")
     if any(MARKER.match(line) for line in lines):
         raise Unmergeable("conflict markers in an input")
     seen: Counter = Counter()
     units = []
-    for u in splitter(lines):
+    for u in splitter(lines, settings):
         if u.key is not None:
             seen[u.key] += 1
             u = Unit((*u.key, seen[u.key] - 1), u.lines)
@@ -169,8 +217,56 @@ def view(base: list[Unit], side: list[Unit]) -> Side:
     return v
 
 
-def merge(base: list[Unit], ours: list[Unit], theirs: list[Unit], marker: int = 7) -> tuple[list[str], int]:
-    """(merged lines, conflict count)."""
+_TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
+
+
+def _edits(base: list[str], side: list[str]) -> list[tuple[int, int, list[str]]]:
+    """The side's changes to `base` as (start, end, new tokens), base positions."""
+    sm = difflib.SequenceMatcher(None, base, side, autojunk=False)
+    return [(i1, i2, side[j1:j2]) for op, i1, i2, j1, j2 in sm.get_opcodes() if op != "equal"]
+
+
+def merge_line(base: str, ours: str, theirs: str) -> str | None:
+    """One line both sides edited, merged by token when their edits do not overlap; two insertions at one spot are
+    both kept, ours first (11-28: fixes each appending their own `module (CU-nnn)` note to one shared ROADMAP row,
+    R5621, were sent back for 1-5 h re-checks as conflicts). None: the edits overlap or touch, a real conflict."""
+    b = _TOKEN.findall(base)
+    edits = [(i1, i2, new, 0) for i1, i2, new in _edits(b, _TOKEN.findall(ours))]
+    edits += [(i1, i2, new, 1) for i1, i2, new in _edits(b, _TOKEN.findall(theirs))]
+    for i1, i2, _, s in edits:
+        for k1, k2, _, r in edits:
+            if s == r or (s, r) == (1, 0):
+                continue
+            if i1 == i2 == k1 == k2:
+                continue  # both insert at one spot: both kept
+            point = i1 == i2 or k1 == k2
+            if (max(i1, k1) <= min(i2, k2)) if point else (max(i1, k1) < min(i2, k2)):
+                return None
+    out, pos = [], 0
+    for i1, i2, new, _ in sorted(edits, key=lambda e: (e[0], e[3])):
+        out += b[pos:i1] + new
+        pos = max(pos, i2)
+    return "".join(out + b[pos:])
+
+
+def merge_unit(base: Lines, ours: Lines, theirs: Lines) -> list[str] | None:
+    """A unit both sides edited, line by line (merge_line), when all three have the same number of lines."""
+    if not (len(base) == len(ours) == len(theirs)):
+        return None
+    out = []
+    for b, x, y in zip(base, ours, theirs):
+        line = x if y == b or x == y else y if x == b else merge_line(b, x, y)
+        if line is None:
+            return None
+        out.append(line)
+    return out
+
+
+def merge(base: list[Unit], ours: list[Unit], theirs: list[Unit], marker: int = 7,
+          settings: Settings = Settings()) -> tuple[list[str], int]:
+    """The merged lines and the number of conflicts left in them as markers."""
+    if settings.common_start and not base:  # two parts each starting spec/packets/phase-<N>.md
+        base = list(next((ours[:i] for i, (a, b) in enumerate(zip(ours, theirs)) if a != b), ours[:len(theirs)]))
     o, t = view(base, ours), view(base, theirs)
     out: list[str] = []
     conflicts = 0
@@ -215,6 +311,8 @@ def merge(base: list[Unit], ours: list[Unit], theirs: list[Unit], marker: int = 
             out.extend(x or ())
         elif x == b.lines:
             out.extend(y or ())
+        elif settings.merge_lines and x and y and (both := merge_unit(b.lines, x, y)) is not None:
+            out.extend(both)
         else:
             conflict(x or (), y or ())
         emit_added(i)
@@ -222,12 +320,14 @@ def merge(base: list[Unit], ours: list[Unit], theirs: list[Unit], marker: int = 
 
 
 def main(argv: list[str]) -> int:
-    base, ours, theirs, size, path = argv[1:6]
+    flags = [a for a in argv[1:] if a.startswith("--")]
+    base, ours, theirs, size, path = [a for a in argv[1:] if not a.startswith("--")]
+    settings = Settings.parse(flags)
     try:
         (b, _, _), (a, eol, tail), (t, _, _) = read(base), read(ours), read(theirs)
-        sides = [split(path, x) for x in (b, a, t)]
-        out, conflicts = merge(*sides, int(size))
-        held = ids(split(path, out)) if not conflicts else Counter()
+        sides = [split(path, x, settings) for x in (b, a, t)]
+        out, conflicts = merge(*sides, int(size), settings)
+        held = ids(split(path, out, settings)) if not conflicts else Counter()
         most = [ids(u) for u in sides]
         if any(n > max(c[k] for c in most) for k, n in held.items()):
             raise Unmergeable("the result holds a key more often than any input")

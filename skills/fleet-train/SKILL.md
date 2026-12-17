@@ -35,7 +35,7 @@ batch land train is retired: create `state/train.off` in every project.
 
 | Driver | Attribute | Merges |
 |---|---|---|
-| `keyed_merge.py` | `merge=keyed` | spec rows, bullets and Cargo `[[test]]` entries, unit by unit |
+| `keyed_merge.py` | `merge=keyed` | spec rows, bullets and Cargo `[[test]]` entries, unit by unit; optional flags `--table-key=header --merge-lines --common-start --rust-mods` before the git arguments (`Settings`) |
 | `lineset_merge.py` | `merge=lineset` | line-set .txt files as sets; counted `<key> <count>` entries three-way by count |
 
 - Shrink-only lists (`path count` lines in tracked .txt files) use one assert helper (real <= listed, never `==`).

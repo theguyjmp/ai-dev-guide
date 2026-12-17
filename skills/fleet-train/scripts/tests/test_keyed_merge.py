@@ -26,8 +26,8 @@ sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "sc
 from testcheck import check, done  # noqa: E402
 
 
-def merged(path: str, base: str, ours: str, theirs: str) -> tuple[str, int]:
-    out, n = km.merge(*(km.split(path, s.splitlines()) for s in (base, ours, theirs)))
+def merged(path: str, base: str, ours: str, theirs: str, settings: km.Settings = km.Settings()) -> tuple[str, int]:
+    out, n = km.merge(*(km.split(path, s.splitlines(), settings) for s in (base, ours, theirs)), settings=settings)
     return "\n".join(out) + "\n", n
 
 
@@ -89,6 +89,46 @@ out, n = merged("Cargo.toml", CARGO, CARGO + '\n[[test]]\nname = "c"\npath = "c.
 check("[[test]] entries both sides append are both kept", n == 0 and out.count("[[test]]") == 4 and out.index('"c"') < out.index('"d"'), out)
 out, n = merged("Cargo.toml", CARGO, CARGO + '\n[[test]]\nname = "c"\npath = "c.rs"\n', CARGO + '\n[[test]]\nname = "c"\npath = "x.rs"\n')
 check("one [[test]] name added on both sides with different paths is a conflict", n == 1 and out.count('name = "c"') == 2 and "<<<<<<<" in out, out)
+
+# settings: each choice off by default (the skill's own behaviour), and its effect when set
+HEAD_T = "# Alpha\n\n| id | s |\n|---|---|\n| R1 | open |\n| R2 | open |\n"
+head_ours, head_theirs = HEAD_T.replace("# Alpha", "# Beta"), HEAD_T.replace("| R2 | open |", "| R2 | done |")
+out, n = merged("f.md", HEAD_T, head_ours, head_theirs, km.Settings(table_key="header"))
+check("table_key=header: a heading edited beside a row under it merges clean", n == 0 and "# Beta" in out and "| R2 | done |" in out, out)
+out, n = merged("f.md", HEAD_T, head_ours, head_theirs)
+check("table_key=heading (default): a heading edit re-keys its rows, so that merge conflicts", n > 0, out)
+try:
+    km.Settings(table_key="title")
+    check("table_key refuses an unknown key", False)
+except ValueError:
+    check("table_key refuses an unknown key", True)
+LINE = "- `x::f` [R1]\n"
+out, n = merged("a.md", LINE, LINE.replace("f`", "f, h`"), LINE.replace("f`", "f, k`"), km.Settings(merge_lines=True))
+check("merge_lines: one line both sides add an item to keeps both items, ours first", n == 0 and out == "- `x::f, h, k` [R1]\n", out)
+out, n = merged("a.md", LINE, LINE.replace("f`", "h`"), LINE.replace("f`", "k`"), km.Settings(merge_lines=True))
+check("merge_lines: overlapping edits of one line are still a conflict", n == 1, out)
+out, n = merged("a.md", LINE, LINE.replace("f`", "f, h`"), LINE.replace("f`", "f, k`"))
+check("merge_lines off (default): one line both sides edited is a conflict", n == 1, out)
+PKT = "- `R1` a\n"
+out, n = merged("p.md", "", PKT + "- `R2` b\n", PKT + "- `R3` c\n", km.Settings(common_start=True))
+check("common_start: two sides' empty-base adds merge onto their common leading units", n == 0 and out == PKT + "- `R2` b\n- `R3` c\n", out)
+out, n = merged("p.md", "", PKT + "- `R2` b\n", PKT + "- `R3` c\n")
+check("common_start off (default): an empty-base add/add keeps both sides whole, the shared first line twice", out.count("`R1`") == 2, out)
+GROUP = "//! group\nmod entry;\n\nmod r1;\n"
+RUST = km.Settings(rust_mods=True)
+out, n = merged("tests/acceptance/group_r.rs", GROUP, GROUP + "mod r3;\n", GROUP + "mod r4;\n", RUST)
+check("rust_mods: `mod <file>;` lines both sides append are both kept, ours first", n == 0 and out.endswith("mod r3;\nmod r4;\n"), out)
+out, n = merged("tests/acceptance/group_r.rs", GROUP, GROUP + "mod r3;\n", GROUP.replace("mod r1;\n", "") + "mod r3;\n", RUST)
+check("rust_mods: one module added on both sides is held once", n == 0 and out.count("mod r3;") == 1 and "mod r1;" not in out, out)
+check("settings flags parse back to the same settings",
+      km.Settings.parse(["--table-key=header", "--merge-lines", "--common-start", "--rust-mods"]) == km.Settings("header", True, True, True)
+      and km.Settings.parse(km.Settings("header", True, False, True).flags()) == km.Settings("header", True, False, True)
+      and km.Settings().flags() == [])
+try:
+    km.Settings.parse(["--merge-line"])
+    check("an unknown flag is refused", False)
+except ValueError:
+    check("an unknown flag is refused", True)
 
 # fallbacks
 for what, path, text in (("another extension", "f.rs", "x\n"), ("conflict markers in an input", "f.md", "<<<<<<< ours\n"),
