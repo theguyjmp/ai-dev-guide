@@ -832,6 +832,9 @@ class Driver(mainred.MainRed):
         self.wait_cache: tuple[object, dict[str, int]] = (None, {})
         self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
         self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
+        if refused := stack.mode_refusal(self.stack_mode, self.barrier):
+            raise DriveError(str(refused))
+        self.items: stack.CalledItems = stack.NoItemIndex()  # stubs mode: which called dep items are on main
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
     # ---- state, shared with land.py under .overhaul/lock (see acquire_lock) ----
@@ -1864,7 +1867,7 @@ class Driver(mainred.MainRed):
         rec = self.st["functions"][f.id]
         attempt = rec["attempts"] + 1
         resume = rec.get("resume") == "building"
-        on = [b.dep for b in stack.bases(rec)] if resume else stack.to_stack(self, f)
+        on = [b.dep for b in stack.merged(rec)] if resume else stack.to_stack(self, f)
         retry = not resume and rec["attempts"] > 0 and bool(rec["last_reason"])
         stat = self.branch_stat(f.id) if retry else ""
         dropped = self.keep_branch(f.id, on) if retry else ""
@@ -1903,12 +1906,13 @@ class Driver(mainred.MainRed):
         wt = (self.resume_worktree(f.id) if resume else self.ov / "wt" / f.id if retry and not dropped
               else self.prepare_worktree(f.id))
         if not resume:
+            stubs = stack.stub_bases(self, f, wt)  # read off the fresh worktree before any merge
             merged = stack.merge_deps(self, f.id, wt, on) if on else []
             if merged is None:
                 self.save()
                 return  # a dep branch does not merge: the row waits for its deps to land (no_stack)
             rec.pop("stacked", None)
-            stack.keep(rec, merged)
+            stack.keep(rec, merged + stubs)
         path = self.ov / "briefs" / f"{f.id}.md"
         path.write_text(brief, encoding="utf-8")
         self.limit_writes(wt, f, "build")
@@ -1942,7 +1946,7 @@ class Driver(mainred.MainRed):
             self.commit_leftovers(fid)
         if not self.ahead(fid):
             return "the failed attempt left no commits"
-        gone = [b.dep for b in stack.bases(rec) if b.dep not in on
+        gone = [b.dep for b in stack.merged(rec) if b.dep not in on
                 and stack.drive_state(self, b.dep) is not stack.DepState.PROVEN]
         if gone:
             return f"it was stacked on {', '.join(gone)}, no longer in the stack"
