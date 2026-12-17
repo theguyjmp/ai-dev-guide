@@ -1151,6 +1151,8 @@ class Driver(mainred.MainRed):
                     self.cycle(why)
                 if self.dirty:
                     self.save()  # a write that had to wait for land.py's lock
+                if not self.busy() and self.reprove_step():
+                    continue  # a held row proven: launch again
                 if not self.busy() or self.red_done():
                     return self.finish()
                 self.dash_due = self.dash_due or changed
@@ -1165,6 +1167,27 @@ class Driver(mainred.MainRed):
         except BaseException:  # a crash: detached builds keep running for the next drive to re-adopt
             self.abort()
             raise
+
+    def reprove_step(self) -> bool:
+        """With no next landing (nothing in flight, a row `held`), land.py's --reprove: the held rows' proof sets rerun
+        on main and the UNCHANGED and PASSED ones are proven, so the last rows never wait for a landing that will not
+        come. Once per main sha (land.py writes state["reproved"]): a row still held after it on an unchanged main
+        stops the drive with its reason (finish), never a loop. True when it proved a row."""
+        recs = self.st["functions"]
+        held = [fid for fid in self.fns if recs[fid]["status"] == land_mod.HELD]
+        if not held or self.st.get("reproved") == git(self.repo, "rev-parse", self.main).strip():
+            return False
+        if not self.save(LOCK_WAIT_S) or not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --reprove"):
+            return False
+        land_mod.main_reprove(str(self.repo), argparse.Namespace(  # releases the lock
+            main=self.main, timeout=land_mod.COMMAND_TIMEOUT_S, fid="", evidence=""))
+        self.save(LOCK_WAIT_S)  # adopts its row states and its main sha
+        proven = [fid for fid in held if recs[fid]["status"] == land_mod.PROVEN]
+        for fid in proven:
+            self.log(fid, "land_ok", "proven by a reprove run on main")
+        if proven:
+            self.record_proven()
+        return bool(proven)
 
     def busy(self) -> set[str]:
         """In flight: jobs, the land queue, lands, and functions waiting at landing on a main-flake fix."""
@@ -3773,13 +3796,18 @@ class Driver(mainred.MainRed):
     def finish(self) -> int:
         recs = self.st["functions"]
         parked = [fid for fid in self.fns if recs[fid]["status"] == "needs-plan"]
-        blocked = [fid for fid in self.fns if recs[fid]["status"] not in ("proven", "needs-plan")]
-        code = 3 if parked or blocked or self.red_stop_reason else 0
+        held = [fid for fid in self.fns if recs[fid]["status"] == land_mod.HELD]
+        blocked = [fid for fid in self.fns if recs[fid]["status"] not in ("proven", "needs-plan", land_mod.HELD)]
+        code = 3 if parked or held or blocked or self.red_stop_reason else 0
         self.cycle("exit")
         if self.dirty:
             self.flush()
         for fid in parked:
             self.say(f"needs-plan {fid}: {recs[fid]['last_reason']}")
+        for fid in held:  # still held after --reprove on this main: its reason; no verdict needs a plan fix
+            why, names = recs[fid].get("held_why") or "unknown", ", ".join(recs[fid].get("held_names") or [])
+            self.say(f"needs-plan {fid}: held ({why}: {names})" if why == anchors.HeldWhy.NO_VERDICT.value
+                     else f"held {fid} ({why}: {names})")
         if blocked:
             self.say(f"blocked on unproven deps: {', '.join(blocked)}")
         if self.red_stop_reason:

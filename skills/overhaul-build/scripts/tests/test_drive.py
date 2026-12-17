@@ -1073,6 +1073,37 @@ class TestManagerCommands(Toy):
         self.assertIn("proven 1/2", out)
         self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "needs-plan")
 
+    def held_f1(self, repo: Path) -> None:
+        """F1 landed held (inputs): its record in state.json, its cell planned; F2 waits on it."""
+        put(repo / ".overhaul" / "state.json", json.dumps({"cycle": 0, "proven_history": [], "functions": {"F1": {
+            "status": "held", "attempts": 1, "conflicts": 0, "last_reason": "", "branch": "fn/F1",
+            "updated": "now", "held_why": "inputs", "held_names": ["file:notes/x.txt"]}}}))
+
+    def reproves(self, repo: Path) -> int:
+        return sum(e["event"] == "reprove" for e in self.events(repo))
+
+    def test_with_no_next_landing_the_drive_reproves_the_held_rows(self):  # judge-files J1
+        repo = self.make_repo()
+        put(repo / "toy.py", "import sys\nprint('ok' if sys.argv[1:] == ['add'] else 'no')\n")
+        git(repo, "add", "toy.py")
+        git(repo, "commit", "-q", "-m", "toy: add")
+        self.held_f1(repo)
+        rc, out = self.drive_cli(repo)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.reproves(repo), 1)
+        self.assertIn("reprove: proven F1", git(repo, "log", "--format=%s", "main"))
+        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+
+    def test_a_row_still_held_after_reprove_on_an_unchanged_main_stops_the_drive_once(self):
+        repo = self.make_repo()
+        self.held_f1(repo)  # main has no toy.py: F1's proof test fails, so it stays held
+        for _ in range(2):
+            rc, out = self.drive_cli(repo)
+            self.assertEqual(rc, 3, out)
+            self.assertIn("needs-plan F1: held (no_verdict: tests/acceptance/test_f1.py::test_add: fail)", out)
+        self.assertEqual(self.reproves(repo), 1)  # once per main sha, never a loop
+        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "held")
+
     def test_errors_exit_1(self):
         repo = self.make_repo()
         (repo / "overhaul.toml").unlink()
