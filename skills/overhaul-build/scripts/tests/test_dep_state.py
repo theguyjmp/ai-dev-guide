@@ -160,7 +160,7 @@ class DepWalkCheck(unittest.TestCase):
         self.assertEqual([str(f) for f in skill_lint.dep_walks(SKILLS)], [])
 
     def test_the_grep_finds_no_dep_rule_body_outside_stack_py(self):
-        out = subprocess.run(GREP + " -- skills", shell=True, cwd=SKILLS.parent, capture_output=True, text=True,
+        out = subprocess.run(GREP + " -- skills \":!*/test_dep_state.py\"", shell=True, cwd=SKILLS.parent, capture_output=True, text=True,
                              encoding="utf-8").stdout.splitlines()
         rule = [ln for ln in out if "deps_ok" in ln or "unmet_deps" in ln]
         self.assertEqual({ln.split(":")[0] for ln in rule},
