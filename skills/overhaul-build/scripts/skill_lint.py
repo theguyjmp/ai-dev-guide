@@ -376,9 +376,14 @@ def _own_nodes(scope: ast.AST):
 
 
 def _binds(n: ast.AST):
-    """(name, value) of a plain binding: `x = v` (each Name target), `x: T = v`, `(x := v)`."""
+    """(name, value) of a plain binding: `x = v` (each Name target), `x: T = v`, `(x := v)`, and each pair of an
+    unpacking of a tuple or list display, `a, b = u, v`."""
     if isinstance(n, ast.Assign):
         yield from ((t.id, n.value) for t in n.targets if isinstance(t, ast.Name))
+        for t in n.targets:
+            if isinstance(t, (ast.Tuple, ast.List)) and isinstance(n.value, (ast.Tuple, ast.List)) \
+                    and len(t.elts) == len(n.value.elts):
+                yield from ((x.id, v) for x, v in zip(t.elts, n.value.elts) if isinstance(x, ast.Name))
     elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and isinstance(n.target, ast.Name) and n.value is not None:
         yield n.target.id, n.value
 
@@ -491,11 +496,11 @@ def _read_target(call: ast.Call) -> ast.AST | None:
     return o[0] if o and not o[1] else None
 
 
-def _file_calls(scope: ast.AST, pick, match, outer: frozenset[str] = frozenset()):
-    """(line, exact call, call) of each call in scope and the scopes inside it whose `pick` target names a file `match`
-    accepts (locals as in _walks)."""
+def _scoped_calls(scope: ast.AST, match, params: Mapping[str, frozenset[str]], outer: frozenset[str] = frozenset()):
+    """(call, locals) of each call in scope and the scopes inside it, with the names bound there to a file `match`
+    accepts: locals as in _walks, plus a function's parameters that `params` marks (a caller passes it such a path)."""
     nodes = list(_own_nodes(scope))
-    local, grew = set(outer), True
+    local, grew = set(outer) | set(params.get(getattr(scope, "name", ""), ())), True
     while grew:
         grew = False
         for name, value in (b for n in nodes for b in _binds(n)):
@@ -503,10 +508,43 @@ def _file_calls(scope: ast.AST, pick, match, outer: frozenset[str] = frozenset()
                 local.add(name)
                 grew = True
     for n in sorted(nodes, key=lambda x: (getattr(x, "lineno", 0), getattr(x, "col_offset", 0))):
-        if isinstance(n, ast.Call) and (target := pick(n)) is not None and _names(target, local, match):
-            yield n.lineno, ast.unparse(n), n
+        if isinstance(n, ast.Call):
+            yield n, frozenset(local)
         if isinstance(n, _SCOPES):
-            yield from _file_calls(n, pick, match, frozenset(local))
+            yield from _scoped_calls(n, match, params, frozenset(local))
+
+
+def _path_params(tree: ast.AST, match) -> dict[str, frozenset[str]]:
+    """{function name: its parameters some call in the file passes a path `match` accepts}, to a fixed point (a
+    parameter passed on to another function marks that one too). A call reaches a def by its name, `f(...)` or
+    `x.f(...)`; a method's self or cls is skipped."""
+    defs: dict[str, list[str]] = {}
+    for d in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        names = [x.arg for x in d.args.posonlyargs + d.args.args]
+        defs[d.name] = names[1:] if names[:1] in (["self"], ["cls"]) else names
+    marked: dict[str, frozenset[str]] = {}
+    while True:
+        found = {k: set(v) for k, v in marked.items()}
+        for call, local in _scoped_calls(tree, match, marked):
+            f = call.func
+            name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+            if name not in defs:
+                continue
+            hits = [p for p, arg in zip(defs[name], call.args) if _names(arg, local, match)]
+            hits += [k.arg for k in call.keywords if k.arg in defs[name] and _names(k.value, local, match)]
+            found.setdefault(name, set()).update(hits)
+        grown = {k: frozenset(v) for k, v in found.items() if v}
+        if grown == marked:
+            return marked
+        marked = grown
+
+
+def _file_calls(scope: ast.AST, pick, match):
+    """(line, exact call, call) of each call in the file whose `pick` target names a file `match` accepts: a literal,
+    a local bound to one (unpacking too), or a parameter a caller in the file passes one."""
+    for call, local in _scoped_calls(scope, match, _path_params(scope, match)):
+        if (target := pick(call)) is not None and _names(target, local, match):
+            yield call.lineno, ast.unparse(call), call
 
 
 def _typed_appends(tree: ast.AST) -> set[int]:
