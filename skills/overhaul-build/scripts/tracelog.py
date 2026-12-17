@@ -48,6 +48,7 @@ class Kind(StrEnum):
     HELD = "held"
     DEFER = "defer"
     OVERRULE = "overrule"
+    DEFECT = "defect"  # a loop top level's uncaught exception (plan section 3; T4 for the harness)
 
 
 NEEDS_WHY = frozenset({Kind.REFUSE, Kind.HELD})  # name the rule and the inputs it read (plan section 3)
@@ -72,7 +73,7 @@ def _frozen(extra: Mapping[str, object]) -> Mapping[str, object]:
 
 @dataclass(frozen=True)
 class TraceEvent:
-    """One trace record. `kind` is None only for a legacy name outside the ten kinds; `name` is the record's `event`
+    """One trace record. `kind` is None only for a legacy name outside the kinds; `name` is the record's `event`
     (the kind's value when not given). `start` and `end` are epoch seconds. `rule` names a RULES.md number, a ruling
     id or a typed refusal's name; `inputs` what it read. A refuse or held event without both is refused. `patch_id`
     ties a refusal to a later land of the same change (T5's false refusals): claim, build, check, verdict, land and
@@ -169,6 +170,22 @@ def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> Tra
         rest["kind"], kind = kind.value, None  # an old refuse or held line without its why: kept, never typed
     start = at if at is not None else _when(rec)
     return TraceEvent(kind, start=time.time() if start is None else start, name=name, extra=rest, **typed)
+
+
+_TYPED = frozenset(f.name for f in fields(TraceEvent)) - {"kind", "start", "name", "extra"}
+
+
+def typed(kind: Kind | str, name: str, at: float | None = None, **kw: object) -> TraceEvent:
+    """A new emit site's event, strict where `legacy` is lenient: a key named like a typed field fills it (a bad value
+    is refused at construction), every other key goes to `extra`; `at` defaults to now. The harness's `event` builds
+    with it when a caller names the kind."""
+    own = {k: (tuple(v) if k == "inputs" and isinstance(v, list) else v) for k, v in kw.items() if k in _TYPED}
+    rest = {k: v for k, v in kw.items() if k not in _TYPED}
+    try:
+        kind = Kind(kind)
+    except ValueError as e:
+        raise TraceRefused(f"{name}: kind {kind!r} is not a trace Kind") from e
+    return TraceEvent(kind, start=time.time() if at is None else at, name=name, extra=rest, **own)
 
 
 def emit(path: Path | str, ev: TraceEvent) -> None:
