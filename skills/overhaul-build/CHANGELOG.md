@@ -1,11 +1,13 @@
 # overhaul-build changelog
 
-## One host seam: remote.Host, 2026-12-17
-remote.py owns the one host record (PB17a): a typed `Host` (id, kind ssh or cloud, os, lanes, desktops) loaded through
-`host_of` from [harness.remote], [[harness.hosts]] and a JSON host list; job kinds build, review and gate with their
-needs, and `place`. The hub is a Host of kind hub (`hub`, drive's `Driver.hub`), whose id is the trace's
-`tracelog.host_id`. Drive builds on one ssh host (`build_host`) until PB17c (N60): a second refuses drive's start and
-a reload with `HostError` ONE_BUILD_HOST, written as a refuse trace event naming the hosts it read.
+## One host seam: host_seam.Host, 2026-12-17
+host_seam.py owns the one host record (PB17a; split out of remote.py, N73, stdlib only and shipped ahead of it in the
+host program, with PB0's `probe` and the watchdog's holds): a typed `Host` (id, kind ssh or cloud, os, lanes, desktops)
+loaded through `host_of` from [harness.remote], [[harness.hosts]] and a JSON host list; job kinds build, review and gate
+with their needs, and `place`. remote.py keeps the ssh transport. The hub is a Host of kind hub (`hub`, drive's
+`Driver.hub`), whose id is the trace's `tracelog.host_id`. Drive builds on one ssh host (`build_host`) until PB17c
+(N60): a second refuses drive's start and a reload with `HostError` ONE_BUILD_HOST, written as a refuse trace event
+naming the hosts it read.
 
 ## One trace writer and reader: tracelog.py, 2026-12-17
 tracelog.py owns a project's trace (RELEASE-harness-next section 3, T1): the frozen `TraceEvent`, its ten `Kind`s, `emit`

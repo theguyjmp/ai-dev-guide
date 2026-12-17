@@ -66,6 +66,7 @@ import mainred  # noqa: E402  beside this script: main red, systemic failures, d
 import memcap  # noqa: E402  beside this script: [limits] proc_mem_gb
 import periodic  # noqa: E402  beside this script: [gates.periodic]
 import priority  # noqa: E402  beside this script: Windows process priority classes
+import host_seam  # noqa: E402  beside this script: the one host record (Host), its loader and the hub
 import remote  # noqa: E402  beside this script: [harness.remote] builder slots on a second machine
 import router  # noqa: E402  beside this script: failure classes routed to their fix
 import stack  # noqa: E402  beside this script: [harness] stacked_starts, builds on reviewed dep branches
@@ -833,7 +834,7 @@ class Driver(mainred.MainRed):
         self.wait_cache: tuple[object, dict[str, int]] = (None, {})
         try:
             self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
-        except remote.HostError as e:
+        except host_seam.HostError as e:
             self.refuse_hosts("hosts_refused", e)
             raise DriveError(f"{e} ({e.reason.value})") from None
         self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
@@ -905,20 +906,20 @@ class Driver(mainred.MainRed):
             tokens: int | None = None) -> None:
         tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens)
 
-    def refuse_hosts(self, event: str, e: remote.HostError) -> None:
+    def refuse_hosts(self, event: str, e: host_seam.HostError) -> None:
         """A host config the seam refused, as a refuse trace event naming its typed reason and the hosts it read."""
         tracelog.emit(self.ov / "log.jsonl", tracelog.TraceEvent(
             tracelog.Kind.REFUSE, host=self.hub.id, rule=e.reason.value, inputs=e.inputs or ("overhaul.toml",),
             name=event, extra={"detail": str(e)[:300]}))
 
     @property
-    def hub(self) -> remote.Host:
+    def hub(self) -> host_seam.Host:
         """This machine, where drive runs, as the host seam's record: its id is the trace's host id."""
         try:
             os_ = anchors.host_os()
         except ValueError:  # a platform no cfg value is known for: it takes no platform-gated job
             os_ = ""
-        return remote.hub(tracelog.host_id(), os_, self.max_parallel)
+        return host_seam.hub(tracelog.host_id(), os_, self.max_parallel)
 
     @staticmethod
     def say(msg: str) -> None:
@@ -1084,7 +1085,7 @@ class Driver(mainred.MainRed):
 
     # ---- disk guard ----
     def free_gb(self) -> float:
-        b = remote.free_bytes(self.repo)
+        b = host_seam.free_bytes(self.repo)
         return float("inf") if b is None else b / 1e9
 
     def incremental_dirs(self) -> list[Path]:
@@ -4053,7 +4054,7 @@ class Driver(mainred.MainRed):
         return ""
 
     def reload_slots(self) -> None:
-        """Re-read [harness] max_parallel, land_parallel and the build host's lanes (remote.load_hosts) from
+        """Re-read [harness] max_parallel, land_parallel and the build host's lanes (host_seam.load_hosts) from
         overhaul.toml, so the manager moves build load between machines without a restart (pilot 2026-11-10: 24 cold
         laptop slots at 94% CPU, desktop idle). Running jobs finish where they are; new starts follow the new numbers."""
         try:
@@ -4064,7 +4065,7 @@ class Driver(mainred.MainRed):
         local = max(1, int(har.get("max_parallel") or self.max_parallel))
         try:
             rem = self.remote.lanes_in(har) if self.remote else 0
-        except remote.HostError as e:  # a refused host config: the old numbers stay
+        except host_seam.HostError as e:  # a refused host config: the old numbers stay
             self.refuse_hosts("slots_reload_refused", e)
             return
         lands = max(1, int(har.get("land_parallel") or har.get("max_lands") or self.max_lands))

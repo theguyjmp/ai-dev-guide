@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import remote  # noqa: E402
+import host_seam  # noqa: E402
 import watchdog  # noqa: E402
 
 NOW = 1_800_000_000.0
@@ -219,8 +219,8 @@ class Dog(unittest.TestCase):
         self.log((NOW - 600, "remote_offline", "host=desk for 10 min: timed out with no builder output"),
                  (NOW - 60, "remote_offline", "host=desk for 10 min: timed out with no builder output"))
         self.assertEqual(self.dog.check(), ["host_offline"])
-        self.assertIn("held offline by the watchdog", remote.held(self.repo, "desk", now=NOW + 60))
-        self.assertEqual(remote.held(self.repo, "desk", now=NOW + 31 * 60), "")
+        self.assertIn("held offline by the watchdog", host_seam.held(self.repo, "desk", now=NOW + 60))
+        self.assertEqual(host_seam.held(self.repo, "desk", now=NOW + 31 * 60), "")
         self.assertIn("host_offline: host desk offline 2 times in 30 min", self.alerts())
 
     def test_the_thread_checks_on_its_interval_and_stops(self):

@@ -1,4 +1,4 @@
-"""verdict.py's T(N) model, its row count check and remote.probe, on a synthetic replay: no project log, no live ssh.
+"""verdict.py's T(N) model, its row count check and host_seam.probe, on a synthetic replay: no project log, no live ssh.
 
 The replay log holds the event shapes drive, land and router write today (build_start, build_end, review_pass,
 review_fail, land_ok, routed class=...). Terms nothing emits yet (g, P, f, p, g_p) come from overhaul.toml [model].
@@ -16,7 +16,7 @@ from collections import namedtuple
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
-import remote  # noqa: E402
+import host_seam  # noqa: E402
 import verdict as vd  # noqa: E402
 
 T0 = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
@@ -124,7 +124,7 @@ class Probe(unittest.TestCase):
     def test_facts_from_fakes_lanes_by_disk_and_caps(self):
         work = os.path.abspath(SCRIPTS)
         drive = os.path.splitdrive(work)[0] + os.sep if os.name == "nt" else "/"
-        facts = remote.probe("hostA", work=work, drives=["Q:/x"], caps={"cargo": lambda: 2}, lane_gb=7.5,
+        facts = host_seam.probe("hostA", work=work, drives=["Q:/x"], caps={"cargo": lambda: 2}, lane_gb=7.5,
                              platform="win32", environ={}, usage=self.usage({drive: int(80e9)}))
         self.assertEqual((facts.host, facts.desktops, dict(facts.disks)), ("hostA", 1, {drive: int(80e9)}))
         self.assertEqual(facts.lanes, 2)  # 80 GB / 7.5 = 10 lanes by disk, the cargo cap leaves 2
@@ -132,24 +132,24 @@ class Probe(unittest.TestCase):
         self.assertAlmostEqual(facts.free_gb(drive, 2 ** 30), 80e9 / 2 ** 30)
 
     def test_an_injected_reading_is_the_free_disk_and_an_explicit_reader_wins(self):
-        env = {remote.FREE_GB_ENV: "12.5"}
-        self.assertEqual(remote.free_bytes(SCRIPTS, environ=env), int(12.5e9))
-        self.assertIsNone(remote.free_bytes(SCRIPTS, self.usage({}), env))
-        facts = remote.probe("h", work=SCRIPTS, platform="win32", environ=env)
+        env = {host_seam.FREE_GB_ENV: "12.5"}
+        self.assertEqual(host_seam.free_bytes(SCRIPTS, environ=env), int(12.5e9))
+        self.assertIsNone(host_seam.free_bytes(SCRIPTS, self.usage({}), env))
+        facts = host_seam.probe("h", work=SCRIPTS, platform="win32", environ=env)
         self.assertEqual(list(facts.disks.values()), [int(12.5e9)])
 
     def test_linux_without_a_display_has_no_desktop(self):
-        self.assertEqual(remote.desktops("linux", {}), 0)
-        self.assertEqual(remote.desktops("linux", {"WAYLAND_DISPLAY": "w"}), 1)
+        self.assertEqual(host_seam.desktops("linux", {}), 0)
+        self.assertEqual(host_seam.desktops("linux", {"WAYLAND_DISPLAY": "w"}), 1)
 
     def test_an_unreadable_drive_is_left_out_and_gives_no_lanes(self):
-        facts = remote.probe("h", work=SCRIPTS, platform="win32", environ={}, usage=self.usage({}))
+        facts = host_seam.probe("h", work=SCRIPTS, platform="win32", environ={}, usage=self.usage({}))
         self.assertEqual((dict(facts.disks), facts.lanes), ({}, 0))
-        self.assertIsNone(remote.free_bytes(SCRIPTS, self.usage({})))
+        self.assertIsNone(host_seam.free_bytes(SCRIPTS, self.usage({})))
 
     def test_the_probes_numbers_reach_the_table(self):
         drive = os.path.splitdrive(os.path.abspath(SCRIPTS))[0] + os.sep if os.name == "nt" else "/"
-        facts = remote.probe("laptop", work=SCRIPTS, lane_gb=9, platform="win32", environ={},
+        facts = host_seam.probe("laptop", work=SCRIPTS, lane_gb=9, platform="win32", environ={},
                              usage=self.usage({drive: int(75e9)}))  # 75 GB at 9 GB a lane: 8 lanes, 1 desktop
         linux = dataclasses.replace(facts, host="cloudbox", platform="linux")  # gates no Windows test: no lanes
         hosts = vd.Hosts.of("laptop", [facts, linux], "windows")
