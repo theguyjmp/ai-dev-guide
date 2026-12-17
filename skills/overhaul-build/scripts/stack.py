@@ -246,9 +246,14 @@ def deps_ok(drv, f) -> bool:
 def stub_bases(drv, f, wt: Path) -> list[StackBase]:
     """The deps f starts on as stubs in `stubs` mode (every unproven one: `deps_ok` admitted each), at the main
     commit its fresh worktree wt holds (read before any merge)."""
-    on = unproven_deps(drive_deps(drv, f)) if row_mode(drv, f.id) is StackMode.STUBS else []
+    on = stub_starts(drv, f)
     sha = _git(wt, "rev-parse", "HEAD").stdout.strip() if on else ""
     return [StackBase(d, BaseKind.STUB, sha) for d in on]
+
+
+def stub_starts(drv, f) -> list[str]:
+    """The deps a new start of f builds on as stubs: every unproven one in `stubs` mode (deps_ok admitted each)."""
+    return unproven_deps(drive_deps(drv, f)) if row_mode(drv, f.id) is StackMode.STUBS else []
 
 
 def to_stack(drv, f) -> list[str]:
@@ -277,10 +282,11 @@ def keep(rec: dict, on: list[StackBase]) -> None:
 
 
 def stub_owners(drv, fid: str) -> dict[str, list[str]]:
-    """{dep: its files} of the deps row fid builds on as stubs (PB4s: StackMode `stubs`, StackBase kind `stub`), in
-    merge order: the brief's stub note and the stub items anchors.red_kind reads. None before PB4s."""
-    # Tags: stub, dep, stack, files, owners, row, mode, required-red
-    return {}  # SEAM(PB4s): the record's stub bases, or on a new start the deps `buildable` admits as stubbed
+    """{dep: its files} of the deps row fid built on as stubs (its record's `stub` bases, stub_bases wrote them), in
+    order: the stub items anchors.red_kind reads and a resumed brief's stub note."""
+    # Tags: stub, dep, stack, files, owners, row, record, required-red
+    return {b.dep: list(drv.fns[b.dep].files) if b.dep in drv.fns else []
+            for b in bases(drv.st["functions"].get(fid, {})) if b.kind is BaseKind.STUB}
 
 
 def brief_note(deps, stubs=()) -> str:

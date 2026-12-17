@@ -2,8 +2,8 @@
 2.2, ruling a; PB16 part 2): anchors builds the stub lookup (index_api.items_by_row, SEAM(PB3)) and reads a whole run
 (stub_reds); drive's pre-review gate and acceptance pass such a red into the record's `required_red` and go on to
 review uncharged; a BLOCKED-BY inside a stub item starts no depfix and no plan fix; land.run_ids reports it NONE
-STUB_RED after MissingTarget and never reruns it. The row's stub deps are PB4s's (stack.stub_owners, SEAM(PB4s)), faked
-here; with none, every red takes today's route. Run from the scripts dir:  py -3 -m unittest tests.test_required_red
+STUB_RED after MissingTarget and never reruns it. The row's stub deps are its record's `stub` bases (PB4s,
+stack.stub_owners); with none, every red takes today's route. Run from the scripts dir:  py -3 -m unittest tests.test_required_red
 """
 import sys
 import tempfile
@@ -84,17 +84,17 @@ class DriveTest(unittest.TestCase):
         drv.repo, drv.ov, drv.main, drv.protected = repo, repo / ".overhaul", "main", ("tests/", "spec/")
         drv.ov.mkdir(parents=True)
         drv.jobs, drv.slots, drv.gating, drv.polish_lands, drv.order = {}, {}, {}, set(), []
-        drv.st = {"functions": {"F1": {"status": "building", "attempts": 1, "depfixes": 0}}}
+        drv.st = {"functions": {"F1": {"status": "building", "attempts": 1, "depfixes": 0, "stacked_on": {
+            "F2": {"kind": "stub", "sha": "abc"}, "F0": {"kind": "reviewed", "sha": "def"}}}}}
         drv.cfg = {"acceptance": "cargo test --test {stem} {test}", "commands": {"test": "cargo test"},
                    "harness": {"pre_review": ["test"], "pre_review_footprint": False}}
-        drv.fns = {"F1": SimpleNamespace(id="F1", module="a", acceptance=["tests/acceptance/a.rs::acc_dep_stub"])}
+        drv.fns = {"F1": SimpleNamespace(id="F1", module="a", acceptance=["tests/acceptance/a.rs::acc_dep_stub"]),
+                   "F2": SimpleNamespace(id="F2", files=[STUB_FILE]), "F0": SimpleNamespace(id="F0", files=["x.rs"])}
         drv.save = lambda: None
         self.drv, self.wt, self.outputs = drv, drv.ov / "wt" / "F1", []
         self.wt.mkdir(parents=True)
         drv.sh = lambda cmd, wt, fid="": self.outputs.pop(0)
-        self.owners = OWNERS  # SEAM(PB4s) faked: the deps F1 stacked on as stubs
         for p in (mock.patch.object(drive, "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr="")),
-                  mock.patch.object(stack, "stub_owners", lambda drv, fid: dict(self.owners)),
                   mock.patch.object(anchors, "stub_index", lambda tree, owners: FakeIndex())):  # SEAM(PB3) faked
             p.start()
             self.addCleanup(p.stop)
@@ -114,8 +114,12 @@ class DriveTest(unittest.TestCase):
         self.assertIn("acceptance red", self.drv.sync_problem("F1"))
         self.assertNotIn("required_red", self.drv.st["functions"]["F1"])
 
+    def test_the_record_names_only_its_stub_bases(self):
+        self.assertEqual(stack.stub_owners(self.drv, "F1"), OWNERS)
+        self.assertEqual(stack.stub_owners(self.drv, "F9"), {})
+
     def test_without_stub_deps_a_stub_red_takes_todays_route(self):
-        self.owners = {}
+        self.drv.st["functions"]["F1"]["stacked_on"].pop("F2")
         self.outputs = [self.red("acc_dep_stub")]
         self.assertIn("test failed (exit 101)", self.drv.sync_problem("F1"))
         self.assertNotIn("required_red", self.drv.st["functions"]["F1"])

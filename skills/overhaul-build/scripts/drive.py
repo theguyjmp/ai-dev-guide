@@ -1868,6 +1868,7 @@ class Driver(mainred.MainRed):
         attempt = rec["attempts"] + 1
         resume = rec.get("resume") == "building"
         on = [b.dep for b in stack.merged(rec)] if resume else stack.to_stack(self, f)
+        on_stubs = list(stack.stub_owners(self, f.id)) if resume else stack.stub_starts(self, f)
         retry = not resume and rec["attempts"] > 0 and bool(rec["last_reason"])
         stat = self.branch_stat(f.id) if retry else ""
         dropped = self.keep_branch(f.id, on) if retry else ""
@@ -1893,7 +1894,7 @@ class Driver(mainred.MainRed):
             "policies": self.policies(f), "commands": self.commands_text(f), "max_calls": str(calls),
             "footprint": self.footprint_text(f), "dup_check": self.dup_text(),
             "helpers": self.helpers_text(f), "index_dir": index_api.INDEX_DIR,
-            "previous": previous + stack.brief_note(on, stack.stub_owners(self, f.id)),
+            "previous": previous + stack.brief_note(on, on_stubs),
             "retry": self.retry_text(f.id, rec, attempt, stat, dropped) if retry else "",
             **self.standard_values(f)})
         brief = feasibility.embed(brief, packet)  # under the title: the builder starts there
