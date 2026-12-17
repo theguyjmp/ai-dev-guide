@@ -74,6 +74,10 @@ class RedKindTest(unittest.TestCase):
         self.assertEqual(red_kind("n", text, None), Fail("n"))
         self.assertEqual(red_kind("n", text, lambda path, line: None), Fail("n"))
 
+    def test_every_block_of_a_name_reported_twice_counts(self):  # a real failure in a second target's block
+        two = RUN.replace("---- acc_own_todo stdout ----", "---- acc_dep_stub stdout ----")
+        self.assertEqual(red_kind("n", anchors.libtest_failure(two, "acc_dep_stub"), stub_of), Fail("n"))
+
     def test_no_panic_site_or_a_site_outside_any_stub_is_a_plain_fail(self):
         self.assertEqual(red_kind("n", "", stub_of), Fail("n"))
         self.assertEqual(red_kind("n", anchors.libtest_failure(RUN, "acc_assert"), stub_of), Fail("n"))
