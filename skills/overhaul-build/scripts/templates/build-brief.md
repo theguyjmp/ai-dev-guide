@@ -121,6 +121,10 @@ your files by importing the existing copy:
    drive.py sends that defect to the owning module's fix pass and rebuilds this function after it lands; the
    attempt is not counted.
 
+## Tags
+
+Tag every public function you write with at least 8 search tags (what it does, domain, algorithm, inputs and outputs, synonyms) from the shared vocabulary; the format is in the project's tag-format doc, notes/tags-format.md (the rule: notes/plans/ALL-AT-ONCE.md).
+
 ## Budget
 
 Stop at about {{max_calls}} tool calls. Work in small steps and commit as you go. Keep tool output small
