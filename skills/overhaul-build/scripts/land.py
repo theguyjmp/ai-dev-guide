@@ -970,7 +970,9 @@ def _hit(node, names):
 def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> dict[str, anchors.IdResult]:
     """{id: IdResult}, the one runner of test ids (the fix-9 ruling, ownership 17): batched by test target
     (batch_cmds), each command passed through its runner's reporter (anchors.REPORTERS) and read by
-    anchors.id_results; an id NONE in a batch of several reruns alone once. A runner no reporter knows gives NONE
+    anchors.id_results; an id NONE in a batch of several reruns alone once, and every id of a crashed batch
+    (anchors.crashed) reruns alone, so only the ids that fail alone FAIL (N44). Each IdResult keeps its deciding
+    run (anchors.IdRun: exit code, tail, alone). A runner no reporter knows gives NONE
     NO_REPORT, never an exit-code guess. Heavy ids ([harness] heavy_tests) run one by one through heavy_run in a
     thread beside the local batches, read by their own command's reporter; their output goes to <out_path>-heavy.out
     and is copied to out_path when the first id not passing is heavy. A run naming no cargo test target raises
@@ -988,30 +990,30 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
 
     def execute(cmd, label):
         if runner:
-            code, _, output = runner(cmd)
-        else:
-            code, _ = run(cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=label)
-            output = read_out(out_path)
-        return code, output
+            return runner(cmd)
+        code, tail = run(cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=label)
+        return code, tail, read_out(out_path)
 
     def one(group, cmd):
+        """({id: IdResult}, whether the run crashed) for one command over group."""
         rep = anchors.reporter_for(cmd)
         label = group[0] if len(group) == 1 else f"{anchors.test_file(group[0])} ({len(group)} tests)"
-        code, output = execute(rep.report(cmd) if rep else cmd, label)
+        code, tail, output = execute(rep.report(cmd) if rep else cmd, label)
         if why := missing_target(cmd, output):  # named by the command the plan wrote
             raise MissingTarget(why)
-        return anchors.id_results(rep, output, code, group)
+        ran = anchors.IdRun(code, tail, len(group) == 1)
+        return anchors.id_results(rep, output, code, group, ran), anchors.crashed(rep, output, code)
     res, errors, heavy_out = {}, [], os.path.splitext(out_path)[0] + "-heavy.out"
 
     def remote():
         try:
             for i in heavy:
                 rep = anchors.reporter_for(acceptance_cmds(template, [i])[0][1])
-                cmd, code, _ = heavy_run(template, i, wt, heavy_out, timeout, rep)
+                cmd, code, tail = heavy_run(template, i, wt, heavy_out, timeout, rep)
                 output = read_out(heavy_out)
                 if why := missing_target(cmd, output):
                     raise MissingTarget(why)
-                res.update(anchors.id_results(rep, output, code, [i]))
+                res.update(anchors.id_results(rep, output, code, [i], anchors.IdRun(code, tail, True)))
         except BaseException as e:  # noqa: BLE001 - re-raised on the calling thread
             errors.append(e)
     thread = threading.Thread(target=remote, daemon=True) if heavy else None
@@ -1019,11 +1021,11 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
         thread.start()
     try:
         for group, cmd in batch_cmds(template, local):
-            got = one(group, cmd)
+            got, crash = one(group, cmd)
             if len(group) > 1:
-                none = [i for i in group if got[i].outcome is anchors.IdOutcome.NONE]
-                for node, alone in acceptance_cmds(template, none):
-                    got.update(one([node], alone))
+                again = [i for i in group if crash or got[i].outcome is anchors.IdOutcome.NONE]
+                for node, alone in acceptance_cmds(template, again):
+                    got.update(one([node], alone)[0])
             res.update(got)
     finally:
         if thread:
@@ -1287,8 +1289,9 @@ def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, 
     bad = tier_recovered(bad, template, tiers, owner, wt, out_path, timeout)
     if not bad:
         return None
-    node, result = bad[0]
-    return owner[node], node, f"regression: proven {owner[node]} {node} {id_verdict(result)} (output {out_path})"
+    node, result = bad[0]  # run_ids sets every result's run: the exit code and tail of the id's own run (N44)
+    return owner[node], node, (f"regression: proven {owner[node]} {node} {id_verdict(result)} "
+                               f"(exit {result.run.code}): {result.run.tail}")
 
 
 TIER_RERUNS = 2  # a failed [tiers] test (a timing bench) reruns alone this many more times before it counts

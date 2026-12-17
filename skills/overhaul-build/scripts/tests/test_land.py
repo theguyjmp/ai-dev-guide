@@ -202,6 +202,12 @@ class LandTest(unittest.TestCase):
         self.assertEqual(git(repo, "rev-parse", "main"), before)
         self.assertEqual((self.log(repo)[-1]["event"], self.log(repo)[-1]["detail"]), ("polish_land_fail", out))
 
+    def test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run(self):  # N44
+        repo = self.make_repo(branch={"toy.py": toy(add="a - b")})
+        code, out, _ = self.land(repo, "--polish")
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"^regression: proven F1 tests/acceptance/test_add.py::test_add fails \(exit 1\): \S")
+
     def test_already_green_before(self):
         repo = self.make_repo(main_toy=toy(mul="a * b"), branch={"toy.py": toy(mul="a * b", extra="# tweak\n")})
         before = git(repo, "rev-parse", "main")
@@ -471,7 +477,8 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 class RunIdsTest(unittest.TestCase):
     """run_ids, the one runner of test ids, with a runner answering each call from canned (exit code, output)."""
-    def results(self, template, nodes, outputs):
+    def ran(self, template, nodes, outputs):
+        """run_ids's {id: IdResult} and the commands it ran, the runner answering each call from `outputs` in turn."""
         seen = []
 
         def runner(cmd):
@@ -479,8 +486,16 @@ class RunIdsTest(unittest.TestCase):
             code, out = outputs[min(len(seen), len(outputs)) - 1]
             return code, out.strip().splitlines()[-1] if out.strip() else "", out
         with tempfile.TemporaryDirectory() as wt:  # a tree holding none of the nodes' files: nothing is gated
-            res = land.run_ids(template, nodes, wt, os.devnull, 5, runner=runner)
+            return land.run_ids(template, nodes, wt, os.devnull, 5, runner=runner), seen
+
+    def results(self, template, nodes, outputs):
+        res, seen = self.ran(template, nodes, outputs)
         return {n: (r.outcome.value, r.why.value if r.why else None) for n, r in res.items()}, seen
+
+    def runs(self, template, nodes, outputs):
+        """{id: the run that decided it, (exit code, tail, alone)}, the shape batch_results answered in."""
+        res, seen = self.ran(template, nodes, outputs)
+        return {n: r.run for n, r in res.items()}, seen
 
     def test_libtest_failure_maps_to_its_node_in_one_run(self):
         nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b", "tests/store.rs::store::c"]
@@ -496,12 +511,34 @@ class RunIdsTest(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(res, {nodes[0]: ("pass", None), nodes[1]: ("fail", None)})
 
-    def test_a_batch_that_crashes_fails_every_node_without_a_rerun(self):
+    def test_a_batch_with_no_summary_reruns_each_node_alone(self):  # N44: the old assertion stands
         nodes = ["tests/store.rs::a", "tests/store.rs::b"]
+        res, seen = self.runs("cargo test -q --test {stem} -- --exact {test}", nodes,
+                              [(101, "error[E0425]: cannot find value `x`"), (0, "ok"), (101, "boom")])
+        self.assertEqual(len(seen), 3)
+        self.assertEqual({n: (r[0], r[2]) for n, r in res.items()}, {nodes[0]: (0, True), nodes[1]: (101, True)})
+
+    def test_a_crashed_batch_fails_only_the_ids_that_fail_alone(self):  # N44
+        nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b"]
         res, seen = self.results("cargo test -q --test {stem} -- --exact {test}", nodes,
-                                 [(101, "error[E0425]: cannot find value `x`")])
+                                 [(101, "error: test failed, to rerun pass `--test store`"),
+                                  (0, "test store::a ... ok\n\ntest result: ok. 1 passed; 0 failed"),
+                                  (101, "test store::b ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed")])
+        self.assertEqual(seen[1:], ["cargo test -q --test store -- --format pretty --exact store::a",
+                                    "cargo test -q --test store -- --format pretty --exact store::b"])
+        self.assertEqual(res, {nodes[0]: ("pass", None), nodes[1]: ("fail", None)})
+
+    def test_a_timed_out_batch_fails_every_id_without_a_rerun(self):
+        nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b"]
+        res, seen = self.results("cargo test -q --test {stem} -- --exact {test}", nodes, [(124, "running 2 tests")])
         self.assertEqual(len(seen), 1)
         self.assertEqual(res, {nodes[0]: ("fail", None), nodes[1]: ("fail", None)})
+
+    def test_an_id_keeps_the_exit_code_and_tail_of_its_own_run(self):  # N44: the regression message reads them
+        nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b"]
+        res, _ = self.runs("cargo test -q --test {stem} -- --exact {test}", nodes,
+                           [(101, LIBTEST_OUT), (0, "test store::b ... ok\n\ntest result: ok. 1 passed; 0 failed")])
+        self.assertEqual(res[nodes[0]], land.anchors.IdRun(101, LIBTEST_OUT.strip().splitlines()[-1], False))
 
     def test_a_green_batch_passes_only_the_nodes_it_reports(self):  # plan :493, the exit-0 pass goes
         nodes = ["tests/a.py::test_x", "tests/a.py::test_y"]

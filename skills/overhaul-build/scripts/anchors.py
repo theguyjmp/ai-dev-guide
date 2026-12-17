@@ -37,6 +37,7 @@ from enum import StrEnum
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import MappingProxyType
+from typing import NamedTuple
 
 import rust_src  # beside this script: the one Rust token and item scanner (read only inside test_fns)
 import rust_tests  # beside this script: the one rule of which include! a test file may hold
@@ -988,10 +989,18 @@ class IdWhy(StrEnum):
     IGNORED = "ignored"
 
 
+class IdRun(NamedTuple):
+    """The run that decided an id's result: its exit code, last output line, and whether the id ran alone (N44)."""
+    code: int
+    tail: str
+    alone: bool
+
+
 @dataclass(frozen=True)
 class IdResult:
     outcome: IdOutcome
     why: IdWhy | None = None
+    run: IdRun | None = field(default=None, compare=False)  # evidence for messages; never part of the verdict
 
 
 def fold_fact(facts: dict[str, IdFact], name: str, fact: IdFact) -> None:
@@ -1102,26 +1111,32 @@ def reporter_for(cmd: str) -> Reporter | None:
     return next((r for r in REPORTERS if r.used_by.search(cmd)), None)
 
 
-def id_results(reporter: Reporter | None, output: str, code: int, ids) -> dict[str, IdResult]:
-    """{id: IdResult} for every id of one run, total, first rule deciding (verdict A1's facts table): a timeout
-    FAILs all; an id reported FAILED FAILs; with no summary line exit 0 is NONE NO_REPORT, else FAIL (a crash);
-    IGNORED is NONE IGNORED; no line is NONE ABSENT; OK passes with exit 0 or when some reported test FAILED (the
-    exit's cause), else FAILs. No reporter is NONE NO_REPORT for every id (never a count inference)."""
+def crashed(reporter: Reporter | None, output: str, code: int) -> bool:
+    """Whether a run failed with no summary line and no timeout (a compile error, a crashed test binary): id_results
+    FAILs its ids, and land.run_ids reruns each id of a crashed batch alone (N44)."""
+    return reporter is not None and code != 0 and code not in TIMEOUT_CODES and not reporter.summary.search(output)
+
+
+def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRun | None = None) -> dict[str, IdResult]:
+    """{id: IdResult} for every id of one run, total, first rule deciding (verdict A1's facts table): a timeout or a
+    crash FAILs all; an id reported FAILED FAILs; with no summary line (exit 0) it is NONE NO_REPORT; IGNORED is NONE
+    IGNORED; no line is NONE ABSENT; OK passes with exit 0 or when some reported test FAILED (the exit's cause), else
+    FAILs. No reporter is NONE NO_REPORT for every id (never a count inference). Every result carries `run`."""
     ids = list(dict.fromkeys(ids))
     if reporter is None:
-        return {i: IdResult(IdOutcome.NONE, IdWhy.NO_REPORT) for i in ids}
-    if code in TIMEOUT_CODES:
-        return {i: IdResult(IdOutcome.FAIL) for i in ids}
+        return {i: IdResult(IdOutcome.NONE, IdWhy.NO_REPORT, run) for i in ids}
+    if code in TIMEOUT_CODES or crashed(reporter, output, code):
+        return {i: IdResult(IdOutcome.FAIL, run=run) for i in ids}
     facts, summary = reporter.read(output), bool(reporter.summary.search(output))
     failed = IdFact.FAILED in facts.values()
     out = {}
     for i in ids:
         fact = facts.get(reporter.name_of(i))
-        out[i] = IdResult(IdOutcome.FAIL) if fact is IdFact.FAILED else \
-            (IdResult(IdOutcome.NONE, IdWhy.NO_REPORT) if code == 0 else IdResult(IdOutcome.FAIL)) if not summary else \
-            IdResult(IdOutcome.NONE, IdWhy.IGNORED) if fact is IdFact.IGNORED else \
-            IdResult(IdOutcome.NONE, IdWhy.ABSENT) if fact is None else \
-            IdResult(IdOutcome.PASS) if code == 0 or failed else IdResult(IdOutcome.FAIL)
+        out[i] = IdResult(IdOutcome.FAIL, run=run) if fact is IdFact.FAILED else \
+            IdResult(IdOutcome.NONE, IdWhy.NO_REPORT, run) if not summary else \
+            IdResult(IdOutcome.NONE, IdWhy.IGNORED, run) if fact is IdFact.IGNORED else \
+            IdResult(IdOutcome.NONE, IdWhy.ABSENT, run) if fact is None else \
+            IdResult(IdOutcome.PASS, run=run) if code == 0 or failed else IdResult(IdOutcome.FAIL, run=run)
     return out
 
 
