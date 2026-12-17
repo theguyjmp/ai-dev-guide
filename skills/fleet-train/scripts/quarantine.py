@@ -117,11 +117,11 @@ def slow(h, tests: dict, sha: str) -> None:
 REQUEST = """# Fix request: {test}
 > RULE ZERO: valuable, well made, clean, extensible code; never loosen a check (no timeout raise, no test weakening).
 
-Written by the land train {t} (quarantine.py). This acceptance test fails run ALONE on main {sha} (not any row's
+Written by the verifier's gate {t} (quarantine.py). This acceptance test fails run ALONE on main {sha} (not any row's
 fault), so the gate skips it (state/accept-known-red.json) until it passes on main again. Make the CODE pass inside the
 gate's budget (900 s a test run; aim well under 120 s) and keep every assertion. Clean slot: `py -3 harness.py
 clean-start --slot <N> --name fix-{stem}`; time `{name}` of `{file}` run alone; quality-check OK;
-clean-submit. The train returns the test to the gate by itself once it passes alone on main
+`bash push.sh <N> fix-{stem}`. quarantine.release returns the test to the gate once it passes alone on main
 (event `unquarantine`, this file becomes .done): never edit state/accept-known-red.json by hand.
 
 Failure on main (tail):
@@ -168,7 +168,7 @@ def release(h) -> list:
     return green
 
 
-FIX_PREFIX = "CLEAN-"  # fix rows (clean-submit): the only rows that can repair a red main
+FIX_PREFIX = "CLEAN-"  # fix rows (clean-start): the only rows that can repair a red main
 
 
 DISPATCH_RE = re.compile(r"^\s*([\w.-]+)\s*\|\s*\w+\s*\|\s*(\S+)\s*\|\s*(\w+)")

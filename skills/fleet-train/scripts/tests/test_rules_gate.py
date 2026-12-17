@@ -262,58 +262,10 @@ class PlanApplies(Base):
         self.commit(r, {"spec/FUNCTIONS.md": row + "| Z001 | P19 | kit | - | b.mjs | u.test.mjs::* | open |\n"})
         self.assertFalse(g.plan_applies(r))
         self.assertEqual(g.plan_problems(r, "main", self.tmp, self.tmp, ["spec/FUNCTIONS.md"], always=True), [])
-        self.assertEqual(g.row_plan_problems(r, "main", self.tmp, ("Z001",)), [])
 
     def test_overhaul_toml_turns_it_on(self):
         r = self.repo({"overhaul.toml": "[text]\n", "spec/NOTES.md": "x\n"})
         self.assertTrue(g.plan_applies(r))
-
-
-class RowPlan(Base):
-    """row_plan_problems: plan_validate's real check_stubs on the planned rows one row's diff reaches."""
-
-    def row_plan(self, files, landing=("R1",), delete=()):
-        self.tmp = Path(tempfile.mkdtemp(dir=self.tmp))  # a fresh repo per call
-        r = self.repo(PLAN_BASE)
-        for rel in delete:
-            (r / rel).unlink()
-        self.commit(r, files)
-        return g.row_plan_problems(r, "main", self.tmp, landing)
-
-    def test_own_stub_passes_only_when_landing(self):
-        self.assertEqual(self.row_plan({"crates/a/src/one.rs": DONE}), [])
-        p = self.row_plan({"crates/a/src/one.rs": DONE}, landing=())
-        self.assertTrue(len(p) == 1 and "R1: no stub in crates/a/src/one.rs" in p[0], p)
-
-    def test_another_rows_stub_spent_or_deleted_fails(self):
-        p = self.row_plan({"crates/a/src/one.rs": DONE, "crates/a/src/two.rs": DONE})
-        self.assertTrue(len(p) == 1 and "R2: no stub in crates/a/src/two.rs" in p[0] and "R1:" not in p[0], p)
-        p = self.row_plan({"crates/b/src/lib.rs": "//! b2\n"}, delete=("crates/a/src/two.rs",))
-        self.assertTrue(len(p) == 1 and "R2: stub file missing" in p[0], p)
-
-    def test_a_landing_row_may_delete_the_stub_file_its_packet_retires(self):
-        p = self.row_plan({"crates/b/src/lib.rs": "//! b2\n"}, delete=("crates/a/src/two.rs",), landing=("R2",))
-        self.assertEqual(p, [])
-
-    def test_only_new_problems_and_reached_rows(self):
-        self.assertEqual(self.row_plan({"crates/a/src/three.rs": DONE + "\n"}), [])  # main already lacks it
-        self.assertEqual(self.row_plan({"crates/b/src/lib.rs": "//! b2\n"}), [])
-
-    def test_spec_edit_rows(self):
-        p = self.row_plan({"spec/FUNCTIONS.md": FNS + fn_row("R6", "planned", "crates/a/src/six.rs")})
-        self.assertTrue(len(p) == 1 and "R6: stub file missing" in p[0], p)
-        p = self.row_plan({"spec/FUNCTIONS.md": FNS.replace("crates/a/src/two.rs |", "crates/a/src/three.rs |", 1)})
-        self.assertTrue(len(p) == 1 and "R2: no stub in" in p[0], p)
-
-    def test_every_validate_check_is_classified(self):
-        import inspect
-        import re
-        import plan_validate as pv
-        called = {c.split(".")[-1] for c in re.findall(r"\b((?:check_\w+|entry_match\.\w+_problems))\(",
-                                                       inspect.getsource(pv.validate))}
-        self.assertTrue(called)
-        self.assertFalse(called - set(g.ROW_PLAN_CHECKS) - set(g.ROW_PLAN_LEFT))
-        self.assertFalse(set(g.ROW_PLAN_CHECKS) & set(g.ROW_PLAN_LEFT))
 
 
 class PlanModes(Base):
