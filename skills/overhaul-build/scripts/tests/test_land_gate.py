@@ -1,0 +1,168 @@
+"""land.py's gate through the judge (judge-files J1, part 5, the fix-8, fix-9 and fix-10 rulings, N38): a FUNCTIONS
+edit and a proof-test change refuse; any other judge input lands the row `held` (no proven cell); a clean landing
+proves it in its land commit; `--reprove` proves a held row on main by a run, never on a file's word; land.py's
+`advance` marks its own update of main; `commit_status` is gone. The fixture's runner reports every id (a pytest -rA
+stand-in) and its FUNCTIONS has the files column plan_validate requires.
+Run from the scripts dir:  py -3 -m unittest tests.test_land_gate
+"""
+import inspect
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import land  # noqa: E402
+from tests.test_land import ACCEPTANCE, LAND, PY, PYTEST_LITE, _force_remove, git, toy, write  # noqa: E402
+
+# A pytest stand-in that prints -rA lines and pytest's summary, so anchors.PYTEST reports each id.
+REPORTED = '''import pathlib, runpy, sys
+args = [a for a in sys.argv[1:] if a != "-rA"]
+path, names = pathlib.Path(args[0]), args[1:]
+files = sorted(path.glob("test_*.py")) if path.is_dir() else ([path] if path.exists() else [])
+passed = failed = 0
+for f in files:
+    for key, fn in runpy.run_path(str(f)).items():
+        if key.startswith("test") and callable(fn) and (not names or key in names):
+            node = f"{f.as_posix()}::{key}"
+            try:
+                fn()
+                passed += 1
+                print(f"PASSED {node}")
+            except Exception as e:
+                failed += 1
+                print(f"FAILED {node} - {e!r}")
+print(f"{failed} failed, {passed} passed in 0.01s" if failed else f"{passed} passed in 0.01s")
+sys.exit(5 if passed + failed == 0 else 1 if failed else 0)
+'''
+
+FUNCTIONS = """# Functions
+
+| id | phase | module | deps | entry | files | acceptance | status |
+|----|-------|--------|------|-------|-------|------------|--------|
+| F1 | 1 | toy | - | toy.py | toy.py | `tests/acceptance/test_add.py::test_add` | proven |
+| F2 | 1 | toy | F1 | toy.py | toy.py | `tests/acceptance/test_mul.py::test_mul` | planned |
+"""
+
+TOML = f"""[commands]
+test = '"{PY}" pytest_lite.py tests/unit'
+acceptance = '"{PY}" tools/pytest {{file}} {{test}}'
+[paths]
+functions = "spec/FUNCTIONS.md"
+"""
+
+MARKER = """#!/bin/sh
+[ "$1" = committed ] && echo "${OVERHAUL_LAND_WRITE:-none}" >> "$(git rev-parse --git-dir)/land-marker.log"
+exit 0
+"""
+
+
+class GateTest(unittest.TestCase):
+    def make_repo(self, branch=None):
+        repo = tempfile.mkdtemp(prefix="landgate-")
+        kw = {"onexc": _force_remove} if sys.version_info >= (3, 12) else {"onerror": _force_remove}
+        self.addCleanup(shutil.rmtree, repo, **kw)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+        for key, val in (("user.name", "toy"), ("user.email", "toy@example.com"), ("commit.gpgsign", "false"),
+                         ("core.autocrlf", "false")):
+            git(repo, "config", key, val)
+        write(repo, {".gitignore": ".overhaul/\n__pycache__/\n", "overhaul.toml": TOML, "spec/FUNCTIONS.md": FUNCTIONS,
+                     "pytest_lite.py": PYTEST_LITE, "tools/pytest": REPORTED, "toy.py": toy(),
+                     "tests/acceptance/test_add.py": ACCEPTANCE.format(op="add", want=5),
+                     "tests/acceptance/test_mul.py": ACCEPTANCE.format(op="mul", want=6),
+                     "tests/unit/test_smoke.py": "def test_smoke():\n    assert True\n"})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "plan")
+        git(repo, "checkout", "-q", "-b", "fn/F2")
+        write(repo, {"toy.py": toy(mul="a * b"), **(branch or {})})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "build F2")
+        git(repo, "checkout", "-q", "main")
+        write(repo, {"README.md": "toy\n"})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "readme")
+        return repo
+
+    def run_land(self, repo, *args):
+        r = subprocess.run([PY, LAND, "--repo", repo, "--wait", "0", *args], capture_output=True, text=True,
+                           timeout=300)
+        return r.returncode, r.stdout.strip()
+
+    def status(self, repo, fid):
+        return land.parse_functions(git(repo, "show", "main:spec/FUNCTIONS.md"))[fid]["status"]
+
+    def record(self, repo, fid):
+        with open(os.path.join(repo, ".overhaul", "state.json"), encoding="utf-8") as f:
+            return json.load(f)["functions"][fid]
+
+    def test_a_clean_landing_proves_its_row(self):
+        repo = self.make_repo()
+        code, out = self.run_land(repo, "--fn", "F2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F2: proven")
+        self.assertEqual((self.status(repo, "F2"), self.record(repo, "F2")["status"]), ("proven", "proven"))
+
+    def test_an_input_change_lands_held_and_reprove_proves_it_by_a_run(self):
+        repo = self.make_repo({"notes/extra.txt": "x\n"})
+        code, out = self.run_land(repo, "--fn", "F2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F2: held (inputs)")
+        rec = self.record(repo, "F2")
+        self.assertEqual((self.status(repo, "F2"), rec["status"], rec["held_why"]), ("planned", "held", "inputs"))
+        self.assertIn("notes/extra.txt", rec["held_names"])
+        code, out = self.run_land(repo, "--reprove")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F2")
+        self.assertEqual((self.status(repo, "F2"), self.record(repo, "F2")["status"]), ("proven", "proven"))
+
+    def test_reprove_never_proves_a_failing_row_and_runs_once_per_main_sha(self):
+        repo = self.make_repo({"notes/extra.txt": "x\n"})
+        self.assertEqual(self.run_land(repo, "--fn", "F2")[0], 0)
+        write(repo, {"toy.py": toy()})  # main loses mul: F2's proof test fails on main
+        git(repo, "commit", "-qam", "fix: drop mul")
+        before = git(repo, "rev-parse", "main")
+        code, out = self.run_land(repo, "--reprove")
+        self.assertEqual(code, 1, out)
+        self.assertIn("F2", out)
+        self.assertEqual((git(repo, "rev-parse", "main"), self.status(repo, "F2")), (before, "planned"))
+        self.assertEqual(self.record(repo, "F2")["status"], "held")
+        code, out = self.run_land(repo, "--reprove")
+        self.assertEqual(code, 1, out)
+        self.assertIn("already ran", out)
+
+    def test_a_helper_beside_the_acceptance_lands_held_not_refused(self):
+        repo = self.make_repo({"tests/acceptance/helper.py": "X = 1\n"})
+        code, out = self.run_land(repo, "--fn", "F2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.record(repo, "F2")["status"], "held")
+
+    def test_a_functions_edit_and_a_proof_test_change_refuse(self):
+        repo = self.make_repo({"spec/FUNCTIONS.md": FUNCTIONS.replace("| planned |", "| proven |")})
+        before = git(repo, "rev-parse", "main")
+        code, out = self.run_land(repo, "--fn", "F2")
+        self.assertEqual((code, out), (1, "fn/F2 edits spec/FUNCTIONS.md"))
+        self.assertEqual(git(repo, "rev-parse", "main"), before)
+        repo = self.make_repo({"tests/acceptance/test_mul.py": ACCEPTANCE.format(op="mul", want=7)})
+        code, out = self.run_land(repo, "--fn", "F2")
+        self.assertEqual(code, 1, out)
+        self.assertIn("changes proof tests: tests/acceptance/test_mul.py::test_mul", out)
+
+    def test_advance_marks_its_own_update_of_main(self):
+        repo = self.make_repo()
+        write(repo, {".git/hooks/reference-transaction": MARKER})
+        os.chmod(os.path.join(repo, ".git/hooks/reference-transaction"), 0o755)
+        self.assertEqual(self.run_land(repo, "--fn", "F2")[0], 0)
+        with open(os.path.join(repo, ".git", "land-marker.log"), encoding="utf-8") as f:
+            self.assertIn(git(repo, "rev-parse", "main"), f.read().split())
+
+    def test_commit_status_is_gone_and_set_status_needs_a_status(self):
+        self.assertFalse(hasattr(land, "commit_status"))
+        self.assertIs(inspect.signature(land.set_status).parameters["status"].default, inspect.Parameter.empty)
+
+
+if __name__ == "__main__":
+    unittest.main()

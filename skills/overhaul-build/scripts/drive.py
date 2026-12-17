@@ -99,7 +99,7 @@ ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 PATHS_LINE = re.compile(r"\W*(?:paths?|files)\W*?[:=]\s*(.+)", re.I)
 SHARED_LINE = re.compile(r"\W*shared\W*?[:=]\s*(.+)", re.I)  # files every function may touch; never a lock
 CONFLICT_SYNC = "merge conflict merging"
-FILES_COLUMN = "files"  # required FUNCTIONS.md column (plan_validate): the function's own files, the unit of the build lock
+FILES_COLUMN = land_mod.FILES_COLUMN  # required FUNCTIONS.md column (plan_validate): the function's own files, the unit of the build lock
 NEEDS_COLUMN = "needs"  # required FUNCTIONS.md column: which deps must land first (behaviour) or only stub (default)
 RULES_COLUMN = "rules"  # optional FUNCTIONS.md column: the project rule ids (P07, S18) the row must hold
 RULE_PATHS = ("patterns", "standards")  # [paths] keys of the project's rule files (spec/PATTERNS.md, spec/STANDARDS.md)
@@ -846,10 +846,10 @@ class Driver(mainred.MainRed):
         return data
 
     def absorb(self, disk: dict) -> None:
-        """Adopt proven marks and history that land.py or verdict.py wrote."""
+        """Adopt the proven and held marks and the history that land.py or verdict.py wrote."""
         for fid, rec in disk["functions"].items():
-            if rec.get("status") == "proven" and fid in self.st["functions"]:
-                self.st["functions"][fid]["status"] = "proven"
+            if rec.get("status") in (land_mod.PROVEN, land_mod.HELD) and fid in self.st["functions"]:
+                self.st["functions"][fid].update({k: rec[k] for k in ("status", "held_why", "held_names") if k in rec})
         if len(disk["proven_history"]) > len(self.st["proven_history"]):
             self.st["proven_history"] = disk["proven_history"]
         self.st["cycle"] = max(self.st["cycle"], int(disk["cycle"] or 0))
@@ -2625,15 +2625,17 @@ class Driver(mainred.MainRed):
     def after_land(self, job: Job) -> None:
         fid, secs = job.fn, time.monotonic() - job.started
         out, err = read_text(job.out), read_text(job.out.with_suffix(".err"))
-        if job.proc.returncode == 0 and not job.timed_out:
-            row = next((f for f in parse_functions(self.read_main(self.cfg["paths"]["functions"]) or "")
-                        if f.id == fid), None)
-            if row and row.status != "proven":
-                self.say(f"land.py exited 0 but {fid} is not proven in FUNCTIONS.md on {self.main}")
-            self.set(fid, status="proven", last_reason="")
+        if job.proc.returncode == 0 and not job.timed_out:  # land.py's outcome is in state.json: adopt it, never assume
+            rec = (self.disk_state().get("functions") or {}).get(fid) or {}
+            if rec.get("status") == land_mod.PROVEN:
+                self.set(fid, status=land_mod.PROVEN, last_reason="")
+                self.say(f"landed {fid}")
+                self.record_proven()
+            else:  # landed, not proven: never rebuilt, not proven for any count
+                self.set(fid, status=land_mod.HELD, held_why=rec.get("held_why") or "unknown",
+                         held_names=rec.get("held_names") or [], last_reason="")
+                self.say(f"landed {fid} held ({rec.get('held_why') or 'unknown'})")
             self.periodic.landed()
-            self.say(f"landed {fid}")
-            self.record_proven()
             stack.landed(self, fid)  # rows stacked on it merge the new main
             self.cycle_due = f"landed {fid}"  # run after launch(): dependents start before verdict and dash
             return
@@ -4064,15 +4066,20 @@ class Driver(mainred.MainRed):
             raise DriveError(f"evidence file missing or empty: {evidence}")
         if not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --mark-proven"):
             raise DriveError(f"lock held by {lock_holder(self.repo)}")
-        try:  # the row's status cell, committed on main like a land's
-            land_mod.commit_status(str(self.repo), self.main, self.cfg["paths"]["functions"], fid,
-                                   f"mark {fid}: proven (manager; evidence {evidence.name})")
+        try:  # land.py's --reprove of this one row: proven only when its proof set runs and passes on main
+            outcome = land_mod.reprove(str(self.repo), self.main, land_mod.COMMAND_TIMEOUT_S, (fid,), evidence.name)
         except land_mod.LandFail as e:
             raise DriveError(str(e)) from e
         finally:
             release_lock(self.repo)
-        self.set(fid, status="proven", last_reason="")
-        self.log(fid, "land_ok", f"marked proven by the manager; evidence {evidence.as_posix()}")
+        land_mod.apply_outcome(self.st, outcome)
+        rs = outcome.rows[0].state
+        if rs.status != land_mod.PROVEN:
+            self.save()
+            raise DriveError(f"{fid} not proven by its run: {rs.status} "
+                             f"({rs.held_why.value if rs.held_why else 'no proof test'}: {', '.join(rs.names)})")
+        self.save()
+        self.log(fid, "land_ok", f"proven by a reprove run; evidence {evidence.as_posix()}")
         self.record_proven()
         if self.dirty:
             self.flush()

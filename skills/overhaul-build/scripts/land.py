@@ -86,7 +86,8 @@ for _var in GIT_LOCAL_ENV:  # drive.py imports land first, so this covers drive 
 SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPTS_DIR)
 WHOLE_TREE = ("test", "lint", "dup", "literals", "shape", "cycles", "entry_lint")
-PLAN_PATHS = ("spec/", "tests/acceptance/", "overhaul.toml")
+LAND_WRITE = "OVERHAUL_LAND_WRITE"  # advance's marker: the new sha of its own update of main, in its git call only
+FILES_COLUMN = "files"  # the FUNCTIONS column of a row's own files (plan_validate requires it); drive.py reads this name
 GREEN_BEFORE = "acceptance already green before change"
 
 
@@ -137,6 +138,7 @@ class LandTimeout(LandFail):
 
 LAND_TIMEOUT = "land timeout:"
 LAND_TIMEOUT_MIN = 20.0  # [harness] land_timeout_min default; 0 = no budget
+COMMAND_TIMEOUT_S = 1800.0  # seconds per command (--timeout default; drive.py's --mark-proven run too)
 # The land's time budget: `end` (time.monotonic) or None, and (seconds, label) of every acceptance run so far.
 BUDGET = {"end": None, "minutes": 0.0, "times": []}
 
@@ -169,19 +171,13 @@ def land_timeout_min(conf):
         return LAND_TIMEOUT_MIN
 
 
-def check_anchors(repo, base, head, branch, fpath):
-    """Planned tests are anchors: a branch may add tests but never modify, rename or delete one (anchors.py)."""
-    bad = anchors.touched_anchors(repo, base, head, fpath)
-    if bad:
-        raise LandFail(f"{branch} modifies planned tests (anchors): {', '.join(bad[:5])}")
-
-
 def now_iso():
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def git(cwd, *args, check=True):
-    p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+def git(cwd, *args, check=True, env=None):
+    p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=env)
     if check and p.returncode != 0:
         msg = [ln.strip() for ln in (p.stderr.strip() or p.stdout.strip()).splitlines() if ln.strip()]
         text = " / ".join(msg)[:600] if msg else "exit %d" % p.returncode  # git's cause comes before "Aborting"
@@ -279,7 +275,7 @@ def release_lock(repo, name="lock", tries=100):
 # ---- FUNCTIONS.md ---------------------------------------------------------------------------------------------------
 
 def parse_functions(text):
-    """{id: {"acceptance": [nodes], "status": str, "line": index, "module": str, "row": FnRow}}: land's projection of
+    """{id: {"acceptance": [nodes], "status": str, "line": index, "module": str, "row": FnRow, "files": [paths]}}: land's projection of
     the one FUNCTIONS reader. Any table problem is a LandFail naming its line (fail closed: no landing)."""
     try:
         table = fntable.read(text).by_id()
@@ -288,40 +284,15 @@ def parse_functions(text):
     rows = {}
     for fid, r in table.items():
         nodes = anchors.acceptance_items(r.cell("acceptance"))
+        files = [fntable.bare(x) for x in re.split(r"[,;]", r.cell(FILES_COLUMN))]
         rows[fid] = {"acceptance": [x for x in nodes if x != "-"], "status": r.status, "line": r.line,
-                     "module": fntable.bare(r.cell("module")), "row": r}
+                     "module": fntable.bare(r.cell("module")), "row": r, "files": [f for f in files if f not in ("", "-")]}
     return rows
 
 
-def set_status(text, row, status="proven"):
+def set_status(text, row, status):
     return fntable.set_cell(text, row["row"], "status", status)
 
-
-def commit_status(repo, main, fpath, fid, message):
-    """Set fid's status cell to proven in one commit on main, as a land does (a manager's --mark-proven: without it
-    the row says planned while the state says proven, and plan_validate fails every later plan fix; vc1 F05)."""
-    wt = os.path.join(repo, ".overhaul", "wt", "mark")
-    prepare_worktree(repo, wt)
-    main_sha = git(repo, "rev-parse", main).stdout.strip()
-    git(wt, "checkout", "-q", "--detach", main_sha)
-    fp = os.path.join(wt, fpath)
-    with open(fp, encoding="utf-8", newline="") as f:
-        text = f.read()
-    rows = parse_functions(text)
-    if fid not in rows:
-        raise LandFail(f"{fid} is not a row of {fpath}")
-    if rows[fid]["status"] == "proven":
-        return main_sha
-    with open(fp, "w", encoding="utf-8", newline="") as f:
-        f.write(set_status(text, rows[fid]))
-    git(wt, "add", "--", fpath)
-    git(wt, "commit", "-q", "-m", message)
-    new = git(wt, "rev-parse", "HEAD").stdout.strip()
-    advance(repo, main, new, main_sha)
-    return new
-
-
-# ---- one writer of `proven` (judge-files ownership 1, the fix-10 ruling): land subjects and the move check ---------
 
 FID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 # a land.py subject; group 1 its fid, if any (periodic.culprit_fid reads it)
@@ -546,6 +517,71 @@ def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUN
         subjects = [s for s in map(land_subject, log.splitlines()) if s and s.fid == fid and s.kind is not LandKind.MERGE]
         out.update([fid] if subjects and subjects[0].kind is LandKind.HELD else [])
     return frozenset(out)
+
+
+def prop_of(row, fid) -> str:
+    """The row's property file under the kind its first acceptance item names ("" for none)."""
+    kind = anchors.kind_of_item(anchors.test_file(row["acceptance"][0])) if row["acceptance"] else None
+    return anchors.property_file(fid, kind) if kind else ""
+
+
+def row_proof(rows, fid, read) -> frozenset[str]:
+    """A row's proof tests in the tree `read` reads: anchors.proof_tests, the one builder of the set."""
+    return anchors.proof_tests(rows[fid]["acceptance"], prop_of(rows[fid], fid), read)
+
+
+def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="") -> frozenset[str]:
+    """The landing's judge (judge-files J1 part 5): an edit of the FUNCTIONS file and a change of any row's proof test
+    (its cell ids at main and at the merge base, unioned, and its property fns) refuse; any other judge input lands
+    the row unproven. Returns the bar: gate_bar of the push's report's input_change. Fails closed (LandFail)."""
+    if fpath in touched:
+        raise LandFail(f"{branch} edits {fpath}")
+    try:
+        mb = anchors.git_checked(repo, "merge-base", main_sha, fn_sha).strip()
+        base = parse_functions(anchors.show_at(repo, mb, fpath) or "")
+        cells = {r: (sorted(set(rows.get(r, {}).get("acceptance", [])) | set(base.get(r, {}).get("acceptance", []))),
+                     prop_of(rows.get(r) or base[r], r)) for r in {*rows, *base}}
+        changed = anchors.proof_test_changes(repo, main_sha, fn_sha, cells)
+        if changed:
+            raise LandFail(f"{branch} changes proof tests: {', '.join(changed[:5])}")
+        tests = frozenset()
+        if own in base:
+            proof = row_proof(base, own, anchors.Tree(repo, mb).read)
+            tests = frozenset(anchors.test_file(i) for i in proof) | ({prop_of(base[own], own)} - {""})
+        paths = anchors.ProofPaths(frozenset(f for r in base.values() for f in r["files"]),
+                                   frozenset(i for r in base.values() for i in r["acceptance"]), tests)
+        report = anchors.judge_report(repo, main_sha, fn_sha, paths)
+    except (anchors.AnchorsGitError, anchors.JudgeConfigError, anchors.ListerError) as e:
+        raise LandFail(f"judge: {e}") from e
+    return anchors.gate_bar([anchors.BarPush(anchors.input_change(report))])
+
+
+def landed_rows(rids, proof, bar, results) -> tuple[RowLanding, ...]:
+    """Each row's landing: the judge's call under `bar` and whether its proof tests ran and passed, by id."""
+    return tuple(RowLanding(anchors.judge_call(r, proof[r], bar), anchors.proof_ran(r, proof[r], results))
+                 for r in rids)
+
+
+def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
+    """`land <fid>: proven` or `land <fid>: held (<reason>)`, plus `; proven <ids>` for the held rows it proves."""
+    own, others = rows[0].state, [r.row for r in rows[1:] if r.state.status == PROVEN]
+    head = f"land {fid}: proven" if own.status == PROVEN else \
+        f"land {fid}: held ({own.held_why.value if own.held_why else anchors.Judge.NO_PROOF_TEST.value})"
+    return head + (f"; proven {' '.join(others)}" if others else "")
+
+
+def write_proven(wt, fpath, rows: tuple[RowLanding, ...]) -> list[str]:
+    """The proven cells of a landing, written in the land commit's tree: one per row whose state is PROVEN."""
+    proven = [r.row for r in rows if r.state.status == PROVEN]
+    fp = os.path.join(wt, fpath)
+    with open(fp, encoding="utf-8", newline="") as f:
+        text = f.read()
+    for rid in proven:
+        text = set_status(text, parse_functions(text)[rid], PROVEN)
+    with open(fp, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    git(wt, "add", "--", fpath)
+    return proven
 
 
 # ---- commands -------------------------------------------------------------------------------------------------------
@@ -929,6 +965,24 @@ def batch_results(template, nodes, runner, wt):
     return res
 
 
+def run_ids(template, ids, wt, out_path, timeout) -> dict[str, anchors.IdResult]:
+    """{id: IdResult} for every id (the fix-9 ruling, ownership 17): batched by test target (batch_cmds), each command
+    passed through its runner's reporter (anchors.REPORTERS) and read by anchors.id_results; an id NONE in a batch
+    of several reruns alone once. A runner no reporter knows gives NONE NO_REPORT, never an exit-code guess."""
+    def one(group, cmd):
+        rep = anchors.reporter_for(cmd)
+        code, _ = run(rep.report(cmd) if rep else cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY)
+        return anchors.id_results(rep, read_out(out_path), code, group)
+    res = {}
+    for group, cmd in batch_cmds(template, list(ids)):
+        got = one(group, cmd)
+        if len(group) > 1:
+            for node, alone in acceptance_cmds(template, [i for i in group if got[i].outcome is anchors.IdOutcome.NONE]):
+                got.update(one([node], alone))
+        res.update(got)
+    return res
+
+
 def read_out(path):
     try:
         with open(path, "rb") as f:
@@ -1030,13 +1084,14 @@ def advance(repo, branch, new, old):
     if git(repo, "rev-parse", f"refs/heads/{branch}").stdout.strip() != old:
         raise LandFail(f"{branch} moved during land")
     wt = checked_out_at(repo, branch)
+    env = {**os.environ, LAND_WRITE: new}  # this git call only: the guard's `land` writer is this sha, no import's env
     if wt:
         dirty = dirty_tracked(wt)
         if dirty:
             raise LandFail(f"{DIRTY_MAIN} {wt}: {', '.join(dirty[:5])}")
-        git(wt, "merge", "--ff-only", "-q", new)
+        git(wt, "merge", "--ff-only", "-q", new, env=env)
     else:
-        git(repo, "update-ref", f"refs/heads/{branch}", new, old)
+        git(repo, "update-ref", f"refs/heads/{branch}", new, old, env=env)
 
 
 def land(repo, fid, main, timeout):
@@ -1087,18 +1142,17 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
     mine = acceptance_cmds(acc, rows[fid]["acceptance"])
 
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn_sha}").stdout.splitlines()
-    bad = [p for p in touched if p.startswith(PLAN_PATHS) or p == fpath]
-    if bad:
-        raise LandFail(f"{branch} edits plan files: {', '.join(bad[:5])}")
-    check_anchors(repo, main_sha, fn_sha, branch, fpath)
+    bar = judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, fid)
+    held = landed_held(repo, main_sha, rows, fpath) - {fid}
     if dup := semantic_dup(repo, conf, main_sha, fn_sha, touched):
         raise LandFail(dup)
 
     prepare_worktree(repo, wt)
 
-    # RED BEFORE, on main's tree
+    # RED BEFORE, on main's tree: only an id reported FAIL is red (a NONE is not)
     git(wt, "checkout", "-q", "--detach", main_sha)
-    if not red_nodes(acc, rows[fid]["acceptance"], wt, out_path, timeout, alone=False):
+    before = run_ids(acc, rows[fid]["acceptance"], wt, out_path, timeout)
+    if not any(r.outcome is anchors.IdOutcome.FAIL for r in before.values()):
         raise LandFail(GREEN_BEFORE)
 
     # Merge main into the branch
@@ -1117,9 +1171,9 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
             git(wt, "checkout", "-q", "--detach", plain)
             stacked = []
             break
-    ctx = dict(fid=fid, wt=wt, out_path=out_path, branch=branch, main_sha=main_sha, fn_sha=fn_sha,
+    ctx = dict(repo=repo, fid=fid, wt=wt, out_path=out_path, branch=branch, main_sha=main_sha, fn_sha=fn_sha,
                commands=commands, fpath=fpath, apath=arch_path(conf), rows=rows, mine=mine, stacked=stacked,
-               touched=touched,
+               touched=touched, bar=bar, held=held,
                tiers=tier_globs(conf), near=footprint_modules(repo, main_sha, conf, touched))
     gate_tree(ctx, rows, stacked, timeout)
     ctx["gated"] = git(wt, "rev-parse", "HEAD").stdout.strip()
@@ -1142,12 +1196,20 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
                     raise LandFail(f"{flake}; on the merged tree: {reason}")
             raise LandFail(reason)
 
-    # GREEN AFTER, then no regression of proven rows
+    # GREEN AFTER by id over the own row's and every held row's whole proof set, then no regression of proven rows
     acc = acceptance_template(commands)
-    bad = red_nodes(acc, [n for n, _ in ctx["mine"]], wt, out_path, timeout)
-    if bad:
-        node, code, tail = bad[0]
-        raise LandFail(f"acceptance still red after merge: {node} (exit {code}): {tail}")
+    read = anchors.Tree(ctx["repo"], git(wt, "rev-parse", "HEAD").stdout.strip()).read
+    try:
+        proof = {r: row_proof(rows, r, read) for r in [fid, *sorted(ctx["held"] & rows.keys())]}
+    except anchors.ListerError as e:
+        raise LandFail(f"judge: {e}") from e
+    results = run_ids(acc, sorted(frozenset().union(*proof.values())), wt, out_path, timeout)
+    for rid, ids in proof.items():
+        bad = [i for i in sorted(ids) if results[i].outcome is anchors.IdOutcome.FAIL]
+        if bad:
+            raise LandFail(f"acceptance still red after merge: {bad[0]}" if rid == fid else
+                           f"regression: held {rid} {bad[0]} fails")
+    ctx["proof"], ctx["results"] = proof, results
     keep = [rid for rid, row in rows.items() if (row["status"] == "proven" or rid in extra) and rid != fid
             and (only is None or rid in only or rid in extra)]
     near = (set(ctx.get("near", ())) | {rows[fid].get("module", "")} | {rows[r].get("module", "") for r in extra}
@@ -1362,29 +1424,34 @@ def commit_land(repo, ctx, main, timeout):
                                 f":(exclude){index_api.INDEX_DIR}", f":(exclude){index_api.SUMMARY}",
                                 check=False).returncode == 0
         ctx["regated"] = not same
-        if not same:  # main moved by something the gate did not see: gate the real tree, under the lock
+        if not same:  # main moved by something the gate did not see: judge and gate the real tree, under the lock
             ctx["main_now"] = cur
+            ctx["bar"] = judge_gate(repo, cur, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid)
+            ctx["held"] = landed_held(repo, cur, now, fpath) - {fid}
             regate(repo, ctx, cur, now, timeout)
         ctx["main_sha"] = cur
 
-    # The land commit: status proven, then main and the branch fast-forward to it
+    # The land commit: the outcome's proven cells (none for a held row), then main and the branch fast-forward to it
     main_sha, fn_sha = ctx["main_sha"], ctx["fn_sha"]
-    fp = os.path.join(wt, fpath)
-    with open(fp, encoding="utf-8", newline="") as f:
-        text = f.read()
-    text = set_status(text, parse_functions(text)[fid])
-    with open(fp, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    git(wt, "add", "--", fpath)
+    rows = landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)], ctx["proof"], ctx["bar"], ctx["results"])
+    write_proven(wt, fpath, rows)
     stage_index(wt, ctx.get("apath", "spec/ARCHITECTURE.md"))
-    git(wt, "commit", "-q", "-m", f"land {fid}: proven")
+    git(wt, "commit", "-q", "--allow-empty", "-m", landing_subject(fid, rows))
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
     try:
         advance(repo, branch, new, fn_sha)
     except LandFail:
         pass  # main has landed; a busy builder worktree keeps its branch where it is
-    return new, sum(1 for r in parse_functions(text).values() if r["status"] == "proven")
+    return LandOutcome(new, rows)
+
+
+def landed_held(repo, main_sha, rows, fpath) -> frozenset[str]:
+    """held_rows at main_sha with state.json as it is (fail closed: an unreadable record or git refuses the land)."""
+    try:
+        return held_rows(repo, read_state(state_path(repo)), main_sha, rows, fpath)
+    except (OSError, ValueError, anchors.AnchorsGitError) as e:
+        raise LandFail(f"held rows unreadable: {e}") from e
 
 
 def regate(repo, ctx, cur, now, timeout):
@@ -1438,10 +1505,8 @@ def land_polish(repo, fid, main, timeout):
     if not commands.get("acceptance"):
         raise LandFail("overhaul.toml has no [commands] acceptance")
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn.stdout.strip()}").stdout.splitlines()
-    bad = [p for p in touched if p.startswith(PLAN_PATHS) or p == fpath]
-    if bad:
-        raise LandFail(f"{branch} edits plan files: {', '.join(bad[:5])}")
-    check_anchors(repo, main_sha, fn.stdout.strip(), branch, fpath)
+    judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath,
+               parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout), touched)
     if not touched:
         raise LandFail(f"{branch} changes nothing")
     prepare_worktree(repo, wt)
@@ -1457,6 +1522,75 @@ def land_polish(repo, fid, main, timeout):
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
     return new
+
+
+def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
+    """A landing with an empty candidate (main itself, `bar` empty): each held row's (or each of `fids`', mark_proven's
+    one row, planned or held) whole proof set runs at main by id, and the rows UNCHANGED and PASSED are proven in one
+    status commit `reprove: proven <ids>`, never on a file's word. The held rows' run happens once per main sha.
+    The caller holds the lock."""
+    main_sha = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
+    conf = main_conf(repo, main_sha)
+    fpath, commands = conf.get("paths", {}).get("functions", "spec/FUNCTIONS.md"), load_commands(conf)
+    if not commands.get("acceptance"):
+        raise LandFail("overhaul.toml has no [commands] acceptance")
+    rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
+    state = read_state(state_path(repo))
+    if not fids and state.get("reproved") == main_sha:
+        raise LandFail(f"reprove already ran at {main_sha[:12]}; held: " + ", ".join(
+            f"{r} ({state['functions'].get(r, {}).get('held_why', '?')})" for r in sorted(landed_held(repo, main_sha, rows, fpath))))
+    targets = sorted(fids) if fids else sorted(landed_held(repo, main_sha, rows, fpath))
+    for rid in targets:
+        if rid not in rows:
+            raise LandFail(f"unknown function {rid} in {fpath}")
+        if rows[rid]["status"] == PROVEN:
+            raise LandFail(f"function {rid} already proven")
+    if not targets:
+        return LandOutcome(main_sha, ())
+    wt = os.path.join(repo, ".overhaul", "wt", "land")
+    prepare_worktree(repo, wt)
+    git(wt, "checkout", "-q", "--detach", main_sha)
+    try:
+        proof = {r: row_proof(rows, r, anchors.Tree(repo, main_sha).read) for r in targets}
+    except (anchors.ListerError, anchors.AnchorsGitError) as e:
+        raise LandFail(f"judge: {e}") from e
+    results = run_ids(acceptance_template(commands), sorted(frozenset().union(*proof.values())), wt,
+                      os.path.join(repo, ".overhaul", "land.out"), timeout)
+    out = landed_rows(targets, proof, frozenset(), results)
+    proven = write_proven(wt, fpath, out)
+    if not proven:
+        return LandOutcome(main_sha, out)
+    git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}" + (f" (evidence {evidence})" if evidence else ""))
+    new = git(wt, "rev-parse", "HEAD").stdout.strip()
+    advance(repo, main, new, main_sha)
+    return LandOutcome(new, out)
+
+
+def main_reprove(repo, a):
+    """--reprove under the lock: the outcome into state.json through apply_outcome, one log line; exit 0 when every
+    row it ran is proven (or none is held), 1 with each still-held row's reason."""
+    start = time.monotonic()
+    try:
+        spath = state_path(repo)
+        try:
+            outcome = reprove(repo, a.main, a.timeout, (a.fid,) if a.fid else (), a.evidence)
+            state = read_state(spath)
+        except (LandFail, OSError, ValueError) as e:
+            log_line(repo, a.fid, "reprove_fail", str(e), start)
+            print(e)
+            return 1
+        apply_outcome(state, outcome)
+        state["reproved"] = outcome.sha
+        write_state(spath, state)
+        held = [f"{r.row} held ({r.state.held_why.value}: {', '.join(r.state.names)})" for r in outcome.rows
+                if r.state.status != PROVEN]
+        proven = [r.row for r in outcome.rows if r.state.status == PROVEN]
+        detail = "; ".join(([f"proven {' '.join(proven)}"] if proven else []) + held) or "nothing held"
+        log_line(repo, a.fid, "reprove", detail, start)
+        print(detail)
+        return 1 if held else 0
+    finally:
+        release_lock(repo)
 
 
 def log_line(repo, fid, event, detail, start):
@@ -1558,10 +1692,12 @@ def main(argv=None):
         return hand_proven_main(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)
-    ap.add_argument("--fn", required=True, dest="fid")
+    ap.add_argument("--fn", default="", dest="fid")
+    ap.add_argument("--reprove", action="store_true", help="prove held rows (or --fn's one row) on main by a run")
+    ap.add_argument("--evidence", default="", help="with --reprove --fn: the evidence file named in the subject")
     ap.add_argument("--main", default="main")
     ap.add_argument("--wait", type=float, default=30.0, help="seconds to wait for .overhaul/lock")
-    ap.add_argument("--timeout", type=float, default=1800.0, help="seconds per command")
+    ap.add_argument("--timeout", type=float, default=COMMAND_TIMEOUT_S, help="seconds per command")
     ap.add_argument("--polish", action="store_true", help="land a polish fix branch (no FUNCTIONS row)")
     ap.add_argument("--stack", default="", help="ids of in-flight lands (disjoint footprints) to gate on top of; "
                     "the gate runs without the lock, which is taken only to commit")
@@ -1571,6 +1707,8 @@ def main(argv=None):
                     "take the lock only to commit; if main moved meanwhile, re-merge and rerun only the tests the "
                     "newly landed footprints affect (drive.py runs up to [harness] land_parallel of these)")
     a = ap.parse_args(argv)
+    if not (a.fid or a.reprove):
+        ap.error("--fn is required (but for --reprove)")
     repo = os.path.abspath(a.repo)
     if why := codewatch.not_now(repo, [SCRIPTS_DIR]):  # an old drive must not land with new code
         print(why, flush=True)
@@ -1588,12 +1726,14 @@ def main(argv=None):
     if not acquire_lock(repo, a.wait):
         print(f"lock held: .overhaul/lock ({lock_holder(repo)})")
         return 1
+    if a.reprove:
+        return main_reprove(repo, a)
     if a.polish:
         try:
             return main_polish(repo, a.fid, a.main, a.timeout)
         finally:
             release_lock(repo)
-    return finish(repo, a, time.monotonic(), lambda: land(repo, a.fid, a.main, a.timeout))
+    return finish(repo, a, time.monotonic(), lambda: (land(repo, a.fid, a.main, a.timeout),))
 
 
 def main_conf(repo, main):
@@ -1638,13 +1778,12 @@ def main_stacked(repo, a, stack):
         if failed is not None:
             raise failed
         if ctx is None:
-            sha, proven = land(repo, a.fid, a.main, a.timeout)
-            return sha, proven, " (stacked gate failed; gated alone on the new main)"
-        sha, proven = commit_land(repo, ctx, a.main, a.timeout)
+            return land(repo, a.fid, a.main, a.timeout), " (stacked gate failed; gated alone on the new main)"
+        outcome = commit_land(repo, ctx, a.main, a.timeout)
         how = (f"regated on the new main, {ctx.get('regate', '')}" if ctx.get("regated") else "no second gate")
         if not stack:
-            return sha, proven, f" (parallel, {how})"
-        return sha, proven, f" (stacked on {', '.join(ctx['stacked']) or 'nothing'}, {how})"
+            return outcome, f" (parallel, {how})"
+        return outcome, f" (stacked on {', '.join(ctx['stacked']) or 'nothing'}, {how})"
     return finish(repo, a, start, step)
 
 
@@ -1659,8 +1798,10 @@ def finish(repo, a, start, step):
             return 1
         event = "land_fail"
         try:
-            sha, proven, *note = step()
-            ok, detail = True, f"{a.main} -> {sha[:12]}" + "".join(note)
+            outcome, *note = step()
+            own = next((r.state for r in outcome.rows if r.row == a.fid), None)
+            held = f" (held {own.held_why.value}: {', '.join(own.names)[:300]})" if own and own.status == HELD else ""
+            ok, detail = True, f"{a.main} -> {outcome.sha[:12]}" + "".join(note) + held
         except LandTimeout as e:
             ok, detail, event = False, str(e), "land_timeout"
         except LandFail as e:
@@ -1671,8 +1812,7 @@ def finish(repo, a, start, step):
         entry.setdefault("attempts", 0)
         entry.update(branch=f"fn/{a.fid}", updated=now_iso(), last_reason="" if ok else detail)
         if ok:
-            entry["status"] = "proven"
-            state["proven_history"].append([now_iso(), proven])
+            apply_outcome(state, outcome)
         write_state(spath, state)
         line = {"t": now_iso(), "fn": a.fid, "event": "land_ok" if ok else event, "detail": detail,
                 "seconds": round(time.monotonic() - start, 1), "tokens": None}

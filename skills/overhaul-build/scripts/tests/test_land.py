@@ -500,7 +500,7 @@ class FunctionsTableTest(unittest.TestCase):
         rows = land.parse_functions(FUNCTIONS)
         self.assertEqual(rows["F1"]["acceptance"], ["tests/acceptance/test_add.py::test_add"])
         self.assertEqual(rows["F2"]["status"], "planned")
-        out = land.set_status(FUNCTIONS, rows["F2"])
+        out = land.set_status(FUNCTIONS, rows["F2"], land.PROVEN)
         self.assertIn("| F2 | 1 | toy | F1 | toy.py | `tests/acceptance/test_mul.py::test_mul` | proven  |\n", out)
         self.assertEqual(out.replace("proven  |", "planned |"), FUNCTIONS)
         self.assertEqual(land.parse_functions(out)["F1"]["status"], "proven")
