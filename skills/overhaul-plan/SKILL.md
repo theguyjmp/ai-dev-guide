@@ -136,7 +136,7 @@ Optional keys and the Rust and JS commands: `templates/overhaul-toml.md`.
 Install what is missing now (`py -3 -m pip install ruff pylint pytest`); every command but acceptance exits 0 on the skeleton.
 
 ## Step 7. Validate until PLAN OK
-Run `py -3 <overhaul-build>/scripts/plan_validate.py --repo <rebuild> --run`, fix the first reported line, repeat. Usual fixes: move a function to its dep's phase. Move what two modules need into the lower one or the foundation.
+Run `py -3 <overhaul-build>/scripts/plan_validate.py --repo <rebuild> --run --feasibility`, fix the first reported line, repeat. `--feasibility` asks one cheap agent per planned row whether it is buildable (cached); an infeasible row is a problem line, so it is part of PLAN OK. Usual fixes: move a function to its dep's phase. Move what two modules need into the lower one or the foundation.
 Drive through `_entry.py`. A test that passes now asserts nothing. Never loosen a check, skip or xfail a test to reach PLAN OK. Same failure three times: split or merge the function, with a DECISIONS line.
 ## Step 8. Commit and report
 Run `git add -A` and `git commit -m "plan: N functions, M modules, PLAN OK"` on main. Report three lines: the `<rebuild>` path, `PLAN OK, N functions, M modules`, and next: run overhaul-build.
@@ -148,7 +148,7 @@ Follow `templates/replan.md`. A row parked oversized comes back split, never twe
 
 A good acceptance test: `templates/acceptance-example.md`.
 ## Rules
-- The plan is done only at PLAN OK [by plan_validate.py --run].
+- The plan is done only at PLAN OK [by plan_validate.py --run --feasibility].
 - Every function has a public entry and an acceptance test that exists and fails now [by plan_validate.py --run].
 - Deps sit in the same or an earlier phase [by plan_validate.py --run].
 - Every row is one function or verb behaviour in at most 3 files, with a work packet [by plan_validate.py].

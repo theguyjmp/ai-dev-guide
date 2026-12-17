@@ -1,5 +1,10 @@
 # overhaul-plan changelog
 
+## Feasibility is part of PLAN OK, 2026-12-17
+Step 7 runs `plan_validate.py --run --feasibility`, and dev-plan's fresh_check.py passes `--feasibility`: one cheap
+agent per planned row, cached, so an infeasible row (a MISSING capability, a file outside its module and deps, a row
+too big for one builder) fails PLAN OK at plan time instead of parking needs-plan at build time.
+
 ## One body per entry point, 2026-11-18
 A pilot plan stubbed every verb as a `run` that refused until built plus the body `apply`, and told each builder
 "make `run` call `apply`": about 700 one-line forwarding wrappers landed, one per verb, and the plan seam kept

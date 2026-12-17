@@ -4,7 +4,8 @@ feature-map checks only dev-plan has.
 Usage: py -3 fresh_check.py <NEW repo dir> [<FLEET dir>] [--plan-validate PATH] [--no-run]
 Prints one `MISS <line>` per problem, then a one-line summary. Exit 0 only with no miss.
 
-1. plan_validate.py --repo NEW --run prints PLAN OK (each of its problem lines is a miss).
+1. plan_validate.py --repo NEW --run --feasibility prints PLAN OK (each of its problem lines is a miss): the
+   feasibility pass over every planned row is part of PLAN OK, so an infeasible row is found before any build.
 2. prep/FEATURES.md has at least one "now" row.
 3. spec/FEATURE-MAP.md has one row per "now" row (`| # | System | Function | FUNCTIONS ids |`), each naming at
    least one id that exists in spec/FUNCTIONS.md; every FUNCTIONS id is named by some row (no row without a feature).
@@ -60,7 +61,7 @@ def check_plan(repo, argv):
     if not tool.is_file():
         miss(f"plan_validate.py not found at {tool}")
         return
-    cmd = [sys.executable, str(tool), "--repo", str(repo)] + ([] if "--no-run" in argv else ["--run"])
+    cmd = [sys.executable, str(tool), "--repo", str(repo), "--feasibility"] + ([] if "--no-run" in argv else ["--run"])
     run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     lines = (run.stdout + run.stderr).splitlines()
     if run.returncode == 0 and any(l.startswith("PLAN OK") for l in lines):

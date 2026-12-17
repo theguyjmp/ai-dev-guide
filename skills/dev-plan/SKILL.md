@@ -52,7 +52,8 @@ NEW gets its own CLAUDE.md as overhaul-plan says; it points to prep/DECISIONS.md
 
 ### Step 7 (validate)
 Instead of plan_validate alone, run `py -3 ~/.claude/skills/dev-plan/scripts/fresh_check.py <NEW>` and fix until it
-reports 0 misses. It runs plan_validate.py `--run` and checks the feature map and LATER seams.
+reports 0 misses. It runs plan_validate.py `--run --feasibility` (an infeasible row is a miss) and checks the
+feature map and LATER seams.
 On a desktop app whose acceptance drives the real keyboard, mouse or windows, say so in the report: the build will too.
 
 ### Step 8 (commit, report and handoff)

@@ -2,9 +2,10 @@
 
   py -3 plan_validate.py --repo R [--run] [--timeout 600] [--feasibility [ids]]
 
---feasibility (planners, on the plan branch before it lands): feasibility.py asks one cheap agent per planned row
-whether it is buildable against the code at HEAD; a MISSING capability, a file outside its module and deps, a row too big
-for one builder or a file its `files` cell lacks is a problem line. Answers are cached in .overhaul/feasibility/.
+--feasibility (part of PLAN OK at plan time: overhaul-plan Step 7 and dev-plan fresh_check.py pass it): feasibility.py
+asks one cheap agent per planned row whether it is buildable against the code at HEAD; a MISSING capability, a file
+outside its module and deps, a row too big for one builder or a file its `files` cell lacks is a problem line. Answers
+are cached in .overhaul/feasibility/.
 
 Reads R/overhaul.toml, spec/FUNCTIONS.md and spec/ARCHITECTURE.md (paths from [paths]) and prints one line per problem,
 then `PLAN OK n functions` (exit 0) or `PLAN FAIL k problems` (exit 1); exit 2 is bad usage. Writes only the cache.
