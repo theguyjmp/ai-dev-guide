@@ -35,7 +35,7 @@ check("read_events sees each record's event and its own keys as harness.event wa
           ("desk_job", None, None, "gate", 7)], ev)
 check("each record keeps ts (epoch seconds, now) and an ISO t", all(t0 - 1 <= e["ts"] <= h.now() + 1
                                                                     and e["t"][:4].isdigit() for e in ev), ev)
-typed = tracelog.read(h.ST / "events.jsonl")
+typed = tracelog.read(h.ST / "events.jsonl").events
 check("the trace reader types them: claim and land kinds, row, sha and lane typed, the rest in extra",
       [e.kind for e in typed] == [tracelog.Kind.CLAIM, tracelog.Kind.LAND, None]
       and (typed[0].row, typed[0].sha, typed[0].lane) == ("B2", "abc123", "cloud-1")

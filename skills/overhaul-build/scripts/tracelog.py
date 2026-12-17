@@ -15,7 +15,10 @@ such as drive's fn, detail, seconds and tokens). A key is written once: `extra` 
 """
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
+import os
 import re
 import socket
 import subprocess
@@ -29,12 +32,20 @@ from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 
+import drivelock  # beside this script: the skill's one exclusive-file lock
+
 # The two files a project keeps today; skill_lint refuses an append to either outside this module.
 TRACE_FILES = ("log.jsonl", "events.jsonl")
 _STAMPS = ("t", "ts", "event")  # written from `start` and `name`, never taken from `extra`
 _TEXT = ("row", "sha", "host", "step", "outcome", "rule", "run", "lane", "patch_id")
 PATCH_ID = re.compile(r"[0-9a-f]{40}")  # `git patch-id --stable`: the change's id, the same across rebases
 _APPEND = threading.Lock()  # threads of one process (drive's pool, fleet-train's pick threads) append in turn
+MAX_BYTES = 4_000_000  # rotate a trace file over this size
+KEEP_S = 48 * 3600  # a rotation keeps this span live: readers without the archives look back 24 h at most
+RETRY_AFTER_BYTES = 1_000_000  # a file with nothing old enough is not re-read until it grew this much
+LOCK_WAIT_S = 30.0  # emit waits this long for another process's append or rotation
+_NOTHING_OLD_AT: dict[str, int] = {}
+_STAMP = "%Y%m%dT%H%M%S.%fZ"  # an archive's name: <stem>-<its newest record's UTC time>.jsonl.gz
 
 
 class Kind(StrEnum):
@@ -199,14 +210,34 @@ def typed(kind: Kind | str, name: str, at: float | None = None, /, **kw: object)
 
 
 def emit(path: Path | str, ev: TraceEvent) -> None:
-    """Append ev to the trace file at path: the one writer of log.jsonl and events.jsonl. One line, one write call,
-    under the process lock, LF endings; the folder is made when missing."""
+    """Append ev to the trace file at path, then rotate it when over MAX_BYTES: the one writer of log.jsonl and
+    events.jsonl. One line, one write call, LF endings; the folder is made when missing. Threads take the process lock,
+    processes (drive and land.py share log.jsonl) the trace's lock file, so a rotation never drops another's line."""
     path = Path(path)
     line = json.dumps(ev.record()) + "\n"  # ASCII: every reader decodes it, whatever its encoding
     with _APPEND:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8", newline="\n") as fh:
-            fh.write(line)
+        held = _hold(path.with_name(f"{path.name}.lock"))
+        try:
+            with path.open("a", encoding="utf-8", newline="\n") as fh:
+                fh.write(line)
+            rotate(path, now=ev.start)
+        finally:
+            drivelock.drop(held)
+
+
+def _hold(lock: Path, wait_s: float = LOCK_WAIT_S) -> Path:
+    """Take the trace's lock file (drivelock.take, the skill's one exclusive-file lock; a dead holder's is taken over),
+    retrying while a live process holds it; Held after wait_s, so a stuck holder is loud, never a lost line."""
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            drivelock.take(lock, "tracelog.emit")
+            return lock
+        except drivelock.Held:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.01)
 
 
 def log_event(path: Path | str, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
@@ -254,24 +285,156 @@ def emit_defect(path: Path | str, e: BaseException, where: str, fn: str | None =
                     detail or f"{type(e).__name__}: {e}", seconds, **typed)
 
 
-def read(path: Path | str, since: float | None = None) -> list[TraceEvent]:
-    """The trace file's events in file order, from `since` (epoch seconds) on. Blank, half-written and non-object
-    lines are skipped, as today's readers skip them; a record with no `event` name is not an event."""
+# ---- rotation: old records move to a dated gzip archive beside the file (moved from the harness's jsonl_rotate) -----
+
+def archive_dir(path: Path) -> Path:
+    return path.with_name(f"{path.stem}-archive")
+
+
+def _line_when(line: bytes | str) -> float | None:
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    return _when(rec) if isinstance(rec, dict) else None
+
+
+def _newest_in(archive: Path) -> float:
+    """An archive's newest record time, from its name."""
+    stamp = archive.name.split("-", 1)[1].removesuffix(".jsonl.gz")
+    return datetime.strptime(stamp, _STAMP).replace(tzinfo=timezone.utc).timestamp()
+
+
+def _replace(path: Path, data: bytes) -> None:
+    """Write path whole through a fsynced temp beside it: a reader sees the old file or the new one."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def rotate(path: Path | str, max_bytes: int = MAX_BYTES, keep_s: float = KEEP_S, now: float | None = None) -> Path | None:
+    """Over max_bytes, archive the records older than keep_s: archive first, then cut, so a crash duplicates (read
+    drops them), never loses. The caller holds the trace's lock (emit does). Returns the archive written, or None."""
     path = Path(path)
-    if not path.is_file():
-        return []
-    out: list[TraceEvent] = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(rec, dict) or not isinstance(rec.get("event"), str) or not rec["event"]:
-            continue
-        ev = legacy(rec["event"], rec, at=_when(rec) or 0.0)
-        if since is None or ev.start >= since:
-            out.append(ev)
+    size = path.stat().st_size
+    if size <= max_bytes or size < _NOTHING_OLD_AT.get(str(path), 0):
+        return None
+    data = path.read_bytes()
+    cutoff, cut, newest = (time.time() if now is None else now) - keep_s, 0, 0.0
+    for line in data.splitlines(keepends=True):
+        at = _line_when(line)
+        if at is not None and at >= cutoff:
+            break
+        cut, newest = cut + len(line), max(newest, at or 0.0)
+    if not cut:
+        _NOTHING_OLD_AT[str(path)] = len(data) + RETRY_AFTER_BYTES
+        return None
+    out = archive_dir(path) / f"{path.stem}-{datetime.fromtimestamp(newest, timezone.utc).strftime(_STAMP)}.jsonl.gz"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _replace(out, gzip.compress(data[:cut], mtime=0))
+    _replace(path, data[cut:])
     return out
+
+
+def _archived(path: Path, since: float | None, first: float | None, after: Cursor | None) -> list[TraceEvent]:
+    """The archives' events older than the live file's first (`first`, a crash's duplicates dropped), oldest first:
+    back to `since`, or after the cursor's line when `after` is given (all of them if no archive holds that line: a
+    reader sees a line twice rather than never)."""
+    chunks: list[list[TraceEvent]] = []
+    for f in sorted(archive_dir(path).glob("*.jsonl.gz"), reverse=True):
+        if since is not None and _newest_in(f) < since:
+            break
+        data = gzip.decompress(f.read_bytes())
+        begin = None if after is None else _resume(data, after)
+        chunks.append([e for e in map(parse, data[begin or 0:].splitlines()) if e and (first is None or e.start < first)])
+        if begin is not None or since is not None and chunks[-1] and chunks[-1][0].start < since:
+            break
+    return [e for chunk in reversed(chunks) for e in chunk]
+
+
+# ---- reading: the one parse of a trace line, and of a file's span ---------------------------------------------------
+
+@dataclass(frozen=True)
+class Cursor:
+    """Where a read stopped: the byte offset just past the last whole line it returned, and that line's sha1 and length.
+    A rotation cuts the file's head, so an offset alone goes stale: a read from a cursor whose line no longer ends at
+    its offset finds the line again and resumes after it (archived=True also returns the rotated lines after it)."""
+    offset: int = 0
+    mark: str = ""  # sha1 hex of the last line read, newline included; "" is the file's start
+    mark_len: int = 0
+
+
+@dataclass(frozen=True)
+class Trace:
+    """A read's events in file order (archived ones first) and the cursor to read on from."""
+    events: tuple[TraceEvent, ...]
+    cursor: Cursor
+
+
+def parse(line: bytes | str) -> TraceEvent | None:
+    """One trace line as a typed event; None for a blank, half-written or non-object line or one with no `event` name,
+    as every reader skipped them. The desk relay parses its shipped lines here too."""
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(rec, dict) or not isinstance(rec.get("event"), str) or not rec["event"]:
+        return None
+    return legacy(rec["event"], rec, at=_when(rec) or 0.0)
+
+
+def _digest(line: bytes) -> str:
+    return hashlib.sha1(line).hexdigest()
+
+
+def _resume(data: bytes, cur: Cursor) -> int | None:
+    """The offset to read data on from: the cursor's own when its line still ends there, else just past the first line
+    with its digest (the file was rotated under it); None when that line is gone from data."""
+    if not cur.mark:
+        return 0
+    if cur.mark_len <= cur.offset <= len(data) and _digest(data[cur.offset - cur.mark_len:cur.offset]) == cur.mark:
+        return cur.offset
+    at = 0
+    for line in data.splitlines(keepends=True):
+        at += len(line)
+        if len(line) == cur.mark_len and _digest(line) == cur.mark:
+            return at
+    return None
+
+
+def read(path: Path | str, since: float | None = None, tail_bytes: int | None = None, cursor: Cursor | None = None,
+         archived: bool = False) -> Trace:
+    """The trace file's events in file order and a cursor past the last whole line. `since` (epoch seconds) keeps the
+    events from it on; `tail_bytes` reads only the file's last bytes (its first, cut line dropped); `cursor` reads
+    what was appended after an earlier read; `archived` puts the rotated archives back first (back to `since`, or
+    after the cursor's line), a crash's duplicates dropped. A half-written last line is left for the next read."""
+    if tail_bytes is not None and (cursor is not None or archived or tail_bytes < 0):
+        raise TraceRefused("tail_bytes reads the live file's end: never with a cursor or the archives, never negative")
+    path = Path(path)
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        data = b""
+    begin, lost = 0, False
+    if tail_bytes is not None and len(data) > tail_bytes:
+        cut = len(data) - tail_bytes
+        begin = cut if data[cut - 1:cut] == b"\n" else data.find(b"\n", cut) + 1 or len(data)
+    elif cursor is not None:
+        found = _resume(data, cursor)
+        begin, lost = (0, True) if found is None else (found, False)
+    end = data.rfind(b"\n") + 1
+    lines = data[begin:end].splitlines(keepends=True)
+    events = [e for e in map(parse, lines) if e is not None]
+    if archived and (cursor is None or lost):
+        first = events[0].start if events else None
+        events = _archived(path, since, first, cursor if lost else None) + events
+    if since is not None:
+        events = [e for e in events if e.start >= since]
+    last = data[data.rfind(b"\n", 0, end - 1) + 1:end] if end else b""
+    return Trace(tuple(events), Cursor(end, _digest(last), len(last)) if end else Cursor())
 
 
 def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
@@ -288,3 +451,72 @@ def host_id() -> str:
     """This machine's id in trace events. PB17a re-points it to remote.Host's id."""
     return socket.gethostname().lower() or "unknown"
 
+
+
+# ---- land order (plan section 3): the door's land event, and the one backfill of earlier lands ----------------------
+
+def _git(repo: Path | str, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def land_event(repo: Path | str, base: str, head: str, lane: str, row: str | None = None, step: str = "door",
+               at: float | None = None) -> TraceEvent:
+    """One land: `head` landed on branch `lane` over `base`. sha is head's, patch_id the change's (base to head), and
+    extra.repo the repo's name, so one trace holds both repos' lands in order."""
+    url = _git(repo, "remote", "get-url", "origin") if _git(repo, "remote") else str(Path(repo).resolve())
+    name = re.sub(r"\.git$", "", re.split(r"[\\/:]", url.rstrip("/\\"))[-1])
+    sha = _git(repo, "rev-parse", f"{head}^{{commit}}")
+    pid = diff_patch_id(_git(repo, "diff", "--binary", base, head) + "\n", cwd=repo)
+    return TraceEvent(Kind.LAND, row=row, sha=sha, host=host_id(), step=step, lane=lane, patch_id=pid,
+                      start=time.time() if at is None else at, extra={"repo": name})
+
+
+def backfill_lands(trace: Path | str, repo: Path | str, ref: str, lane: str, before: str) -> list[TraceEvent]:
+    """Emit a land event for each first-parent commit of `ref` not in `before`, oldest first, at its commit time;
+    a sha the trace already has a land for is skipped, so a second run writes nothing."""
+    have = {e.sha for e in read(trace, archived=True).events if e.kind is Kind.LAND}
+    out = []
+    for line in _git(repo, "rev-list", "--first-parent", "--reverse", "--format=%ct", f"{before}..{ref}").splitlines():
+        if line.startswith("commit "):
+            sha = line.split()[1]
+            continue
+        if sha in have:
+            continue
+        ev = land_event(repo, f"{sha}^1", sha, lane, step="backfill", at=float(line))
+        emit(trace, ev)
+        out.append(ev)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    """py -3 tracelog.py land --trace T --repo R --base B --head H --lane L [--row BRANCH]
+       py -3 tracelog.py backfill-lands --trace T --repo R --ref origin/harness-next --lane harness-next --before origin/main
+    Prints the land events written, one line each."""
+    import argparse  # noqa: PLC0415
+    ap = argparse.ArgumentParser(description="trace land events (RELEASE-harness-next section 3, land order)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    one = sub.add_parser("land")
+    many = sub.add_parser("backfill-lands")
+    for p in (one, many):
+        p.add_argument("--trace", required=True)
+        p.add_argument("--repo", required=True)
+        p.add_argument("--lane", required=True)
+    one.add_argument("--base", required=True)
+    one.add_argument("--head", required=True)
+    one.add_argument("--row")
+    many.add_argument("--ref", required=True)
+    many.add_argument("--before", required=True)
+    a = ap.parse_args(argv)
+    if a.cmd == "land":
+        evs = [land_event(a.repo, a.base, a.head, a.lane, a.row)]
+        emit(a.trace, evs[0])
+    else:
+        evs = backfill_lands(a.trace, a.repo, a.ref, a.lane, a.before)
+    for ev in evs:
+        print(f"LAND {ev.extra['repo']} {ev.lane} {ev.sha[:12]} {ev.step}")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys  # noqa: PLC0415
+    sys.exit(main())
