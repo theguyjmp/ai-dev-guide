@@ -14,19 +14,29 @@ signature match an indexed one scores at or over [harness] dup_semantic_min and 
 Purpose tokens are computed from the parsed items, never stored in the files (2026-11-15: the stored bag was 36% of
 the index words and flooded every grep); `--find` ranks the index lines for a search instead of a raw grep.
 
+Every item has a stable id, `ItemId` (`repo:path:label`, `#n` added for the n-th same-label item of a file): the
+label is `owner::name`, `Owner<Trait>::name` for a trait impl method, and INDEX lines show it, so each line carries
+its id with the repo key (`[index] repo` in overhaul.toml). Each item also has its span (`start` to `end`, a
+container's member bodies in `holes` left out) and `content_hash` over its owner and span, its own name masked:
+tags (spec/tags/) attach by id and re-attach by hash after a rename.
+
     py -3 index_api.py [repo]            write spec/index/*.md and spec/INDEX.md from the working tree
-    py -3 index_api.py [repo] --check    exit 1 when the committed files differ from a fresh generation
+    py -3 index_api.py [repo] --check [--base REV]
+                                         exit 1 when the committed files differ from a fresh generation, or when
+                                         overhaul.toml's `[index] repo` key changed against commit REV
     py -3 index_api.py [repo] --pairs N  print the N strongest duplicate pairs of the tree (threshold tuning)
     py -3 index_api.py [repo] --find "<purpose words>" [--top 25]
                                          print the index lines most related to the words, best first
 """
 import ast
+import hashlib
 import math
 import os
 import re
 import subprocess
 import sys
 from collections import Counter
+from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_src  # noqa: E402
@@ -203,7 +213,8 @@ def _split_params(toks):
 
 
 def _doc(lines, line):
-    """(first doc line, doc paragraph) of the `///` (or `#` / `//` / `*`) comment just above 1-based line."""
+    """(first doc line, doc paragraph, first line of the doc and attribute block) of the `///` (or `#` / `//` / `*`)
+    comment just above 1-based line; the block's first line is `line` itself when nothing sits above it."""
     i, doc = line - 2, []
     while i >= 0:
         s = lines[i].strip()
@@ -224,7 +235,7 @@ def _doc(lines, line):
         if not d or d.startswith("#"):
             break
         para.append(d)
-    return (para[0] if para else ""), " ".join(para)
+    return (para[0] if para else ""), " ".join(para), i + 2
 
 
 def _spans(toks, fns):
@@ -265,6 +276,29 @@ def _spans(toks, fns):
     return spans
 
 
+def _rust_last(toks, i, kw):
+    """Token index of the last token of the item whose keyword (`fn`, `macro_rules` or an ITEM_KW) is toks[i]: the
+    brace closing its block, else its `;`. const, static and type run past a block to their `;`."""
+    j = i + 1
+    while j < len(toks):
+        k, t, _ = toks[j]
+        if k == "punct" and t in ("(", "[", "{"):
+            close = rust_src.match_close(toks, j)
+            if t == "{" and kw not in ("const", "static", "type") or kw == "macro_rules":
+                return min(close, len(toks) - 1)
+            j = close
+        elif k == "punct" and t == ";":
+            return j
+        j += 1
+    return len(toks) - 1
+
+
+def _body_holes(toks, bodies):
+    """Line ranges (first, last) strictly inside each member body ((open, close) token indices) of a container: the
+    member bodies its span leaves out. A body opened and closed one line apart or less has no inner line to drop."""
+    return tuple((toks[a][2] + 1, toks[b][2] - 1) for a, b in bodies if b < len(toks) and toks[b][2] - toks[a][2] >= 2)
+
+
 def _inside(spans, i):
     """The innermost container span holding token i, or None."""
     best = None
@@ -300,9 +334,14 @@ def rust_items(text, path):
         owner, trait = (box[3], box[4]) if box else ("", "")
         if box and box[2] == "impl" and trait and not is_fn:
             continue  # `type Item = ..` of a trait impl
-        first, para = _doc(lines, ln)
+        first, para, start = _doc(lines, ln)
+        attrs = rust_src.item_attrs(toks, i)
+        last = min(fn_at[i]["body"][1], len(toks) - 1) if is_fn and fn_at[i]["body"] else _rust_last(toks, i, t)
         name = toks[i + 2][1] if is_macro else nxt[1]
         item = {"path": path, "line": ln, "name": name, "owner": owner, "trait": trait, "doc": first, "para": para,
+                "start": min(start, toks[attrs[0][0]][2]) if attrs else start, "end": toks[last][2],
+                "holes": _body_holes(toks, [f["body"] for f in fns if f["body"] and i < f["start"] < last])
+                if t == "trait" else (),
                 "vis": _vis(toks, i) or ("pub" if trait or (box and box[2] == "trait") else ""),
                 "params": [], "ret": "", "sig": "", "body": set(), "self": False}
         if is_macro:
@@ -344,13 +383,35 @@ def rust_items(text, path):
     return out
 
 
+def source_lines(text):
+    """text's lines as the parsers number them (1-based line n is [n - 1]): split at LF only, a CRLF's CR cut."""
+    return [ln.removesuffix("\r") for ln in text.split("\n")]
+
+
 # ---- Python ----
+def _py_span(node, lines):
+    """{start, end, holes} of a def or class: from its first decorator to its last line; a class leaves out every
+    member body that starts on a line of its own (nested classes' members too)."""
+    holes = []
+    stack = [node] if isinstance(node, ast.ClassDef) else []
+    while stack:
+        for m in stack.pop().body:
+            if isinstance(m, ast.ClassDef):
+                stack.append(m)
+            elif isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                first = m.body[0]
+                if not lines[first.lineno - 1][:first.col_offset].strip():
+                    holes.append((first.lineno, m.end_lineno))
+    return {"start": min([d.lineno for d in node.decorator_list] + [node.lineno]), "end": node.end_lineno,
+            "holes": tuple(sorted(holes))}
+
+
 def python_items(text, path):
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return []
-    out = []
+    out, lines = [], source_lines(text)
 
     def ann(a):
         try:
@@ -369,8 +430,8 @@ def python_items(text, path):
                 params = [(x.arg, ann(x.annotation)) for x in a.posonlyargs + a.args + a.kwonlyargs]
                 body = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)} | \
                        {x.attr for x in ast.walk(n) if isinstance(x, ast.Attribute)}
-                out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
-                            "kind": "method" if owner else "fn", "doc": doc.splitlines()[0] if doc else "",
+                out.append({"path": path, "line": n.lineno, **_py_span(n, lines), "name": n.name, "owner": owner,
+                            "trait": "", "kind": "method" if owner else "fn", "doc": doc.splitlines()[0] if doc else "",
                             "para": para, "vis": "" if n.name.startswith("_") else "pub",
                             "params": [(p, t) for p, t in params if p not in ("self", "cls")],
                             "self": bool(owner) and bool(params) and params[0][0] in ("self", "cls"),
@@ -378,8 +439,8 @@ def python_items(text, path):
                             "ret": ann(n.returns), "body": body})
             elif isinstance(n, ast.ClassDef):
                 doc = (ast.get_docstring(n) or "").strip()
-                out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
-                            "kind": "class", "doc": doc.splitlines()[0] if doc else "",
+                out.append({"path": path, "line": n.lineno, **_py_span(n, lines), "name": n.name, "owner": owner,
+                            "trait": "", "kind": "class", "doc": doc.splitlines()[0] if doc else "",
                             "para": doc.split("\n\n")[0].replace("\n", " "),
                             "vis": "" if n.name.startswith("_") else "pub", "params": [], "self": False,
                             "sig": "", "ret": "", "body": set()})
@@ -399,6 +460,71 @@ JS_ITEM = re.compile(
     r"|class\s+(?P<cls>[A-Za-z_$][\w$]*)"
     r"|interface\s+(?P<iface>[A-Za-z_$][\w$]*)"
     r"|type\s+(?P<alias>[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*=)", re.M)
+
+
+JS_CONT = "=|&,+-*/?:.<>(["  # a line ending in one of these, or the next starting with one, continues a statement
+NEXT_CHAR = re.compile(r"\s*(\S?)")  # group 1: the first non-space character from a position on, "" at the end
+
+
+def _js_marks(text, i):
+    """(offset, char) of each bracket, `;` and line end of text from offset i on, outside strings, template literals
+    and comments (a regex literal is not told apart: best effort, like JS_ITEM)."""
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'`":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+        elif text.startswith("//", i):
+            i = n if text.find("\n", i) < 0 else text.find("\n", i)
+        elif text.startswith("/*", i):
+            i = n if text.find("*/", i + 2) < 0 else text.find("*/", i + 2) + 2
+        else:
+            if c in "([{)]};\n":
+                yield i, c
+            i += 1
+
+
+def _js_end(text, i):
+    """Offset of the end of the JS construct at offset i: the bracket closing the one at i, else its statement's end
+    (a `;`, or a line end nothing continues, at bracket depth 0; a bracket closing an enclosing one ends it too)."""
+    depth, block = 0, text[i:i + 1] in ("(", "[", "{")
+    for k, c in _js_marks(text, i):
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth < 0 or (block and depth == 0):
+                return k if depth == 0 else k - 1
+        elif depth == 0 and not block and (c == ";" or text[i:k].strip() and text[i:k].rstrip()[-1] not in JS_CONT
+                                            and NEXT_CHAR.match(text, k).group(1) not in tuple(JS_CONT)):
+            return k
+    return len(text) - 1
+
+
+def _js_span(text, m):
+    """{end, holes} of the JS item JS_ITEM matched as m: a function, class or interface ends at the brace closing its
+    body; an arrow with an expression body and a type alias at their statement's end. A class leaves out the body
+    of each member written over more than two lines."""
+    def line(off):
+        return text.count("\n", 0, off) + 1
+
+    at = m.end() - 1 if m.group("fn") else NEXT_CHAR.match(text, m.end()).start(1)
+    if (m.group("cls") or m.group("iface")) and text.find("{", at) >= 0:
+        at = text.find("{", at)
+    end, holes, depth, open_ = _js_end(text, at), [], 0, 0
+    if m.group("cls") and text[at:at + 1] == "{":
+        for k, c in _js_marks(text, at):
+            depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(c, 0)
+            if c == "{" and depth == 2:
+                open_ = k
+            elif c == "}" and depth == 1 and line(k) - line(open_) >= 2:
+                holes.append((line(open_) + 1, line(k) - 1))
+            elif depth == 0:
+                break
+    return {"end": line(end), "holes": tuple(holes)}
 
 
 def js_items(text, path):
@@ -422,7 +548,8 @@ def js_items(text, path):
             if s and not s.startswith("@"):
                 doc = s
             i -= 1
-        out.append({"path": path, "line": ln, "name": name, "owner": "", "trait": "", "kind": kind, "doc": doc,
+        out.append({"path": path, "line": ln, "start": i + 2, **_js_span(text, m), "name": name, "owner": "",
+                    "trait": "", "kind": kind, "doc": doc,
                     "para": doc, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
                     "sig": f"({', '.join(f'{n}: {t}' if t else n for n, t in params)})" if kind == "fn" else "",
                     "ret": ((m.group("fret") or m.group("aret") or "").strip()), "body": set()})
@@ -440,8 +567,103 @@ def purpose(item):
     return sorted(set(words(text)))
 
 
+# ---- item ids, spans and content hashes ----
+NAME = r"[A-Za-z_$][\w$]*"
+LABEL = re.compile(rf"(?:{NAME}(?:<{NAME}>)?::)*{NAME}")  # `name`, `Owner::name`, `Owner<Trait>::name`
+REPO_KEY = re.compile(r"[\w.-]+")  # `[index] repo` in overhaul.toml: the first part of every id
+
+
+class IdError(ValueError):
+    """An item id refused: the message names the part and the rule it breaks."""
+
+
+def owner_label(item):
+    """The item's owner as ids show it: `Owner<Trait>` for a trait impl method (the trait's own name, its path and
+    generics dropped), else the owner ('' for a free item)."""
+    trait = re.findall(r"[A-Za-z_]\w*", item["trait"].split("<")[0]) if item["kind"] == "method" else []
+    return f"{item['owner']}<{trait[-1]}>" if trait and item["owner"] else item["owner"]
+
+
+def _plain_label(item):
+    return f"{owner_label(item)}::{item['name']}" if item["owner"] else item["name"]
+
+
+def _with_ordinal(text, n):
+    return f"{text}#{n}" if n >= 2 else text
+
+
 def label(item):
-    return f"{item['owner']}::{item['name']}" if item["owner"] else item["name"]
+    """The label an INDEX line shows and an id ends with: `owner::name` (`Owner<Trait>::name` for a trait impl
+    method), `#n` added for the n-th item (n >= 2, source order) of its file with the same label."""
+    return _with_ordinal(_plain_label(item), item.get("ordinal", 1))
+
+
+@dataclass(frozen=True)
+class ItemId:
+    """A stable item id: the repo key, the repo-relative path, the label without `#n`, and the ordinal among the
+    file's items with that label (1 for the first). Stable across line moves and edits elsewhere in the file; a
+    rename or a move to another owner changes it. Rendered `repo:path:label` (`#n` added for n >= 2) by str(), read
+    back by parse: the one form every place an id travels holds."""
+    repo: str
+    path: str
+    label: str
+    ordinal: int = 1
+
+    def __post_init__(self):
+        if not isinstance(self.repo, str) or not REPO_KEY.fullmatch(self.repo):
+            raise IdError(f"repo key {self.repo!r} is not a key (letters, digits, `_`, `.`, `-`)")
+        if not isinstance(self.path, str) or not self.path or ":" in self.path:
+            raise IdError(f"path {self.path!r} is empty or holds `:` (an id splits on its first two)")
+        if not isinstance(self.label, str) or not LABEL.fullmatch(self.label):
+            raise IdError(f"label {self.label!r} is not `name`, `Owner::name` or `Owner<Trait>::name`")
+        if type(self.ordinal) is not int or self.ordinal < 1:
+            raise IdError(f"ordinal {self.ordinal!r} is not a whole number from 1")
+
+    def __str__(self):
+        return f"{self.repo}:{self.path}:{_with_ordinal(self.label, self.ordinal)}"
+
+    @classmethod
+    def parse(cls, text):
+        """The id `text` renders: repo up to the first `:`, path up to the second, the rest the label and `#n`."""
+        parts = text.split(":", 2) if isinstance(text, str) else []
+        m = re.fullmatch(rf"({LABEL.pattern})(?:#([1-9]\d*))?", parts[2]) if len(parts) == 3 else None
+        if m is None or m.group(2) == "1":
+            raise IdError(f"id {text!r} is not `repo:path:label` or `repo:path:label#n` (n >= 2)")
+        return cls(parts[0], parts[1], m.group(1), int(m.group(2) or 1))
+
+    @classmethod
+    def of(cls, repo, item):
+        """The id of a parsed item (items_of sets its ordinal) in the repo whose key is `repo`."""
+        return cls(repo, item["path"], _plain_label(item), item.get("ordinal", 1))
+
+
+def key_change(base, head):
+    """Why head's `[index] repo` key may not follow base's, or '' (None: no key). A first key is free; a key never
+    changes or goes, since every id in INDEX lines, tag records and recall sets carries it."""
+    if head is not None and (not isinstance(head, str) or not REPO_KEY.fullmatch(head)):
+        return f"[index] repo {head!r} cannot prefix an item id (letters, digits, `_`, `.`, `-`)"
+    if base is None or base == head:
+        return ""
+    if head is None:
+        return f"[index] repo {base!r} was removed: every item id carries it, so it never goes"
+    return f"[index] repo changed from {base!r} to {head!r}: every item id carries it, so it never changes"
+
+
+def span(item, text):
+    """The item's source text: its doc and attribute lines through its last line, a container's member bodies left
+    out (members are items of their own). The one reader for the content hash, the tagger's input and `show`."""
+    lines = source_lines(text)
+    drop = {n for a, b in item["holes"] for n in range(a, b + 1)}
+    return "\n".join(lines[n - 1] for n in range(item["start"], min(item["end"], len(lines)) + 1) if n not in drop)
+
+
+def content_hash(item, text):
+    """sha256 (hex) of the item's owner and its span, whitespace runs collapsed and the item's own name (a whole
+    word) replaced by a placeholder: a line move, a rename or an edit elsewhere keeps it, an edit of the span does
+    not. Neither the repo, the name nor `#n` is hashed, so a record re-attaches after a rename and a twin inserted
+    above an item does not re-tag it."""
+    body = re.sub(rf"(?<![\w$]){re.escape(item['name'])}(?![\w$])", "\0", span(item, text))
+    return hashlib.sha256(f"{owner_label(item)}\n{' '.join(body.split())}".encode("utf-8")).hexdigest()
 
 
 def line_of(item):
@@ -458,9 +680,14 @@ def items_of(path, text):
     if not lang:
         return []
     try:
-        return PARSERS[lang](text, path)
+        items = PARSERS[lang](text, path)
     except RecursionError:
         return []
+    seen = Counter()
+    for it in sorted(items, key=lambda it: it["line"]):  # the ordinal behind `#n`: source order
+        seen[_plain_label(it)] += 1
+        it["ordinal"] = seen[_plain_label(it)]
+    return items
 
 
 def _under(path, pats):
@@ -829,8 +1056,8 @@ def ranked(items, text, top=40):
     return rank([(line_of(it), set(purpose(it)), set(words(label(it)))) for it in items], text, top)
 
 
-INDEX_LINE = re.compile(r"^(?P<path>\S+):(?P<line>\d+)  (?P<vis>pub )?(?P<kind>trait fn|\w+) (?P<label>[\w:]+)"
-                        r"(?P<rest>.*)$")  # line_of
+INDEX_LINE = re.compile(r"^(?P<path>\S+):(?P<line>\d+)  (?P<vis>pub )?(?P<kind>trait fn|\w+) "
+                        rf"(?P<label>{LABEL.pattern}(?:#\d+)?)(?P<rest>.*)$")  # line_of; label: the id's label
 
 
 def index_lines(repo):
@@ -847,6 +1074,20 @@ def find(repo, text, top=25):
     about 30 s on a large tree), so a line's tokens are those of its name, signature and first doc line."""
     entries = [(ln, set(words(m["rest"])), set(words(m["label"]))) for ln, m in index_lines(repo)]
     return rank(entries, text, top)
+
+
+def base_key_problem(repo, base):
+    """key_change of overhaul.toml's `[index] repo` from commit `base` to the working tree, or why it cannot be read
+    (the CLI's `--check --base`)."""
+    import anchors  # the CLI only: the one TOML reader at a rev (index_api stays a leaf for its importers)
+    path = os.path.join(repo, "overhaul.toml")
+    try:
+        head = open(path, encoding="utf-8").read() if os.path.isfile(path) else None
+        old = (anchors.toml_at(repo, base, "overhaul.toml").get("index") or {}).get("repo")
+        new = (anchors.parse_toml(head, "overhaul.toml").get("index") or {}).get("repo")
+    except (OSError, anchors.AnchorsGitError, anchors.JudgeConfigError) as e:
+        return f"cannot read [index] repo against {base}: {e}"
+    return key_change(old, new)
 
 
 def main(argv=None):
@@ -871,8 +1112,11 @@ def main(argv=None):
         out = generated(repo, mods)
         stale = [p for p, t in out.items() if not os.path.isfile(os.path.join(repo, p))
                  or open(os.path.join(repo, p), encoding="utf-8").read() != t]
+        why = base_key_problem(repo, argv[argv.index("--base") + 1]) if "--base" in argv else ""
         print("INDEX OK" if not stale else f"INDEX stale: {', '.join(stale)} (run index_api.py; never edit by hand)")
-        return 1 if stale else 0
+        if why:
+            print(f"INDEX refused: {why}")
+        return 1 if stale or why else 0
     paths = write(repo, mods)
     print(f"wrote {len(paths)} INDEX files")
     return 0
