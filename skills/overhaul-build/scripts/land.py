@@ -381,6 +381,26 @@ def proven_moves(before: str | None, after: str | None, merged=()) -> tuple[Prov
     return tuple(ProvenMove(f, w) for f, w in moves.items())
 
 
+def held_moves(before: str | None, after: str | None, merged=()) -> frozenset[str]:
+    """The rows a FUNCTIONS change moves to `held` (an added row included), against every parent as proven_moves."""
+    rows = _fn_rows(after)
+    out = {f for f, r in rows.items() if r.status == HELD}
+    for text in (before, *merged):
+        was = _fn_rows(text)
+        out -= {f for f in out if f in was and was[f].status == HELD}
+    return frozenset(out)
+
+
+def settled(before: str | None, after: str | None, fid: str) -> bool:
+    """Is fid's move to held settle's: proven before, and a dep of its row not proven after (stack's dep rule)."""
+    import stack  # noqa: PLC0415 - stack imports land
+    was, rows = _fn_rows(before), _fn_rows(after)
+    if fid not in was or was[fid].status != PROVEN:
+        return False
+    deps = [d for d in re.findall(rf"\b{FID}\b", rows[fid].cell("deps")) if d in rows and d != fid]
+    return bool(stack.unproven_deps(stack.states(deps, lambda d: stack.dep_state(rows[d].status, False))))
+
+
 def _named(subject: LandSubject | None) -> frozenset[str]:
     return subject.proven if subject and subject.kind is not LandKind.MERGE else frozenset()
 
@@ -392,9 +412,21 @@ def _commit_moves(repo, sha: str, parents: list[str]) -> tuple[ProvenMove, ...]:
     return proven_moves(texts[0], anchors.show_at(repo, sha, fpath), texts[1:])
 
 
+def _commit_held(repo, sha: str, parents: list[str]) -> frozenset[str]:
+    fpath = anchors.functions_at(repo, sha)
+    texts = [anchors.show_at(repo, p, fpath) for p in parents] or [None]
+    return held_moves(texts[0], anchors.show_at(repo, sha, fpath), texts[1:])
+
+
+def _settled_at(repo, sha: str, parents: list[str], row: str) -> bool:
+    fpath = anchors.functions_at(repo, sha)
+    return bool(parents) and settled(anchors.show_at(repo, parents[0], fpath), anchors.show_at(repo, sha, fpath), row)
+
+
 def hand_proven(repo, old: str, new: str, writer: str) -> list[str]:
     """One line per refused `proven` move in the main update old..new (old empty or zeros: from the root). Only
-    land.py's tip commit (`writer` == "land") may move rows, exactly those its subject names; a land subject on any
+    land.py's tip commit (`writer` == "land") may move rows, exactly those its subject names; a move to `held` is
+    admitted only as that tip's own `land <fid>: held` row or as settle's (stack's dep rule, RS1); a land subject on any
     other commit, a MERGE tip and every KEPT_PROVEN are refused; then the net check over old..new. AnchorsGitError,
     JudgeConfigError or FnTableError on a failure: fail closed."""
     whole = not old or not old.strip("0")
@@ -416,6 +448,9 @@ def hand_proven(repo, old: str, new: str, writer: str) -> list[str]:
         exact = {m.row for m in moved if m.why is not MoveWhy.KEPT_PROVEN} == named
         out += [f"{sha[:12]} {m.row}: {m.why.value} by {writer}" for m in moved
                 if m.why is MoveWhy.KEPT_PROVEN or not exact or m.row not in named]
+        out += [f"{sha[:12]} {row}: to_held by {writer}" for row in sorted(_commit_held(repo, sha, parents))
+                if not (own_tip and subject.kind is LandKind.HELD and row == subject.fid) and not
+                _settled_at(repo, sha, parents, row)]
     tip_named = _named(land_subject(anchors.git_checked(repo, "log", "-1", "--format=%s", tip).strip())) \
         if tip and writer == "land" else frozenset()
     fpath = anchors.functions_at(repo, new)
