@@ -102,10 +102,8 @@ if base:
     alarms.append(f"MAIN-RED {len(base)} unit tests red on main (unit-baseline.json): brief a fix agent (clean-start/clean-submit)")
 alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
-_tev = h.ST / "trunk-events.jsonl"  # trunk.py's push and verified events (merge-first projects)
-if _tev.exists():
-    alarms += beat_alarms.scaling([json.loads(x) for x in _tev.read_text(encoding="utf-8").splitlines() if x.strip()],
-                                  int(cs.get("claimed", 0) or 0), now)
+# trunk.py's push and verified events (merge-first projects) are in the train's trace with every other event
+alarms += beat_alarms.scaling([e for e in ev if e.get("event") in ("push", "verified")], int(cs.get("claimed", 0) or 0), now)
 try:  # open fix requests nobody works on
     import alarm_handlers
     alarms += beat_alarms.open_requests(h, time.time(), lambda rel: alarm_handlers.request_lane(h, rel))
