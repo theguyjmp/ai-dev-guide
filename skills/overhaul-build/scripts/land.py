@@ -61,9 +61,11 @@ import sys
 import threading
 import time
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import PurePosixPath
+from typing import Protocol
 
 import anchors  # beside this script
 import codewatch  # beside this script: refuse while the drive that started us runs other code
@@ -72,6 +74,7 @@ import fntable  # beside this script: the one FUNCTIONS reader
 import index_api  # beside this script: the capability INDEX files and the semantic duplicate gate
 import memcap  # beside this script: [limits] proc_mem_gb
 import priority  # beside this script: Windows process priority classes
+import remote  # beside this script: the host seam (`[harness] main_host`)
 import rust_tests  # beside this script: the lister's stub markers (stub_rows), keyed by row id
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
@@ -1151,6 +1154,104 @@ def advance(repo, branch, new, old):
         git(repo, "update-ref", f"refs/heads/{branch}", new, old, env=env)
 
 
+# ---- the one mover of main (PB9b, M8) -------------------------------------------------------------------------------
+
+MAIN_TRIES = 8  # compare-and-swap attempts; each lost race costs one rerun outside the lock
+
+
+class NotMainHost(LandFail):
+    """advance_main ran on a host other than the project's `[harness] main_host`: main moves only there."""
+
+    def __init__(self, host: str, main_host: str):
+        self.host, self.main_host = host, main_host
+        super().__init__(f"not main_host: this host {host!r} is not [harness] main_host {main_host!r}; "
+                         "main moves only there")
+
+
+class MainKeptMoving(LandFail):
+    """Main moved under every compare-and-swap attempt: the candidate never landed, main is where others put it."""
+
+    def __init__(self, main: str, tries: int):
+        self.main, self.tries = main, tries
+        super().__init__(f"{main} moved under each of {tries} compare-and-swap attempts; main is where others put it")
+
+
+class Landing(Protocol):
+    """One candidate advance_main moves main to: a batch land's members or a plan commit. Its three steps are the
+    only differences between them; the moved-main rule itself has one body (advance_main)."""
+
+    def commit(self, main_at_gate: str) -> str:
+        """The commit main would move to, on the candidate as it stands for `main_at_gate` (its outcome cells
+        written last, after any merge); outside the lock."""
+
+    def move(self, new: str, main_at_gate: str) -> None:
+        """The compare-and-swap of main from `main_at_gate` to `new`; under the lock. Raises LandFail on refusal."""
+
+    def rerun(self, main_at_gate: str, main_now: str) -> None:
+        """Main moved: drop the outcome commit, merge `main_now` into the code-only candidate and rerun every member's
+        own ids with the selector's set for main_at_gate..main_now (regate); outside the lock. LandFail when red."""
+
+
+class Swap:
+    """A candidate fixed before the lock (a polish, a reprove, drive's polish revert): nothing to rerun, so a moved
+    main refuses it, as today."""
+
+    def __init__(self, repo, main, new):
+        self.repo, self.main, self.new = repo, main, new
+
+    def commit(self, main_at_gate):
+        return self.new
+
+    def move(self, new, main_at_gate):
+        advance(self.repo, self.main, new, main_at_gate)
+
+    def rerun(self, main_at_gate, main_now):
+        raise LandFail(f"{self.main} moved during land")
+
+
+@dataclass(frozen=True)
+class Advanced:
+    sha: str  # main now
+    main_at_gate: str  # the base the last rerun (or the gate) judged
+    reruns: int
+
+
+@contextmanager
+def main_lock(repo, held: bool, wait: float):
+    """.overhaul/lock for one compare-and-swap; a caller that already holds it (`held`) keeps it."""
+    if held:
+        yield
+        return
+    if not acquire_lock(repo, wait):
+        raise LandFail(f"lock held: .overhaul/lock ({lock_holder(repo)})")
+    try:
+        yield
+    finally:
+        release_lock(repo)
+
+
+def advance_main(repo, main, main_at_gate, landing: Landing, held=False, wait=600.0,
+                 tries=MAIN_TRIES) -> Advanced:
+    """The one code that moves main on the skill path, for batch lands and plan fixes alike (PB9b, ruling H4 part 5).
+    Under the main lock: main still at `main_at_gate` advances by compare-and-swap (seconds). Main moved: the lock
+    is released, the landing reruns on the merged tree outside it, and the swap is tried again from the new base.
+    No gate runs under the lock unless the caller already holds it (`held`: today's plain land). Runs only on
+    `[harness] main_host` when one is set."""
+    want = remote.main_host(main_conf(repo, main))
+    if not remote.is_main_host(want):
+        raise NotMainHost(remote.this_host(), want)
+    for n in range(tries):
+        new = landing.commit(main_at_gate)
+        with main_lock(repo, held, wait):
+            now = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
+            if now == main_at_gate:
+                landing.move(new, main_at_gate)
+                return Advanced(new, main_at_gate, n)
+        landing.rerun(main_at_gate, now)
+        main_at_gate = now
+    raise MainKeptMoving(main, tries)
+
+
 def land(repo, fid, main, timeout):
     """The whole land under the caller's lock: gate, then commit and fast-forward."""
     return commit_land(repo, gate_branch(repo, fid, main, timeout), main, timeout)
@@ -1454,20 +1555,57 @@ def unit_flake(ctx, cmd, output, timeout):
     return flake_on_main(ctx, name, path, "", unit_test_cmd(cmd, name), timeout)
 
 
-def commit_land(repo, ctx, main, timeout):
-    """Step 6 under the lock. When main has not moved and nothing was stacked, the gated tree lands as is. When
-    main moved, main is merged in: if every stacked function landed and nothing else did, the tree equals the gated
-    one (FUNCTIONS.md aside) and no gate reruns; otherwise the branch is merged with main afresh and gated again.
-    main only fast-forwards, and only to a tree the gate passed."""
+def commit_land(repo, ctx, main, timeout, held=True):
+    """Step 6: main moves once, through advance_main (the one moved-main rule). When main has not moved and nothing was
+    stacked, the gated tree lands as is. When main moved (or the gate stood on stacked branches), the row's RowCandidate
+    merges main in: if every stacked function landed and nothing else did, the tree equals the gated one (FUNCTIONS.md
+    aside) and no gate reruns; otherwise it is gated again (regate). main only fast-forwards, and only to a tree a gate
+    passed. held: the caller holds the main lock for the whole land (a plain land); else advance_main takes it for
+    the compare-and-swap alone and every rerun runs outside it (main_stacked)."""
     wt, fpath, fid, branch = ctx["wt"], ctx["fpath"], ctx["fid"], ctx["branch"]
-    cur = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
-    if cur != ctx["main_sha"] or ctx["stacked"]:
-        now = parse_functions(git(repo, "show", f"{cur}:{fpath}").stdout)
+    landing = RowCandidate(repo, ctx, main, timeout)
+    if ctx["stacked"]:  # the gated tree carried stacked code: it never lands as gated
+        landing.rerun(ctx["main_sha"], git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip())
+    new = advance_main(repo, main, ctx["main_sha"], landing, held=held, wait=timeout).sha
+    try:
+        advance(repo, branch, new, ctx["fn_sha"])
+    except LandFail:
+        pass  # main has landed; a busy builder worktree keeps its branch where it is
+    return LandOutcome(new, landing.rows, proven_cells(wt, fpath))
+
+
+class RowCandidate(Swap):  # its move: Swap's compare-and-swap of main
+    """A row land's three steps for advance_main. The candidate is code only (`code`, the gated tree); its outcome
+    commit is written on top of it by commit() and dropped by rerun() before main is merged in.
+    Seam (A PB18, ruling H1): the outcome cells come from write_proven today; stack.mark with settle, over the merged
+    table and the rerun's by-id report only, with ready_held recomputed before the rerun, replaces it."""
+
+    def __init__(self, repo, ctx, main, timeout):
+        self.repo, self.ctx, self.main, self.timeout = repo, ctx, main, timeout
+        self.code = git(ctx["wt"], "rev-parse", "HEAD").stdout.strip()
+        self.rows = ()
+
+    def commit(self, main_at_gate):
+        ctx, wt = self.ctx, self.ctx["wt"]
+        git(wt, "checkout", "-q", "--detach", self.code)
+        fid = ctx["fid"]
+        self.rows = write_proven(wt, ctx["fpath"], landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)],
+                                                               ctx["proof"], ctx["bar"], ctx["results"]))
+        stage_index(wt, ctx.get("apath", "spec/ARCHITECTURE.md"))
+        git(wt, "commit", "-q", "--allow-empty", "-m", landing_subject(fid, self.rows))
+        return git(wt, "rev-parse", "HEAD").stdout.strip()
+
+    def rerun(self, main_at_gate, main_now):
+        """Merge main_now into the code-only candidate and judge the merged tree: no gate when it equals the gated
+        one (stacked rows that all landed), else `regate` (the one rerun) for main_at_gate..main_now."""
+        repo, ctx, main = self.repo, self.ctx, self.main
+        wt, fpath, fid, branch = ctx["wt"], ctx["fpath"], ctx["fid"], ctx["branch"]
+        now = parse_functions(git(repo, "show", f"{main_now}:{fpath}").stdout)
         if now.get(fid, {}).get("status") == PROVEN:
             raise LandFail(f"function {fid} already proven")
         ok = stack_ok(ctx["rows"], now, ctx["stacked"])
         git(wt, "checkout", "-q", "--detach", ctx["gated"] if ok else ctx["fn_sha"])
-        merged = git(wt, "merge", "-q", "--no-edit", "-m", f"land {fid}: merge {main} into {branch}", cur,
+        merged = git(wt, "merge", "-q", "--no-edit", "-m", f"land {fid}: merge {main} into {branch}", main_now,
                      check=False)
         if merged.returncode != 0:
             git(wt, "merge", "--abort", check=False)
@@ -1475,27 +1613,15 @@ def commit_land(repo, ctx, main, timeout):
         same = ok and git(wt, "diff", "--quiet", ctx["gated"], "HEAD", "--", ".", f":(exclude){fpath}",
                                 f":(exclude){index_api.INDEX_DIR}", f":(exclude){index_api.SUMMARY}",
                                 check=False).returncode == 0
-        ctx["regated"] = not same
-        if not same:  # main moved by something the gate did not see: judge and gate the real tree, under the lock
-            ctx["main_now"] = cur
-            ctx["bar"] = judge_gate(repo, cur, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid, ctx["apath"])
-            ctx["held"] = landed_held(repo, cur, now, fpath) - {fid}
-            regate(repo, ctx, cur, now, timeout)
-        ctx["main_sha"] = cur
-
-    # The land commit: the outcome's proven cells (none for a held row), then main and the branch fast-forward to it
-    main_sha, fn_sha = ctx["main_sha"], ctx["fn_sha"]
-    rows = write_proven(wt, fpath, landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)], ctx["proof"],
-                                               ctx["bar"], ctx["results"]))
-    stage_index(wt, ctx.get("apath", "spec/ARCHITECTURE.md"))
-    git(wt, "commit", "-q", "--allow-empty", "-m", landing_subject(fid, rows))
-    new = git(wt, "rev-parse", "HEAD").stdout.strip()
-    advance(repo, main, new, main_sha)
-    try:
-        advance(repo, branch, new, fn_sha)
-    except LandFail:
-        pass  # main has landed; a busy builder worktree keeps its branch where it is
-    return LandOutcome(new, rows, proven_cells(wt, fpath))
+        ctx["regated"] = ctx.get("regated", False) or not same
+        if not same:  # main moved by something the gate did not see: judge and gate the real tree
+            ctx["main_now"] = main_now
+            ctx["bar"] = judge_gate(repo, main_now, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid,
+                                    ctx["apath"])
+            ctx["held"] = landed_held(repo, main_now, now, fpath) - {fid}
+            regate(repo, ctx, main_now, now, self.timeout)
+        ctx["main_sha"] = main_now
+        ctx["gated"] = self.code = git(wt, "rev-parse", "HEAD").stdout.strip()
 
 
 def stack_ok(before: dict, after: dict, stacked) -> bool:
@@ -1591,7 +1717,7 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
         git(wt, "commit", "-q", "-m", f"polish {fid}: regenerate INDEX" + (f"; proven {' '.join(proven)}" if proven
                                                                            else ""))
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
-    advance(repo, main, new, main_sha)
+    advance_main(repo, main, main_sha, Swap(repo, main, new), held=True)
     return LandOutcome(new, out, proven_cells(wt, fpath))
 
 
@@ -1631,7 +1757,7 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     why = f" (evidence {evidence})" if evidence else ""
     git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}{why}")
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
-    advance(repo, main, new, main_sha)
+    advance_main(repo, main, main_sha, Swap(repo, main, new), held=True)
     return LandOutcome(new, out, proven_cells(wt, fpath))
 
 
@@ -1849,26 +1975,47 @@ def main_stacked(repo, a, stack):
     t0 = time.monotonic()
     wait_stack(repo, a.main, functions_path(repo, a.main), stack if ctx is None else ctx["stacked"], log_at,
                a.timeout)
-    if not acquire_lock(repo, a.timeout):
-        print("lock held: .overhaul/lock")
-        return 1
     pause_budget(time.monotonic() - t0)
 
     def step():
         if failed is not None:
             raise failed
-        if ctx is None:
-            return land(repo, a.fid, a.main, a.timeout), " (stacked gate failed; gated alone on the new main)"
-        outcome = commit_land(repo, ctx, a.main, a.timeout)
+        if ctx is None:  # a plain land: gated under the main lock on main as it is then
+            with main_lock(repo, False, a.timeout):
+                return land(repo, a.fid, a.main, a.timeout), " (stacked gate failed; gated alone on the new main)"
+        outcome = commit_land(repo, ctx, a.main, a.timeout, held=False)  # the lock for the swap alone (advance_main)
         how = (f"regated on the new main, {ctx.get('regate', '')}" if ctx.get("regated") else "no second gate")
         if not stack:
             return outcome, f" (parallel, {how})"
         return outcome, f" (stacked on {', '.join(ctx['stacked']) or 'nothing'}, {how})"
-    return finish(repo, a, start, step)
+    return finish(repo, a, start, step, locked=False)
 
 
-def finish(repo, a, start, step):
-    """Run `step` (the land) under the held lock, record state.json and log.jsonl, then release the lock."""
+def run_step(a, step):
+    """(ok, detail, event, outcome) of `step` (the land): any failure is one reason line, main untouched."""
+    try:
+        outcome, *note = step()
+        own = next((r.state for r in outcome.rows if r.row == a.fid), None)
+        held = f" (held {own.held_why.value}: {', '.join(own.names)[:300]})" if own and own.status == HELD else ""
+        return True, f"{a.main} -> {outcome.sha[:12]}" + "".join(note) + held, "land_fail", outcome
+    except LandTimeout as e:
+        return False, str(e), "land_timeout", None
+    except LandFail as e:
+        return False, str(e), "land_fail", None
+    except Exception as e:  # noqa: BLE001 - any crash is one reason line, main untouched
+        return False, f"land error: {type(e).__name__}: {e}", "land_fail", None
+
+
+def finish(repo, a, start, step, locked=True):
+    """Run `step` (the land), record state.json and log.jsonl under the main lock, then release it. locked: the
+    caller took the lock for the whole land; else the step takes it only to move main (advance_main) and finish
+    takes it after, for the state write alone."""
+    ran = None
+    if not locked:
+        ran = run_step(a, step)
+        if not acquire_lock(repo, a.timeout):  # main may have moved: the state write waits for the lock, never skips it
+            print(f"lock held: .overhaul/lock ({lock_holder(repo)}); {ran[1]}")
+            return 1
     try:
         spath = state_path(repo)
         try:
@@ -1876,18 +2023,7 @@ def finish(repo, a, start, step):
         except (OSError, ValueError) as e:
             print(f"state.json unreadable: {e}")
             return 1
-        event = "land_fail"
-        try:
-            outcome, *note = step()
-            own = next((r.state for r in outcome.rows if r.row == a.fid), None)
-            held = f" (held {own.held_why.value}: {', '.join(own.names)[:300]})" if own and own.status == HELD else ""
-            ok, detail = True, f"{a.main} -> {outcome.sha[:12]}" + "".join(note) + held
-        except LandTimeout as e:
-            ok, detail, event = False, str(e), "land_timeout"
-        except LandFail as e:
-            ok, detail = False, str(e)
-        except Exception as e:  # noqa: BLE001 - any crash is one reason line, main untouched
-            ok, detail = False, f"land error: {type(e).__name__}: {e}"
+        ok, detail, event, outcome = ran or run_step(a, step)
         entry = state["functions"].setdefault(a.fid, {"status": "planned", "attempts": 0})
         entry.setdefault("attempts", 0)
         entry.update(branch=f"fn/{a.fid}", updated=now_iso(), last_reason="" if ok else detail)

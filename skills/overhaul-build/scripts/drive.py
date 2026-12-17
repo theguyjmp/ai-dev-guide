@@ -3165,7 +3165,8 @@ class Driver(mainred.MainRed):
         try:
             tree = git(self.repo, "rev-parse", f"{good}^{{tree}}").strip()
             new = git(self.repo, "commit-tree", tree, "-p", head, "-m", message).strip()
-            land_mod.advance(str(self.repo), self.main, new, head)
+            land_mod.advance_main(str(self.repo), self.main, head, land_mod.Swap(str(self.repo), self.main, new),
+                                  held=True)
             return True
         except (DriveError, land_mod.LandFail) as e:
             self.say(f"polish revert failed: {e}")

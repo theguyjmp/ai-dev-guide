@@ -34,6 +34,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -304,6 +305,25 @@ def host_main(job):
             print(f"no host log {job['log']}: {e}")
         return 0
     return host_build(job)
+
+
+# ---- which host moves main (PB9b, M8) ------------------------------------------------------------------------------
+
+def this_host() -> str:
+    """This machine's host name, as `[harness] main_host` names it (compared ignoring case)."""
+    return platform.node()
+
+
+def main_host(conf: Mapping) -> str:
+    """overhaul.toml's `[harness] main_host`: the one host where main moves (land.advance_main). '' when unset: main
+    moves on the hub, wherever drive runs. No host is hard-coded. PB17a's host loader replaces this read."""
+    v = (conf.get("harness") or {}).get("main_host") if isinstance(conf.get("harness"), Mapping) else ""
+    return v.strip() if isinstance(v, str) else ""
+
+
+def is_main_host(want: str) -> bool:
+    """True when `want` (a main_host value) is unset or names this host."""
+    return not want or want.casefold() == this_host().casefold()
 
 
 # ---- host facts: stdlib only, so the probe runs from any host's kit (and inside the host program) -------------------
