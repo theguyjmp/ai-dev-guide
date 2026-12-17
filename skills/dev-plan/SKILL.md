@@ -52,13 +52,14 @@ NEW gets its own CLAUDE.md as overhaul-plan says; it points to prep/DECISIONS.md
 
 ### Step 7 (validate)
 Instead of plan_validate alone, run `py -3 ~/.claude/skills/dev-plan/scripts/fresh_check.py <NEW>` and fix until it
-reports 0 misses. It runs plan_validate.py `--run` and checks the feature map and LATER seams.
+reports 0 misses. It runs plan_validate.py `--run`, which includes the feasibility check of every row, and checks the feature map and LATER seams.
 On a desktop app whose acceptance drives the real keyboard, mouse or windows, say so in the report: the build will too.
 
 ### Step 8 (commit, report and handoff)
 1. Commit and push, then report in four lines as overhaul-plan says, with the repo URL.
 2. Then ask one AskUserQuestion: "Start the build now?" Options: "Yes, start the build", "Not yet".
 3. On yes, invoke the dev-build skill in this same main chat. On not yet, write FLEET/PLAN-STATE.md and stop.
+4. The hand-off names the flow: all rows build at once against stubs (`[harness] stacked_starts = "stubs"`, no phase barrier), reviews run in parallel and reviewed rows land in batches.
 
 ## Never (in addition to overhaul-plan's)
 - Put a later or maybe function into FUNCTIONS.md, or plan its build.
