@@ -911,6 +911,87 @@ def functions_at(repo, rev: str) -> str:
     return str((toml_at(repo, rev, "overhaul.toml").get("paths") or {}).get("functions") or "spec/FUNCTIONS.md")
 
 
+class Ratchet(StrEnum):
+    """How a ratcheted overhaul.toml setting may move between base and head."""
+    SWITCH = "switch"  # "off" or "on"; on to off only through an added ruling's `switch-off:` line
+    RISING = "rising"  # a whole number that never falls
+
+
+@dataclass(frozen=True)
+class Setting:
+    table: str
+    key: str
+    ratchet: Ratchet
+    default: bool | int
+    floor: int = 0  # RISING only: the least value a repo may set
+
+    @property
+    def name(self) -> str:
+        return f"{self.table}.{self.key}"
+
+
+# Every ratcheted setting (function-tags section 5); a new switch or floor is one row here and its red case.
+SETTINGS = (Setting("tags", "gate", Ratchet.SWITCH, False), Setting("tags", "recall", Ratchet.SWITCH, False),
+            Setting("guard", "fence", Ratchet.SWITCH, False), Setting("tags", "min_tags", Ratchet.RISING, 8, 5))
+SWITCH_WORDS = {"off": False, "on": True}
+SWITCH_OFF = re.compile(r"^switch-off: ([a-z_]+\.[a-z_]+) \S", re.M)  # a ruling's line allowing one on-to-off flip
+RULINGS = "notes/rulings/"
+
+
+class SettingError(JudgeConfigError):
+    """A ratcheted setting of overhaul.toml holds a value its kind refuses; the message names `table.key`."""
+
+
+def setting(conf: Mapping, table: str, key: str) -> bool | int:
+    """The value of the ratcheted setting `table.key` (a SETTINGS row) in a parsed overhaul.toml: a switch as a bool
+    ("on" / "off", default off), a rising number as an int (default and floor from its row). SettingError otherwise.
+    Tags: config.file, config.default, config.flag, config.limit, parse.toml, parse.validate, error.refuse, config"""
+    row = next((s for s in SETTINGS if (s.table, s.key) == (table, key)), None)
+    if row is None:
+        raise SettingError(f"{table}.{key} is no ratcheted setting (anchors.SETTINGS)")
+    sect = conf.get(table, {})
+    if not isinstance(sect, Mapping):
+        raise SettingError(f"[{table}] is not a table")
+    if key not in sect:
+        return row.default
+    value = sect[key]
+    if row.ratchet is Ratchet.SWITCH:
+        if not isinstance(value, str) or value not in SWITCH_WORDS:
+            raise SettingError(f"[{table}] {key} = {value!r}: a switch is \"on\" or \"off\"")
+        return SWITCH_WORDS[value]
+    if type(value) is not int or value < row.floor:
+        raise SettingError(f"[{table}] {key} = {value!r}: a whole number of at least {row.floor}")
+    return value
+
+
+def ratchet_problems(base: Mapping, head: Mapping, allowed: frozenset[str] = frozenset()) -> list[str]:
+    """Why head's ratcheted settings may not follow base's (parsed overhaul.toml texts): a switch turned off whose
+    `table.key` is not in `allowed` (the added rulings' switch-off lines), a rising number lowered, a bad value.
+    Tags: config.version, config.policy, config.flag, config.limit, vcs.diff, error.refuse, security.guard, config"""
+    problems = []
+    for s in SETTINGS:
+        try:
+            old, new = setting(base, s.table, s.key), setting(head, s.table, s.key)
+        except SettingError as e:
+            problems.append(f"{s.name}: {e}")
+            continue
+        if s.ratchet is Ratchet.SWITCH and old and not new and s.name not in allowed:
+            problems.append(f"{s.name} turned off without a ruling: add one under {RULINGS} with the line "
+                            f"`switch-off: {s.name} <why>`")
+        if s.ratchet is Ratchet.RISING and new < old:
+            problems.append(f"{s.name} {old} -> {new}: it only rises")
+    return problems
+
+
+def switch_ratchet(repo, base: str, head: str) -> list[str]:
+    """The one switch ratchet (land.py and the doors run it whatever the switches say): ratchet_problems between
+    overhaul.toml at `base` and at `head`, a switch-off allowed only by a ruling file added under notes/rulings/.
+    Tags: config.version, config.policy, config.flag, vcs.diff, vcs.commit, error.refuse, security.guard, build.ci"""
+    added = git_checked(repo, "diff", "--name-only", "--diff-filter=A", base, head, "--", RULINGS).split()
+    allowed = frozenset(m for p in added for m in SWITCH_OFF.findall(show_at(repo, head, p) or ""))
+    return ratchet_problems(toml_at(repo, base, "overhaul.toml"), toml_at(repo, head, "overhaul.toml"), allowed)
+
+
 def shrink_entry(line: str) -> tuple[str, int] | None:
     """(key, count) of a shrink-only list's `key count` line (no line ending), None for a comment or any other line:
     the one parser of the grammar (harness.list_entry delegates here)."""

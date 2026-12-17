@@ -223,7 +223,8 @@ class RatchetTest(unittest.TestCase):
 
     def test_a_ruling_with_a_switch_off_line_allows_it(self):
         base = commit(self.repo, {"overhaul.toml": '[tags]\ngate = "on"\nrecall = "on"\n'})
-        head = commit(self.repo, {"overhaul.toml": "", "notes/rulings/rollback.md": "switch-off: tags.gate the revert\n"})
+        ruling = "switch-off: tags.gate the revert\n"
+        head = commit(self.repo, {"overhaul.toml": "", "notes/rulings/rollback.md": ruling})
         problems = anchors.switch_ratchet(self.repo, base, head)
         self.assertEqual([("tags.recall" in p) for p in problems], [True])
 
