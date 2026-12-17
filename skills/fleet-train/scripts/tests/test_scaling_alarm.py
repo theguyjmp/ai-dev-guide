@@ -17,17 +17,17 @@ from testcheck import check, done  # noqa: E402
 
 
 now = 100_000.0
-pushes = [{"event": "push", "t": now - 1800 * k} for k in range(1, 13)]
-steady = pushes + [{"event": "verified", "t": now - 1800 * k, "pushes": 4} for k in range(1, 12)]
+pushes = [{"event": "push", "ts": now - 1800 * k} for k in range(1, 13)]
+steady = pushes + [{"event": "verified", "ts": now - 1800 * k, "pushes": 4} for k in range(1, 12)]
 check("a line that verifies about a push per session-hour, with no long gap, raises nothing",
       beat_alarms.scaling(steady, 10, now) == [], beat_alarms.scaling(steady, 10, now))
-slow = pushes + [{"event": "verified", "t": now - 5 * 3600, "pushes": 2}]
+slow = pushes + [{"event": "verified", "ts": now - 5 * 3600, "pushes": 2}]
 got = beat_alarms.scaling(slow, 39, now)
 check("39 sessions and 2 pushes verified in 6 h raise SCALING naming the design cause, not the stall",
       len(got) == 1 and got[0].startswith("SCALING 2 of 12 pushes verified") and "design cause" in got[0]
       and "5.0 h" in got[0], got)
 check("no push in the window raises nothing (a quiet project is not slow)",
-      beat_alarms.scaling([{"event": "verified", "t": now - 60, "pushes": 1}], 0, now) == [])
+      beat_alarms.scaling([{"event": "verified", "ts": now - 60, "pushes": 1}], 0, now) == [])
 src = (Path(beat_alarms.__file__).parent / "trunk.py").read_text(encoding="utf-8")
 check("trunk.py logs each verified move it makes", '_event("verified", sha=sha, pushes=size' in src)
 done()
