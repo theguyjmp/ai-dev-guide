@@ -114,9 +114,11 @@ your files by importing the existing copy:
    main and reruns the gate again before review. Do not push, do not switch branches, do not touch any other
    worktree or the main checkout.
    Code that calls a dependency still raising NotImplementedError (Rust: `todo!()` or `unimplemented!()`) builds
-   against its stub's signature and docstring; do not implement another function's stub.
+   against its stub's signature and docstring; do not implement another function's stub. When your acceptance goes
+   red at a stacked dependency's stub marker (the stub's own panic or NotImplementedError site), that red is the
+   required red: the engine records it and sends the row on to review, so commit and finish.
 9. If the acceptance test, or a proven test of rule 6 (b), fails because code OUTSIDE the allowed paths is
-   wrong (a landed dependency's bug, not a stub), do not work around it and do not edit it. Prove it with the failing test output, then end your
+   wrong (a landed dependency's bug, never a stub's marker), do not work around it and do not edit it. Prove it with the failing test output, then end your
    final message with a third line `BLOCKED-BY: <path>:<line> <the input, the wrong result, the right result>`.
    drive.py sends that defect to the owning module's fix pass and rebuilds this function after it lands; the
    attempt is not counted.
