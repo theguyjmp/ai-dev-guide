@@ -1,0 +1,319 @@
+"""vocab.py: the controlled vocabulary, the one owner of search terms and query expansion (function-tags section 2).
+
+The base file is overhaul-build/vocabulary.toml (shared by every project); a project may add spec/vocabulary.toml.
+One table per concept, its id the stable dotted path of the table header:
+
+    [math.transform.rotate]
+    label = "rotate"
+    synonyms = ["rotation", "spin", "turn", "revolve"]
+    narrower = []          # ids one level more specific; the only parent-to-child edge
+    shared = []            # terms this concept also holds although another concept owns them
+
+A category is a top-level id. Every term (label or synonym) must be one search word as index_api.words makes it
+(the one tokenizer: lower case, stop words out, a plural `s` cut), so "roll back" or "new" is refused, not lost.
+Validation refuses, naming the ids: a table with no label or an unknown key, an id segment outside [a-z][a-z0-9_]*,
+a term held by two concepts unless every holder but one lists it in `shared`, a `shared` term no other concept
+holds, a narrower id that does not exist, a cycle, a concept not reachable from a category. The extension may add
+concepts, synonyms, narrower ids and shared terms; it never removes anything, and a label different from the base's
+is refused as a rename of a base id.
+
+expand(words) maps each query word (index_api.words output) to every word it reaches: the word itself at 1.0
+(typed), each concept's label and synonyms that hold it at 1.0 (synonym), its narrower concepts' terms at 0.7
+(narrower), its parents' terms at 0.4 (broader). A word that is no term comes back in `gaps`. Tags store concept
+ids, never their terms, so a vocabulary edit needs no re-tag; `vocab_hash` versions the merged tables.
+
+    py -3 vocab.py [repo]    validate the merged vocabulary; exit 1 with every problem
+"""
+import functools
+import hashlib
+import json
+import re
+import sys
+import tomllib
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from types import MappingProxyType
+
+import index_api
+
+BASE = Path(__file__).resolve().parents[1] / "vocabulary.toml"
+EXTENSION = Path("spec") / "vocabulary.toml"
+FIELDS = ("label", "synonyms", "narrower", "shared")
+SEGMENT = re.compile(r"[a-z][a-z0-9_]*\Z")
+
+
+class VocabError(ValueError):
+    """The vocabulary is malformed; `problems` holds one line per finding."""
+
+    def __init__(self, problems: Iterable[str]):
+        self.problems = tuple(problems)
+        super().__init__("vocabulary refused:\n  " + "\n  ".join(self.problems))
+
+
+class Via(StrEnum):
+    TYPED = "typed"
+    SYNONYM = "synonym"
+    NARROWER = "narrower"
+    BROADER = "broader"
+
+
+WEIGHT = {Via.TYPED: 1.0, Via.SYNONYM: 1.0, Via.NARROWER: 0.7, Via.BROADER: 0.4}
+PRECEDENCE = tuple(Via)  # at equal weight the earlier way wins
+
+
+@dataclass(frozen=True)
+class Concept:
+    id: str
+    label: str
+    synonyms: tuple[str, ...]  # sorted, the label excluded
+    narrower: tuple[str, ...]  # sorted ids
+
+    @property
+    def terms(self) -> tuple[str, ...]:
+        return (self.label, *self.synonyms)
+
+
+@dataclass(frozen=True)
+class Vocabulary:
+    concepts: Mapping[str, Concept]
+    by_term: Mapping[str, tuple[str, ...]]  # term -> sorted ids of the concepts holding it
+    broader: Mapping[str, tuple[str, ...]]  # id -> sorted ids listing it as narrower
+    hash: str
+
+    @property
+    def categories(self) -> tuple[str, ...]:
+        return tuple(sorted(c for c in self.concepts if "." not in c))
+
+    def below(self, cid: str) -> tuple[str, ...]:
+        """Every concept reachable from `cid` through narrower edges, itself excluded, sorted."""
+        seen, todo = set(), list(self.concepts[cid].narrower)
+        while todo:
+            n = todo.pop()
+            if n not in seen:
+                seen.add(n)
+                todo.extend(self.concepts[n].narrower)
+        return tuple(sorted(seen))
+
+
+@dataclass(frozen=True)
+class Hit:
+    weight: float
+    via: Via
+    concept: str | None  # the concept whose term this word is; None for a typed gap word
+
+
+@dataclass(frozen=True)
+class Expansion:
+    hits: Mapping[str, Hit]  # word -> its best hit, in the order first reached
+    gaps: tuple[str, ...]  # query words that are no term of any concept, in query order
+
+
+@dataclass
+class _Raw:
+    """One table as read, before normalization; merged across the base and the extension."""
+    label: str | None = None
+    synonyms: tuple[str, ...] = ()
+    narrower: tuple[str, ...] = ()
+    shared: tuple[str, ...] = ()
+
+
+def _tables(doc: Mapping, prefix: str, out: dict[str, _Raw], problems: list[str]) -> None:
+    """Flatten nested TOML tables into id -> _Raw."""
+    for key, val in doc.items():
+        cid = f"{prefix}.{key}" if prefix else key
+        if isinstance(val, Mapping):
+            if not SEGMENT.match(key):
+                problems.append(f"{cid}: id segment {key!r} is not [a-z][a-z0-9_]*")
+            out[cid] = _Raw()
+            _tables(val, cid, out, problems)
+            continue
+        if not prefix or key not in FIELDS:
+            problems.append(f"{prefix or '<top>'}: unknown key {key!r} (keys: {', '.join(FIELDS)}; a table is a concept)")
+            continue
+        raw = out[prefix]
+        if key == "label":
+            if not isinstance(val, str):
+                problems.append(f"{prefix}: label is not a string")
+            else:
+                raw.label = val
+        elif not isinstance(val, list) or not all(isinstance(v, str) for v in val):
+            problems.append(f"{prefix}: {key} is not a list of strings")
+        else:
+            setattr(raw, key, tuple(val))
+
+
+def _merge(base: dict[str, _Raw], ext: dict[str, _Raw], problems: list[str]) -> dict[str, _Raw]:
+    out = {cid: _Raw(r.label, r.synonyms, r.narrower, r.shared) for cid, r in base.items()}
+    for cid, r in ext.items():
+        if cid not in out:
+            out[cid] = r
+            continue
+        have = out[cid]
+        if r.label is not None and r.label != have.label:
+            problems.append(f"{cid}: the extension renames a base id (label {have.label!r} -> {r.label!r})")
+        have.synonyms += r.synonyms
+        have.narrower += r.narrower
+        have.shared += r.shared
+    return out
+
+
+def _word(cid: str, term: str, problems: list[str]) -> str | None:
+    got = index_api.words(term)
+    if len(got) != 1 or index_api.words(got[0]) != got:  # stable: "refs" cuts to the stop word "ref"
+        problems.append(f"{cid}: term {term!r} is not one search word (index_api.words gives {got})")
+        return None
+    return got[0]
+
+
+def _concepts(raws: Mapping[str, _Raw], problems: list[str]) -> tuple[dict[str, Concept], dict[str, set[str]]]:
+    concepts, shared = {}, {}
+    for cid, r in sorted(raws.items()):
+        if r.label is None:
+            problems.append(f"{cid}: no label")
+            continue
+        label = _word(cid, r.label, problems)
+        syns = {w for t in r.synonyms if (w := _word(cid, t, problems))}
+        shared[cid] = {w for t in r.shared if (w := _word(cid, t, problems))}
+        if label:
+            syns.discard(label)
+            concepts[cid] = Concept(cid, label, tuple(sorted(syns)), tuple(sorted(set(r.narrower))))
+    return concepts, shared
+
+
+def _check_terms(concepts: Mapping[str, Concept], shared: Mapping[str, set[str]], problems: list[str]) -> dict:
+    by_term: dict[str, list[str]] = {}
+    for c in concepts.values():
+        for t in c.terms:
+            by_term.setdefault(t, []).append(c.id)
+    for t, ids in sorted(by_term.items()):
+        owners = [cid for cid in ids if t not in shared.get(cid, ())]
+        if len(ids) > 1 and len(owners) != 1:
+            problems.append(f"term {t!r} is held by {', '.join(ids)}: every holder but one lists it in shared")
+    for cid, terms in sorted(shared.items()):
+        for t in sorted(terms):
+            if cid in concepts and (t not in concepts[cid].terms or len(by_term.get(t, ())) < 2):
+                problems.append(f"{cid}: shared term {t!r} is not a term both it and another concept hold")
+    return {t: tuple(sorted(ids)) for t, ids in by_term.items()}
+
+
+def _check_graph(concepts: Mapping[str, Concept], problems: list[str]) -> dict[str, tuple[str, ...]]:
+    parents: dict[str, set[str]] = {cid: set() for cid in concepts}
+    for c in concepts.values():
+        for n in c.narrower:
+            if n in concepts:
+                parents[n].add(c.id)
+            else:
+                problems.append(f"{c.id}: narrower id {n!r} does not exist")
+    state: dict[str, int] = {}  # 1 on the walk, 2 done
+
+    def walk(cid: str, path: list[str]) -> None:
+        state[cid] = 1
+        for n in concepts[cid].narrower:
+            if state.get(n) == 1:
+                problems.append("narrower cycle: " + " -> ".join(path[path.index(n):] + [n]))
+            elif n in concepts and n not in state:
+                walk(n, path + [n])
+        state[cid] = 2
+
+    for cid in sorted(concepts):
+        if cid not in state:
+            walk(cid, [cid])
+    reached, todo = set(), [c for c in concepts if "." not in c]
+    while todo:
+        cid = todo.pop()
+        if cid not in reached:
+            reached.add(cid)
+            todo.extend(n for n in concepts[cid].narrower if n in concepts)
+    for cid in sorted(set(concepts) - reached):
+        problems.append(f"{cid}: not reachable from a category (no concept lists it in narrower)")
+    return {cid: tuple(sorted(ps)) for cid, ps in parents.items()}
+
+
+def _digest(concepts: Mapping[str, Concept]) -> str:
+    rows = [[c.id, c.label, list(c.synonyms), list(c.narrower)] for _, c in sorted(concepts.items())]
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+
+def build(base: Mapping, extension: Mapping | None = None) -> Vocabulary:
+    """The validated Vocabulary from parsed TOML documents; VocabError lists every problem."""
+    problems: list[str] = []
+    raw_base: dict[str, _Raw] = {}
+    _tables(base, "", raw_base, problems)
+    raws = raw_base
+    if extension:
+        raw_ext: dict[str, _Raw] = {}
+        _tables(extension, "", raw_ext, problems)
+        raws = _merge(raw_base, raw_ext, problems)
+    concepts, shared = _concepts(raws, problems)
+    by_term = _check_terms(concepts, shared, problems)
+    broader = _check_graph(concepts, problems)
+    if problems:
+        raise VocabError(problems)
+    return Vocabulary(MappingProxyType(concepts), MappingProxyType(by_term), MappingProxyType(broader),
+                      _digest(concepts))
+
+
+def _read(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise VocabError([f"{path}: {e}"]) from e
+
+
+@functools.cache
+def _load(extension: Path | None) -> Vocabulary:
+    return build(_read(BASE), _read(extension) if extension else None)
+
+
+def load(repo: str | Path | None = None) -> Vocabulary:
+    """The base vocabulary merged with `repo`'s spec/vocabulary.toml when it has one; loaded once per process."""
+    ext = Path(repo).resolve() / EXTENSION if repo is not None else None
+    return _load(ext if ext and ext.is_file() else None)
+
+
+def vocab_hash(repo: str | Path | None = None) -> str:
+    """sha256 of the merged, sorted tables: the version a TagSource records."""
+    return load(repo).hash
+
+
+def expand(words: Iterable[str], vocabulary: Vocabulary | None = None) -> Expansion:
+    """Every word the query words reach, each at its best weight; words that are no term come back in gaps."""
+    v = vocabulary or load()
+    hits: dict[str, Hit] = {}
+    gaps: list[str] = []
+
+    def put(word: str, via: Via, concept: str | None) -> None:
+        new, old = Hit(WEIGHT[via], via, concept), hits.get(word)
+        if old is None or (new.weight, -PRECEDENCE.index(via)) > (old.weight, -PRECEDENCE.index(old.via)):
+            hits[word] = new
+
+    for w in dict.fromkeys(words):
+        ids = v.by_term.get(w, ())
+        put(w, Via.TYPED, ids[0] if ids else None)
+        if not ids:
+            gaps.append(w)
+        for cid in ids:
+            for t in v.concepts[cid].terms:
+                put(t, Via.SYNONYM, cid)
+            for way, others in ((Via.NARROWER, v.concepts[cid].narrower), (Via.BROADER, v.broader[cid])):
+                for o in others:
+                    for t in v.concepts[o].terms:
+                        put(t, way, o)
+    return Expansion(MappingProxyType(hits), tuple(gaps))
+
+
+def main(argv: list[str]) -> int:
+    try:
+        v = load(argv[0] if argv else None)
+    except VocabError as e:
+        print(e)
+        return 1
+    print(f"vocabulary ok: {len(v.categories)} categories, {len(v.concepts)} concepts, {len(v.by_term)} terms, "
+          f"hash {v.hash[:12]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

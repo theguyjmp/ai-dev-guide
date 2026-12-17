@@ -1,0 +1,1594 @@
+# The base controlled vocabulary (vocab.py owns its reading, validation and expansion; function-tags section 2).
+# One table per concept: label, synonyms, narrower (child ids), shared (terms another concept owns). Every term is
+# one search word as index_api.words makes it. Grow it by a reviewed edit from the trace's top gap words; never
+# rename or remove an id (tags hold ids). Run `py -3 scripts/vocab.py` after an edit.
+
+# ---------------------------------------------------------------- geometry
+[geometry]
+label = "geometry"
+synonyms = ["geometric", "shape", "spatial", "topology", "topological"]
+narrower = ["geometry.point", "geometry.line", "geometry.curve", "geometry.arc", "geometry.surface",
+            "geometry.solid", "geometry.mesh", "geometry.tangent", "geometry.intersect", "geometry.distance",
+            "geometry.bound", "geometry.normal", "geometry.offset", "geometry.boolean", "geometry.polygon",
+            "geometry.grid", "geometry.edge"]
+
+[geometry.point]
+label = "point"
+synonyms = ["vertex", "vertice", "coordinate", "coord", "position", "location", "xyz"]
+
+[geometry.line]
+label = "line"
+synonyms = ["segment", "ray", "polyline", "linear", "straight", "colinear", "collinear"]
+
+[geometry.curve]
+label = "curve"
+synonyms = ["spline", "bezier", "nurbs", "bspline", "curvature", "curved", "parametric", "knot"]
+
+[geometry.arc]
+label = "arc"
+synonyms = ["circle", "circular", "radius", "radii", "diameter", "ellipse", "elliptical", "sweep"]
+
+[geometry.surface]
+label = "surface"
+synonyms = ["face", "patch", "plane", "planar", "sheet", "facet"]
+shared = ["patch"]
+
+[geometry.solid]
+label = "solid"
+synonyms = ["body", "brep", "volume", "volumetric", "manifold", "watertight", "closed"]
+
+[geometry.mesh]
+label = "mesh"
+synonyms = ["triangle", "triangulate", "triangulation", "tessellate", "tessellation", "quad", "stl", "obj"]
+
+[geometry.tangent]
+label = "tangent"
+synonyms = ["tangency", "touching", "tangential", "osculate", "smoothness", "continuity"]
+
+[geometry.intersect]
+label = "intersect"
+synonyms = ["intersection", "intersecting", "crossing", "overlap", "overlapping", "clash", "collide", "collision"]
+
+[geometry.distance]
+label = "distance"
+synonyms = ["measure", "measurement", "length", "proximity", "closest", "nearest", "gap", "spacing"]
+
+[geometry.bound]
+label = "bound"
+synonyms = ["bounding", "bbox", "aabb", "extent", "envelope", "box", "boundary", "containment"]
+
+[geometry.normal]
+label = "normal"
+synonyms = ["perpendicular", "orthogonal", "orientation", "facing", "winding"]
+
+[geometry.offset]
+label = "offset"
+synonyms = ["inset", "outset", "shell", "thicken", "thickness", "inflate", "deflate"]
+
+[geometry.boolean]
+label = "boolean"
+synonyms = ["union", "subtract", "subtraction", "difference", "csg", "cut", "fuse"]
+
+[geometry.polygon]
+label = "polygon"
+synonyms = ["polygonal", "contour", "outline", "loop", "winding", "hull", "convex", "concave"]
+shared = ["winding"]
+
+[geometry.grid]
+label = "grid"
+synonyms = ["lattice", "voxel", "cell", "raster", "snap", "spatialindex", "kdtree", "octree", "bvh"]
+
+[geometry.edge]
+label = "edge"
+synonyms = ["border", "rim", "seam", "crease", "silhouette"]
+
+# ---------------------------------------------------------------- math
+[math]
+label = "math"
+synonyms = ["mathematic", "numeric", "numerical", "arithmetic", "calculate", "calculation", "compute",
+            "computation", "algebra"]
+narrower = ["math.vector", "math.matrix", "math.transform", "math.angle", "math.quaternion", "math.interpolate",
+            "math.round", "math.clamp", "math.tolerance", "math.random", "math.statistic", "math.calculus",
+            "math.root", "math.unit"]
+
+[math.vector]
+label = "vector"
+synonyms = ["vec", "dot", "cross", "magnitude", "norm", "normalize", "normalized", "direction"]
+
+[math.matrix]
+label = "matrix"
+synonyms = ["matrice", "determinant", "inverse", "invert", "inversion", "transpose", "identity", "linalg"]
+
+[math.transform]
+label = "transform"
+synonyms = ["transformation", "transforming", "transformed", "affine", "placement", "pose", "frame"]
+shared = ["frame"]
+narrower = ["math.transform.rotate", "math.transform.scale", "math.transform.translate", "math.transform.mirror"]
+
+[math.transform.rotate]
+label = "rotate"
+synonyms = ["rotation", "rotating", "rotated", "spin", "spinning", "turn", "turning", "revolve", "revolution",
+            "orbit", "yaw", "pitch", "roll"]
+
+[math.transform.scale]
+label = "scale"
+synonyms = ["scaling", "scaled", "magnify", "shrink", "enlarge", "grow", "stretch"]
+
+[math.transform.translate]
+label = "translate"
+synonyms = ["translation", "translating", "translated", "shift", "shifting", "displace", "displacement", "move",
+            "moving", "nudge"]
+
+[math.transform.mirror]
+label = "mirror"
+synonyms = ["mirrored", "reflect", "reflection", "flip", "flipped", "symmetry", "symmetric"]
+
+[math.angle]
+label = "angle"
+synonyms = ["angular", "degree", "radian", "trig", "trigonometry", "sine", "sin", "cosine", "cos", "atan",
+            "atan2", "bearing", "heading"]
+shared = ["heading"]
+
+[math.quaternion]
+label = "quaternion"
+synonyms = ["quat", "euler", "slerp", "axisangle"]
+
+[math.interpolate]
+label = "interpolate"
+synonyms = ["interpolation", "interpolating", "lerp", "easing", "tween", "blend", "blending", "smoothstep"]
+
+[math.round]
+label = "round"
+synonyms = ["rounding", "rounded", "floor", "ceil", "ceiling", "truncate", "quantize", "quantization", "snapping"]
+
+[math.clamp]
+label = "clamp"
+synonyms = ["clamped", "clamping", "saturate", "bounded", "minmax", "restrict"]
+
+[math.tolerance]
+label = "tolerance"
+synonyms = ["epsilon", "approx", "approximate", "approximately", "fuzzy", "ulp", "precision", "nearly",
+            "almost"]
+
+[math.random]
+label = "random"
+synonyms = ["randomness", "randomize", "rng", "seed", "shuffle", "stochastic", "uniform", "jitter"]
+
+[math.statistic]
+label = "statistic"
+synonyms = ["stat", "mean", "average", "median", "variance", "deviation", "stddev", "percentile", "quantile",
+            "sum", "total", "aggregate"]
+
+[math.calculus]
+label = "calculus"
+synonyms = ["integral", "derivative", "differentiate", "differentiation", "gradient", "jacobian", "hessian",
+            "slope"]
+
+[math.root]
+label = "root"
+synonyms = ["roots", "bisection", "bisect", "zero", "zeros", "rootfind", "secant"]
+
+[math.unit]
+label = "unit"
+synonyms = ["units", "millimeter", "mm", "inch", "meter", "metric", "imperial", "convert", "conversion"]
+shared = ["metric"]
+
+# ---------------------------------------------------------------- solver
+[solver]
+label = "solver"
+synonyms = ["solving", "solved", "resolution", "numerical"]
+shared = ["numerical"]
+narrower = ["solver.constraint", "solver.equation", "solver.iterate", "solver.optimize", "solver.sparse",
+            "solver.residual", "solver.degenerate", "solver.variable", "solver.relax", "solver.anchor",
+            "solver.diagnose", "solver.graph"]
+
+[solver.constraint]
+label = "constraint"
+synonyms = ["constrain", "constrained", "constraining", "solve", "satisfy", "satisfaction", "satisfied", "dof",
+            "freedom", "relation", "coincident", "parallel", "concentric", "equal"]
+
+[solver.equation]
+label = "equation"
+synonyms = ["polynomial", "quadratic", "cubic", "linearize", "linearization", "system", "simultaneous"]
+
+[solver.iterate]
+label = "iterate"
+synonyms = ["iteration", "iterative", "converge", "convergence", "converged", "newton", "raphson", "step",
+            "stepping"]
+
+[solver.optimize]
+label = "optimize"
+synonyms = ["optimization", "optimizer", "optimise", "minimize", "minimization", "maximize", "objective",
+            "fitness", "descent", "levenberg", "marquardt"]
+
+[solver.sparse]
+label = "sparse"
+synonyms = ["factorize", "factorization", "decomposition", "decompose", "cholesky", "lu", "qr", "svd"]
+
+[solver.residual]
+label = "residual"
+synonyms = ["mismatch", "violation", "violated", "deficit", "unsatisfied"]
+
+[solver.degenerate]
+label = "degenerate"
+synonyms = ["singular", "singularity", "illposed", "overconstrained", "underconstrained", "redundant",
+            "inconsistent", "conflicting"]
+
+[solver.variable]
+label = "variable"
+synonyms = ["unknown", "unknowns", "dimension", "dimensional", "driving", "driven"]
+
+[solver.relax]
+label = "relax"
+synonyms = ["relaxation", "damping", "damped", "regularize", "regularization", "penalty", "soft"]
+
+[solver.anchor]
+label = "anchor"
+synonyms = ["anchored", "pin", "pinned", "ground", "grounded", "fixed", "immovable"]
+
+[solver.diagnose]
+label = "diagnose"
+synonyms = ["diagnosis", "diagnostic", "explain", "explanation", "why", "blame"]
+shared = ["blame"]
+
+[solver.graph]
+label = "graph"
+synonyms = ["cluster", "clustering", "dependency", "decouple", "subgraph", "topological"]
+shared = ["dependency", "topological"]
+
+# ---------------------------------------------------------------- io
+[io]
+label = "io"
+synonyms = ["inputoutput", "filesystem", "fs", "disk"]
+narrower = ["io.file", "io.path", "io.stream", "io.serialize", "io.temp", "io.flush", "io.archive", "io.lock",
+            "io.newline", "io.mmap"]
+
+[io.file]
+label = "file"
+synonyms = ["document", "doc"]
+narrower = ["io.file.save", "io.file.load", "io.file.delete", "io.file.copy", "io.file.move", "io.file.watch"]
+
+[io.file.save]
+label = "save"
+synonyms = ["saving", "saved", "write", "writing", "written", "persist", "persisting", "store", "storing",
+            "export", "exporting", "dump"]
+
+[io.file.load]
+label = "load"
+synonyms = ["loading", "loaded", "read", "reading", "open", "opening", "import", "importing", "slurp"]
+
+[io.file.delete]
+label = "delete"
+synonyms = ["deleting", "deleted", "remove", "removing", "removed", "unlink", "erase", "trash", "rm"]
+
+[io.file.copy]
+label = "copy"
+synonyms = ["copying", "copied", "cp", "replicate", "mirror", "sync"]
+shared = ["mirror"]
+
+[io.file.move]
+label = "rename"
+synonyms = ["renaming", "renamed", "relocate", "mv", "move"]
+shared = ["move"]
+
+[io.file.watch]
+label = "watch"
+synonyms = ["watcher", "watching", "inotify", "fsevent", "hotreload", "reload", "change"]
+shared = ["change"]
+
+[io.path]
+label = "path"
+synonyms = ["filename", "filepath", "directory", "folder", "dir", "dirname", "basename", "extension", "glob",
+            "cwd", "relative", "absolute"]
+
+[io.stream]
+label = "stream"
+synonyms = ["streaming", "reader", "writer", "chunk", "chunked", "bufread", "bufwriter", "sink", "source"]
+
+[io.serialize]
+label = "serialize"
+synonyms = ["serialization", "serialise", "deserialize", "deserialization", "marshal", "unmarshal", "serde",
+            "roundtrip", "encode", "decode"]
+
+[io.temp]
+label = "temp"
+synonyms = ["temporary", "tempfile", "tempdir", "scratch", "tmp", "scratchpad", "ephemeral"]
+
+[io.flush]
+label = "flush"
+synonyms = ["fsync", "durable", "durability", "atomic", "atomically", "commit"]
+shared = ["atomic", "commit"]
+
+[io.archive]
+label = "archive"
+synonyms = ["zip", "tar", "compress", "compression", "decompress", "unzip", "gzip", "zstd", "deflate", "inflate"]
+shared = ["deflate", "inflate"]
+
+[io.lock]
+label = "lockfile"
+synonyms = ["flock", "pidfile", "exclusive"]
+
+[io.newline]
+label = "newline"
+synonyms = ["bom", "crlf", "lf", "lineending", "eol", "linefeed"]
+
+[io.mmap]
+label = "mmap"
+synonyms = ["memmap", "mapped", "memorymap", "pagecache"]
+
+# ---------------------------------------------------------------- ui
+[ui]
+label = "ui"
+synonyms = ["gui", "interface", "frontend", "screen", "widget", "ux", "user"]
+narrower = ["ui.history", "ui.button", "ui.menu", "ui.dialog", "ui.layout", "ui.keyboard", "ui.mouse",
+            "ui.select", "ui.view", "ui.theme", "ui.form", "ui.notify", "ui.window", "ui.accessibility",
+            "ui.list"]
+
+[ui.history]
+label = "history"
+synonyms = ["timeline", "past", "previous"]
+narrower = ["ui.history.undo", "ui.history.redo"]
+
+[ui.history.undo]
+label = "undo"
+synonyms = ["undoing", "revert", "rollback", "history", "unapply"]
+shared = ["revert", "rollback", "history"]
+
+[ui.history.redo]
+label = "redo"
+synonyms = ["reapply", "repeat", "again"]
+
+[ui.button]
+label = "button"
+synonyms = ["click", "clicked", "press", "pressed", "tap", "action"]
+
+[ui.menu]
+label = "menu"
+synonyms = ["dropdown", "contextmenu", "toolbar", "ribbon", "submenu", "palette", "launcher"]
+
+[ui.dialog]
+label = "dialog"
+synonyms = ["modal", "popup", "popover", "confirm", "confirmation", "messagebox", "picker"]
+
+[ui.layout]
+label = "layout"
+synonyms = ["panel", "pane", "dock", "docking", "sidebar", "arrange", "flex", "flexbox", "splitter"]
+
+[ui.keyboard]
+label = "keyboard"
+synonyms = ["key", "hotkey", "shortcut", "keybinding", "keystroke", "keypress", "keymap", "accelerator"]
+
+[ui.mouse]
+label = "mouse"
+synonyms = ["cursor", "hover", "drag", "dragging", "drop", "wheel", "touch", "gesture", "trackpad"]
+
+[ui.select]
+label = "select"
+synonyms = ["selection", "selected", "pick", "picking", "picked", "highlight", "choose", "chosen", "focus"]
+
+[ui.view]
+label = "view"
+synonyms = ["viewport", "zoom", "zooming", "pan", "panning", "navigate", "navigation", "viewer", "camera"]
+shared = ["camera"]
+
+[ui.theme]
+label = "theme"
+synonyms = ["style", "styling", "dark", "light", "css", "appearance", "skin"]
+shared = ["light"]
+
+[ui.form]
+label = "form"
+synonyms = ["field", "textbox", "checkbox", "slider", "spinbox", "combobox", "control", "entry"]
+
+[ui.notify]
+label = "notification"
+synonyms = ["notify", "toast", "banner", "badge", "statusbar", "snackbar"]
+
+[ui.window]
+label = "window"
+synonyms = ["tab", "titlebar", "fullscreen", "maximize", "minimize", "tray", "taskbar"]
+shared = ["maximize", "minimize"]
+
+[ui.accessibility]
+label = "accessibility"
+synonyms = ["a11y", "screenreader", "aria", "contrast", "keyboardnav"]
+
+[ui.list]
+label = "list"
+synonyms = ["listbox", "table", "tree", "treeview", "outline", "row", "column"]
+shared = ["outline", "tree"]
+
+# ---------------------------------------------------------------- storage
+[storage]
+label = "storage"
+synonyms = ["datastore", "persistence", "repository"]
+narrower = ["storage.database", "storage.query", "storage.cache", "storage.kv", "storage.transaction",
+            "storage.migration", "storage.index", "storage.blob", "storage.record", "storage.backup",
+            "storage.registry", "storage.queue"]
+
+[storage.database]
+label = "database"
+synonyms = ["db", "sql", "sqlite", "postgres", "postgresql", "mysql", "rdbms", "orm"]
+
+[storage.query]
+label = "query"
+synonyms = ["querying", "queried", "lookup", "filter", "filtering", "search"]
+shared = ["search"]
+
+[storage.cache]
+label = "cache"
+synonyms = ["caching", "cached", "memoize", "memoization", "memo", "lru", "invalidate", "invalidation"]
+
+[storage.kv]
+label = "kv"
+synonyms = ["keyvalue", "dictionary", "dict", "map", "hashmap", "btreemap", "redis"]
+
+[storage.transaction]
+label = "transaction"
+synonyms = ["transactional", "tx", "acid", "rollback", "commit", "savepoint", "isolation"]
+shared = ["commit", "isolation", "rollback"]
+
+[storage.migration]
+label = "migration"
+synonyms = ["migrate", "migrating", "upgrade", "schemachange", "backfill"]
+
+[storage.index]
+label = "index"
+synonyms = ["indexing", "indexed", "reindex", "inverted"]
+
+[storage.blob]
+label = "blob"
+synonyms = ["bucket", "s3", "objectstore", "attachment", "asset", "upload"]
+shared = ["upload"]
+
+[storage.record]
+label = "record"
+synonyms = ["entry", "document", "tuple", "jsonl", "ledger"]
+shared = ["entry", "document", "jsonl"]
+
+[storage.backup]
+label = "backup"
+synonyms = ["snapshot", "restore", "restoring", "checkpoint"]
+
+[storage.registry]
+label = "registry"
+synonyms = ["catalog", "catalogue", "inventory", "manifest", "directory"]
+shared = ["directory"]
+
+[storage.queue]
+label = "queue"
+synonyms = ["queued", "enqueue", "dequeue", "backlog", "fifo", "deque", "inbox", "outbox"]
+
+# ---------------------------------------------------------------- network
+[network]
+label = "network"
+synonyms = ["networking", "net", "online", "internet", "web"]
+narrower = ["network.http", "network.socket", "network.url", "network.download", "network.client",
+            "network.server", "network.retry", "network.dns", "network.proxy", "network.protocol", "network.email",
+            "network.ratelimit"]
+
+[network.http]
+label = "http"
+synonyms = ["https", "rest", "api", "request", "response", "endpoint", "route", "routing", "webhook",
+            "curl"]
+
+[network.socket]
+label = "socket"
+synonyms = ["websocket", "tcp", "udp", "port", "listen", "listener", "bind"]
+
+[network.url]
+label = "url"
+synonyms = ["uri", "href", "hostname", "domain", "querystring", "link", "address"]
+
+[network.download]
+label = "download"
+synonyms = ["downloading", "downloaded", "upload", "uploading", "fetch", "fetching", "transfer"]
+shared = ["fetch"]
+
+[network.client]
+label = "client"
+synonyms = ["connect", "connection", "connecting", "session", "handshake", "keepalive"]
+
+[network.server]
+label = "server"
+synonyms = ["serve", "serving", "host", "hosting", "backend", "service"]
+shared = ["service"]
+
+[network.retry]
+label = "retry"
+synonyms = ["retrying", "retried", "backoff", "reconnect", "resend", "attempt"]
+
+[network.dns]
+label = "dns"
+synonyms = ["resolve", "resolver", "nameserver", "ip", "ipv4", "ipv6"]
+
+[network.proxy]
+label = "proxy"
+synonyms = ["tunnel", "gateway", "forward", "forwarding", "vpn", "relay", "nat"]
+
+[network.protocol]
+label = "protocol"
+synonyms = ["rpc", "grpc", "jsonrpc", "mcp", "wire", "message", "envelope", "packet"]
+shared = ["message", "envelope"]
+
+[network.email]
+label = "email"
+synonyms = ["mail", "smtp", "imap", "inbox", "mailbox"]
+shared = ["inbox"]
+
+[network.ratelimit]
+label = "ratelimit"
+synonyms = ["throttle", "throttling", "throttled", "quota", "limiter", "bucket"]
+shared = ["bucket"]
+
+# ---------------------------------------------------------------- test
+[test]
+label = "test"
+synonyms = ["testing", "tested", "spec", "verify", "verifying", "verification", "check", "checking"]
+narrower = ["test.assert", "test.fixture", "test.mock", "test.unit", "test.integration", "test.coverage",
+            "test.mutation", "test.snapshot", "test.fuzz", "test.bench", "test.flaky", "test.regression",
+            "test.runner"]
+
+[test.assert]
+label = "assert"
+synonyms = ["assertion", "asserting", "expect", "expectation", "ensure", "invariant", "precondition"]
+
+[test.fixture]
+label = "fixture"
+synonyms = ["setup", "teardown", "scaffold", "harness", "testdata", "sample"]
+shared = ["sample"]
+
+[test.mock]
+label = "mock"
+synonyms = ["mocking", "mocked", "stub", "stubbed", "fake", "double", "spy", "dummy", "placeholder"]
+
+[test.unit]
+label = "unittest"
+synonyms = ["unit", "isolated", "smalltest"]
+shared = ["unit"]
+
+[test.integration]
+label = "integration"
+synonyms = ["integ", "endtoend", "e2e", "acceptance", "system", "smoke"]
+shared = ["system"]
+
+[test.coverage]
+label = "coverage"
+synonyms = ["covered", "uncovered", "llvmcov", "tarpaulin"]
+
+[test.mutation]
+label = "mutation"
+synonyms = ["mutant", "mutate", "mutating", "mutated", "survivor", "killed"]
+shared = ["killed"]
+
+[test.snapshot]
+label = "golden"
+synonyms = ["snapshot", "baseline", "approval", "expected", "insta"]
+shared = ["snapshot"]
+
+[test.fuzz]
+label = "fuzz"
+synonyms = ["fuzzing", "fuzzer", "property", "proptest", "quickcheck", "hypothesis", "randomized", "generative"]
+
+[test.bench]
+label = "benchmark"
+synonyms = ["bench", "benchmarking", "criterion", "performance", "perf", "speed", "latency"]
+
+[test.flaky]
+label = "flaky"
+synonyms = ["flake", "flakiness", "intermittent", "nondeterministic", "unstable", "rerun"]
+
+[test.regression]
+label = "regression"
+synonyms = ["regress", "regressed", "redfirst", "red", "green", "proven", "proof"]
+
+[test.runner]
+label = "runner"
+synonyms = ["suite", "testrunner", "pytest", "nextest", "jest", "affected", "shard"]
+shared = ["shard"]
+
+# ---------------------------------------------------------------- parse
+[parse]
+label = "parse"
+synonyms = ["parsing", "parser", "parsed", "grammar", "syntax", "ast"]
+narrower = ["parse.lex", "parse.tree", "parse.json", "parse.toml", "parse.xml", "parse.csv", "parse.regex",
+            "parse.number", "parse.markdown", "parse.binary", "parse.validate", "parse.source"]
+
+[parse.lex]
+label = "lex"
+synonyms = ["lexer", "lexing", "tokenize", "tokenizer", "tokenizing", "token", "scanner", "scan"]
+shared = ["token"]
+
+[parse.tree]
+label = "node"
+synonyms = ["subtree", "tree", "visitor", "walk", "traverse", "traversal", "descend", "child", "parent", "sibling"]
+
+[parse.json]
+label = "json"
+synonyms = ["jsonl", "ndjson", "jq"]
+
+[parse.toml]
+label = "toml"
+synonyms = ["ini", "yaml", "yml", "tomllib"]
+
+[parse.xml]
+label = "xml"
+synonyms = ["html", "markup", "dom", "xpath", "tag"]
+shared = ["tag"]
+
+[parse.csv]
+label = "csv"
+synonyms = ["tsv", "tabular", "delimited", "delimiter", "spreadsheet"]
+
+[parse.regex]
+label = "regex"
+synonyms = ["regexp", "pattern", "match", "matching", "matched", "wildcard", "glob"]
+shared = ["glob"]
+
+[parse.number]
+label = "number"
+synonyms = ["integer", "int", "float", "decimal", "hex", "hexadecimal", "numeral", "digit", "numeric"]
+shared = ["numeric"]
+
+[parse.markdown]
+label = "markdown"
+synonyms = ["md", "heading", "bullet", "frontmatter", "commonmark"]
+
+[parse.binary]
+label = "binary"
+synonyms = ["byte", "endian", "endianness", "bitfield", "bit", "header", "magic"]
+
+[parse.validate]
+label = "validate"
+synonyms = ["validation", "validator", "valid", "invalid", "malformed", "wellformed", "schema", "lint"]
+shared = ["lint"]
+
+[parse.source]
+label = "source"
+synonyms = ["sourcecode", "code", "signature", "identifier", "symbol", "declaration", "definition", "item"]
+shared = ["source"]
+
+# ---------------------------------------------------------------- text
+[text]
+label = "text"
+synonyms = ["string", "str", "textual", "char", "character", "prose"]
+narrower = ["text.format", "text.split", "text.case", "text.trim", "text.search", "text.replace",
+            "text.encoding", "text.compare", "text.wrap", "text.i18n", "text.escape", "text.word", "text.spell"]
+
+[text.format]
+label = "format"
+synonyms = ["formatting", "formatted", "formatter", "template", "templating", "printf", "fmt", "pretty",
+            "prettify"]
+
+[text.split]
+label = "split"
+synonyms = ["splitting", "join", "joining", "joined", "concat", "concatenate", "concatenation", "lines"]
+shared = ["lines"]
+
+[text.case]
+label = "case"
+synonyms = ["uppercase", "lowercase", "upper", "lower", "capitalize", "titlecase", "camelcase", "snakecase",
+            "kebab", "casefold"]
+
+[text.trim]
+label = "trim"
+synonyms = ["strip", "stripped", "whitespace", "pad", "padding", "indent", "indentation", "dedent"]
+
+[text.search]
+label = "search"
+synonyms = ["find", "finding", "grep", "locate", "substring", "contains", "occurrence", "searching", "rank",
+            "ranking", "relevance"]
+
+[text.replace]
+label = "replace"
+synonyms = ["replacing", "replaced", "substitute", "substitution", "sed", "rewrite", "rewriting"]
+
+[text.encoding]
+label = "encoding"
+synonyms = ["utf8", "utf16", "unicode", "ascii", "charset", "codepoint", "base64", "latin1"]
+
+[text.compare]
+label = "similarity"
+synonyms = ["similar", "levenshtein", "edit", "jaccard", "duplicate", "dedupe", "dedup", "duplication",
+            "near"]
+
+[text.wrap]
+label = "wrap"
+synonyms = ["wrapping", "wrapped", "ellipsis", "linebreak", "reflow", "elide", "shorten"]
+
+[text.i18n]
+label = "i18n"
+synonyms = ["l10n", "locale", "localize", "localization", "internationalization", "language", "plural"]
+
+[text.escape]
+label = "escape"
+synonyms = ["escaping", "escaped", "unescape", "quote", "quoting", "quoted", "slug", "slugify"]
+
+[text.word]
+label = "word"
+synonyms = ["wordcount", "sentence", "paragraph", "vocabulary", "synonym", "term", "terminology", "stem",
+            "stemming"]
+
+[text.spell]
+label = "spell"
+synonyms = ["spelling", "typo", "autocorrect", "spellcheck", "misspelled", "proofread"]
+
+# ---------------------------------------------------------------- error
+[error]
+label = "error"
+synonyms = ["errors", "failure", "fail", "failing", "failed", "fault", "exception", "problem", "wrong"]
+narrower = ["error.handle", "error.raise", "error.report", "error.result", "error.crash", "error.warning",
+            "error.code", "error.context", "error.refuse", "error.alarm", "error.bug"]
+
+[error.handle]
+label = "handle"
+synonyms = ["handler", "handling", "catch", "caught", "rescue", "recover", "recovery", "fallback", "graceful"]
+
+[error.raise]
+label = "raise"
+synonyms = ["raised", "throw", "thrown", "panic", "abort", "bail", "die", "fatal", "unreachable"]
+
+[error.report]
+label = "traceback"
+synonyms = ["stacktrace", "backtrace", "stack", "callstack", "errorlog"]
+shared = ["stack"]
+
+[error.result]
+label = "result"
+synonyms = ["outcome", "option", "maybe", "unwrap", "propagate", "success", "succeed"]
+
+[error.crash]
+label = "crash"
+synonyms = ["crashed", "segfault", "hang", "hung", "freeze", "frozen", "stuck", "wedged", "unresponsive"]
+
+[error.warning]
+label = "warning"
+synonyms = ["warn", "caution", "deprecation", "deprecated", "advisory"]
+
+[error.code]
+label = "errno"
+synonyms = ["exitcode", "statuscode", "errorcode", "returncode"]
+
+[error.context]
+label = "context"
+synonyms = ["cause", "chain", "anyhow", "thiserror", "reason", "why"]
+shared = ["why"]
+
+[error.refuse]
+label = "refuse"
+synonyms = ["refusal", "refused", "reject", "rejection", "rejected", "deny", "denied", "block", "blocked",
+            "hold", "held", "veto"]
+
+[error.alarm]
+label = "alarm"
+synonyms = ["alert", "alerting", "escalate", "escalation", "page", "paging", "incident", "outage"]
+
+[error.bug]
+label = "bug"
+synonyms = ["defect", "issue", "ticket", "fix", "fixed", "bugfix", "hotfix", "repair", "patch"]
+shared = ["fixed", "patch"]
+
+# ---------------------------------------------------------------- config
+[config]
+label = "config"
+synonyms = ["configuration", "configure", "configured", "setting", "preference", "option", "options", "pref"]
+shared = ["option"]
+narrower = ["config.env", "config.flag", "config.default", "config.file", "config.schema", "config.profile",
+            "config.override", "config.limit", "config.version", "config.policy", "config.parameter"]
+
+[config.env]
+label = "env"
+synonyms = ["environment", "envvar", "dotenv", "getenv", "setenv"]
+
+[config.flag]
+label = "flag"
+synonyms = ["toggle", "switch", "featureflag", "enable", "enabled", "disable", "disabled", "off"]
+
+[config.default]
+label = "default"
+synonyms = ["defaults", "defaulted", "builtin", "fallback", "implicit"]
+shared = ["fallback"]
+
+[config.file]
+label = "configfile"
+synonyms = ["rcfile", "dotfile", "settingsfile", "toml", "overhaultoml"]
+shared = ["toml"]
+
+[config.schema]
+label = "schema"
+synonyms = ["schemas", "keys", "typed", "dataclass", "struct", "model"]
+shared = ["schema", "keys"]
+
+[config.profile]
+label = "profile"
+synonyms = ["preset", "mode", "tier", "flavor", "variant"]
+
+[config.override]
+label = "override"
+synonyms = ["overrides", "overridden", "overlay", "layering", "layered", "precedence", "extend", "extension"]
+shared = ["extension"]
+
+[config.limit]
+label = "limit"
+synonyms = ["limits", "cap", "capped", "threshold", "max", "maximum", "min", "minimum", "budget", "ceiling"]
+shared = ["ceiling"]
+
+[config.version]
+label = "version"
+synonyms = ["versioning", "versioned", "semver", "revision", "pin", "pinned"]
+shared = ["pin", "pinned"]
+
+[config.policy]
+label = "policy"
+synonyms = ["rule", "ruleset", "ruling", "allowlist", "denylist", "whitelist", "blacklist"]
+
+[config.parameter]
+label = "parameter"
+synonyms = ["param", "params", "tunable", "knob", "argument"]
+shared = ["argument"]
+
+# ---------------------------------------------------------------- cli
+[cli]
+label = "cli"
+synonyms = ["command", "commandline", "terminal", "console", "tty"]
+narrower = ["cli.args", "cli.subcommand", "cli.help", "cli.prompt", "cli.output", "cli.input", "cli.exit",
+            "cli.progress", "cli.color", "cli.completion", "cli.script"]
+
+[cli.args]
+label = "argument"
+synonyms = ["args", "arg", "argv", "positional", "argparse", "clap", "opt", "getopt"]
+
+[cli.subcommand]
+label = "subcommand"
+synonyms = ["verb", "dispatch", "entrypoint", "main"]
+
+[cli.help]
+label = "help"
+synonyms = ["usage", "manual", "manpage", "docstring", "readme"]
+
+[cli.prompt]
+label = "prompt"
+synonyms = ["ask", "asking", "interactive", "yesno", "input"]
+shared = ["input"]
+
+[cli.output]
+label = "print"
+synonyms = ["printing", "printed", "echo", "output", "stdout", "stderr", "emit", "display"]
+
+[cli.input]
+label = "stdin"
+synonyms = ["readline", "input", "piped"]
+
+[cli.exit]
+label = "exit"
+synonyms = ["exiting", "quit", "status", "exitstatus"]
+
+[cli.progress]
+label = "progress"
+synonyms = ["spinner", "progressbar", "percent", "eta", "remaining"]
+
+[cli.color]
+label = "ansi"
+synonyms = ["colorize", "colored", "colour", "termcolor", "color"]
+shared = ["color", "colour"]
+
+[cli.completion]
+label = "completion"
+synonyms = ["autocomplete", "complete", "tabcomplete", "suggest", "suggestion"]
+
+[cli.script]
+label = "script"
+synonyms = ["scripting", "batch", "automation", "automate", "macro", "oneliner"]
+
+# ---------------------------------------------------------------- concurrency
+[concurrency]
+label = "concurrency"
+synonyms = ["concurrent", "parallel", "parallelism", "async", "asynchronous", "multithread", "multithreaded"]
+shared = ["parallel"]
+narrower = ["concurrency.thread", "concurrency.lock", "concurrency.future", "concurrency.channel",
+            "concurrency.atomic", "concurrency.race", "concurrency.deadlock", "concurrency.pool",
+            "concurrency.cancel", "concurrency.barrier", "concurrency.wait", "concurrency.event",
+            "concurrency.shard"]
+
+[concurrency.thread]
+label = "thread"
+synonyms = ["threading", "threaded", "spawnthread", "rayon", "green", "fiber"]
+shared = ["green"]
+
+[concurrency.lock]
+label = "lock"
+synonyms = ["locking", "locked", "unlock", "mutex", "semaphore", "rwlock", "critical", "exclusive"]
+shared = ["exclusive"]
+
+[concurrency.future]
+label = "future"
+synonyms = ["promise", "await", "awaiting", "coroutine", "tokio", "asyncio", "task"]
+
+[concurrency.channel]
+label = "channel"
+synonyms = ["mpsc", "sender", "receiver", "send", "recv", "mailbox"]
+shared = ["mailbox"]
+
+[concurrency.atomic]
+label = "atomic"
+synonyms = ["atomics", "cas", "compareandswap", "fence", "barrier", "ordering", "lockfree"]
+shared = ["fence", "barrier"]
+
+[concurrency.race]
+label = "race"
+synonyms = ["racing", "datarace", "racecondition", "toctou", "interleave", "interleaving"]
+
+[concurrency.deadlock]
+label = "deadlock"
+synonyms = ["livelock", "starvation", "starve", "contention"]
+
+[concurrency.pool]
+label = "pool"
+synonyms = ["pooling", "executor", "scheduler", "workqueue", "fanout", "slot", "slots"]
+
+[concurrency.cancel]
+label = "cancel"
+synonyms = ["cancellation", "cancelled", "canceled", "interrupt", "interrupted", "stop", "stopping", "halt"]
+
+[concurrency.barrier]
+label = "synchronize"
+synonyms = ["synchronization", "synchronous", "barrier", "rendezvous", "latch", "join"]
+shared = ["join"]
+
+[concurrency.wait]
+label = "wait"
+synonyms = ["waiting", "waited", "poll", "polling", "blocking", "nonblocking", "until"]
+
+[concurrency.event]
+label = "event"
+synonyms = ["events", "signal", "condvar", "notify", "callback", "listener", "subscribe", "publish", "pubsub",
+            "observer"]
+shared = ["signal", "notify", "listener", "publish"]
+
+[concurrency.shard]
+label = "shard"
+synonyms = ["sharding", "sharded", "partition", "partitioning", "split", "distribute"]
+shared = ["split"]
+
+# ---------------------------------------------------------------- process
+[process]
+label = "process"
+synonyms = ["processes", "subprocess", "os", "program", "executable"]
+narrower = ["process.spawn", "process.signal", "process.pipe", "process.pid", "process.shell", "process.daemon",
+            "process.health", "process.resource", "process.sandbox", "process.worker", "process.remote",
+            "process.profile"]
+
+[process.spawn]
+label = "spawn"
+synonyms = ["spawning", "spawned", "launch", "launching", "launched", "exec", "execute", "execution", "start",
+            "starting", "invoke", "run", "running"]
+
+[process.signal]
+label = "kill"
+synonyms = ["killed", "sigint", "sigterm", "sigkill", "terminate", "termination", "signal", "ctrlc"]
+
+[process.pipe]
+label = "pipe"
+synonyms = ["piping", "pipeline", "redirect", "redirection", "tee"]
+shared = ["pipeline"]
+
+[process.pid]
+label = "pid"
+synonyms = ["processid", "ppid", "tasklist", "ps"]
+
+[process.shell]
+label = "shell"
+synonyms = ["bash", "powershell", "cmd", "sh", "zsh", "pwsh", "gitbash"]
+shared = ["shell"]
+
+[process.daemon]
+label = "daemon"
+synonyms = ["service", "background", "detached", "detach", "nohup", "systemd"]
+
+[process.health]
+label = "health"
+synonyms = ["healthy", "alive", "liveness", "heartbeat", "healthcheck", "watchdog", "uptime"]
+
+[process.resource]
+label = "resource"
+synonyms = ["cpu", "cores", "nproc", "rss", "usage", "utilization", "load"]
+shared = ["load", "usage"]
+
+[process.sandbox]
+label = "sandbox"
+synonyms = ["sandboxed", "isolate", "isolation", "container", "docker", "jail", "chroot"]
+
+[process.worker]
+label = "worker"
+synonyms = ["workers", "job", "jobs", "agent", "agents", "builder", "lane"]
+
+[process.remote]
+label = "ssh"
+synonyms = ["scp", "rsync", "remotehost", "host"]
+shared = ["host"]
+
+[process.profile]
+label = "profiler"
+synonyms = ["profiling", "flamegraph", "sampling", "hotspot", "instrument"]
+
+# ---------------------------------------------------------------- time
+[time]
+label = "time"
+synonyms = ["clock", "temporal", "timing", "chrono"]
+narrower = ["time.timestamp", "time.date", "time.duration", "time.timeout", "time.sleep", "time.schedule",
+            "time.timezone", "time.parse", "time.timer", "time.rate", "time.debounce", "time.age"]
+
+[time.timestamp]
+label = "timestamp"
+synonyms = ["epoch", "unixtime", "now", "datetime", "stamp", "instant"]
+
+[time.date]
+label = "date"
+synonyms = ["calendar", "day", "month", "year", "weekday", "today", "tomorrow", "yesterday"]
+
+[time.duration]
+label = "duration"
+synonyms = ["elapsed", "interval", "period", "span", "seconds", "milliseconds", "ms", "minutes", "hours"]
+
+[time.timeout]
+label = "timeout"
+synonyms = ["deadline", "expire", "expired", "expiry", "expiration", "ttl", "timedout"]
+
+[time.sleep]
+label = "sleep"
+synonyms = ["sleeping", "delay", "delayed", "pause", "paused", "idle"]
+
+[time.schedule]
+label = "schedule"
+synonyms = ["scheduled", "scheduling", "cron", "crontab", "recurring", "periodic", "routine", "daily"]
+
+[time.timezone]
+label = "timezone"
+synonyms = ["tz", "utc", "gmt", "dst", "cst", "localtime"]
+
+[time.parse]
+label = "iso8601"
+synonyms = ["rfc3339", "strftime", "strptime", "dateformat"]
+
+[time.timer]
+label = "timer"
+synonyms = ["stopwatch", "tick", "ticker", "ticking", "countdown"]
+
+[time.rate]
+label = "rate"
+synonyms = ["frequency", "hz", "persecond", "throughput", "cadence"]
+
+[time.debounce]
+label = "debounce"
+synonyms = ["debounced", "coalesce", "coalescing", "batching"]
+
+[time.age]
+label = "age"
+synonyms = ["stale", "staleness", "fresh", "freshness", "recent", "old", "older", "newer", "outdated"]
+
+# ---------------------------------------------------------------- security
+[security]
+label = "security"
+synonyms = ["secure", "safety", "safe", "unsafe", "vulnerability", "threat"]
+narrower = ["security.auth", "security.permission", "security.secret", "security.token", "security.hash",
+            "security.encrypt", "security.sign", "security.certificate", "security.sanitize", "security.leak",
+            "security.audit", "security.guard"]
+
+[security.auth]
+label = "auth"
+synonyms = ["authenticate", "authentication", "login", "logon", "signin", "logout", "credential", "sso"]
+
+[security.permission]
+label = "permission"
+synonyms = ["permissions", "authorize", "authorization", "access", "acl", "role", "allow", "allowed", "grant",
+            "privilege"]
+
+[security.secret]
+label = "secret"
+synonyms = ["password", "passphrase", "apikey", "keychain", "vault", "keyring", "private"]
+
+[security.token]
+label = "jwt"
+synonyms = ["bearer", "oauth", "token", "refreshtoken", "accesstoken", "nonce"]
+
+[security.hash]
+label = "hash"
+synonyms = ["hashing", "hashed", "sha256", "sha1", "md5", "blake3", "digest", "checksum", "fingerprint"]
+
+[security.encrypt]
+label = "encrypt"
+synonyms = ["encryption", "encrypted", "decrypt", "decryption", "cipher", "aes", "rsa", "crypto", "cryptography"]
+
+[security.sign]
+label = "sign"
+synonyms = ["signature", "signing", "signed", "hmac", "gpg", "attest", "attestation"]
+shared = ["signature"]
+
+[security.certificate]
+label = "certificate"
+synonyms = ["cert", "tls", "ssl", "x509", "pem", "ca"]
+
+[security.sanitize]
+label = "sanitize"
+synonyms = ["sanitise", "sanitized", "injection", "xss", "untrusted", "taint", "escape"]
+shared = ["escape"]
+
+[security.leak]
+label = "leak"
+synonyms = ["leaked", "redact", "redaction", "scrub", "mask", "masking", "pii", "exposure"]
+shared = ["exposure"]
+
+[security.audit]
+label = "audit"
+synonyms = ["auditing", "audited", "compliance", "review", "reviewer", "inspection"]
+
+[security.guard]
+label = "guard"
+synonyms = ["guarded", "fence", "fenced", "protect", "protected", "protection", "enforce", "enforcement",
+            "gate", "gated"]
+
+# ---------------------------------------------------------------- logging
+[logging]
+label = "logging"
+synonyms = ["log", "logs", "logger", "logged"]
+narrower = ["logging.level", "logging.trace", "logging.metric", "logging.journal", "logging.dashboard",
+            "logging.report", "logging.debug", "logging.sink", "logging.note", "logging.message",
+            "logging.correlation"]
+
+[logging.level]
+label = "level"
+synonyms = ["verbose", "verbosity", "quiet", "silent", "info", "loglevel"]
+
+[logging.trace]
+label = "trace"
+synonyms = ["tracing", "traced", "telemetry", "instrumentation", "tracelog"]
+
+[logging.metric]
+label = "metric"
+synonyms = ["metrics", "counter", "gauge", "histogram", "kpi", "measure"]
+shared = ["histogram", "measure"]
+
+[logging.journal]
+label = "journal"
+synonyms = ["journald", "syslog", "eventlog", "auditlog", "changelog"]
+
+[logging.dashboard]
+label = "dashboard"
+synonyms = ["monitor", "monitoring", "observability", "board", "status", "card"]
+shared = ["status"]
+
+[logging.report]
+label = "report"
+synonyms = ["reporting", "summary", "summarize", "recap", "handback", "verdict", "findings"]
+shared = ["findings"]
+
+[logging.debug]
+label = "debug"
+synonyms = ["debugger", "debugging", "breakpoint", "inspect", "introspect", "dump"]
+shared = ["dump"]
+
+[logging.sink]
+label = "appender"
+synonyms = ["sink", "logfile", "rotation"]
+shared = ["sink", "rotation"]
+
+[logging.note]
+label = "note"
+synonyms = ["notes", "annotate", "annotation", "comment", "remark", "memo"]
+shared = ["memo"]
+
+[logging.message]
+label = "msg"
+synonyms = ["message", "println", "eprintln"]
+
+[logging.correlation]
+label = "correlation"
+synonyms = ["requestid", "traceid", "spanid", "session"]
+shared = ["session"]
+
+# ---------------------------------------------------------------- vcs
+[vcs]
+label = "vcs"
+synonyms = ["git", "versioncontrol", "scm", "sourcecontrol", "plastic", "repo"]
+narrower = ["vcs.commit", "vcs.branch", "vcs.merge", "vcs.rebase", "vcs.diff", "vcs.conflict", "vcs.remote",
+            "vcs.clone", "vcs.stash", "vcs.tag", "vcs.blame", "vcs.ancestry", "vcs.hook", "vcs.revert"]
+
+[vcs.commit]
+label = "commit"
+synonyms = ["commits", "committed", "committing", "changeset", "sha", "amend"]
+
+[vcs.branch]
+label = "branch"
+synonyms = ["branches", "branching", "trunk", "mainline", "head", "detached"]
+shared = ["detached"]
+
+[vcs.merge]
+label = "merge"
+synonyms = ["merging", "merged", "squash", "fastforward", "integrate", "land", "landing", "landed"]
+
+[vcs.rebase]
+label = "rebase"
+synonyms = ["rebasing", "rebased", "cherrypick", "replay", "restack", "stack", "stacked"]
+shared = ["stack"]
+
+[vcs.diff]
+label = "diff"
+synonyms = ["diffs", "patch", "delta", "hunk", "changed", "changes", "difference", "patchid"]
+shared = ["difference"]
+
+[vcs.conflict]
+label = "conflict"
+synonyms = ["conflicts", "conflicted", "conflicting", "unmerged"]
+shared = ["conflicting"]
+
+[vcs.remote]
+label = "remote"
+synonyms = ["origin", "upstream", "push", "pushed", "pull", "pulled", "fetch"]
+
+[vcs.clone]
+label = "clone"
+synonyms = ["cloning", "cloned", "checkout", "worktree", "fork"]
+
+[vcs.stash]
+label = "stash"
+synonyms = ["shelve", "shelf", "stashed"]
+
+[vcs.tag]
+label = "tag"
+synonyms = ["tags", "tagged", "tagging", "release"]
+shared = ["release"]
+
+[vcs.blame]
+label = "blame"
+synonyms = ["authorship", "author", "provenance"]
+
+[vcs.ancestry]
+label = "ancestor"
+synonyms = ["ancestry", "descendant", "mergebase", "reachable", "lineage"]
+
+[vcs.hook]
+label = "hook"
+synonyms = ["hooks", "precommit", "prepush", "githook"]
+
+[vcs.revert]
+label = "revert"
+synonyms = ["reverted", "reverting", "backout", "unpick", "rollback"]
+
+# ---------------------------------------------------------------- build
+[build]
+label = "build"
+synonyms = ["building", "built", "rebuild", "toolchain", "make"]
+narrower = ["build.compile", "build.link", "build.dependency", "build.package", "build.release", "build.artifact",
+            "build.tool", "build.lint", "build.feature", "build.target", "build.ci", "build.install",
+            "build.module"]
+
+[build.compile]
+label = "compile"
+synonyms = ["compiler", "compilation", "compiling", "compiled", "rustc", "msvc", "gcc", "clang", "typecheck"]
+
+[build.link]
+label = "linker"
+synonyms = ["linking", "linked", "symbol", "dll", "staticlib", "dylib"]
+shared = ["symbol"]
+
+[build.dependency]
+label = "dependency"
+synonyms = ["dependencie", "dep", "deps", "vendor", "vendored", "requirement", "requires", "lockfile"]
+shared = ["lockfile"]
+
+[build.package]
+label = "package"
+synonyms = ["packaging", "packaged", "wheel", "installer", "bundle", "bundled", "distribution", "library", "lib"]
+shared = ["wheel"]
+
+[build.release]
+label = "release"
+synonyms = ["releasing", "publish", "published", "ship", "shipped", "deploy", "deployment", "rollout",
+            "promote"]
+
+[build.artifact]
+label = "artifact"
+synonyms = ["artifacts", "exe", "binaries", "output", "dist"]
+shared = ["output"]
+
+[build.tool]
+label = "cargo"
+synonyms = ["makefile", "cmake", "msbuild", "npm", "pip", "gradle", "bazel", "vite", "webpack", "codebuild"]
+
+[build.lint]
+label = "lint"
+synonyms = ["linter", "linting", "clippy", "rustfmt", "ruff", "eslint", "warnings", "style"]
+shared = ["style", "warnings"]
+
+[build.feature]
+label = "feature"
+synonyms = ["features", "cfg", "conditional", "featuregate", "capability"]
+
+[build.target]
+label = "target"
+synonyms = ["triple", "platform", "arch", "architecture", "cross", "wasm", "windows", "linux", "macos"]
+shared = ["cross", "windows"]
+
+[build.ci]
+label = "ci"
+synonyms = ["workflow", "continuous", "githubaction", "actions", "pipeline", "door"]
+shared = ["actions"]
+
+[build.install]
+label = "install"
+synonyms = ["installing", "installed", "uninstall", "setup", "provision", "bootstrap"]
+shared = ["setup"]
+
+[build.module]
+label = "module"
+synonyms = ["modules", "workspace", "project", "component", "subsystem", "layer"]
+
+# ---------------------------------------------------------------- memory
+[memory]
+label = "memory"
+synonyms = ["ram", "heap", "mem"]
+narrower = ["memory.alloc", "memory.buffer", "memory.pointer", "memory.leak", "memory.gc", "memory.copy",
+            "memory.arena", "memory.mmap", "memory.size", "memory.stack", "memory.align", "memory.intern",
+            "memory.swap"]
+
+[memory.alloc]
+label = "allocate"
+synonyms = ["allocation", "alloc", "allocator", "malloc", "free", "dealloc", "reserve"]
+
+[memory.buffer]
+label = "buffer"
+synonyms = ["buffered", "buffering", "bytes", "slice", "array", "vec", "ringbuffer", "bytebuffer"]
+shared = ["vec", "bytes"]
+
+[memory.pointer]
+label = "pointer"
+synonyms = ["reference", "borrow", "borrowed", "lifetime", "address", "deref", "box", "pin"]
+shared = ["address", "box", "pin"]
+
+[memory.leak]
+label = "memleak"
+synonyms = ["leak", "leaking", "oom", "outofmemory", "exhaustion", "bloat"]
+shared = ["leak"]
+
+[memory.gc]
+label = "gc"
+synonyms = ["garbage", "collect", "collector", "refcount", "rc", "arc", "weak", "drop"]
+shared = ["arc", "drop"]
+
+[memory.copy]
+label = "memcpy"
+synonyms = ["zerocopy", "clone", "cloned", "copy", "copied", "cow"]
+shared = ["clone", "cloned", "copy", "copied"]
+
+[memory.arena]
+label = "arena"
+synonyms = ["bump", "slab", "freelist", "pool"]
+shared = ["pool"]
+
+[memory.mmap]
+label = "pagefile"
+synonyms = ["mmap", "mapped", "page", "pages"]
+shared = ["mmap", "mapped", "page"]
+
+[memory.size]
+label = "size"
+synonyms = ["sizeof", "footprint", "capacity", "bytesize", "len", "length", "count"]
+shared = ["length"]
+
+[memory.stack]
+label = "stack"
+synonyms = ["stackoverflow", "recursion", "recursive", "callframe"]
+
+[memory.align]
+label = "align"
+synonyms = ["alignment", "aligned", "padding", "pack", "packed", "repr"]
+shared = ["padding"]
+
+[memory.intern]
+label = "intern"
+synonyms = ["interning", "interned", "symboltable", "atom"]
+
+[memory.swap]
+label = "swap"
+synonyms = ["swapping", "paging", "virtual", "commitcharge", "memcap"]
+shared = ["paging"]
+
+# ---------------------------------------------------------------- audio
+[audio]
+label = "audio"
+synonyms = ["sound", "acoustic", "sonic"]
+narrower = ["audio.sample", "audio.play", "audio.record", "audio.codec", "audio.gain", "audio.filter",
+            "audio.spectrum", "audio.mix", "audio.resample", "audio.speech", "audio.device", "audio.noise",
+            "audio.chime"]
+
+[audio.sample]
+label = "sample"
+synonyms = ["samples", "samplerate", "pcm", "bitdepth", "frame", "frames"]
+shared = ["frame", "frames"]
+
+[audio.play]
+label = "play"
+synonyms = ["playback", "playing", "played", "player", "speaker", "output"]
+shared = ["output"]
+
+[audio.record]
+label = "recording"
+synonyms = ["record", "recorded", "capture", "captured", "microphone", "mic"]
+shared = ["record"]
+
+[audio.codec]
+label = "codec"
+synonyms = ["wav", "mp3", "flac", "ogg", "opus", "aac", "encode", "decode"]
+shared = ["encode", "decode"]
+
+[audio.gain]
+label = "gain"
+synonyms = ["volume", "loudness", "decibel", "amplitude", "mute", "muted", "normalize"]
+shared = ["volume", "normalize"]
+
+[audio.filter]
+label = "lowpass"
+synonyms = ["highpass", "bandpass", "eq", "equalizer", "filter"]
+shared = ["filter"]
+
+[audio.spectrum]
+label = "spectrum"
+synonyms = ["fft", "spectral", "fourier", "spectrogram", "frequency", "pitch"]
+shared = ["frequency", "pitch"]
+
+[audio.mix]
+label = "mix"
+synonyms = ["mixer", "mixing", "mixed", "stereo", "mono", "channel"]
+shared = ["channel"]
+
+[audio.resample]
+label = "resample"
+synonyms = ["resampling", "resampled", "upsample", "downsample", "samplerate"]
+shared = ["samplerate"]
+
+[audio.speech]
+label = "speech"
+synonyms = ["voice", "dictation", "dictate", "transcribe", "transcription", "stt", "tts", "whisper", "narration"]
+
+[audio.device]
+label = "device"
+synonyms = ["devices", "soundcard", "wasapi", "alsa", "coreaudio", "asio", "cpal", "headset"]
+
+[audio.noise]
+label = "noise"
+synonyms = ["denoise", "noisy", "hiss", "silence", "vad", "squelch"]
+
+[audio.chime]
+label = "chime"
+synonyms = ["beep", "tone", "ding", "earcon", "jingle"]
+
+# ---------------------------------------------------------------- image
+[image]
+label = "image"
+synonyms = ["picture", "bitmap", "raster", "photo", "graphic", "img"]
+shared = ["raster", "graphic"]
+narrower = ["image.pixel", "image.color", "image.resize", "image.crop", "image.codec", "image.filter",
+            "image.composite", "image.screenshot", "image.histogram", "image.icon", "image.compare", "image.ocr"]
+
+[image.pixel]
+label = "pixel"
+synonyms = ["texel", "rgb", "rgba", "bgra", "dpi", "resolution"]
+shared = ["resolution"]
+
+[image.color]
+label = "color"
+synonyms = ["colour", "hue", "saturation", "brightness", "hsv", "hsl", "srgb", "gamma", "tint"]
+
+[image.resize]
+label = "resize"
+synonyms = ["resizing", "resized", "thumbnail", "downscale", "upscale", "rescale"]
+
+[image.crop]
+label = "crop"
+synonyms = ["cropping", "cropped", "trim", "clip", "clipping"]
+shared = ["trim"]
+
+[image.codec]
+label = "png"
+synonyms = ["jpeg", "jpg", "gif", "webp", "bmp", "tiff", "svg", "ico"]
+
+[image.filter]
+label = "blur"
+synonyms = ["sharpen", "convolution", "convolve", "kernel", "filter", "dither"]
+shared = ["filter"]
+
+[image.composite]
+label = "composite"
+synonyms = ["compositing", "alpha", "blend", "overlay", "opacity", "transparency", "transparent"]
+shared = ["blend", "overlay"]
+
+[image.screenshot]
+label = "screenshot"
+synonyms = ["screengrab", "capture", "snapshot"]
+shared = ["capture", "snapshot"]
+
+[image.histogram]
+label = "histogram"
+synonyms = ["exposure", "contrast", "levels", "tonemap", "tonemapping"]
+shared = ["contrast", "levels"]
+
+[image.icon]
+label = "icon"
+synonyms = ["favicon", "logo", "sprite", "glyph", "emblem"]
+
+[image.compare]
+label = "pixeldiff"
+synonyms = ["imagediff", "perceptual", "ssim", "psnr", "visualdiff"]
+
+[image.ocr]
+label = "ocr"
+synonyms = ["recognize", "recognition", "detect", "detection", "vision"]
+
+# ---------------------------------------------------------------- render
+[render]
+label = "render"
+synonyms = ["rendering", "renderer", "rendered", "draw", "drawing", "drawn", "graphics", "paint", "painting"]
+narrower = ["render.shader", "render.gpu", "render.camera", "render.light", "render.material", "render.frame",
+            "render.font", "render.scene", "render.raytrace", "render.antialias", "render.pass", "render.canvas",
+            "render.preview", "render.wireframe"]
+
+[render.shader]
+label = "shader"
+synonyms = ["glsl", "wgsl", "hlsl", "spirv", "fragment", "uniform"]
+shared = ["uniform"]
+
+[render.gpu]
+label = "gpu"
+synonyms = ["wgpu", "vulkan", "opengl", "directx", "dx12", "cuda", "graphicscard"]
+
+[render.camera]
+label = "camera"
+synonyms = ["projection", "perspective", "orthographic", "frustum", "eye", "lookat"]
+
+[render.light]
+label = "lighting"
+synonyms = ["lit", "shadow", "shading", "illumination", "ambient", "specular", "diffuse", "light"]
+
+[render.material]
+label = "material"
+synonyms = ["texture", "uv", "pbr", "roughness", "metallic", "albedo", "appearance"]
+shared = ["appearance"]
+
+[render.frame]
+label = "frame"
+synonyms = ["framerate", "fps", "vsync", "present", "swapchain", "redraw", "repaint", "refresh"]
+
+[render.font]
+label = "font"
+synonyms = ["fonts", "typeface", "kerning", "typography", "glyph", "textlayout"]
+shared = ["glyph"]
+
+[render.scene]
+label = "scene"
+synonyms = ["scenegraph", "hierarchy", "instance", "instancing", "entity"]
+
+[render.raytrace]
+label = "raytrace"
+synonyms = ["raytracing", "raycast", "raycasting", "pathtracing", "hittest"]
+
+[render.antialias]
+label = "antialias"
+synonyms = ["antialiasing", "msaa", "aliasing", "supersample", "smoothing"]
+
+[render.pass]
+label = "renderpass"
+synonyms = ["drawcall", "pass", "framebuffer", "rendertarget", "gbuffer"]
+
+[render.canvas]
+label = "canvas"
+synonyms = ["webgl", "svgcanvas", "drawable", "surface2d"]
+
+[render.preview]
+label = "preview"
+synonyms = ["previewing", "mockup", "visualize", "visualization", "thumbnail", "proofimage"]
+shared = ["thumbnail"]
+
+[render.wireframe]
+label = "wireframe"
+synonyms = ["edges", "silhouette", "hiddenline", "outline"]
+shared = ["silhouette", "outline", "edges"]
