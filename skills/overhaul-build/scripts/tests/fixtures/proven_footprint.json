@@ -1,0 +1,124 @@
+{
+ "drive": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []}
+ },
+ "drive+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"]]}
+ },
+ "drive-chain": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []},
+  "F3": {"brief": [], "own": [], "test": []},
+  "F4": {"brief": [], "own": [], "test": []}
+ },
+ "drive-chain+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F3": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F4": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]}
+ },
+ "drive-files4": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []},
+  "F3": {"brief": [], "own": [], "test": []},
+  "F4": {"brief": [], "own": [], "test": []}
+ },
+ "drive-files4+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F3": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F4": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]}
+ },
+ "drive-phased": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []}
+ },
+ "drive-phased+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"]]}
+ },
+ "drive-three": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []},
+  "F3": {"brief": [], "own": [], "test": []}
+ },
+ "drive-three+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]},
+  "F3": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"]]}
+ },
+ "footprint": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "own": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "test": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "with:beta": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]], "with:gamma": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F3", "tests/acceptance/test_f3.py::test_f3"]]},
+  "F2": {"brief": [["F5", "tests/acceptance/scale_f5.py::test_f5"]], "own": [["F5", "tests/acceptance/scale_f5.py::test_f5"]], "test": [["F5", "tests/acceptance/scale_f5.py::test_f5"]], "with:alpha": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]], "with:gamma": [["F3", "tests/acceptance/test_f3.py::test_f3"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]]},
+  "F3": {"brief": [], "own": [], "test": [], "with:alpha": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "with:beta": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]]},
+  "F4": {"brief": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "own": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "test": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "with:beta": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]], "with:gamma": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"], ["F3", "tests/acceptance/test_f3.py::test_f3"]]},
+  "F5": {"brief": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "own": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "test": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "with:alpha": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "with:gamma": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F3", "tests/acceptance/test_f3.py::test_f3"]]}
+ },
+ "footprint+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F4", "tests/acceptance/test_f4.py::test_f4"]], "own": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F4", "tests/acceptance/test_f4.py::test_f4"]], "test": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F4", "tests/acceptance/test_f4.py::test_f4"]], "with:beta": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F5", "tests/acceptance/scale_f5.py::test_f5"], ["F4", "tests/acceptance/test_f4.py::test_f4"]], "with:gamma": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F3", "tests/acceptance/test_f3.py::test_f3"], ["F4", "tests/acceptance/test_f4.py::test_f4"]]},
+  "F2": {"brief": [["F5", "tests/acceptance/scale_f5.py::test_f5"]], "own": [["F5", "tests/acceptance/scale_f5.py::test_f5"]], "test": [["F5", "tests/acceptance/scale_f5.py::test_f5"]], "with:alpha": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F5", "tests/acceptance/scale_f5.py::test_f5"], ["F4", "tests/acceptance/test_f4.py::test_f4"]], "with:gamma": [["F3", "tests/acceptance/test_f3.py::test_f3"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]]},
+  "F3": {"brief": [], "own": [], "test": [], "with:alpha": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"], ["F4", "tests/acceptance/test_f4.py::test_f4"]], "with:beta": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]]},
+  "F4": {"brief": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "own": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "test": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"]], "with:beta": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"], ["F5", "tests/acceptance/scale_f5.py::test_f5"]], "with:gamma": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"], ["F3", "tests/acceptance/test_f3.py::test_f3"]]},
+  "F5": {"brief": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "own": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "test": [["F2", "tests/acceptance/test_f2.py::test_f2"]], "with:alpha": [["F1", "tests/acceptance/test_f1.py::test_f1"], ["F2", "tests/acceptance/test_f2.py::test_f2"], ["F4", "tests/acceptance/test_f4.py::test_f4"]], "with:gamma": [["F2", "tests/acceptance/test_f2.py::test_f2"], ["F3", "tests/acceptance/test_f3.py::test_f3"]]}
+ },
+ "harness-e-beta": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []},
+  "F3": {"brief": [], "own": [], "test": []},
+  "F4": {"brief": [], "own": [], "test": []}
+ },
+ "harness-e-beta+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F3": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F4": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]}
+ },
+ "harness-e-chain": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []},
+  "F3": {"brief": [], "own": [], "test": []},
+  "F4": {"brief": [], "own": [], "test": []}
+ },
+ "harness-e-chain+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F3": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F4", "tests/acceptance/test_f4.py::test_quad"]]},
+  "F4": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]}
+ },
+ "phase-audit-eight": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []},
+  "F3": {"brief": [], "own": [], "test": []},
+  "F4": {"brief": [], "own": [], "test": []},
+  "F5": {"brief": [], "own": [], "test": []},
+  "F6": {"brief": [], "own": [], "test": []},
+  "F7": {"brief": [], "own": [], "test": []},
+  "F8": {"brief": [], "own": [], "test": []},
+  "P1": {"brief": [], "own": [], "test": []},
+  "P2": {"brief": [], "own": [], "test": []}
+ },
+ "phase-audit-eight+proven": {
+  "F1": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F2": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F3": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F4": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F5": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F6": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F7": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "F8": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["P2", "tests/acceptance/test_f2.py::test_double"]]},
+  "P1": {"brief": [["P2", "tests/acceptance/test_f2.py::test_double"], ["F1", "tests/acceptance/test_f3.py::test_triple"]], "own": [["P2", "tests/acceptance/test_f2.py::test_double"], ["F1", "tests/acceptance/test_f3.py::test_triple"]], "test": [["P2", "tests/acceptance/test_f2.py::test_double"], ["F1", "tests/acceptance/test_f3.py::test_triple"]]},
+  "P2": {"brief": [["P1", "tests/acceptance/test_f1.py::test_add"], ["F1", "tests/acceptance/test_f3.py::test_triple"]], "own": [["P1", "tests/acceptance/test_f1.py::test_add"], ["F1", "tests/acceptance/test_f3.py::test_triple"]], "test": [["P1", "tests/acceptance/test_f1.py::test_add"], ["F1", "tests/acceptance/test_f3.py::test_triple"]]}
+ },
+ "phase-audit-locked": {
+  "F1": {"brief": [], "own": [], "test": []},
+  "F2": {"brief": [], "own": [], "test": []},
+  "F3": {"brief": [], "own": [], "test": []}
+ },
+ "phase-audit-locked+proven": {
+  "F1": {"brief": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F2", "tests/acceptance/test_f2.py::test_double"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]},
+  "F2": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F3", "tests/acceptance/test_f3.py::test_triple"]]},
+  "F3": {"brief": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"]], "own": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"]], "test": [["F1", "tests/acceptance/test_f1.py::test_add"], ["F2", "tests/acceptance/test_f2.py::test_double"]]}
+ }
+}
