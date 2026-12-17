@@ -229,6 +229,28 @@ class StaticChecks(Base):
         p = self.problems(self.make(table(R1, row("F002", acc=f"{CALC_T}::test_ad", deps="F001", status="planned"))))
         self.only(p, "has no def test_ad")  # a prefix of test_add is not a match
 
+    def test_unknown_entry_prefix(self):
+        # N33: an unknown prefix is one problem line on its row, never a traceback nor a CLI word
+        self.only(self.problems(self.make(table(R1, R2, r3(entry="`clu: tiny report`")))), "F003", "entry prefix 'clu'")
+
+    def test_python_method_needs_its_class(self):
+        # N33: a Python test item is a listed id whole (pytest's node id), so a method needs its class and a nested
+        # def is no test; the def regex admitted both by name
+        root = self.make()
+        (root / "tests/acceptance/test_cls.py").write_text(
+            "class TestC:\n    def test_m(self):\n        pass\n\n\ndef test_outer():\n    def test_inner():\n"
+            "        pass\n", encoding="utf-8")
+        cls = "tests/acceptance/test_cls.py"
+        for acc, needle in ((f"{cls}::test_m", f"{cls}::TestC::test_m"), (f"{cls}::test_inner", "has no def test_inner")):
+            with self.subTest(acc):
+                (root / "spec/FUNCTIONS.md").write_text(table(R1, R2, r3(acc=acc)), encoding="utf-8")
+                self.assertTrue(self.has(self.problems(root), "F003", "has no def", needle), self.problems(root))
+        (root / "spec/FUNCTIONS.md").write_text(table(R1, R2, r3(acc=f"{cls}::TestC::test_m; {cls}::test_outer")),
+                                                encoding="utf-8")
+        self.assertFalse(self.has(self.problems(root), "has no def"), self.problems(root))
+        (root / cls).write_text("def test_m(:\n", encoding="utf-8")
+        self.assertTrue(self.has(self.problems(root), "test_cls.py", "does not parse"), self.problems(root))
+
     def test_deps(self):
         self.only(self.problems(self.make(table(R1, R2, r3(deps="F001, F999")))), "dep F999 is unknown")
         later = table(R1, row("F002", deps="F003", entry="`tiny sub A B`", acc=f"{CALC_T}::test_sub", status="planned"), r3(deps="F001"))

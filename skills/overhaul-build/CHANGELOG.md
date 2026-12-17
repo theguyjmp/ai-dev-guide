@@ -8,10 +8,15 @@ built-in section, a suffix a built-in suffix ends, dirs inside `tests/` or overl
 entry prefix and a `property_name` without one `{id}`. `Kind.is_test` is the anchor scope and `Kind.accepts` the one
 acceptance-location rule (the one `..` refusal); `kind_of_path`, `acceptance_kind`, `kind_of_item`, `row_class`
 (`Verb | Declared | NoClass`) and `kind_of_row` read them. `entry_match.parse_entry` is the one entry parser (`tokens`,
-plan_validate's `ui:` and verb checks and entry_lint call it); `anchors.acceptance_items` the one acceptance-cell
+plan_validate's `ui:` and verb checks and entry_lint call it): a prefix no kind knows (`anchors.known_prefixes`: the
+verb class, `ui`, `gui` and the declared kinds' entries) is a `KindError`, one plan_validate line on its row, and
+`name::` is no prefix but a Rust path, so a prefix-less `crate::path` reads as before; `anchors.acceptance_items` the one acceptance-cell
 split (plan_validate, entry_lint, land and drive call it). `test_fns(rel, text, read, kinds=BUILTIN)` lists by the
 file's kind (`LISTERS`: cargo unchanged, python an `ast` walk, playwright a spec scan); `property_file(fid, kind)`
-takes a `Kind` and reads a `str` suffix as its built-in kind. Defaults keep every current call. Tests: test_kinds.
+takes a `Kind` and reads a `str` suffix as its built-in kind. plan_validate checks a Python acceptance item as
+a listed id whole, as a Rust one (`listed_fns`): a method is named with its class (`x.py::C::t`), and a nested def or
+a file that does not parse is refused, where the `def` regex passed them by name. Defaults keep every current call.
+Tests: test_kinds, test_plan_validate.
 
 ## Tests read an injected free disk, never the machine's, 2026-12-16
 `remote.free_bytes`, the one free-disk reading, takes the reading from `OVERHAUL_FREE_GB` (`remote.FREE_GB_ENV`)

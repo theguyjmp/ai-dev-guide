@@ -224,6 +224,7 @@ ACCEPTANCE = "tests/acceptance/"  # where a built-in kind's acceptance item sits
 ACCEPT_PATH = r"[\w./-]+"  # an acceptance item's path characters (plan_validate's ACCEPT path half)
 PREFIX = re.compile(r"[a-z][a-z0-9-]*")  # a kind's name and an entry prefix (entry_match.parse_entry's token)
 VERB_PREFIXES = ("cli", "http", "lib")  # the verb class: a row with one is code, tested by a built-in kind
+CLASSLESS_PREFIXES = ("ui", "gui")  # prefixes the grammar knows that no built-in kind tests (NoClass unless declared)
 KIND_FIELDS = ("suffix", "dirs", "property_dir", "property_name", "entries")  # exactly the data of [kinds.<name>]
 
 
@@ -336,6 +337,12 @@ def kinds(conf) -> Mapping[str, Kind]:
     return MappingProxyType(out)
 
 
+def known_prefixes(kinds: Mapping[str, Kind] = BUILTIN) -> frozenset[str]:
+    """The entry prefixes a row may carry under `kinds`: the verb class, the classless ones and every kind's entries;
+    entry_match.parse_entry refuses any other (KindError)."""
+    return frozenset((*VERB_PREFIXES, *CLASSLESS_PREFIXES, *(e for k in kinds.values() for e in k.entries)))
+
+
 def kind_of_path(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     """The kind whose anchor scope (Kind.is_test) admits `path`, else None."""
     return next((k for k in kinds.values() if k.is_test(path)), None)
@@ -377,7 +384,7 @@ class Declared:
 
 @dataclass(frozen=True)
 class NoClass:
-    """A row whose entry prefix neither the verb class nor any kind claims."""
+    """A row whose entry prefix is known (CLASSLESS_PREFIXES) but neither the verb class nor any kind claims."""
     prefix: str
 
 
@@ -385,9 +392,10 @@ RowClass = Verb | Declared | NoClass
 
 
 def row_class(row, kinds: Mapping[str, Kind] = BUILTIN) -> RowClass:
-    """The class of a FUNCTIONS row (a mapping with an `entry` cell), from entry_match.parse_entry only."""
+    """The class of a FUNCTIONS row (a mapping with an `entry` cell), from entry_match.parse_entry only; KindError for
+    an entry prefix no kind knows (NoClass: a known prefix no kind claims)."""
     import entry_match  # inside: it imports anchors back, and anchors imports beside the scanner modules alone
-    prefix = entry_match.parse_entry(row.get("entry", "")).prefix
+    prefix = entry_match.parse_entry(row.get("entry", ""), kinds).prefix
     if prefix in VERB_PREFIXES:
         return Verb(prefix)
     return next((Declared(k) for k in kinds.values() if prefix in k.entries), NoClass(prefix))
@@ -395,7 +403,7 @@ def row_class(row, kinds: Mapping[str, Kind] = BUILTIN) -> RowClass:
 
 def kind_of_row(row, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     """A Declared row's kind; a Verb row's built-in kind its acceptance items name (kind_of_item of each item's file),
-    None for none or two; None for NoClass."""
+    None for none or two; None for NoClass. KindError as row_class."""
     cls = row_class(row, kinds)
     if isinstance(cls, Declared):
         return cls.kind

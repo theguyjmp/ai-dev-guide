@@ -1,7 +1,10 @@
 """entry_match.py: each function's acceptance tests must invoke the exact entry its FUNCTIONS row names.
 
 Used by plan_validate.py. An entry is `cli: <prog> <words>` or `http: <METHOD> <route>` (the `cli:`/`http:` prefix
-may be left out). Grammar of the words: a literal word or flag, `<name>` or an all-caps `NAME` (one argument), `[...]` (optional),
+may be left out), `lib: <crate>::<path>`, or `ui:`/`gui:` or a declared kind's prefix (not checked here). A prefix is
+a leading lower-case name and one `:`, case-folded (parse_entry); one no kind knows is refused (anchors.KindError).
+`name::` is no prefix but a Rust path: a prefix-less `crate::path` entry reads as a prefix-less entry.
+Grammar of the words: a literal word or flag, `<name>` or an all-caps `NAME` (one argument), `[...]` (optional),
 `...` after an item (repeat it). A trailing `(...)` note is ignored.
 
 CLI: some call in the named tests must have positional string arguments (from the first string literal on) that
@@ -29,7 +32,8 @@ HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 ANY = object()  # a call argument that is not a string literal
 
 
-PREFIX = re.compile(rf"({anchors.PREFIX.pattern})\s*:", re.IGNORECASE)  # an entry's leading prefix token, case-folded
+# an entry's leading prefix token, case-folded; `name::` starts a Rust path (`crate::path`), never a prefix
+PREFIX = re.compile(rf"({anchors.PREFIX.pattern})\s*:(?!:)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -42,17 +46,22 @@ class Entry:
     implied: bool = False
 
 
-def parse_entry(cell: str) -> Entry:
-    """The one entry parser: every reader of an entry's prefix calls it."""
+def parse_entry(cell: str, kinds=anchors.BUILTIN) -> Entry:
+    """The one entry parser: every reader of an entry's prefix calls it. anchors.KindError for a prefix that no kind
+    of `kinds` knows (anchors.known_prefixes): never read as a word of a prefix-less entry."""
     text = re.sub(r"\([^)]*\)\s*$", "", cell.strip().strip("`")).strip()
     if m := PREFIX.match(text):
-        return Entry(m.group(1).lower(), text[m.end():].strip())
+        prefix, known = m.group(1).lower(), anchors.known_prefixes(kinds)
+        if prefix not in known:
+            raise anchors.KindError(f"entry `{text}`", f"entry prefix {prefix!r} names no test kind (known: "
+                                    f"{', '.join(sorted(known))}); a Rust path is prefix-less `crate::path`")
+        return Entry(prefix, text[m.end():].strip())
     first = text.split(None, 1)[0] if text else ""
     return Entry("http" if first.upper() in HTTP_METHODS else "cli", text, implied=True)
 
 
 def tokens(entry):
-    """(kind, tokens) of an entry cell; kind is cli, http, lib or '' (not checkable)."""
+    """(kind, tokens) of an entry cell; kind is cli, http, lib or '' (not checkable); KindError as parse_entry."""
     e = parse_entry(entry)
     return (e.prefix if e.prefix in anchors.VERB_PREFIXES else ""), re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", e.words)
 

@@ -298,9 +298,9 @@ def rust_tokens(path):
     return rust_src.tokens(Path(path).read_text(encoding="utf-8", errors="replace"))
 
 
-def rust_test_fns(repo, rel):
-    """The test fns of the Rust test file `rel` as cargo names them (anchors.TestFn, the one lister); raises
-    anchors.ListerError for a shape outside the lister's grammar."""
+def listed_fns(repo, rel):
+    """The test fns of the test file `rel` by its kind's lister (anchors.test_fns: a Rust file as cargo names it, a
+    Python file as pytest does); raises anchors.ListerError for a file the lister refuses."""
     text = (Path(repo) / rel).read_text(encoding="utf-8", errors="replace")
     return anchors.test_fns(rel, text, anchors.dir_reader(repo))
 
@@ -313,8 +313,8 @@ def rust_stubbed(path):
 
 
 def proptest_tests(repo, rel):
-    """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (rust_test_fns)."""
-    return sum(f.proptest for f in rust_test_fns(repo, rel))
+    """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (listed_fns)."""
+    return sum(f.proptest for f in listed_fns(repo, rel))
 
 
 def refused(problems, err):
@@ -382,6 +382,12 @@ def check_rows(rows, mods, repo, problems, flabel):
                     problems.append(f"{where}: file {f!r} is outside module {module!r} Paths")
         if r["entry"].strip().strip("`").strip().lower() in NO_ENTRY:
             problems.append(f"{where}: no entry (the public CLI command, HTTP route or UI action)")
+        else:
+            try:
+                entry_match.parse_entry(r["entry"])
+            except anchors.KindError as e:  # refused once here; validate checks the row no further
+                problems.append(f"{where}: {e.reason}")
+                r["entry_refused"] = True
         deps_cell = bare(r["deps"])
         if deps_cell == "-":
             deps = []
@@ -412,21 +418,21 @@ def check_rows(rows, mods, repo, problems, flabel):
             src = repo / rel
             if not src.is_file():
                 problems.append(f"{where}: acceptance file {rel} is missing")
-            elif rel.endswith(".rs"):  # the listed item is a test id whole: no name is taken out of it
+            else:  # the listed item is a test id whole: no name is taken out of it (a method names its class)
                 try:
-                    fn = next((f for f in rust_test_fns(repo, rel) if f.id == item), None)
+                    fns = listed_fns(repo, rel)
                 except anchors.ListerError as e:
                     refused(problems, e)
                     continue
+                fn = next((f for f in fns if f.id == item), None)
                 if fn:
-                    r["tests"].append((item, fn.path))
-                else:
+                    r["tests"].append((item, fn.path if rel.endswith(".rs") else py_name(rest)))
+                elif rel.endswith(".rs"):
                     problems.append(f"{where}: {rel} has no #[test] fn {rest}")
-            elif not re.search(rf"^[ \t]*(?:async[ \t]+)?def[ \t]+{re.escape(py_name(rest))}[ \t]*\(",
-                               src.read_text(encoding="utf-8", errors="replace"), re.M):
-                problems.append(f"{where}: {rel} has no def {py_name(rest)}")
-            else:
-                r["tests"].append((item, py_name(rest)))
+                else:
+                    near = [f.id for f in fns if f.path.endswith(f"::{rest}")]
+                    problems.append(f"{where}: {rel} has no def {rest}"
+                                    + (f" (a method is named with its class: {near[0]})" if near else ""))
     for cyc in find_cycles(graph):
         problems.append(f"{flabel}: dependency cycle {' -> '.join(cyc)}")
 
@@ -1521,7 +1527,8 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
     else:
         rows = parse_functions(fun_file.read_text(encoding="utf-8", errors="replace"), problems, paths["functions"])
         check_rows(rows, mods, repo, problems, paths["functions"])
-        every, rows = rows, [r for r in rows if r.get("st") != DEFERRED]  # deferred rows: check_rows only
+        # deferred rows and rows whose entry prefix is refused: check_rows only
+        every, rows = rows, [r for r in rows if r.get("st") != DEFERRED and not r.get("entry_refused")]
         check_cargo_targets(rows, repo, problems, paths["functions"])
         check_phase_size(rows, cfg, problems, paths["functions"])
         check_project_rules(rows, cfg, paths, repo, problems, paths["functions"])

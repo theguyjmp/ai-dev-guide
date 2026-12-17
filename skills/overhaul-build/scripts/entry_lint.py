@@ -166,7 +166,10 @@ def lib_crates(repo):
         return {}
     out = {}
     for r in fntable.read(text).require().rows:
-        e = entry_match.parse_entry(r.cell("entry"))
+        try:
+            e = entry_match.parse_entry(r.cell("entry"))
+        except anchors.KindError:  # an unknown prefix: no lib row (plan_validate reports it)
+            continue
         m = re.match(r"`?\s*([\w-]+)", e.words) if e.prefix == "lib" else None
         for item in anchors.acceptance_items(r.cell("acceptance")) if m else ():
             path = anchors.test_file(item).strip()

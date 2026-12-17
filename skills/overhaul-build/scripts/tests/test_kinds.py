@@ -29,14 +29,33 @@ class ParseEntryTest(unittest.TestCase):
         p = entry_match.parse_entry
         self.assertEqual(p("ui: shell"), entry_match.Entry("ui", "shell"))
         self.assertEqual(p("UI:x").prefix, "ui")
-        self.assertEqual(p("clu: x").prefix, "clu")
         self.assertEqual(p("GET /x"), entry_match.Entry("http", "GET /x", implied=True))
         self.assertEqual(p("tool x"), entry_match.Entry("cli", "tool x", implied=True))
         self.assertEqual(p("`lib: app::run`"), entry_match.Entry("lib", "app::run"))
         self.assertEqual(p("lib: app::run (the core)").words, "app::run")
 
+    def test_unknown_prefix_refused(self):
+        # N33: a prefix names a known kind (the verb class, ui/gui, a declared kind's entries), else KindError;
+        # never read as a CLI word or a crate path
+        for reader in (entry_match.parse_entry, entry_match.tokens, lambda c: anchors.row_class({"entry": c}),
+                       lambda c: anchors.kind_of_row({"entry": c, "acceptance": "tests/acceptance/a.rs::t"})):
+            with self.subTest(reader=reader), self.assertRaises(KindError) as e:
+                reader("clu: x")
+            self.assertIn("'clu'", e.exception.reason)
+        web = anchors.kinds({"kinds": {"playwright": {**PLAYWRIGHT, "entries": ["web"]}}})
+        self.assertEqual(entry_match.parse_entry("web: x", web), entry_match.Entry("web", "x"))
+        self.assertRaises(KindError, entry_match.parse_entry, "web: x")
+        self.assertEqual(entry_match.parse_entry("gui: x").prefix, "gui")
+
+    def test_rust_path_is_prefix_less(self):
+        # a prefix-less `crate::path` is the Rust path form: no prefix, read as before (implied cli)
+        p = entry_match.parse_entry
+        self.assertEqual(p("app::run"), entry_match.Entry("cli", "app::run", implied=True))
+        self.assertEqual(p("app ::run").implied, True)
+        self.assertEqual(entry_match.tokens("app::run x"), ("cli", ["app::run", "x"]))
+        self.assertEqual(p("lib:app::run"), entry_match.Entry("lib", "app::run"))
+
     def test_tokens_reads_it(self):
-        self.assertEqual(entry_match.tokens("clu: x"), ("", ["x"]))
         self.assertEqual(entry_match.tokens("cli: app open <file>"), ("cli", ["app", "open", "<file>"]))
         self.assertEqual(entry_match.tokens("GET /x")[0], "http")
         self.assertEqual(entry_match.tokens("ui: shell")[0], "")
