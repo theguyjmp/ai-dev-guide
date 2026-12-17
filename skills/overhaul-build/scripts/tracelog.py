@@ -25,7 +25,7 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -338,6 +338,38 @@ def rotate(path: Path | str, max_bytes: int = MAX_BYTES, keep_s: float = KEEP_S,
     out.parent.mkdir(parents=True, exist_ok=True)
     _replace(out, gzip.compress(data[:cut], mtime=0))
     _replace(path, data[cut:])
+    return out
+
+
+def slim_if_over(path: Path, to: Path, max_bytes: int, keep_s: float, now: float,
+                 when: Callable[[dict], float | None], slim: Callable[[dict], dict | None]) -> Path | None:
+    """A typed ledger's rotation (the harness's receipts and perf debt): over max_bytes, each record older than keep_s
+    that `slim` shortens (None = lean) is rewritten in place, its full line archived first (a crash duplicates, never
+    loses). No line moves, so the ledger's keys stay where its readers look. The caller holds the ledger's lock."""
+    size = path.stat().st_size
+    if size <= max_bytes or size < _NOTHING_OLD_AT.get(str(path), 0):
+        return None
+    old, kept, newest = [], [], 0.0
+    for line in path.read_bytes().splitlines(keepends=True):
+        try:
+            rec = json.loads(line)
+            at = when(rec)
+            lean = slim(rec) if at is not None and at < now - keep_s else None
+        except (ValueError, AttributeError, TypeError):
+            lean = None
+        if lean is None:
+            kept.append(line)
+            continue
+        old.append(line)
+        newest = max(newest, at)
+        kept.append((json.dumps(lean) + "\n").encode("utf-8"))
+    if not old:
+        _NOTHING_OLD_AT[str(path)] = size + RETRY_AFTER_BYTES
+        return None
+    to.mkdir(parents=True, exist_ok=True)
+    out = to / f"{path.stem}-{datetime.fromtimestamp(newest, timezone.utc).strftime(_STAMP)}.jsonl.gz"
+    _replace(out, (out.read_bytes() if out.exists() else b"") + gzip.compress(b"".join(old), mtime=0))
+    _replace(path, b"".join(kept))
     return out
 
 
