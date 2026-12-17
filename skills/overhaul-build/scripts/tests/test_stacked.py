@@ -66,7 +66,7 @@ class TestStackedStart(StackedToy):
         wt = self.started(drv, "F2")
         self.assertTrue((wt / "src" / "alpha" / "f1.py").is_file())  # F1's reviewed code is in the worktree
         rec = drv.st["functions"]["F2"]
-        self.assertEqual((rec["status"], rec["stacked_on"]), ("building", {"F1": sha}))
+        self.assertEqual((rec["status"], rec["stacked_on"]), ("building", {"F1": {"kind": "reviewed", "sha": sha}}))
         brief = (self.repo / ".overhaul" / "briefs" / "F2.md").read_text(encoding="utf-8")
         self.assertIn("Built on unlanded deps: F1", brief)
         self.assertIn("do not edit them", brief)

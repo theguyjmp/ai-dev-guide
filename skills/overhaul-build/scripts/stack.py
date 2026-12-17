@@ -5,7 +5,8 @@ never lands before its deps, and it goes back to planned (no attempt counted) wh
 rate_sim.py on the pilot project's dependency graph: only-proven deps hold the rate at ~7.5/h whatever the slots; stacking on
 reviewed deps gives 14.5-15.8/h at 40 slots.
 
-The record of a stacked row keeps `stacked_on` {dep: sha of fn/<dep> it merged}. Reviews, the pre-review checks and
+The record of a stacked row keeps `stacked_on` {dep: {kind, sha of fn/<dep> it merged}} (`keep` writes it,
+`bases` alone reads it). Reviews, the pre-review checks and
 the land footprint diff the row's branch against main + those shas (diff_range), so nobody judges a dep's code.
 
 The one dep-state owner (parallel-build-core section 3, PB4): `DepState`, `StackMode`, `unproven_deps`, `buildable`
@@ -58,6 +59,10 @@ class StackBase:
     kind: DepState
     sha: str
 
+    def __post_init__(self):
+        if self.kind not in STACKABLE:
+            raise ValueError(f"stacked_on {self.dep}: kind {self.kind!r} is no state a row builds on")
+
 
 def dep_state(status: str | None, reviewed: bool) -> DepState:
     """The one map from a row's status cell to a dep state; `reviewed` is the caller's own "passed review, waits to
@@ -82,6 +87,7 @@ def unproven_deps(deps: Mapping[str, DepState]) -> list[str]:
 # The unproven dep states each mode builds on; held never (J1). Plan B's `stubs` adds its member and its entry here.
 ADMITS: Mapping[StackMode, frozenset[DepState]] = {StackMode.OFF: frozenset(),
                                                    StackMode.REVIEWED: frozenset({DepState.REVIEWED})}
+STACKABLE = frozenset().union(*ADMITS.values())  # the kinds a StackBase may record
 
 
 def stacked_deps(deps: Mapping[str, DepState], mode: StackMode) -> list[str]:
@@ -138,8 +144,17 @@ def to_stack(drv, f) -> list[str]:
 
 
 def bases(rec: Mapping) -> list[StackBase]:
-    """The one reader of a record's `stacked_on`: on disk {dep: sha} (every stacked dep was reviewed)."""
-    return [StackBase(d, DepState.REVIEWED, sha) for d, sha in (rec.get("stacked_on") or {}).items()]
+    """The one reader of a record's `stacked_on` {dep: {kind, sha}}, in merge order. State written before PB4 holds
+    {dep: sha}: every dep stacked then was reviewed. An unknown kind raises ValueError."""
+    return [StackBase(d, DepState.REVIEWED, v) if isinstance(v, str) else StackBase(d, DepState(v["kind"]), v["sha"])
+            for d, v in (rec.get("stacked_on") or {}).items()]
+
+
+def keep(rec: dict, on: list[StackBase]) -> None:
+    """The one writer of a record's `stacked_on` (none when the row stacked on nothing)."""
+    rec.pop("stacked_on", None)
+    if on:
+        rec["stacked_on"] = {b.dep: {"kind": b.kind.value, "sha": b.sha} for b in on}
 
 
 def brief_note(deps) -> str:
@@ -150,10 +165,11 @@ def brief_note(deps) -> str:
             f"do not edit them (their files are theirs: a bug there is BLOCKED-BY, not a fix here).")
 
 
-def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> dict[str, str] | None:
-    """Merge each dep's fn/<dep> into fid's fresh worktree; {dep: sha}. None on a conflict: the worktree goes back
-    to main and the row waits for its deps to land (no_stack), as without stacked starts."""
-    shas: dict[str, str] = {}
+def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> list[StackBase] | None:
+    """Merge each dep's fn/<dep> into fid's fresh worktree; what was merged, each dep in the state it had then. None
+    on a conflict: the worktree goes back to main and the row waits for its deps to land (no_stack), as without
+    stacked starts."""
+    on: list[StackBase] = []
     for d in deps:
         sha = _git(drv.repo, "rev-parse", "--verify", f"refs/heads/fn/{d}^{{commit}}").stdout.strip()
         p = _git(wt, "merge", "-q", "--no-edit", "-m", f"{fid}: stack on fn/{d}", sha) if sha else None
@@ -166,8 +182,8 @@ def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> dict[str, str] | Non
             drv.st["functions"][fid]["no_stack"] = True
             drv.log(fid, "stack_conflict", f"cannot merge fn/{d}: {why}; waits for its deps to land")
             return None
-        shas[d] = sha
-    return shas
+        on.append(StackBase(d, drive_state(drv, d), sha))
+    return on
 
 
 def base(drv, fid: str) -> str:
@@ -226,13 +242,13 @@ def check(drv) -> bool:
     while True:
         hit = None
         for fid, rec in recs.items():
-            on = rec.get("stacked_on")
+            on = bases(rec)
             if not on or rec.get("status") in ("planned", "needs-plan", *LANDED):
                 continue
-            for d in on:
-                st = recs.get(d, {}).get("status")
+            for b in on:
+                st = recs.get(b.dep, {}).get("status")
                 if st not in ("landing", *LANDED):
-                    hit = (fid, d, f"is {st}" if st else "is gone")
+                    hit = (fid, b.dep, f"is {st}" if st else "is gone")
                     break
             if hit:
                 break
@@ -265,7 +281,7 @@ def landed(drv, dep: str) -> None:
     """dep landed: each queued row stacked on it merges the new main (no rebuild), so its branch is main + its own
     work again. A conflict is left for land.py to meet (a conflict-fix pass)."""
     for fid, rec in drv.st["functions"].items():
-        if dep not in (rec.get("stacked_on") or {}) or rec.get("status") != "landing" or fid in drv.jobs:
+        if rec.get("status") != "landing" or fid in drv.jobs or dep not in {b.dep for b in bases(rec)}:
             continue
         wt = drv.ov / "wt" / fid
         if not (wt / ".git").exists():

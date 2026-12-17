@@ -86,9 +86,9 @@ class StubGateLandTest(unittest.TestCase):
         repo = self.planned({"src/shared.rs": shared}, f2=", src/shared.rs", f3=True)
         code, out, err = self.land(repo)
         self.assertEqual((code, tl.git(repo, "log", "-1", "--format=%s", "main")), (0, "land F2: proven"), out + err)
-        proven = {r for r, x in self.state(repo)["functions"].items() if x["status"] == "proven"} | {"F1"}
-        drv = SimpleNamespace(stacked=False, st={"functions": {"F3": {"status": "planned"}}})  # stacked_starts = false
-        self.assertTrue(stack.deps_ok(drv, SimpleNamespace(id="F3", blocking=["F2"]), proven))
+        recs = {**self.state(repo)["functions"], "F3": {"status": "planned"}}
+        drv = SimpleNamespace(stack_mode=stack.StackMode.OFF, st={"functions": recs})  # stacked_starts = false
+        self.assertTrue(stack.deps_ok(drv, SimpleNamespace(id="F3", blocking=["F2"])))
 
     def held_f3(self, main_files, branch=None, f2=""):
         """planned with F3, its proof test green on any tree, then F3 landed held on main (a held subject)."""

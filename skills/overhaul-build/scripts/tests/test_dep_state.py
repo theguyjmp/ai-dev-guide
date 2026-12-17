@@ -7,6 +7,7 @@ Usage: py -3 -m unittest tests.test_dep_state"""
 from __future__ import annotations
 
 import itertools
+import json
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,8 @@ TODAY = frozenset({
     ("overhaul-build/scripts/drive.py", "[d for d in f.deps if d in self.deferred]"),
     ("overhaul-build/scripts/drive.py", "[d for d in f.deps if d not in self.fns]"),
     ("overhaul-build/scripts/plan_validate.py", "for d in m['deps']"),
+    ("overhaul-build/scripts/plan_validate.py", "((e := entry_match.parse_entry(by_id[d]['entry'])).prefix in "
+     "('cli', 'http') and (not e.implied) for d in row_deps(r) if d in by_id)"),  # N49 (3): row_deps(...) seen
 })
 STATUSES = ("proven", "held", "landing", "planned", "building", "review", "deferred", None)  # None: no record
 
@@ -71,9 +74,23 @@ class Pure(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M.load(bad)
 
-    def test_stack_base_is_typed(self):
+    def test_stack_base_is_typed_on_disk(self):
+        rec = {"stacked_on": {"F0": "old"}}
+        on = [stack.StackBase("F1", S.REVIEWED, "abc"), stack.StackBase("F2", S.REVIEWED, "def")]
+        stack.keep(rec, on)
+        self.assertEqual(json.loads(json.dumps(rec)), {"stacked_on": {"F1": {"kind": "reviewed", "sha": "abc"},
+                                                                     "F2": {"kind": "reviewed", "sha": "def"}}})
+        self.assertEqual(stack.bases(json.loads(json.dumps(rec))), on)  # written, saved, read back: the same bases
+        stack.keep(rec, [])
+        self.assertEqual((rec, stack.bases(rec)), ({}, []))
+
+    def test_bases_reads_the_old_shape(self):
         self.assertEqual(stack.bases({"stacked_on": {"F1": "abc"}}), [stack.StackBase("F1", S.REVIEWED, "abc")])
-        self.assertEqual(stack.bases({}), [])
+
+    def test_a_base_of_no_stackable_kind_is_refused(self):
+        for kind in ("proven", "held", "planned", "stubs?"):
+            with self.assertRaises(ValueError, msg=kind):
+                stack.bases({"stacked_on": {"F1": {"kind": kind, "sha": "abc"}}})
 
 
 class DriveAdapter(unittest.TestCase):
@@ -124,12 +141,28 @@ class VerdictAdapter(unittest.TestCase):
 class DepWalkCheck(unittest.TestCase):
     PLANTED = {
         "plain.py": "def f(row):\n    for d in row.deps:\n        print(d)\n",
-        "call.py": "def f(rows, proven):\n    return [r for r in rows if any(d not in proven for d in _deps(r.get('deps')))]\n",
+        "call.py": ("def f(rows, proven):\n"
+                    "    return [r for r in rows if any(d not in proven for d in _deps(r.get('deps')))]\n"),
         "key.py": "def f(rows, proven):\n    return sum(1 for r in rows if any(d not in proven for d in r['deps']))\n",
         "pred.py": "def f(row, is_proven):\n    return all(is_proven(d) for d in row.blocking)\n",
         "map.py": "def f(row, built):\n    return all(map(built.__contains__, row.needs))\n",
         "modules.py": "def f(arch, m, module_deps):\n    return [d for d in module_deps(arch, m)]\n",
+        # N49 (3): a row_deps(...) call, a dep list held in a local (bound, wrapped, rebound, closed over) and walked
+        "rowdeps.py": "def f(r):\n    for d in row_deps(r):\n        print(d)\n",
+        "local.py": "def f(row, proven):\n    ds = row.deps\n    for d in ds:\n        print(d in proven)\n",
+        "localcall.py": "def f(r, ok):\n    ds = row_deps(r)\n    return all(ok(d) for d in ds)\n",
+        "wrapped.py": "def f(row, ok):\n    return [d for d in sorted(row.blocking) if ok(d)]\n",
+        "rebound.py": ("def f(row, ok):\n    if (ds := list(row.deps)):\n        mine = ds\n"
+                       "        return any(ok(d) for d in mine)\n"),
+        "closure.py": ("def f(row, ok):\n    ds = row.deps\n\n    def g():\n"
+                       "        return all(map(ok, ds))\n    return g\n"),
+        # no dep list: review NOs in a local named `blocking`, and a dep list's local in another function's scope
+        "nos.py": ("def f(nos):\n    blocking = [n for n in nos if n.get('severe')]\n"
+                   "    return [n for n in blocking if n]\n"),
+        "scope.py": "def f(row):\n    ds = row.deps\n    return len(ds)\n\n\ndef g(ds):\n    return [d for d in ds]\n",
     }
+    REFUSED = ("plain.py", "call.py", "key.py", "pred.py", "map.py", "rowdeps.py", "local.py", "localcall.py",
+               "wrapped.py", "rebound.py", "closure.py")
 
     def tree(self, d: str) -> Path:
         root = Path(d)
@@ -144,7 +177,7 @@ class DepWalkCheck(unittest.TestCase):
     def test_planted_copies_are_refused_and_the_owner_is_not(self):
         with tempfile.TemporaryDirectory() as d:
             got = {f.path for f in skill_lint.dep_walks(self.tree(d), {}) if f.kind == "dep-walk"}
-        self.assertEqual(got, {f"x/{n}" for n in ("plain.py", "call.py", "key.py", "pred.py", "map.py")})
+        self.assertEqual(got, {f"x/{n}" for n in self.REFUSED})
 
     def test_an_entry_absorbs_one_walk_and_a_stale_one_fails(self):
         with tempfile.TemporaryDirectory() as d:
@@ -160,12 +193,13 @@ class DepWalkCheck(unittest.TestCase):
         self.assertEqual([str(f) for f in skill_lint.dep_walks(SKILLS)], [])
 
     def test_the_grep_finds_no_dep_rule_body_outside_stack_py(self):
-        out = subprocess.run(GREP + " -- skills \":!*/test_dep_state.py\"", shell=True, cwd=SKILLS.parent, capture_output=True, text=True,
-                             encoding="utf-8").stdout.splitlines()
+        out = subprocess.run(GREP + ' -- skills ":!*/test_dep_state.py"', shell=True, cwd=SKILLS.parent,
+                             capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
         rule = [ln for ln in out if "deps_ok" in ln or "unmet_deps" in ln]
-        self.assertEqual({ln.split(":")[0] for ln in rule},
+        code = [ln for ln in rule if "/tests/" not in ln.split(":")[0]]
+        self.assertEqual({ln.split(":")[0] for ln in code},
                          {"skills/overhaul-build/scripts/stack.py", "skills/overhaul-build/scripts/drive.py"}, rule)
-        self.assertTrue(all("stack.deps_ok(" in ln for ln in rule if "drive.py" in ln), rule)
+        self.assertTrue(all("stack.deps_ok(" in ln for ln in rule if ln not in code or "drive.py" in ln), rule)
 
 
 if __name__ == "__main__":

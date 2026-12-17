@@ -28,9 +28,10 @@ that matches nothing fails.
 
 The dep-walk check (`dep_walks`, parallel-build-core section 3, PB4) refuses, outside stack.py (the one dep-state
 owner), any `for` statement, comprehension, generator or `any`/`all` whose iterable is a row's dep list: an attribute,
-key or call named `deps`, `blocking`, `needs` or `_deps`, whatever its test. DEP_ALLOW lists each walk that reads no dep
-state, keyed by (file, exact walk) with its reason; it only shrinks. The harness runs it over its own tree. Not yet
-seen: a dep list first bound to a local name, then walked.
+key or call named `deps`, `blocking`, `needs`, `_deps` or `row_deps`, that inside list/sorted/set and the like, or a
+local bound (`=`, `:=`) to one in the same or an enclosing function, whatever its test. DEP_ALLOW lists each walk that
+reads no dep state, keyed by (file, exact walk) with its reason; it only shrinks. The harness runs it over its own tree.
+Not seen: a dep list passed in as a parameter, kept in an attribute or container, or reached through another call.
   py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (both checks)
 """
 from __future__ import annotations
@@ -302,50 +303,98 @@ def keep_check(root: Path) -> list[Finding]:
     return kept + [Finding(p, 0, "stale-allow", f"ALLOW entry ({p}, {e}) matches nothing: delete it") for p, e in sorted(unused)]
 
 
-DEP_NAMES = frozenset({"deps", "blocking", "needs", "_deps"})  # a row's dep list, as an attribute, key or call
+DEP_NAMES = frozenset({"deps", "blocking", "needs", "_deps", "row_deps"})  # a row's dep list: attribute, key or call
+DEP_WRAPS = frozenset({"list", "tuple", "set", "frozenset", "sorted", "reversed", "iter", "enumerate", "fromkeys"})
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 DEP_OWNER = f"{SHARED}/scripts/stack.py"  # the one dep-state owner (PB4): it alone walks a dep list for its state
 WALK_CALLS = ("any", "all")
 # (file, exact walk) -> why it reads no dep state. Each entry absorbs one walk; an adapter step deletes its entries.
 _FT, _OB = "fleet-train/scripts", f"{SHARED}/scripts"
+_UI_VERB = ("((e := entry_match.parse_entry(by_id[d]['entry'])).prefix in ('cli', 'http') and (not e.implied) "
+            "for d in row_deps(r) if d in by_id)")
 DEP_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
     (f"{_FT}/harness.py", "for d in r['deps']"): "blockers: the reverse index of the rows each row unblocks",
-    (f"{_FT}/harness.py", "(1 for d in rows[i]['deps'] if d in queued)"): "ready_rows' rank: counts queued deps, admits no row",
-    (f"{_FT}/task_loader.py", "(d in plan.gate_packets for d in fp.deps)"): "a cloud task's footprint over delivered packets (M6-task_loader)",
-    (f"{_FT}/task_loader.py", "(d for d in fp.deps if d not in done)"): "a cloud task's footprint over done tasks (M6-task_loader)",
+    (f"{_FT}/harness.py", "(1 for d in rows[i]['deps'] if d in queued)"):
+        "ready_rows' rank: counts queued deps, admits no row",
+    (f"{_FT}/task_loader.py", "(d in plan.gate_packets for d in fp.deps)"):
+        "a cloud task's footprint over delivered packets (M6-task_loader)",
+    (f"{_FT}/task_loader.py", "(d for d in fp.deps if d not in done)"):
+        "a cloud task's footprint over done tasks (M6-task_loader)",
     (f"{_OB}/check_cycles.py", "for (dep, n) in mod['deps']"): "a module's Depends on: list, not a row's deps",
-    (f"{_OB}/check_cycles.py", "{d for d, _ in v['deps'] if d in mods and d != m}"): "a module's Depends on: list, not a row's deps",
-    (f"{_OB}/drive.py", "for d in f.blocking"): "waiters: the reverse index of the rows a dep unblocks (its proven read is RS1's)",
-    (f"{_OB}/drive.py", "[d for d in f.deps if d in self.deferred]"): "plan_problem: a deferred dep is a plan error, not a state",
-    (f"{_OB}/drive.py", "[d for d in f.deps if d not in self.fns]"): "plan_problem: an unknown dep is a plan error, not a state",
-    (f"{_OB}/plan_validate.py", "for d in m['deps']"): "the ARCHITECTURE module graph's structure check, not a row's deps",
+    (f"{_OB}/check_cycles.py", "{d for d, _ in v['deps'] if d in mods and d != m}"):
+        "a module's Depends on: list, not a row's deps",
+    (f"{_OB}/drive.py", "for d in f.blocking"):
+        "waiters: the reverse index of the rows a dep unblocks (its proven read is RS1's)",
+    (f"{_OB}/drive.py", "[d for d in f.deps if d in self.deferred]"):
+        "plan_problem: a deferred dep is a plan error, not a state",
+    (f"{_OB}/drive.py", "[d for d in f.deps if d not in self.fns]"):
+        "plan_problem: an unknown dep is a plan error, not a state",
+    (f"{_OB}/plan_validate.py", "for d in m['deps']"):
+        "the ARCHITECTURE module graph's structure check, not a row's deps",
+    (f"{_OB}/plan_validate.py", _UI_VERB):
+        "check_ui_verb: a ui row's deps include a verb row, a plan check, not a state",
 })
 
 
-def _dep_list(node: ast.AST) -> bool:
+def _dep_list(node: ast.AST, local: frozenset[str] | set[str] = frozenset()) -> bool:
+    """Is node a row's dep list: a dep-named attribute, key or call, a wrapper over one, or a local bound to one."""
+    if isinstance(node, ast.Name):
+        return node.id in local
     if isinstance(node, ast.Attribute):
         name = node.attr
     elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
         name = node.slice.value
     elif isinstance(node, ast.Call):
         name = _call_name(node)
+        if name in DEP_WRAPS:
+            return bool(node.args) and _dep_list(node.args[0], local)
     else:
         return False
     return name in DEP_NAMES
 
 
-def _walks(tree: ast.AST):
-    """(line, exact text) of each walk over a dep list: a `for` header, a comprehension or generator whole, or an
-    any/all call over the list itself (directly or through map/filter)."""
-    for n in ast.walk(tree):
-        if isinstance(n, (ast.For, ast.AsyncFor)) and _dep_list(n.iter):
+def _own_nodes(scope: ast.AST):
+    """The nodes of one scope, nested function and class bodies left to their own pass (each node once)."""
+    todo = list(ast.iter_child_nodes(scope))
+    while todo:
+        n = todo.pop()
+        yield n
+        if not isinstance(n, _SCOPES):
+            todo.extend(ast.iter_child_nodes(n))
+
+
+def _binds(n: ast.AST):
+    """(name, value) of a plain binding: `x = v` (each Name target), `x: T = v`, `(x := v)`."""
+    if isinstance(n, ast.Assign):
+        yield from ((t.id, n.value) for t in n.targets if isinstance(t, ast.Name))
+    elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and isinstance(n.target, ast.Name) and n.value is not None:
+        yield n.target.id, n.value
+
+
+def _walks(scope: ast.AST, outer: frozenset[str] = frozenset()):
+    """(line, exact text) of each walk over a dep list in scope and the scopes inside it: a `for` header, a
+    comprehension or generator whole, or an any/all call over the list itself (directly or through map/filter). A
+    local bound to a dep list counts as one, here and in the functions nested here."""
+    nodes = list(_own_nodes(scope))
+    local, grew = set(outer), True
+    while grew:  # to a fixed point: `mine = ds` after `ds = row.deps`, in any order
+        grew = False
+        for name, value in (b for n in nodes for b in _binds(n)):
+            if name not in local and _dep_list(value, local):
+                local.add(name)
+                grew = True
+    for n in sorted(nodes, key=lambda x: (getattr(x, "lineno", 0), getattr(x, "col_offset", 0))):
+        if isinstance(n, (ast.For, ast.AsyncFor)) and _dep_list(n.iter, local):
             yield n.lineno, f"for {ast.unparse(n.target)} in {ast.unparse(n.iter)}"
         elif isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) \
-                and any(_dep_list(g.iter) for g in n.generators):
+                and any(_dep_list(g.iter, local) for g in n.generators):
             yield n.lineno, ast.unparse(n)
         elif isinstance(n, ast.Call) and _call_name(n) in WALK_CALLS and n.args and (
-                _dep_list(n.args[0]) or isinstance(n.args[0], ast.Call) and _call_name(n.args[0]) in ("map", "filter")
-                and any(_dep_list(a) for a in n.args[0].args)):
+                _dep_list(n.args[0], local) or isinstance(n.args[0], ast.Call)
+                and _call_name(n.args[0]) in ("map", "filter") and any(_dep_list(a, local) for a in n.args[0].args)):
             yield n.lineno, ast.unparse(n)
+        if isinstance(n, _SCOPES):
+            yield from _walks(n, frozenset(local))
 
 
 def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owner: str = DEP_OWNER) -> list[Finding]:

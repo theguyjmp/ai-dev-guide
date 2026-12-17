@@ -47,7 +47,8 @@ class CloudAssign(unittest.TestCase):
         ok = cloud.deps_on_origin(spec(R1="planned", R2="planned", R3="planned"), main, [])
         self.assertFalse(ok("R2"))  # proven on main, not yet on origin/cloud-base: the session would branch without it
         self.assertTrue(cloud.deps_on_origin(main, main, [])("R2"))
-        self.assertTrue(cloud.deps_on_origin(spec(R1="planned", R2="planned", R3="planned"), main, [{"row": "R1"}])("R2"))
+        ready = cloud.deps_on_origin(spec(R1="planned", R2="planned", R3="planned"), main, [{"row": "R1"}])
+        self.assertTrue(ready("R2"))
         self.assertFalse(cloud.deps_on_origin(spec(R1="held", R2="planned", R3="planned"), main, [{"row": "R1"}])("R2"))
 
 

@@ -1864,7 +1864,7 @@ class Driver(mainred.MainRed):
         rec = self.st["functions"][f.id]
         attempt = rec["attempts"] + 1
         resume = rec.get("resume") == "building"
-        on = list(rec.get("stacked_on") or {}) if resume else stack.to_stack(self, f)
+        on = [b.dep for b in stack.bases(rec)] if resume else stack.to_stack(self, f)
         retry = not resume and rec["attempts"] > 0 and bool(rec["last_reason"])
         stat = self.branch_stat(f.id) if retry else ""
         dropped = self.keep_branch(f.id, on) if retry else ""
@@ -1903,14 +1903,12 @@ class Driver(mainred.MainRed):
         wt = (self.resume_worktree(f.id) if resume else self.ov / "wt" / f.id if retry and not dropped
               else self.prepare_worktree(f.id))
         if not resume:
-            shas = stack.merge_deps(self, f.id, wt, on) if on else {}
-            if shas is None:
+            merged = stack.merge_deps(self, f.id, wt, on) if on else []
+            if merged is None:
                 self.save()
                 return  # a dep branch does not merge: the row waits for its deps to land (no_stack)
-            rec.pop("stacked_on", None)
             rec.pop("stacked", None)
-            if shas:
-                rec["stacked_on"] = shas
+            stack.keep(rec, merged)
         path = self.ov / "briefs" / f"{f.id}.md"
         path.write_text(brief, encoding="utf-8")
         self.limit_writes(wt, f, "build")
@@ -1944,8 +1942,8 @@ class Driver(mainred.MainRed):
             self.commit_leftovers(fid)
         if not self.ahead(fid):
             return "the failed attempt left no commits"
-        gone = [d for d in rec.get("stacked_on") or {} if d not in on
-                and self.st["functions"].get(d, {}).get("status") != "proven"]
+        gone = [b.dep for b in stack.bases(rec) if b.dep not in on
+                and stack.drive_state(self, b.dep) is not stack.DepState.PROVEN]
         if gone:
             return f"it was stacked on {', '.join(gone)}, no longer in the stack"
         changed = run(["git", "diff", "--name-only", *self.span(f"fn/{fid}")], self.repo).stdout.split()
