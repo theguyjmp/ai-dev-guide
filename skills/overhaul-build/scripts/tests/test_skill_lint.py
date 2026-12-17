@@ -150,6 +150,53 @@ with tempfile.TemporaryDirectory() as d:
     check("a skill other than the engine may import what it needs: the rule binds overhaul-build only",
           not [f for f in skill_lint.keep_check(root) if f.kind == "direction" and f.path.startswith("fleet-train")])
 
+# TG15d (function-tags 8d): every `claude` spawn in the skill and the harness tree passes through worker.spawn_env
+SPAWN_SKILL = {
+    "worker.py": 'def spawn_env(launch, role):\n    return {"OVERHAUL_LAUNCH": launch}\n',
+    "bad_argv.py": 'import subprocess\ndef go(b):\n    subprocess.run(["claude", "-p", b])\n',
+    "bad_base.py": 'import memcap\nclass L:\n    def __init__(self):\n        self.base = memcap.resolve(["claude"])\n',
+    "bad_ssh.py": 'def go(run, wt):\n    run(["ssh", "h", f"cd {wt} && type b.txt | claude -p --max-turns 9"])\n',
+    "ok_through.py": 'import memcap, worker\nclass L:\n    def __init__(self):\n        self.base = memcap.resolve(["claude"])\n'
+                     '    def start(self, run):\n        run(self.base, env=worker.spawn_env("alarm", worker.Role.build))\n',
+    "ok_help.py": 'def probe(run):\n    run(["claude", "--help"])\n    run("claude --version")\n',
+    "ok_prose.py": '"""One `claude -p` per key."""\ndef f():\n    """Starts a `claude -p` child."""\n    return ".claude/settings.json", "claude CLI not on PATH"\n'
+                   'EXES = frozenset({"claude"})\ndef g(x):\n    return {"via": "claude"}, x == "claude"\n',
+    "tests/ok_fake.py": 'FAKE = "claude -p x"\n',
+}
+SPAWN_HARNESS = {
+    "harness.py": 'import shutil\nCLAUDE_BIN = shutil.which("claude")\ndef claude_env(launch, role):\n'
+                  '    return load("worker").spawn_env(launch, role)\n',
+    "gatekit/ok_review.py": 'def review(h):\n    h.sh([h.CLAUDE_BIN, "-p"], env=h.claude_env("review", "review"))\n'
+                            'def flags(h):\n    return h.sh([h.CLAUDE_BIN, "--help"])\n',
+    "bad_cloud.py": 'def fire(h):\n    h.sh([h.CLAUDE_BIN, "-p", "go"], env=dict(h.environ))\n',
+}
+
+
+def plant(root: Path, files: dict) -> None:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+
+
+with tempfile.TemporaryDirectory() as d:
+    skills, harness = Path(d) / "skills", Path(d) / "harness"
+    plant(skills / SHARED / "scripts", SPAWN_SKILL)
+    plant(harness, SPAWN_HARNESS)
+    got = {f.path.rsplit("/", 1)[-1] for f in skill_lint.claude_spawns(skills) if f.kind == "claude-spawn"}
+    check("a claude argv, a memcap.resolve([\"claude\"]) base and a claude word in an ssh command string outside spawn_env "
+          "each fail", got == {"bad_argv.py", "bad_base.py", "bad_ssh.py"}, got)
+    hgot = {f.path for f in skill_lint.claude_spawns(harness, [skills]) if f.kind == "claude-spawn"}
+    check("in the harness tree a CLAUDE_BIN spawn outside spawn_env fails; one through claude_env, which calls the "
+          "skill's spawn_env, and `claude --help` pass", hgot == {"bad_cloud.py"}, hgot)
+    cli = subprocess.run([sys.executable, str(SCRIPTS / "skill_lint.py"), "--spawns", str(harness), str(skills)],
+                         capture_output=True, text=True, timeout=120)
+    check("--spawns <tree> <skills> (harness_push.sh's run) fails on the harness tree's spawn and names it",
+          cli.returncode == 1 and "bad_cloud.py" in cli.stdout and "bad_argv.py" not in cli.stdout, cli.stdout[-300:])
+    cli = subprocess.run([sys.executable, str(SCRIPTS / "skill_lint.py"), "--code", str(skills)],
+                         capture_output=True, text=True, timeout=120)
+    check("--code runs the spawn check over the skills folder", cli.returncode == 1 and "claude-spawn" in cli.stdout,
+          cli.stdout[-300:])
+
 check("the allow-list only shrinks: every entry was there when it landed", skill_lint.ALLOW <= TODAY, skill_lint.ALLOW - TODAY)
 req = skill_lint.requires(SKILLS / "devping")
 check("requires() reads a SKILL.md Requires: line", req.skills == ("overhaul-build",) and "fntable" in req.modules

@@ -421,6 +421,26 @@ def test_cli():
         check("a dry CLI run writes no state", not (st / "dispatch.json").exists())
 
 
+def test_launcher_names_its_launch_row():
+    """The agent child is a local spawn through worker.spawn_env (TG15d): it carries OVERHAUL_LAUNCH and OVERHAUL_ROLE
+    of the `alarm` row, never an env-less spawn that a product checkout's tracked settings would fence as `cloud`."""
+    calls, spawned = [], []
+    worker = SimpleNamespace(Role=SimpleNamespace(build="build"), lean_flags=lambda exe, role: ["--strict-mcp-config"],
+                             env=lambda cmd, base: {**base, "LEAN": "1"},
+                             spawn_env=lambda launch, role: calls.append((launch, role)) or
+                             {"PATH": "p", "OVERHAUL_LAUNCH": launch, "OVERHAUL_ROLE": role})
+    drive = SimpleNamespace(supports_max_turns=lambda exe: False,
+                            spawn=lambda cmd, cwd, out, env, detach=False: spawned.append(env) or SimpleNamespace(pid=7))
+    ln = D.Launcher.__new__(D.Launcher)
+    ln.drive, ln.lock, ln.worker, ln.base = drive, SimpleNamespace(proc_start=lambda pid: "s"), worker, ["claude"]
+    ln.start(Path("b.md"), Path("."), Path("o.json"), "opus", 10)
+    env = spawned[0] if spawned else {}
+    check("the alarm agent is spawned through spawn_env with the alarm row and the build role", calls == [("alarm", "build")], calls)
+    check("its child carries both variables, the lean env and the dispatcher's own",
+          env.get("OVERHAUL_LAUNCH") == "alarm" and env.get("OVERHAUL_ROLE") == "build" and env.get("LEAN") == "1"
+          and env.get("CARGO_BUILD_JOBS") == D.ENV["CARGO_BUILD_JOBS"], env)
+
+
 # ---------------------------------------------------------------- supervisor wiring
 
 

@@ -34,7 +34,7 @@ reads no dep state, keyed by (file, exact walk) with its reason; it only shrinks
 A value derived from such a list through any call chain (split, strip, a helper, a comprehension) counts, as does a
 local bound to one; len/any/sum and the like end the chain. Not seen: a dep list passed in as a parameter or kept in an
 attribute or container.
-  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (both checks)
+  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (all three checks; the third, claude_spawns, below)
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ import ast
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -105,7 +105,7 @@ def requires(skill_dir: Path) -> Requires:
 class Finding:
     path: str  # relative to the skills folder, posix
     line: int
-    kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow
+    kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow | claude-spawn
     text: str
 
     def __str__(self) -> str:
@@ -128,6 +128,10 @@ _SAME = {"resolve", "absolute", "abspath", "realpath", "normpath", "str", "Path"
 
 def _call_name(call: ast.Call) -> str:
     return call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+
+
+def _call_names(node: ast.AST) -> set[str]:
+    return {_call_name(c) for c in ast.walk(node) if isinstance(c, ast.Call)}
 
 
 class _Paths:
@@ -418,15 +422,9 @@ def _walks(scope: ast.AST, outer: frozenset[str] = frozenset()):
 def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owner: str = DEP_OWNER) -> list[Finding]:
     """Every walk over a row's dep list in the .py files under root, outside `owner`, `allow` applied (a stale entry
     is itself a finding). The skill passes its skills folder; the harness its tree and its own list."""
-    root, found, unused = Path(root), [], set(allow)
-    for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
-        rel = f.relative_to(root).as_posix()
+    found, unused = [], set(allow)
+    for rel, tree in _parsed(Path(root), found):
         if rel == owner:
-            continue
-        try:
-            tree = ast.parse(f.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError) as e:
-            found.append(Finding(rel, 0, "parse", str(e)))
             continue
         for line, text in _walks(tree):
             if (rel, text) in unused:
@@ -437,14 +435,61 @@ def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owne
                     for p, e in sorted(unused)]
 
 
+CLAUDE_EXES, PROBES = frozenset({"claude", "claude.exe", "claude.cmd"}), frozenset({"--help", "--version"})  # a probe: no session
+CLAUDE_CMD = re.compile(r"(?<![\w./\\-])claude(?:\.exe|\.cmd)?\s+(?!--help\b|--version\b)-")  # in a command string
+EXE_USES = (ast.List, ast.Tuple, ast.Call, ast.keyword, ast.BoolOp, ast.Assign)  # it runs; a key, set or compare names
+SPAWN_ENV = "spawn_env"  # worker.spawn_env (TG13p): the one helper that names a child's launch row
+
+
+def _parsed(root: Path, found: list[Finding], code_only: bool = False):
+    """(path, tree) per .py under root, a parse failure added to found; code_only skips tests (fakes) and dot folders."""
+    for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
+        rel = f.relative_to(root)
+        try:
+            if not (code_only and any(x == "tests" or x.startswith(".") for x in rel.parts)):
+                yield rel.as_posix(), ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as e:
+            found.append(Finding(rel.as_posix(), 0, "parse", str(e)))
+
+
+def _claude_marks(stmt: ast.stmt, bases: set[str]) -> Iterator[ast.AST]:
+    """The nodes of stmt that start a `claude` session: an exe literal, a claude command string, a base name."""
+    up = {c: n for n in ast.walk(stmt) for c in ast.iter_child_nodes(n)}
+    docs = {n.value for n in ast.walk(stmt) if isinstance(n, ast.Expr)}  # a bare string statement is prose
+    for n in ast.walk(stmt):
+        hit = (n not in docs and (bool(CLAUDE_CMD.search(n.value)) or n.value in CLAUDE_EXES and isinstance(up.get(n), EXE_USES))
+               if isinstance(n, ast.Constant) and isinstance(n.value, str)
+               else (n.id if isinstance(n, ast.Name) else getattr(n, "attr", None)) in bases)
+        if hit and not (isinstance(argv := up.get(n), (ast.List, ast.Tuple)) and any(getattr(e, "value", None) in PROBES for e in argv.elts)):
+            yield n
+
+
+def claude_spawns(root: Path, context: Sequence[Path] = ()) -> list[Finding]:
+    """Each top-level statement of root's code with a `claude` spawn calling no passer: spawn_env or a module function
+    calling one (claude_env, worker.env; by name, no method). `context` trees add passers and bases, never findings."""
+    own = list(_parsed(Path(root), found := [], True))
+    mods = [t for _, t in own] + [t for c in context for _, t in _parsed(Path(c), [], True)]
+    bases = {t.id for m in mods for st in m.body if isinstance(st, ast.Assign) and next(_claude_marks(st, set()), None)
+             for t in st.targets if isinstance(t, ast.Name) and t.id.isupper()}
+    passers = {SPAWN_ENV}
+    while new := {st.name for m in mods for st in m.body if isinstance(st, _SCOPES[:2]) and st.name not in passers
+                  and _call_names(st) & passers}:
+        passers |= new
+    for rel, tree in own:
+        for st in tree.body:
+            bound = isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id in bases for t in st.targets)
+            if not bound and (mark := next(_claude_marks(st, bases), None)) and not _call_names(st) & passers:
+                found.append(Finding(rel, mark.lineno, "claude-spawn", f"{ast.unparse(mark)}: name the launch row through worker.spawn_env"))
+    return found
+
+
 def main():
-    if sys.argv[1:2] == ["--code"]:
-        bad = [str(f) for f in keep_check(Path(sys.argv[2])) + dep_walks(Path(sys.argv[2]))]
-        for b in bad:
-            print("FAIL", b)
-        print("PASS" if not bad else f"FAIL {len(bad)}")
-        return 1 if bad else 0
-    bad = [b for d in sys.argv[1:] for b in lint(d)]
+    if sys.argv[1:2] == ["--spawns"]:  # harness_push.sh: <tree> judged, <skills folder> for spawn_env and its passers
+        bad = [str(f) for f in claude_spawns(Path(sys.argv[2]), [Path(p) for p in sys.argv[3:]])]
+    elif sys.argv[1:2] == ["--code"]:
+        bad = [str(f) for r in [Path(sys.argv[2])] for f in keep_check(r) + dep_walks(r) + claude_spawns(r)]
+    else:
+        bad = [b for d in sys.argv[1:] for b in lint(d)]
     for b in bad:
         print("FAIL", b)
     print("PASS" if not bad else f"FAIL {len(bad)}")

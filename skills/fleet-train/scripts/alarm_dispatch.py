@@ -27,6 +27,7 @@ AUTO_FAILS = 2  # consecutive failed auto fixes before ESCALATE
 AUTO_GAP = 9 * 60
 FORGET = 2 * 3600  # a flapping alarm keeps its failures
 BEAT_TIMEOUT = 300
+LAUNCH = "alarm"  # this dispatcher's worker.LAUNCHES row (fence off)
 ENV = {"CARGO_BUILD_JOBS": "2", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}
 RULE_ZERO = ("> RULE ZERO (owner, the most important rule ever): valuable, well made, clean, extensible code; one owner per "
              "capability; never loosen a check, test or gate to get green.\n\n")
@@ -94,7 +95,8 @@ class Launcher:
                *self.worker.lean_flags(self.base[0], "build"), "--model", model,
                *(["--max-turns", str(calls + 20)] if self.drive.supports_max_turns(self.base[0]) else []),
                f"Read and do {brief.as_posix()}"]
-        env = {**(self.worker.env(cmd, None) or dict(os.environ)), **ENV}
+        # SEAM(TG13p): worker.spawn_env and worker.Role are TG13p's; the child names its launch row
+        env = {**self.worker.env(cmd, self.worker.spawn_env(LAUNCH, self.worker.Role.build)), **ENV}
         try:
             proc = self.drive.spawn(cmd, cwd, out, env, detach=True)
         except OSError:  # a job above refuses breakaway
