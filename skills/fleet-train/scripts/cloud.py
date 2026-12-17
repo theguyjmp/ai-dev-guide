@@ -35,9 +35,11 @@ QA_DIR = "/tmp/harness-qa"  # claim.sh copies qa/ here
 
 @dataclass(frozen=True)
 class Settings:
-    """A host's settings (bind): lane_owned's prefix (None: h.quarantine's), cmd_lane's lanes (None: LANES)."""
+    """A host's settings (bind): lane_owned's prefix (None: h.quarantine's), cmd_lane's lanes (None: LANES), the
+    cloud state file (None: h.CLOUD_STATE)."""
     fix_prefix: str | None = None
     lanes: tuple | None = None
+    state: str | None = None
 
 
 h: ModuleType
@@ -49,7 +51,8 @@ SETTINGS = Settings()
 def bind(host: ModuleType, settings: Settings = Settings()) -> None:
     """`host` is the harness module every function here calls (fleet-train's own unless another host binds)."""
     global h, CW, STATE, SETTINGS
-    h, CW, STATE, SETTINGS = host, host.WT / BR, host.CLOUD_STATE, settings
+    h, CW, SETTINGS = host, host.WT / BR, settings
+    STATE = settings.state if settings.state is not None else host.CLOUD_STATE
 
 
 def session_rules_check() -> str:

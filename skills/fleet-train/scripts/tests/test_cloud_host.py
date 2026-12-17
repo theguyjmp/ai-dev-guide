@@ -1,6 +1,7 @@
 """cloud.bind (M6-cloud): another host loads cloud.py under its own name (skillmods.load names it fleet-train:cloud)
 without importing fleet-train's harness.py, binds its harness module, and each Settings field is a test of its own:
-fix_prefix (lane_owned's prefix, default the host quarantine's) and lanes (cmd_lane's lanes, default LANES).
+fix_prefix (lane_owned's prefix, default the host quarantine's), lanes (cmd_lane's lanes, default LANES) and
+state (the cloud state file, default h.CLOUD_STATE).
 A fake host, no git.
 
   py -3 tests/test_cloud_host.py [cloud file, default cloud.py]
@@ -63,6 +64,11 @@ if loaded:
     c.bind(h, c.Settings(lanes=(area,)))
     check("lanes setting: cmd_lane serves the host's lanes",
           lane_out(c, "areas") == {"claimable_now": 1, "claimable": ["x"], "claimed": ["y"]})
+
+    state["mine.json"] = {"area_status": {"claimable": [], "claimed": ["z"]}}
+    c.bind(h, c.Settings(state="mine.json", lanes=(area,)))
+    check("state setting: the host's state file, never h.CLOUD_STATE",
+          c.STATE == "mine.json" and lane_out(c, "areas") == {"claimable_now": 0, "claimable": [], "claimed": ["z"]})
 
     h.STACK = "rust"
     check("session_rules_check reads the bound host's stack when called", "--lang rust" in c.session_rules_check())
