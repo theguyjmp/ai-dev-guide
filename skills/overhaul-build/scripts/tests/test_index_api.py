@@ -529,6 +529,10 @@ class TestItemIds(unittest.TestCase):
         self.assertNotEqual(index_api.content_hash(a, SER_RS), index_api.content_hash(b, SER_RS))
         twin = got["Bindings<Serialize>::serialize#2"]  # one owner, the same body: the same tags (plan section 1)
         self.assertEqual(index_api.content_hash(a, SER_RS), index_api.content_hash(twin, SER_RS))
+        inherent = SER_RS.replace("impl Serialize for Other {", "impl Other {", 1)  # a move within the owner
+        moved = by_label(self.RS, inherent)["Other::serialize"]
+        self.assertNotEqual(index_api.ItemId.of("skill", moved), index_api.ItemId.of("skill", b))
+        self.assertEqual(index_api.content_hash(moved, inherent), index_api.content_hash(b, SER_RS))  # not the label
 
     def test_ids_render_with_the_repo_key_and_parse_round_trips(self):
         it = by_label(self.RS, SER_RS)["Bindings<Serialize>::serialize#2"]
