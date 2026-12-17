@@ -60,13 +60,13 @@ SCALE_STALL_H = 1.0
 def scaling(trunk_events: list, sessions: int, now: float, hours: float = 6.0) -> list:
     """SCALING when the line is slower than its agents (CYCLE.md "Measure before claiming speed")."""
     t0 = now - hours * 3600
-    ev = [e for e in trunk_events if e.get("t", 0) >= t0]
+    ev = [e for e in trunk_events if e.get("ts", 0) >= t0]
     verified = [e for e in ev if e.get("event") == "verified"]
     pushed = sum(1 for e in ev if e.get("event") == "push")
     if not pushed:
         return []
     done = sum(e.get("pushes", 0) for e in verified)
-    marks = [t0, *sorted(e["t"] for e in verified), now]
+    marks = [t0, *sorted(e["ts"] for e in verified), now]
     stall = max(b - a for a, b in zip(marks, marks[1:])) / 3600
     rate = done / hours / max(sessions, 1)
     if rate >= SCALE_PER_SESSION and stall <= SCALE_STALL_H:

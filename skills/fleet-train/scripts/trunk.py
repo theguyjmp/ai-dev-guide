@@ -16,6 +16,9 @@ from typing import Callable
 
 from keepalive import alive
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
+import tracelog  # noqa: E402  the one trace writer: push, verified and unhold go to the train's events.jsonl
+
 TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
 PUSHED, REFUSED, HELD, RECHECK, RACE = 0, 1, 3, 4, 5
 PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECHECK", RACE: "RACE"}
@@ -109,8 +112,7 @@ class Trunk:
         self._event("unhold", why=why)
 
     def _event(self, kind: str, **kw) -> None:
-        with open(self.state / "trunk-events.jsonl", "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps({"event": kind, "t": time.time(), **kw}) + "\n")
+        tracelog.emit(self.state / "events.jsonl", tracelog.legacy(kind, kw))
 
     def follow_main(self) -> bool:
         """`main` fast-forwards to the trunk; a lost swap is lag, never a hold."""
@@ -227,8 +229,8 @@ class Trunk:
         if not self.cas(TRUNK, new, head):
             return None
         self.follow_main()
-        with open(self.state / "reverted.jsonl", "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps({"reverted": specs, "reason": reason, "revert_sha": new}) + "\n")
+        tracelog.emit(self.state / "events.jsonl", tracelog.TraceEvent(tracelog.Kind.REVERT, sha=new, extra={
+            "reverted": specs, "reason": reason}))
         return new
 
     def verify(self, gate: Callable[[str], bool | None], max_pushes: int = MAX_PUSHES) -> Round:

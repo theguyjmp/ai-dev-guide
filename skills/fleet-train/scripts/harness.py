@@ -1583,23 +1583,16 @@ def read_events() -> list:
     return [e.record() for e in tracelog.read(ST / "events.jsonl", archived=True).events]
 
 
-TRUNK_EVENTS = "trunk-events.jsonl"  # trunk.py's log in ST; its `verified` events count the pushes that landed
-
-
-def trunk_events() -> list:
-    p = ST / TRUNK_EVENTS
-    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
-
-
-def landed_pushes(tev: list, secs: float, t: float) -> int:
-    """Pushes `verified` moved over in the last secs: the landing cycle's landed count."""
-    return sum(e.get("pushes", 0) for e in tev if e.get("event") == "verified" and t - e.get("t", 0) < secs)
+def landed_pushes(ev: list, secs: float, t: float) -> int:
+    """Pushes `verified` moved over in the last secs (trunk.py's verified events in the train's trace): the landing
+    cycle's landed count."""
+    return sum(e.get("pushes", 0) for e in ev if e.get("event") == "verified" and t - e.get("ts", 0) < secs)
 
 
 def cmd_status(a):
-    ev, tev = read_events(), trunk_events()
+    ev = read_events()
     t = now()
-    landed = lambda h: landed_pushes(tev, h * 3600, t)
+    landed = lambda h: landed_pushes(ev, h * 3600, t)
     rows = main_spec()
     proven = sum(1 for r in rows.values() if r["status"] == "proven")
     print(json.dumps({"landed_1h": landed(1), "landed_3h": landed(3), "proven": proven, "total": len(rows),

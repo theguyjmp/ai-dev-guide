@@ -31,7 +31,7 @@ busy = st.get('claimed', len(claims))
 ql = st.get('queued', len(queue))
 ok = l1 >= BAR
 # a dry spell is RED, not amber: 7 h of 0 landed with rows queued showed only 'below the bar' and nobody acted
-last_land = max((e['t'] for e in verified), default=0)
+last_land = max((e['ts'] for e in verified), default=0)
 dry_h = (now - last_land) / 3600 if last_land else 0
 if dry_h >= 3 and ql > 0:
     head, hc = 'Nothing landed in %d h (%d queued)' % (dry_h, ql), '--bad'
@@ -41,11 +41,11 @@ else:
     head, hc = 'Below the bar', '--mut'
 
 # cumulative chart
-pts = [(verified[0]['t'] if verified else now, 0)]
+pts = [(verified[0]['ts'] if verified else now, 0)]
 c = 0
 for e in verified:
     c += e['pushes']
-    pts.append((e['t'], c))
+    pts.append((e['ts'], c))
 pts.append((now, c))
 W, Ht, L, R, T, B = 640, 220, 44, 14, 12, 28
 t0, t1 = pts[0][0], max(pts[-1][0], pts[0][0] + 1)
@@ -61,7 +61,7 @@ xl = ''.join('<text x="%.1f" y="%d" text-anchor="middle" class="ax">%s</text>' %
 svg = '<svg viewBox="0 0 %d %d" role="img" aria-label="Pushes verified, cumulative">%s%s<path d="%s" class="ar"/><path d="%s" class="ln"/><circle cx="%.1f" cy="%.1f" r="4" class="dot"/></svg>' % (W, Ht, grid, xl, area, d, X(t1), Y(c))
 
 # the verifier's gate stages since `verified` last moved
-since = verified[-1]['t'] if verified else 0
+since = verified[-1]['ts'] if verified else 0
 stages = [e for e in ev if e.get('event') == 'gate_stage' and e['ts'] >= since]
 mx = max([s.get('secs', 0) for s in stages] or [1]) or 1
 gate = ''.join('<div class="gr"><span>%s</span><i class="%s" style="width:%.0f%%"></i><b>%ss</b></div>' % (html.escape(str(s['stage'])), 'bad' if s.get('rc') else 'good', max(2, s.get('secs', 0) / mx * 100), s.get('secs', 0)) for s in stages) or '<p class="mut">no stages yet</p>'
@@ -69,7 +69,7 @@ gate = ''.join('<div class="gr"><span>%s</span><i class="%s" style="width:%.0f%%
 # table
 rows = []
 for e in verified:
-    rows.append((e['t'], 'land', '%d pushes' % e['pushes'], 'verified at ' + e.get('sha', '')[:12]))
+    rows.append((e['ts'], 'land', '%d pushes' % e['pushes'], 'verified at ' + e.get('sha', '')[:12]))
 for e in rej:
     rows.append((e['ts'], 'reject', e.get('row', ''), e.get('reason', '').split('::')[0][:90]))
 rows.sort(reverse=True)
