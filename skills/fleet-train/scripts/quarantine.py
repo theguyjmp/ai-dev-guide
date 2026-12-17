@@ -4,7 +4,6 @@ past CAP, MainBroken pauses the train. Functions take the harness module `h` (te
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
 CAP = 3
@@ -14,10 +13,6 @@ BASELINE = "accept-main-baseline.json"  # {"sha", "red": {test: tail}, "green": 
 CHECKS = "quarantine-checks.json"  # {test: ts}
 BROKEN = "main-broken.json"
 TAIL = 1500
-
-
-class MainBroken(Exception):
-    """More than CAP tests red on main: a human fix of main is needed."""
 
 
 def stem(test: str) -> str:
@@ -42,17 +37,6 @@ def open_requests(h, now: float, min_age: float = REQUEST_MIN_AGE) -> list:
     return out
 
 
-def unowned(fails, rows: dict, ids) -> list:
-    """Failing tests no batch row owns."""
-    own = {t for i in ids for t in rows.get(i, {}).get("tests", [])}
-    return sorted({t for t in fails if "::" in t and t not in own})
-
-
-def on_main(h, test: str) -> bool:
-    """A test file only the batch adds is its own test, never quarantined."""
-    return h.git("cat-file", "-e", f"{h.BASE_REF}:{test.split('::')[0]}", check=False).returncode == 0
-
-
 def main_baseline(h, tests) -> tuple:
     """({test: tail} red alone on main, {test: tail} unbuilt there: no verdict, never cached)."""
     sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
@@ -72,46 +56,6 @@ def main_baseline(h, tests) -> tuple:
     else:
         unbuilt = {}
     return {t: cache["red"][t] for t in tests if t in cache["red"]}, unbuilt
-
-
-@dataclass(frozen=True)
-class Healed:
-    """What one heal quarantined; falsy: nothing."""
-    proven: frozenset = frozenset()
-
-    def __bool__(self) -> bool:
-        return bool(self.proven)
-
-    def covers(self, fails) -> bool:
-        """All failures proven main-red."""
-        return bool(fails) and set(fails) <= self.proven
-
-
-def heal(h, merged: list, rows: dict, fails, ids) -> Healed:
-    """Quarantine unowned failing tests (`ids`: landing rows) red alone on main. MainBroken past CAP. Unbuilt on main:
-    no verdict, left to blame."""
-    cand = [t for t in unowned(fails, rows, ids) if on_main(h, t)]
-    known = h.known_red()
-    red, _ = main_baseline(h, [t for t in cand if t not in known])
-    if not red:
-        return Healed()
-    if len(known) + len(red) > CAP:
-        sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
-        h.save(BROKEN, {"t": h.iso(), "sha": sha, "quarantined": sorted(known), "red": sorted(red)})
-        h.event("quarantine_cap", sha=sha, quarantined=sorted(known), red=sorted(red)[:10])
-        raise MainBroken(f"{len(known)} quarantined + {len(red)} more red on main {sha[:10]}: a human fix of main is needed")
-    sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
-    with h.lock("state"):
-        kr = h.load(KNOWN, {})
-        for t, tail in red.items():
-            req = request_path(h, t)
-            kr[t] = {"by": "train", "since": h.iso(), "main": sha, "request": req.relative_to(h.HOME).as_posix(),
-                     "reason": f"red alone on main {sha[:10]} (batch {[q['row'] for q in merged][:6]})", "evidence": tail}
-        h.save(KNOWN, kr)
-    for t, tail in red.items():
-        write_request(h, t, tail, sha)
-        h.event("quarantine", test=t, sha=sha, request=request_path(h, t).name)
-    return Healed(frozenset(red))
 
 
 def slow(h, tests: dict, sha: str) -> None:
@@ -184,41 +128,7 @@ def release(h) -> list:
     return green
 
 
-def paused(h) -> bool:
-    """True while a quarantine_cap pause holds: main unchanged and its tests not recovered."""
-    b = h.load(BROKEN, None)
-    if b is None:
-        return False
-    sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
-    if sha == b.get("sha") and not recovered(h, b):
-        return True
-    (h.ST / BROKEN).unlink(missing_ok=True)
-    h.event("main_unpaused", was=b.get("sha"), sha=sha)
-    return False
-
-
-def recovered(h, b: dict) -> bool:
-    """Every test behind the pause passes alone on main (uncached, at most every RECHECK_SECS)."""
-    if h.now() - b.get("checked", 0) < RECHECK_SECS:
-        return False
-    tests = sorted(set(b.get("quarantined", [])) | set(b.get("red", [])))
-    if not tests:
-        return True
-    with h.at_main():
-        red = h.run_alone(tests)
-    b["checked"] = h.now()
-    h.save(BROKEN, b)
-    return not red
-
-
 FIX_PREFIX = "CLEAN-"  # fix rows (clean-submit): the only rows that can repair a red main
-
-
-def train_queue(h, queue: list) -> list:
-    """Rows the train may pick: only fix rows while a pause holds."""
-    if not paused(h):
-        return queue
-    return [q for q in queue if q["row"].startswith(FIX_PREFIX)]
 
 
 DISPATCH_RE = re.compile(r"^\s*([\w.-]+)\s*\|\s*\w+\s*\|\s*(\S+)\s*\|\s*(\w+)")

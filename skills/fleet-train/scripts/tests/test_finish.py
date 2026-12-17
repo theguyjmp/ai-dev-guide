@@ -41,15 +41,6 @@ with tempfile.TemporaryDirectory() as d:
     import finish as f  # noqa: E402
     h = f.h
 
-    # ---- the running train holds the row
-    start = {"event": "train_start", "rows": ["CLEAN-a", "R1"]}
-    check("held while the running train gates it", f.train_holds([start], "CLEAN-a"))
-    check("free once that train ended", not f.train_holds([start, {"event": "train_end"}], "CLEAN-a"))
-    check("free once that train rejected it", not f.train_holds([start, {"event": "reject", "row": "CLEAN-a"}], "CLEAN-a"))
-    check("a reject from an older train does not count",
-          f.train_holds([{"event": "reject", "row": "CLEAN-a"}, start], "CLEAN-a"))
-    check("free when the train gates other rows", not f.train_holds([start], "CLEAN-b"))
-    check("free with no train yet", not f.train_holds([], "CLEAN-a"))
 
     # ---- pins: a test quoting a changed or moved file, or a directory holding one
     g(repo, "init", "-q", "-b", "main")

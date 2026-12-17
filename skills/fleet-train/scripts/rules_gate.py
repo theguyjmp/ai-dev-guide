@@ -663,17 +663,6 @@ def plan_problems(cwd, base, st, scratch, changed, landing=(), always=False) -> 
     return plan_message(base, new_plan_lines(now, was, landing))
 
 
-# ------------------------------------------------------------------ per-row plan check
-# check_stubs is row-local; the other validate() checks stay with the gate (a test fails on an unlisted one).
-ROW_PLAN_CHECKS = ("check_stubs",)
-ROW_PLAN_LEFT = ("check_architecture", "check_stems", "check_new_owners", "check_roadmap", "check_rows",
-                 "check_cargo_targets", "check_phase_size", "check_project_rules", "entry_problems", "check_needs",
-                 "check_control_chars", "cross_problems", "check_deferred_green", "check_property", "check_packets",
-                 "check_ui_verb",
-                 "check_depth", "check_policies", "check_float_roundtrip", "check_traces", "check_ruff", "check_clippy",
-                 "check_lint_green")
-
-
 def planned_rows(text) -> list:
     """The not-deferred rows of a FUNCTIONS text (none when the file is absent). A table problem of the one reader is
     a RuntimeError (no verdict), never rows read past it; plan problems stay plan_validate's to report."""
@@ -684,45 +673,6 @@ def planned_rows(text) -> list:
         raise RuntimeError(f"{FUNCTIONS} unreadable: {'; '.join(map(str, table.problems[:3]))}")
     import plan_validate as pv
     return [r for r in pv.parse_functions(text, [], FUNCTIONS) if pv.bare(r["status"]) != pv.DEFERRED]
-
-
-def stub_lines(rows, repo, added=(), ids=None) -> list:
-    """check_stubs' lines on `rows`; `added` and `ids` as check_stubs takes them."""
-    out = []
-    import plan_validate
-    plan_validate.check_stubs(rows, Path(repo), out, FUNCTIONS, added=added, ids=ids)
-    return sorted(LINE_NO.sub(r"\1", x) for x in out)
-
-
-def row_plan_problems(cwd, base, scratch, landing=()) -> list:
-    """New check_stubs lines of `cwd` over commit `base` on the rows its diff reaches; RuntimeError = no verdict."""
-    if not plan_applies(cwd):
-        return []
-    import plan_validate as pv
-    r = git(cwd, "diff", "--name-only", "--no-renames", base)  # deletions too
-    if r.returncode:
-        raise RuntimeError(f"git diff against {base} failed in {cwd}: {r.stderr[-300:]}")
-    changed = set(r.stdout.split())
-    cells = lambda row: {k: v for k, v in row.items() if k != "line"}  # noqa: E731
-    was_text = git(cwd, "show", f"{base}:{FUNCTIONS}").stdout if FUNCTIONS in changed else ""
-    was_rows = {pv.bare(x["id"]): cells(x) for x in planned_rows(was_text)} if FUNCTIONS in changed else {}
-    p = Path(cwd) / FUNCTIONS
-    text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
-    rows = [x for x in planned_rows(text)
-            if changed & set(pv.row_files(x)) or (FUNCTIONS in changed and was_rows.get(pv.bare(x["id"])) != cells(x))]
-    # the rows the plan adds: none when FUNCTIONS did not change (was_rows is then {}, not the base table)
-    added = pv.added_ids(rows, was_text) if FUNCTIONS in changed else frozenset()
-    now = stub_lines(rows, cwd, added, {pv.bare(x["id"]) for x in pv.parse_functions(text, [], FUNCTIONS)})
-    if not new_plan_lines(now, [], landing):
-        return []
-    ids, sha = {pv.bare(x["id"]) for x in rows}, git(cwd, "rev-parse", base).stdout.strip()
-    with tree_at(cwd, sha, scratch) as wt:
-        if wt is None:
-            raise RuntimeError(f"cannot add a worktree of {base} ({sha[:12]}) from {cwd}")
-        f = wt / FUNCTIONS
-        was = stub_lines([x for x in planned_rows(f.read_text(encoding="utf-8", errors="replace") if f.is_file() else "")
-                          if pv.bare(x["id"]) in ids], wt)
-    return plan_message(base[:12] if re.fullmatch(r"[0-9a-f]{40}", base) else base, new_plan_lines(now, was, landing))
 
 
 def problems(cwd, base="main", st=None, scratch=None, lang=None, plan="spec", landing=()) -> list:

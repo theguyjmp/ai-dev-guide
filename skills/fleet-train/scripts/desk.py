@@ -546,25 +546,6 @@ def fill_times(h, times: dict, alone: dict) -> None:
     h.save(h.ALONE_TIMES, {**alone, **h.load(h.ALONE_TIMES, {})})
 
 
-def pick_run(h, commit: str, tests: list, run_secs: float = 1200, poll_secs: float = 15) -> dict:
-    """run_tests(tests) at `commit` on the desk, plus send_secs; h.NoVerdict when not run to the end."""
-    rid = f"pick-{commit[:12]}-{int(time.time()) % 1000000}"
-    h.save(PICK, {"pid": os.getpid(), "start": h.proc_start(os.getpid()), "rid": rid})
-
-    def mine() -> bool:  # pick_stop removes the record
-        return (h.load(PICK, None) or {}).get("rid") == rid
-    try:
-        if h.in_acceptance() or held(h):
-            raise h.NoVerdict("the train holds the desk")
-        return remote(h, rid, commit, {"tests": tests, "solo": sorted(h.solo_tests(tests))}, run_secs,
-                      alive=lambda: mine() and not h.in_acceptance(), poll_secs=poll_secs)
-    except Unavailable as e:
-        raise h.NoVerdict(str(e)) from None
-    finally:
-        if mine():
-            (h.ST / PICK).unlink(missing_ok=True)
-
-
 class Desk:
     """The desk for one gate, one unit at a time. why != "": not usable."""
 
