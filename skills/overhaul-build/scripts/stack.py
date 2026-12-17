@@ -15,12 +15,15 @@ classifies its own records per dep and calls them; skill_lint.dep_walks refuses 
 """
 from __future__ import annotations
 
+import re
 import subprocess
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 
+import fntable  # beside this script: the one FUNCTIONS reader
 import land  # PROVEN and HELD: the row states land.py writes
 
 LANDED = (land.PROVEN, land.HELD)  # a landed row: `held` is landed (never rebuilt), not proven
@@ -82,6 +85,14 @@ def states(deps: Iterable[str], state_of: Callable[[str], DepState]) -> dict[str
 def unproven_deps(deps: Mapping[str, DepState]) -> list[str]:
     """The deps not proven, in order: the proof writers' dep term and `off`'s rule, one body for both."""
     return [d for d, s in deps.items() if s is not DepState.PROVEN]
+
+
+def row_unproven(row: fntable.FnRow, cells: Mapping[str, str]) -> list[str]:
+    """A FUNCTIONS row's deps (its deps cell, `,` or `;` separated, `-` for none) not proven in `cells` ({id: status
+    cell}), in order: the dep term a batch gate reads per member (PB7). A PB18's `table` and `proof_states` own this
+    read once stacked; this body then goes, its callers kept."""
+    deps = [fntable.bare(d) for d in re.split(r"[,;]", row.cell("deps"))]
+    return unproven_deps(states((d for d in deps if d not in ("", "-")), lambda d: dep_state(cells.get(d), False)))
 
 
 # The unproven dep states each mode builds on; held never (J1). Plan B's `stubs` adds its member and its entry here.
@@ -186,28 +197,55 @@ def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> list[StackBase] | No
     return on
 
 
+@dataclass(frozen=True)
+class Candidate:
+    """A composed commit: `sha` is `start` plus each part merged in order (start its first parent, so start..sha is
+    its change); `parts` the names merged, `ejected` {name: why} the ones left out by a conflict."""
+    sha: str
+    parts: tuple[str, ...]
+    ejected: Mapping[str, str]
+
+
+def compose(repo: Path, start: str, parts: Sequence[tuple[str, str]], message: Callable[[str], str]) -> Candidate:
+    """The one composer of a commit from shas, by `git merge-tree` (no worktree, no index): each (name, sha) of
+    `parts` merged onto the running commit, an ancestor of it skipped. A part that conflicts is ejected, named with
+    git's first CONFLICT line, and the rest go on (a batch member goes back to its builder, parallel-build-hosts 2.3
+    Claim; a stack base with any ejected part cannot be rebuilt)."""
+    cur, merged, ejected = start, [], {}
+    for name, sha in parts:
+        if _git(repo, "merge-base", "--is-ancestor", sha, cur).returncode == 0:
+            merged.append(name)
+            continue
+        tree = _git(repo, "merge-tree", "--write-tree", cur, sha)
+        c = _git(repo, "commit-tree", tree.stdout.split()[0], "-p", cur, "-p", sha, "-m", message(name)) \
+            if tree.returncode == 0 else None
+        if c is None or c.returncode != 0:
+            lines = [x for x in (tree.stdout + tree.stderr).splitlines() if x.startswith("CONFLICT")]
+            ejected[name] = lines[0] if lines else f"cannot merge {sha[:12]} onto {start[:12]}"
+            continue
+        cur = c.stdout.strip()
+        merged.append(name)
+    return Candidate(cur, tuple(merged), MappingProxyType(ejected))
+
+
+def candidate(repo: Path, main_sha: str, members: Sequence[tuple[str, str]]) -> Candidate:
+    """The batch candidate (parallel-build-hosts PB7, 2.3 step 2): main_sha plus each member's (row, sha), in the
+    given order; a member that conflicts is ejected. The tree carries code only: a member never edits FUNCTIONS
+    (land.judge_gate refuses it), so no status cell is merged by git (2.4, ruling H1 (part 5))."""
+    return compose(repo, main_sha, members, lambda row: f"land {row}: stack batch onto {main_sha[:12]}")
+
+
 def base(drv, fid: str) -> str:
     """A commit equal to main (as fn/<fid> last merged it) + every dep sha it stacked on; '' if not stacked or
     the merge cannot be rebuilt (then callers fall back to main...branch)."""
     on = bases(drv.st["functions"].get(fid, {}))
     if not on:
         return ""
-    branch = f"fn/{fid}"
-    mb = _git(drv.repo, "merge-base", drv.main, branch)
+    mb = _git(drv.repo, "merge-base", drv.main, f"fn/{fid}")
     if mb.returncode != 0:
         return ""
-    cur = mb.stdout.strip()
-    for b in on:
-        if _git(drv.repo, "merge-base", "--is-ancestor", b.sha, cur).returncode == 0:
-            continue
-        tree = _git(drv.repo, "merge-tree", "--write-tree", cur, b.sha)
-        if tree.returncode != 0:
-            return ""
-        c = _git(drv.repo, "commit-tree", tree.stdout.split()[0], "-p", cur, "-p", b.sha, "-m", f"stack base {b.dep}")
-        if c.returncode != 0:
-            return ""
-        cur = c.stdout.strip()
-    return cur
+    got = compose(drv.repo, mb.stdout.strip(), [(b.dep, b.sha) for b in on], lambda dep: f"stack base {dep}")
+    return "" if got.ejected else got.sha
 
 
 def diff_range(drv, branch: str) -> list[str]:

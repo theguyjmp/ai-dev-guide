@@ -1,6 +1,7 @@
 """Land one function's branch on main (overhaul v2). Deterministic, no LLM, Python stdlib only.
 
     py -3 land.py --repo R --fn ID [--main main] [--wait 30] [--timeout 1800] [--polish] [--parallel] [--target-dir D]
+    py -3 land.py --repo R --batch ID,ID [--main main] [--wait 30] [--timeout 1800]  (land_batch.py: one candidate)
 
 Sequential under the lock file R/.overhaul/lock (created with O_EXCL, removed on exit; drive.py takes the same lock to
 write state.json and can import acquire_lock/release_lock from here). All work happens in the worktree
@@ -1769,6 +1770,9 @@ def proc_mem_gb(repo):
 def main(argv=None):
     if "--hand-proven" in (sys.argv[1:] if argv is None else argv):  # the guard's call: no lock, no landing
         return hand_proven_main(sys.argv[1:] if argv is None else argv)
+    if "--batch" in (sys.argv[1:] if argv is None else argv):  # PB7: several rows, one candidate, one gate
+        import land_batch  # beside this script; imported here only, as it imports land
+        return land_batch.main(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--fn", default="", dest="fid")
