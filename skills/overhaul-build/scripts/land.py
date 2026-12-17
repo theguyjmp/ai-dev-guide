@@ -545,9 +545,13 @@ def index_writer(repo, rev, apath):
 
 def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
                apath="spec/ARCHITECTURE.md") -> frozenset[str]:
-    """The landing's judge (judge-files J1 part 5): an edit of the FUNCTIONS file and a change of any row's proof test
-    (its cell ids at main and at the merge base, unioned, and its property fns) refuse; any other judge input lands
-    the row unproven. Returns the bar: gate_bar of the push's report's input_change. Fails closed (LandFail)."""
+    """The landing's judge (judge-files J1 part 5): an edit of the FUNCTIONS file, a change of any row's proof test
+    (its cell ids at main and at the merge base, unioned, and its property fns) and, for a row, an edit of another
+    row's item (index_api.foreign_items over merge base..branch, stack.diff_range's own range once its deps landed;
+    PB5) refuse; any other judge input lands the row unproven. Returns the bar: gate_bar of the push's report's
+    input_change. Fails closed (LandFail).
+
+    tags: judge, gate, land, refuse, proof, ownership, item, diff, verdict, bar"""
     if fpath in touched:
         raise LandFail(f"{branch} edits {fpath}")
     try:
@@ -558,6 +562,9 @@ def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
         changed = anchors.proof_test_changes(repo, main_sha, fn_sha, cells)
         if changed:
             raise LandFail(f"{branch} changes proof tests: {', '.join(changed[:5])}")
+        owners = {r: v["files"] for r, v in base.items()}  # the index of the merge base, owned as its FUNCTIONS says
+        if own and (foreign := index_api.foreign_items(index_api.ItemTree(repo, owners), mb, fn_sha, own)):
+            raise LandFail(f"{branch} edits another row's item: {', '.join(map(str, foreign[:5]))}")
         tests = frozenset()
         if own in base:
             proof = row_proof(base, own, anchors.Tree(repo, mb).read)
@@ -565,7 +572,7 @@ def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
         paths = anchors.ProofPaths(frozenset(f for r in base.values() for f in r["files"]),
                                    frozenset(i for r in base.values() for i in r["acceptance"]), tests)
         report = anchors.judge_report(repo, main_sha, fn_sha, paths, index=index_writer(repo, fn_sha, apath))
-    except (anchors.AnchorsGitError, anchors.JudgeConfigError, anchors.ListerError) as e:
+    except (anchors.AnchorsGitError, anchors.JudgeConfigError, anchors.ListerError, index_api.ItemDiffError) as e:
         raise LandFail(f"judge: {e}") from e
     return anchors.gate_bar([anchors.BarPush(anchors.input_change(report))])
 

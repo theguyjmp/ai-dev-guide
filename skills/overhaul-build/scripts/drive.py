@@ -830,6 +830,7 @@ class Driver(mainred.MainRed):
         self.width_since: float | None = None  # monotonic time ready rows first fell under free slots
         self.last_width = float("-inf")
         self.wait_cache: tuple[object, dict[str, int]] = (None, {})
+        self.item_cache: tuple[object, dict[str, tuple] | None] = (None, None)  # (main sha, claims): rows' items
         self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
         self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
@@ -1263,23 +1264,49 @@ class Driver(mainred.MainRed):
         return sorted(out, key=lambda f: (not recs[f.id].get("resume"), self.rank(f.id)))  # resumed work first
 
     def ready(self) -> list[Fn]:
-        """Functions to launch now, critical path first: startable() rows with no file overlap with a function in
-        flight (building, in review or landing) or with one launched before it in this pass. A dep the `needs`
-        column marks `stub` does not block: its stub is on main from the plan commit.
+        """Functions to launch now, critical path first: startable() rows that clash with no function in flight
+        (building, in review or landing) or launched before it in this pass. A dep the `needs` column marks `stub`
+        does not block: its stub is on main from the plan commit.
 
-        Two builders that edit one file fail to land with a merge conflict, so a function waits while an in-flight
-        function's claimed files overlap its own. A plan with a `files` column runs one module's functions at once;
-        without it a function claims its module's paths, one function per module at a time."""
+        Two builders that edit one item fail to land with a merge conflict, so a function waits while it clashes
+        with one in flight (`clash`: by item with an index, else by claimed files). A plan with a `files` column runs
+        one module's functions at once; without it a function claims its module's paths, one per module at a time.
+
+        tags: ready, schedule, launch, overlap, item, files, parallel, rows, start, conflict"""
         busy = self.busy()
-        taken = [self.claims(self.fns[fid]) for fid in busy if fid in self.fns]
+        cands = self.startable(busy)
+        items = self.row_items([*busy, *(f.id for f in cands)])
+        taken = [self.fns[fid] for fid in busy if fid in self.fns]
         ready: list[Fn] = []
-        for f in self.startable(busy):
-            mine = self.claims(f)
-            if any(paths_overlap(mine, other) for other in taken):
+        for f in cands:
+            if any(self.clash(f, other, items) for other in taken):
                 continue
-            taken.append(mine)
+            taken.append(f)
             ready.append(f)
         return ready
+
+    def row_items(self, fids: list[str]) -> dict[str, tuple] | None:
+        """{row: its stub items on main} (index_api.tree_items over the rows' claims), cached per main sha and
+        claims; None with no index.
+
+        tags: items, index, rows, claims, main, cache, stub, ownership, schedule, lookup"""
+        owners = {fid: tuple(self.claims(self.fns[fid])) for fid in dict.fromkeys(fids) if fid in self.fns}
+        key = (self.main_sha(), tuple(sorted(owners.items())))
+        if self.item_cache[0] != key:
+            found = index_api.tree_items(self.repo, key[0], owners)
+            self.item_cache = (key, None if found is None else
+                               {fid: tuple(it for it in found if fid in it.rows) for fid in owners})
+        return self.item_cache[1]
+
+    def clash(self, a: Fn, b: Fn, items: dict[str, tuple] | None) -> bool:
+        """Whether two rows may not build at once: by item (index_api.items_overlap) when both have indexed items,
+        else by claimed paths (no index, or a row with no item: today's rule; the merge stays git's).
+
+        tags: clash, overlap, item, path, conflict, parallel, rows, lock, schedule, collision"""
+        ia, ib = (items.get(a.id), items.get(b.id)) if items else ((), ())
+        if ia and ib:
+            return bool(index_api.items_overlap(ia, ib))
+        return paths_overlap(self.claims(a), self.claims(b))
 
     def width_step(self) -> None:
         """Record st["width"] for verdict.py and dash.py: `ready` rows (startable, deps proven, not in flight)

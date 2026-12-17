@@ -16,6 +16,10 @@ from typing import Callable
 
 from keepalive import alive
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))
+import fntable  # noqa: E402
+import index_api  # noqa: E402
+
 TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
 PUSHED, REFUSED, HELD, RECHECK, RACE = 0, 1, 3, 4, 5
 PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECHECK", RACE: "RACE"}
@@ -156,6 +160,8 @@ class Trunk:
         pid = self.patch_id(base, sha)
         if head[1] != sha and head[2] != pid:
             return RECHECK, "the patch changed since its checks ran: run the checks again"
+        if kind == "lane" and rows and (why := self._foreign(base, sha, tuple(rows))):
+            return REFUSED, why
         r = Receipt(f"{kind}@{sha[:12]}", base, sha, kind, name, tuple(rows), pid, selection, tuple(reverts),
                     time.time(), head[1] if head[1] != sha else "")
         self._record(r)  # before the swap: a trunk commit without a receipt is reverted as unrecorded
@@ -164,6 +170,17 @@ class Trunk:
         self.follow_main()
         self._event("push", id=r.id, sha=sha)
         return PUSHED, r.id
+
+    def _foreign(self, base: str, sha: str, rows: tuple) -> str:
+        """Why a lane push edits another row's item (PB5), "" for none."""
+        import harness
+        try:
+            owners = {rid: r["file_list"] for rid, r in
+                      harness.parse_spec(self.git("show", f"{base}:{harness.SPEC}", check=False)).items()}
+            bad = index_api.foreign_items(index_api.ItemTree(str(self.repo), owners), base, sha, rows)
+        except (fntable.FnTableError, index_api.ItemDiffError) as e:
+            return f"the item check cannot read the push: {e}"
+        return f"edits another row's item: {', '.join(map(str, bad[:5]))}" if bad else ""
 
     def pushes(self) -> tuple:
         """([(sha, Receipt)] after `verified`, [unrecorded shas])."""

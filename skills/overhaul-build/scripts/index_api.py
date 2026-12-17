@@ -14,6 +14,10 @@ signature match an indexed one scores at or over [harness] dup_semantic_min and 
 Purpose tokens are computed from the parsed items, never stored in the files (2026-11-15: the stored bag was 36% of
 the index words and flooded every grep); `--find` ranks the index lines for a search instead of a raw grep.
 
+Item overlap and item ownership (PB5): `items_overlap` meets two rows' stub items by span (drive.ready: by item, not
+path; the merge stays git's), and `foreign_items` names the items a diff changes that the index gives another row
+(land.py's gate and fleet-train Trunk.push refuse on it). The index itself is PB3's (`row_items`, the one seam).
+
     py -3 index_api.py [repo]            write spec/index/*.md and spec/INDEX.md from the working tree
     py -3 index_api.py [repo] --check    exit 1 when the committed files differ from a fresh generation
     py -3 index_api.py [repo] --pairs N  print the N strongest duplicate pairs of the tree (threshold tuning)
@@ -27,6 +31,9 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_src  # noqa: E402
@@ -544,6 +551,112 @@ def cat_files(repo, rev, paths):
         out[p] = raw[pos:pos + size].decode("utf-8", "replace")
         pos += size + 1
     return out
+
+
+# ---- item overlap and item ownership (PB5) ----
+class SpanItem(Protocol):
+    """What PB5 reads of an indexed stub item (PB3's StubItem): its file, its span `line` to `end` (1-based,
+    inclusive), its label and the rows the marker grammar gives it to."""
+    path: str
+    line: int
+    end: int
+    name: str
+    rows: tuple[str, ...]
+
+    @property
+    def id(self) -> str: ...
+
+
+def row_items(texts: Iterable[tuple[str, str]], owners: Mapping[str, Sequence[str]]) -> Sequence[SpanItem] | None:
+    """The stub items of the files `texts` ((path, text)), each with the rows that own it; None: no index here.
+    SEAM(PB3): becomes `return items_by_row(texts, owners).items` once PB3's tip is pushed and not WIP. Until then
+    there is no item index, and every caller keeps today's path rule."""
+    return None
+
+
+@dataclass(frozen=True)
+class ItemTree:
+    """A repo and the rows' claimed files ({row: paths}) the item index of one of its revs is built from."""
+    repo: str
+    owners: Mapping[str, Sequence[str]]
+
+
+@dataclass(frozen=True)
+class ForeignItem:
+    """An item a diff changes that the index gives another row: the refusal names both."""
+    item: SpanItem
+    owner: str
+
+    def __str__(self) -> str:
+        return f"{self.item.id} (owner {self.owner})"
+
+
+def _meets(a: SpanItem, b: SpanItem) -> bool:
+    return a.path == b.path and a.line <= b.end and b.line <= a.end
+
+
+def items_overlap(a: Iterable[SpanItem], b: Iterable[SpanItem]) -> tuple[SpanItem, ...]:
+    """The items of `a` whose span meets a span of `b` in the same file (a nested item meets its holder): two rows
+    whose items overlap edit the same code, so they never build at once; disjoint items of one file may.
+
+    tags: overlap, item, span, conflict, intersect, parallel, schedule, lock, rows, collision"""
+    b = tuple(b)
+    return tuple(x for x in a if any(_meets(x, y) for y in b))
+
+
+def tree_items(repo, rev: str, owners: Mapping[str, Sequence[str]], paths: Iterable[str] = ()) -> \
+        Sequence[SpanItem] | None:
+    """row_items over `paths` (default: the owners' plain files; a dir or glob names none) at rev; None: no index.
+
+    tags: index, items, tree, revision, read, owners, files, stub, rows, lookup"""
+    if not rev:
+        return None
+    paths = sorted(set(paths) or {p for ps in owners.values() for p in ps if not p.endswith("/") and
+                                  not any(c in p for c in "*?[") and p})
+    return row_items(sorted(cat_files(repo, rev, paths).items()), owners)
+
+
+class ItemDiffError(Exception):
+    """git could not diff the two revs: the item check fails closed (its caller refuses)."""
+
+
+HUNK_OLD = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+")
+
+
+def _old_hunks(repo, base: str, head: str) -> dict[str, list[tuple[int, int]]]:
+    """{path at base: [(start, count)]} of what base..head changes, base-side (count 0: an insertion after start)."""
+    out: dict[str, list[tuple[int, int]]] = {}
+    r = subprocess.run(["git", "diff", "-U0", "--no-color", "--no-renames", "--no-ext-diff", base, head], cwd=repo,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise ItemDiffError(f"git diff {base[:12]} {head[:12]}: {r.stderr.strip()[:200]}")
+    path = ""
+    for line in r.stdout.splitlines():
+        if line.startswith("--- "):
+            path = line[6:] if line.startswith("--- a/") else ""
+        elif path and (m := HUNK_OLD.match(line)):
+            out.setdefault(path, []).append((int(m[1]), int(m[2] if m[2] is not None else 1)))
+    return out
+
+
+def _hit(item: SpanItem, start: int, count: int) -> bool:
+    if count == 0:
+        return item.line <= start < item.end  # a line inserted between two of the item's lines
+    return start <= item.end and item.line <= start + count - 1
+
+
+def foreign_items(tree: ItemTree, base: str, head: str, row: str | Collection[str]) -> list[ForeignItem]:
+    """The items base..head changes (their spans at base) that the index gives a row other than `row` (one row, or
+    the rows of one push), one ForeignItem per owner; [] with no index. Every door that checks a push's proof tests
+    (anchors.proof_test_changes) calls it beside: a non-empty result refuses, naming item and owner.
+
+    tags: ownership, item, foreign, diff, refuse, gate, land, push, owner, trespass"""
+    mine = {row} if isinstance(row, str) else set(row)
+    hunks = _old_hunks(tree.repo, base, head)
+    items = tree_items(tree.repo, base, tree.owners, [p for p in hunks if os.path.splitext(p)[1] in EXTS]) \
+        if hunks else None
+    return [ForeignItem(it, o) for it in items or () if not mine & set(it.rows)
+            and any(_hit(it, s, n) for s, n in hunks.get(it.path, ())) for o in it.rows]
 
 
 def generated(repo, mods, rev=None):
