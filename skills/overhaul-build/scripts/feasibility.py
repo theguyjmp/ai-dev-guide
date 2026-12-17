@@ -56,6 +56,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import anchors  # beside this script: the one split of a test item
 import router
 import worker
+from packet_check import packet_cli, packet_hash  # noqa: F401
+from packet_check import under_title as embed  # noqa: F401
 
 MODEL = "sonnet"
 MAX_TURNS = 8
@@ -235,7 +237,7 @@ def normalize(obj: dict) -> dict:
 
 
 def norm_packet(raw: object) -> dict:
-    """The work packet, every part a list of plain strings or dicts; {} when it holds no edit."""
+    """The work packet in packet_check.AgentPart's JSON form; {} when it holds no edit."""
     if not isinstance(raw, dict):
         return {}
     edits = [{"file": clean_path(e.get("file") or ""), "after": str(e.get("after") or "").strip(),
@@ -270,14 +272,6 @@ def packet_text(doc: dict, budget: int) -> str:
 
 def cache_path_rel(doc: dict) -> str:
     return f".overhaul/{DIR}/{doc.get('id', '?')}.json"
-
-
-def embed(brief: str, packet: str) -> str:
-    """The packet right under the brief's title line."""
-    if not packet:
-        return brief
-    title, sep, rest = brief.partition("\n")
-    return f"{title}\n\n{packet}{sep}{rest}" if sep else f"{packet}\n{brief}"
 
 
 # ---- the prompt ------------------------------------------------------------------------------------------------------
@@ -576,3 +570,7 @@ def plan_problems(repo: Path, rows: list[Row], har: dict, ref: str = "HEAD",
 def _overlap(a: list[str], b: list[str]) -> bool:
     return any(p == q or (q.endswith("/") and p.startswith(q)) or (p.endswith("/") and q.startswith(p))
                for p in a for q in b)
+
+
+if __name__ == "__main__":
+    sys.exit(packet_cli(sys.argv[1:]))
