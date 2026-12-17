@@ -1,5 +1,8 @@
 # overhaul-build changelog
 
+## Every lock body is drivelock's: set_aside, break_dead, 2026-12-17
+drivelock.set_aside removes a gone holder's lock, moved aside first and given back when a taker replaced it (keep() sees its bytes); break_dead is breakable plus set_aside, so watchdog's stale .overhaul/lock removal no longer races a new taker. test_lock_owner's lock-body grep (N56, PB9a-x) finds an exclusive create or lock removal outside drivelock.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new

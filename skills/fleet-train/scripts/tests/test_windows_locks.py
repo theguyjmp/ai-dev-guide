@@ -171,6 +171,33 @@ def test_cargo_write_setting():
           and not any(d.glob("slots.json*")))
 
 
+def test_cargo_lock_is_drivelocks():
+    """CargoSlots' lock is drivelock's (N56, PB9a-x): its record names this process while held, a dead holder's lock
+    is taken at once (the old body waited out LOCK_STALE), a live one waits, and one hung past LOCK_STALE is taken."""
+    d = TMP / "cargo-lock"
+    d.mkdir()
+    slots = cargo_slots.CargoSlots(lambda pid, start: True, path=d / "slots.json")
+    lk = d / "slots.json.lock"
+    with slots._locked():
+        rec = h.drivelock.path_holder(lk)
+        check("the held cargo lock names this process", rec is not None and rec["pid"] == os.getpid())
+    check("the cargo lock is dropped on exit", not lk.exists())
+    lk.write_text(str(dead_pid()), encoding="utf-8")
+    with slots._locked(wait=0):
+        check("a dead holder's cargo lock is taken at once", h.drivelock.path_holder(lk)["pid"] == os.getpid())
+    lk.write_text(str(os.getppid()), encoding="utf-8")
+    try:
+        with slots._locked(wait=0):
+            check("a live holder's cargo lock is waited for", False)
+    except TimeoutError:
+        check("a live holder keeps the cargo lock", lk.exists())
+    old = time.time() - cargo_slots.LOCK_STALE - 5
+    os.utime(lk, (old, old))
+    with slots._locked(wait=0):
+        check("a cargo lock hung past LOCK_STALE is taken", h.drivelock.path_holder(lk)["pid"] == os.getpid())
+    check("no aside file is left", sorted(p.name for p in d.iterdir()) == [])
+
+
 def test_unit_red_log_names_tests():
     out = "x" * 9000 + "\nnot ok 3 - kit loads its manifest\n  ---\n  error: boom\n" + "y" * 7000
     r = h.unit_red_log(out)
@@ -180,7 +207,7 @@ def test_unit_red_log_names_tests():
 
 for t in (test_release_only_own, test_timeout_names_holder, test_dead_holder_breaks_at_once, test_unknown_holder_stays_held,
           test_permission_error_is_contention, test_failed_taker_leaves_no_lock, test_beat_marks_progress,
-          test_cargo_replace_retry, test_cargo_replace_gives_up, test_cargo_write_setting,
+          test_cargo_replace_retry, test_cargo_replace_gives_up, test_cargo_write_setting, test_cargo_lock_is_drivelocks,
           test_unit_red_log_names_tests):
     t()
 done()

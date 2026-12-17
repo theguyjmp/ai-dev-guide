@@ -1,13 +1,16 @@
-"""Machine-wide cap on cargo-building agents, shared by every fleet on this PC.
-Holders {pid, start, fleet, tag, t} live in FLEET_CARGO_SLOTS (~/.claude/fleet-cargo-slots.json); a holder whose process
-(pid + start) is gone is dropped on read. Cap FLEET_CARGO_CAP (3). Writes run under an O_EXCL lock file.
-Setting `write(path, text)`: how the holders file is written; a project with a durable writer (fsync) passes its own."""
+"""Machine-wide cap on cargo-building agents, shared by every fleet on this PC. Holders {pid, start, fleet, tag, t} live
+in FLEET_CARGO_SLOTS (~/.claude/fleet-cargo-slots.json); a holder whose process (pid + start) is gone is dropped
+on read. Cap FLEET_CARGO_CAP (3); writes hold drivelock's lock. Setting `write(path, text)`: the holders file's
+writer (a project with an fsync writer passes its own)."""
 from __future__ import annotations
 
-import json, os, time
+import json, os, sys, time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))
+import drivelock  # noqa: E402
 
 DEFAULT_PATH = Path.home() / ".claude" / "fleet-cargo-slots.json"
 DEFAULT_CAP = 3
@@ -16,7 +19,7 @@ REPLACE_WAIT = 5
 
 
 def write_replace(path: Path, text: str) -> None:
-    """The default writer: temp file, then os.replace, retried REPLACE_WAIT seconds while a Windows reader holds the target."""
+    """Default writer: a temp file, os.replace retried REPLACE_WAIT s while a Windows reader holds the target."""
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
     t0 = time.time()
@@ -73,23 +76,12 @@ class CargoSlots:
 
     @contextmanager
     def _locked(self, wait: float = 30):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        lk, t0 = self.path.with_name(self.path.name + ".lock"), time.time()
-        while True:
-            try:
-                os.close(os.open(str(lk), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                break
-            except FileExistsError:
-                try:
-                    if time.time() - lk.stat().st_mtime > LOCK_STALE:
-                        lk.unlink(missing_ok=True)
-                        continue
-                except FileNotFoundError:
-                    continue
-                if time.time() - t0 > wait:
-                    raise TimeoutError(str(lk))
-                time.sleep(0.2)
+        lk = self.path.with_name(self.path.name + ".lock")
+        try:
+            drivelock.take(lk, "cargo_slots", wait=wait, stale=LOCK_STALE)
+        except drivelock.Held as e:
+            raise TimeoutError(str(lk)) from e
         try:
             yield
         finally:
-            lk.unlink(missing_ok=True)
+            drivelock.drop(lk)

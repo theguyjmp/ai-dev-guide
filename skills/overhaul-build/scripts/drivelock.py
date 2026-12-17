@@ -416,10 +416,19 @@ def breakable(path: Path, stale: float | None = None) -> bool:
     """The lock file `path` exists and holds nothing: its holder is gone, it stayed unwritten (UNWRITTEN_S, or `stale`
     when given), or it is older than `stale` s (a hung holder; beat keeps a working one young)."""
     seen = _seen(path)
-    if not seen:
-        return False
+    return seen is not None and _holds_nothing(seen, stale)
+
+
+def _holds_nothing(seen: tuple[str, float], stale: float | None) -> bool:
     rec = parse(seen[0])
     return age_over(seen[1], stale, rec) or (rec is not None and not live(rec["pid"], rec["start"]))
+
+
+def break_dead(path: Path, stale: float | None = None) -> bool:
+    """Remove the lock file `path` when it holds nothing (breakable), through set_aside: a taker that replaced it
+    after it was read keeps its lock. True when it was removed (watchdog's stale .overhaul/lock)."""
+    seen = _seen(path)
+    return seen is not None and _holds_nothing(seen, stale) and set_aside(path, seen[0])
 
 
 def beat(path: Path) -> None:
@@ -443,8 +452,12 @@ def describe(rec: dict) -> str:
     return f"{rec.get('owner', '?')} pid {rec.get('pid')}" + (f" (since {rec['since']})" if rec.get("since") else "")
 
 
-def _take_stale(path: Path, seen: str) -> bool:
-    """Move a dead holder's lock aside; restore it if another process replaced it after we read it. True when gone."""
+def set_aside(path: Path, seen: str, keep: Callable[[bytes], object] | None = None) -> bool:
+    """Remove the lock file `path`, whose text was `seen` when its holder was judged gone: it is moved aside first and
+    given back if another process replaced it after that read. keep(its bytes) runs before the aside file goes (a
+    caller keeping evidence, as code_channel keeps a killed merge's index.lock); an error of keep leaves the aside file
+    and propagates. True when `path` no longer holds that lock."""
+    path = Path(path)
     aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
     try:
         os.replace(path, aside)
@@ -453,11 +466,13 @@ def _take_stale(path: Path, seen: str) -> bool:
     except OSError:
         return False
     try:
-        if aside.read_text(encoding="utf-8") != seen:  # a live taker won the race: give its lock back
+        if aside.read_text(encoding="utf-8", errors="replace") != seen:  # a live taker won the race: give its lock back
             os.rename(aside, path)
             return False
-    except OSError:
+    except OSError:  # unreadable, or a new taker holds `path` already: the lock moved aside is spent either way
         pass
+    if keep is not None:
+        keep(aside.read_bytes())
     aside.unlink(missing_ok=True)
     return True
 
@@ -495,7 +510,7 @@ def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float 
             if rec and (seen[0] != probe[0] or time.monotonic() - probe[1] >= PROBE_SECS):
                 probe = (seen[0], time.monotonic(), live(rec["pid"], rec["start"]))
             if seen and (age_over(seen[1], stale, rec) or (rec is not None and not probe[2])):
-                if _take_stale(path, seen[0]):
+                if set_aside(path, seen[0]):
                     continue  # else it could not be moved this moment: wait as for a holder, never spin
             if time.monotonic() >= end:
                 held = describe(rec) if rec else "a taker mid-write"

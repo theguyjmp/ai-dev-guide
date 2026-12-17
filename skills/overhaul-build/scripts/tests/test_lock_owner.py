@@ -139,7 +139,7 @@ class LockOwner(unittest.TestCase):
 
     def test_a_lock_that_cannot_be_moved_waits_not_spins(self):
         self.put("", age=dl.UNWRITTEN_S + 5)
-        with mock.patch.object(dl, "_take_stale", return_value=False) as move, mock.patch.object(dl, "POLL_SECS", 0.1):
+        with mock.patch.object(dl, "set_aside", return_value=False) as move, mock.patch.object(dl, "POLL_SECS", 0.1):
             with self.assertRaises(dl.Held):
                 dl.take(self.path, "t", wait=0.3)
         self.assertLess(move.call_count, 10)
@@ -172,6 +172,37 @@ class LockOwner(unittest.TestCase):
         self.assertIsNotNone(when)
         self.assertLessEqual(when, time.time() + 1)
         self.assertGreater(when, time.time() - 86_400)
+
+    def test_set_aside_keeps_the_lock_it_was_shown(self):
+        """set_aside removes the lock whose text it was shown, keep() given its bytes first (code_channel's killed
+        merge's index.lock), and gives back a lock a live taker wrote meanwhile."""
+        self.put("git index bytes \x00")
+        kept = []
+        self.assertTrue(dl.set_aside(self.path, "git index bytes \x00", keep=kept.append))
+        self.assertEqual((kept, self.path.exists()), ([b"git index bytes \x00"], False))
+        self.put(f"{LIVE}")
+        self.assertFalse(dl.set_aside(self.path, f"{dead_pid()}", keep=kept.append))
+        self.assertEqual((self.path.read_text(encoding="utf-8"), len(kept)), (f"{LIVE}", 1))
+        self.assertTrue(dl.set_aside(self.dir / "gone.lock", "x"))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["x.lock"])
+
+    def test_break_dead_removes_only_a_lock_that_holds_nothing(self):
+        """watchdog's stale .overhaul/lock: a dead holder's lock is removed, a live or young unwritten one stays."""
+        self.put(f"land.py pid {LIVE} since now")
+        self.assertFalse(dl.break_dead(self.path))
+        self.put("", age=1)
+        self.assertFalse(dl.break_dead(self.path))
+        self.put(f"land.py pid {dead_pid()} since then")
+        self.assertTrue(dl.break_dead(self.path))
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_the_lock_body_grep_lists_drivelock_and_the_bodies_left(self):
+        """N56's extension of the adapter grep: an exclusive create or a lock file's removal outside drivelock is a
+        lock body. After PB9a-x only devping's remains (a skill of its own, without overhaul-build's drivelock)."""
+        pat = re.compile(r"os\.O_EXCL|\b(lock|lk)\.unlink\b")
+        hits = sorted(p.relative_to(SKILLS).as_posix() for p in SKILLS.rglob("*.py")
+                      if "tests" not in p.parts and pat.search(p.read_text(encoding="utf-8", errors="replace")))
+        self.assertEqual(hits, ["devping/scripts/devping.py", "overhaul-build/scripts/drivelock.py"])
 
     def test_the_adapter_grep_lists_the_fleet_train_files(self):
         """The plan's recorded adapter grep, `(\\bh\\.|with )lock\\(` over *.py, tests excluded: this repo's five files
