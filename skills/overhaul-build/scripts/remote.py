@@ -1,25 +1,20 @@
-"""Remote builder slots: [harness.remote] in overhaul.toml runs build passes on a second machine over ssh.
+"""Remote builder slots and the host transport: [harness.remote] in overhaul.toml runs build passes on a second machine
+over ssh, and `emit_on` sends a trace event to a host's trace file (T7).
 
-drive.py fills its max_parallel local slots first, then gives a READY function to a free remote slot. A remote build
-is one local process (this file, `remote.py build <job.json>`, spawned like a builder, so drive's timeout kills it):
-  1. push the function's start sha to the host repo (refs/remote-builds/<id>) and main (fast-forward only);
-  2. ssh to the host and run this same file there as `python -` (the job is prepended, so no remote shell
-     quoting): it kills what a dropped session left in its slot, ships the harness scripts the brief's commands
-     name, makes the worktree on fn/<id>, writes the brief (laptop paths mapped to host paths), runs the same
-     builder command (model, caps) with the slot's CARGO_TARGET_DIR, and commits leftovers;
-  3. fetch fn/<id> back into the laptop worktree. Review, the pre-review gate and land then run on the laptop.
-The builder's JSON goes to stdout (drive's run file). Exit OFFLINE (75) means the host could not be used: ssh
-dropped or the host is down, a git push or fetch failed, or the host has no Claude auth (one line says which). drive
-then marks the host offline for offline_min, requeues the function without counting an attempt and kills what the
-slot left on the host (`python -` with a kill job: the pid file of the slot, its whole tree).
-
-Host log and heartbeat: the host program appends its notes and one line per builder event to <work>/logs/<id>.log,
-writes <work>/logs/<id>.hb every heartbeat_s and prints a `remote-hb` line on stderr; the builder's events go to stdout
-as they come (drive's run file fills live). The laptop wrapper counts any line on the ssh stdout or stderr as life: none
-for remote_idle_min means the host hung, so it kills the ssh session and exits OFFLINE (host offline, no attempt). On
-any failure it fetches the host log into <runs>/<id>-host.log. A host the watchdog holds (host_seam.held) exits OFFLINE.
-Why (pilot 2026-11-10 05:57-06:10): five remote builds in 13 min timed out with no output and no host-side trace, so the
-hang could not be diagnosed; the builder's output came back only after it exited.
+A remote build, once drive's local slots are full, is one local process (`remote.py build <job.json>`, spawned like a
+builder, so drive's timeout kills it): 1. push the start sha to the host repo (refs/remote-builds/<id>) and main (ff
+only); 2. ssh to the host and run this file there as `python -` (the job prepended: no remote shell quoting): it kills
+what a dropped session left in its slot, ships the harness scripts the brief names, makes the worktree on fn/<id>,
+writes the brief (laptop paths mapped), runs the builder command with the slot's CARGO_TARGET_DIR and commits
+leftovers; 3. fetch fn/<id> back; review, the pre-review gate and land run on the laptop. Builder JSON goes to stdout
+(drive's run file). Exit OFFLINE (75): the host could not be used (ssh down or dropped, a git push or fetch failed, no
+Claude auth; one line says which); drive marks it offline for offline_min, requeues the function without an attempt
+and kills the slot's tree on the host (a kill job).
+Host log and heartbeat: the host program logs notes and builder events to <work>/logs/<id>.log, writes <id>.hb every
+heartbeat_s and prints `remote-hb` on stderr; builder events stream to stdout. No line on either stream for
+remote_idle_min: the host hung, ssh is killed, exit OFFLINE. Any failure fetches the host log to <runs>/<id>-host.log;
+a held host (host_seam.held) exits OFFLINE. Why (pilot 2026-11-10): five remote builds timed out with no output and no
+host-side trace, so the hang could not be diagnosed.
 """
 import base64
 import hashlib
@@ -54,9 +49,7 @@ NO_ACCOUNT = re.compile(r"hit your (?:\w+ )?limit|usage limit|Invalid API key|Pl
                         r"expired|authentication_error|Not logged in|Credit balance is too low", re.I)
 SHIP_SKIP = ("tests", "__pycache__")
 SHIPPED = ("host_seam",)  # the stdlib-only modules beside this file it imports: the host program loads them first
-EMIT_SHIPPED = (*SHIPPED, "drivelock", "tracelog")  # an emit job runs tracelog.emit on the host (T7)
-EMIT_ACK = "remote: emitted"  # the host's last stdout line once the event is in its trace file
-EMIT_S = 60  # an emit job's deadline
+EMIT_SHIPPED, EMIT_ACK, EMIT_S = (*SHIPPED, "drivelock", "tracelog"), "remote: emitted", 60  # T7: an emit job
 HB_S = 30.0  # host heartbeat interval
 IDLE_MIN = 5.0  # no line from the host for this long: the host hung
 TIMEOUT_MIN = 45.0  # [harness.remote] timeout_min: a remote build's deadline (remote-hang-report: rows ran 23-30 min)
@@ -295,8 +288,7 @@ def host_main(job):
     if job["action"] == "emit":  # T7: the event into this host's trace file through its one writer, then the ack
         import tracelog
         tracelog.emit(job["trace"], tracelog.parse(json.dumps(job["record"])))
-        print(EMIT_ACK, flush=True)
-        return 0
+        return print(EMIT_ACK, flush=True) or 0
     if job["action"] == "kill":
         kill_slot(job["pidfile"])
         return 0
@@ -312,8 +304,7 @@ def host_main(job):
 # ---- laptop side ----------------------------------------------------------------------------------------------------
 
 def reach(spec: host_seam.Host) -> tuple[list[str], list[str]]:
-    """The ssh client and the host's python command of an ssh Host (its `ssh` and `python` keys, else the defaults).
-    Tags: host, ssh, transport, command, python, remote, reach, config."""
+    """An ssh Host's ssh client and python. Tags: host, ssh, transport, command, python, remote, reach, config."""
     return as_list(spec.conf.get("ssh"), SSH), as_list(spec.conf.get("python"), ["py", "-3"])
 
 
@@ -588,38 +579,35 @@ def relay(cmd, program, idle_s, poll_s=1.0):
     return proc.returncode, b"".join(err).decode("utf-8", errors="replace"), hung
 
 
-def emit_on(host: host_seam.Host, trace: str, ev, run=subprocess.run) -> None:
-    """Append the trace event `ev` once to the trace file at `trace` on the ssh `host`, by tracelog.emit there (the one
-    writer; tracelog and drivelock ship in the program). No retry: a send the host did not acknowledge (ssh down or
-    dropped, a timeout, a failed emit, exit 0 without EMIT_ACK) raises HostError TRANSPORT naming the host and file.
-    Tags: trace, event, emit, send, host, ssh, transport, note."""
+def emit_on(host: host_seam.Host, trace: str, ev) -> None:
+    """Trace event ev appended once to `trace` on ssh `host` by tracelog.emit there; not acked (no retry): HostError
+    TRANSPORT naming the host and file. Tags: trace, event, emit, send, host, ssh, transport, note."""
     ssh, python = reach(host)
-    job = {"action": "emit", "trace": trace, "record": ev.record()}
-    refused = lambda why: host_seam.HostError(host_seam.HostRefusal.TRANSPORT,  # noqa: E731
-                                              f"{ev.name} not sent to {host.id}:{trace}: {why}", (host.id, trace))
+    code, out, err = ask([*ssh, host.address, *python, "-"], {"action": "emit", "trace": trace, "record": ev.record()},
+                         EMIT_S, EMIT_SHIPPED)
+    if code != 0 or out.decode("utf-8", errors="replace").strip().splitlines()[-1:] != [EMIT_ACK]:
+        why = err if code is None else f"ssh exit {code}: {err}" if code else f"exit 0 with no ack: {err}"
+        raise host_seam.HostError(host_seam.HostRefusal.TRANSPORT, f"{ev.name} not sent to {host.id}:{trace}: {why}",
+                                  (host.id, trace))
+
+
+def ask(cmd, job, timeout, ship=SHIPPED):
+    """job run once on the host by cmd (ssh to its `python -`): (exit code, stdout, stderr tail); code None when ssh
+    could not start or timed out. Tags: host, job, ssh, run, program, remote, stdout, transport."""
     try:
-        p = run([*ssh, host.address, *python, "-"], input=host_program(job, EMIT_SHIPPED), capture_output=True,
-                timeout=EMIT_S)
+        p = subprocess.run(cmd, input=host_program(job, ship), capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise refused(f"{type(e).__name__}: {e}") from e
-    out = p.stdout.decode("utf-8", errors="replace").strip().splitlines()
-    if p.returncode or out[-1:] != [EMIT_ACK]:
-        err = p.stderr.decode("utf-8", errors="replace").strip()[-300:]
-        raise refused(f"ssh exit {p.returncode}: {err}" if p.returncode else f"exit 0 with no ack: {err}")
+        return None, b"", f"{type(e).__name__}: {e}"
+    return p.returncode, p.stdout, p.stderr.decode("utf-8", errors="replace").strip()[-300:]
 
 
 def fetch_log(loc, job, dest):
     """Copy the job's host log to dest (laptop) over ssh; True when something came back."""
     log = f"{job['work']}/logs/{job['fid']}.log"
-    try:
-        p = subprocess.run([*loc["ssh"], job["host"], *loc["python"], "-"], input=host_program(
-            {"action": "log", "log": log}), capture_output=True, timeout=LOG_FETCH_S)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    if not p.stdout:
-        return False
-    Path(dest).write_bytes(p.stdout)
-    return True
+    _, out, _ = ask([*loc["ssh"], job["host"], *loc["python"], "-"], {"action": "log", "log": log}, LOG_FETCH_S)
+    if out:
+        Path(dest).write_bytes(out)
+    return bool(out)
 
 
 def run_build(job_path):
