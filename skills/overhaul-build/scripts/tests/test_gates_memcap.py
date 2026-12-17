@@ -6,6 +6,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -13,6 +14,7 @@ import drive  # noqa: E402
 import land  # noqa: E402
 import memcap  # noqa: E402
 import periodic  # noqa: E402
+import stack  # noqa: E402
 import verdict  # noqa: E402
 from tests.test_drive import Toy, git, put  # noqa: E402
 
@@ -120,9 +122,13 @@ class PerGateGreen(Toy):
 
 
 class FakeDrv:
+    """What Periodic reads of a Drive: main's cells (`fns`), Drive.proven() over them, records at their stage (RS1)."""
     def __init__(self, statuses: dict):
-        self.st = {"functions": {f: {"status": s} for f, s in statuses.items()}, "periodic": {"green": {}}}
-        self.fns = {f: None for f in statuses}
+        self.st = {"functions": {f: {"status": stack.stage_of({"status": s}).value} for f, s in statuses.items()},
+                   "periodic": {"green": {}}}
+        self.fns = {f: SimpleNamespace(id=f, status=s if s in stack.LANDED else land.PLANNED) for f, s in statuses.items()}
+
+    proven = drive.Driver.proven
 
 
 class Cadence(unittest.TestCase):

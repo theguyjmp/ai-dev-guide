@@ -16,6 +16,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # land.py's CLI with the pytest_lite.py stand-in registered as a project reporter (N39: never a built-in entry)
 LAND = os.path.join(SCRIPTS, "tests", "lite_reporter.py")
 sys.path.insert(0, SCRIPTS)
+import fntable  # noqa: E402
 import land  # noqa: E402
 from tests import lite_reporter  # noqa: E402,F401  (registers the stand-in's reporter in this process too)
 
@@ -90,6 +91,11 @@ def toy(add="a + b", mul=None, extra=""):
 
 def git(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def cell(repo, fid):
+    """fid's state: its FUNCTIONS status cell on main, the one store of a row's state (RS1)."""
+    return fntable.read(git(repo, "show", "main:spec/FUNCTIONS.md")).by_id()[fid].status
 
 
 def write(repo, files):

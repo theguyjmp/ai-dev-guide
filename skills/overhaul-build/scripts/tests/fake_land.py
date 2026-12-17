@@ -8,6 +8,8 @@ import sys
 import time
 from pathlib import Path
 
+import fntable  # copied beside this fake by the toy: the one FUNCTIONS reader
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--repo", required=True)
 ap.add_argument("--fn", required=True)
@@ -98,7 +100,7 @@ try:
     sp = repo / ".overhaul" / "state.json"
     st = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {"cycle": 0, "functions": {}, "proven_history": []}
     st["functions"].setdefault(a.fn, {})  # the row's state is the cell written above; the record keeps the stage
-    st["proven_history"].append(["now", len(re.findall(r"\| proven \|[ \t]*$", text, flags=re.M))])
+    st["proven_history"].append(["now", sum(r.status == "proven" for r in fntable.read(text).rows)])
     sp.write_text(json.dumps(st), encoding="utf-8")
     log("land_ok", "landed")
     print("landed " + a.fn)

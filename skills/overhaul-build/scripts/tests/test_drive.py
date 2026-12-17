@@ -20,7 +20,10 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 import drive  # noqa: E402
+import fntable  # noqa: E402
+import land  # noqa: E402
 import remote  # noqa: E402
+import stack  # noqa: E402
 
 DRIVE = SCRIPTS / "drive.py"
 
@@ -295,6 +298,7 @@ class Toy(unittest.TestCase):
         put(self.root / "scenario.json", json.dumps(scenario or {}))
         scripts.mkdir(parents=True, exist_ok=True)
         shutil.copy(Path(__file__).with_name("fake_land.py"), scripts / "land.py")
+        shutil.copy(SCRIPTS / "fntable.py", scripts / "fntable.py")  # the fake land reads cells through the owner
         put(scripts / "verdict.py", "print('VERDICT GOOD fake')\n")
         put(scripts / "dash.py", "pass\n")
         put(repo / ".gitignore", ".overhaul/\n__pycache__/\n")
@@ -341,6 +345,11 @@ phase_audit = {str(phase_audit).lower()}
             shutil.rmtree(self.root, onexc=drive.force_remove)
         except OSError:
             pass
+
+    @staticmethod
+    def cell(repo: Path, fid: str) -> str:
+        """fid's state: its FUNCTIONS status cell on main, the one store of a row's state (RS1)."""
+        return fntable.read(git(repo, "show", "main:spec/FUNCTIONS.md")).by_id()[fid].status
 
     def drive_cli(self, repo: Path, *args: str) -> tuple[int, str]:
         p = subprocess.run([sys.executable, str(DRIVE), "--repo", str(repo), *args], capture_output=True,
@@ -477,7 +486,7 @@ class TestRetries(Toy):
         repo = self.make_repo({"F2": {"build": ["blockedby"]}}, retries=0)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F2"), "proven")
         ev = [(e["event"], e["fn"], e["detail"]) for e in self.events(repo)]
         self.assertTrue(any(e == "blocked_by" and f == "F2" and "src/alpha/f1.py:1 in alpha" in d for e, f, d in ev), ev)
         self.assertTrue(any(e == "dep_fix" and f == "depfix-F2" and d == "landed alpha" for e, f, d in ev), ev)
@@ -575,7 +584,7 @@ class TestTrial3Waste(Toy):
         repo = self.make_repo({"F1": {"review": ["FAIL PLAN-GAP: " + gap, "PASS"]}}, retries=2)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         self.assertEqual(self.builds(repo, "F1"), 1)
         gaps = [json.loads(ln) for ln in (repo / ".overhaul" / "plan-gaps.jsonl").read_text(
             encoding="utf-8").splitlines()]
@@ -1061,7 +1070,7 @@ class TestManagerCommands(Toy):
         rc, out = self.drive_cli(repo, "--mark-proven", "F1", "--evidence", str(evidence))
         self.assertEqual(rc, 0, out)
         st = self.state(repo)
-        self.assertEqual(st["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         self.assertEqual(st["proven_history"][-1][1], 1)
         row = next(ln for ln in git(repo, "show", "main:spec/FUNCTIONS.md").splitlines() if ln.startswith("| F1 "))
         self.assertIn(" proven ", row)  # the status cell is committed on main, as a land would (vc1 F05)
@@ -1074,9 +1083,14 @@ class TestManagerCommands(Toy):
         self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "needs-plan")
 
     def held_f1(self, repo: Path) -> None:
-        """F1 landed held (inputs): its record in state.json, its cell planned; F2 waits on it."""
+        """F1 landed held (inputs): its cell held on main, written by stack.mark in land's held commit (the subject is
+        the INPUTS evidence); its record back at stage planned with the held evidence, as after_land leaves it (RS1).
+        F2 waits on it."""
+        spec = repo / "spec" / "FUNCTIONS.md"
+        put(spec, stack.mark(spec.read_text(encoding="utf-8"), ["F1"], land.HELD).text)
+        git(repo, "commit", "-qam", "land F1: held (inputs)")
         put(repo / ".overhaul" / "state.json", json.dumps({"cycle": 0, "proven_history": [], "functions": {"F1": {
-            "status": "held", "attempts": 1, "conflicts": 0, "last_reason": "", "branch": "fn/F1",
+            "status": stack.Stage.PLANNED.value, "attempts": 1, "conflicts": 0, "last_reason": "", "branch": "fn/F1",
             "updated": "now", "held_why": "inputs", "held_names": ["file:notes/x.txt"]}}}))
 
     def reproves(self, repo: Path) -> int:
@@ -1092,7 +1106,7 @@ class TestManagerCommands(Toy):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.reproves(repo), 1)
         self.assertIn("reprove: proven F1", git(repo, "log", "--format=%s", "main"))
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
 
     def test_a_row_still_held_after_reprove_on_an_unchanged_main_stops_the_drive_once(self):
         repo = self.make_repo()
@@ -1102,7 +1116,7 @@ class TestManagerCommands(Toy):
             self.assertEqual(rc, 3, out)
             self.assertIn("needs-plan F1: held (no_verdict: tests/acceptance/test_f1.py::test_add: fail)", out)
         self.assertEqual(self.reproves(repo), 1)  # once per main sha, never a loop
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "held")
+        self.assertEqual(self.cell(repo, "F1"), "held")
 
     def test_errors_exit_1(self):
         repo = self.make_repo()
@@ -1326,7 +1340,7 @@ class TestJudge(Toy):
             self.assertIn(text, brief)
         self.assertEqual(self.seen("F1-verify-1.md").count(". [", 0), 3)  # one verify pass for the whole list
         self.assertIn("message twice", (repo / ".overhaul" / "reviews" / "F1-nos.md").read_text(encoding="utf-8"))
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
 
     def test_an_unreproduced_no_does_not_block(self):
         repo = self.make_repo({"F1": {"review": ["FAIL looks like a stub"], "verify": ["none"]}})
@@ -1567,7 +1581,7 @@ class TestScale(Toy):
         repo = self.make_repo({"F2": {"land": ["flake", "ok"]}}, retries=0)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F2"), "proven")
         ev = [(e["event"], e["fn"], e["detail"]) for e in self.events(repo)]
         self.assertIn(("main_flake", "F2", "test=tests/acceptance/test_f1.py::test_add path=src/alpha/f1.py "
                                            "module=alpha"), ev)
@@ -1664,7 +1678,7 @@ class TestResume(Toy):
         self.seed(repo, "landing")
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         ev = [(e["event"], e["fn"]) for e in self.events(repo)]
         self.assertNotIn(("build_start", "F1"), ev)
         self.assertIn(("resume", "F1"), ev)
