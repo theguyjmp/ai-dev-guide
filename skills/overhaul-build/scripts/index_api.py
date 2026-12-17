@@ -257,7 +257,7 @@ def _rust_last(toks, i, kw):
         k, t, _ = toks[j]
         if k == "punct" and t in ("(", "[", "{"):
             close = rust_src.match_close(toks, j)
-            if t == "{" and kw not in ("const", "static", "type") or kw == "macro_rules":
+            if (t == "{" and kw not in ("const", "static", "type")) or kw == "macro_rules":
                 return min(close, len(toks) - 1)
             j = close
         elif k == "punct" and t == ";":
@@ -632,11 +632,11 @@ def span(item, text):
 
 def content_hash(item, text):
     """sha256 (hex) of the item's owner and its span, whitespace runs collapsed and the item's own name (a whole
-    word) replaced by a placeholder: a line move, a rename or an edit elsewhere keeps it, an edit of the span does
-    not. Neither the repo, the name nor `#n` is hashed, so a record re-attaches after a rename and a twin inserted
-    above an item does not re-tag it."""
+    word) replaced by a placeholder: a line move, a rename, a move within the owner (a trait impl to an inherent one)
+    or an edit elsewhere keeps it, an edit of the span does not. Neither the repo, the label (its `<Trait>`), the name
+    nor `#n` is hashed, so a record re-attaches after a rename and a twin inserted above an item does not re-tag it."""
     body = re.sub(rf"(?<![\w$]){re.escape(item['name'])}(?![\w$])", "\0", span(item, text))
-    return hashlib.sha256(f"{owner_label(item)}\n{' '.join(body.split())}".encode()).hexdigest()
+    return hashlib.sha256(f"{item['owner']}\n{' '.join(body.split())}".encode()).hexdigest()
 
 
 def line_of(item):
