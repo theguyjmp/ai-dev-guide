@@ -416,7 +416,7 @@ class ListerModulesTest(unittest.TestCase):
         shutil.copyfile(SCRIPTS / "anchors.py", d / "anchors.py")
         (d / "rust_src.py").write_text("def tokens(text):\n    return []\n", encoding="utf-8")
         (d / "rust_tests.py").write_text("DERIVED = ''\n", encoding="utf-8")
-        p = subprocess.run([sys.executable, "-c", "import anchors; print(anchors.property_file('F01', '.rs'))"],
+        p = subprocess.run([sys.executable, "-c", "import anchors; print(anchors.property_file('F01', anchors.BUILTIN['cargo']))"],
                            cwd=d, capture_output=True, text=True)
         self.assertEqual(p.stdout.strip(), "tests/property/test_f01.rs", p.stderr)
 

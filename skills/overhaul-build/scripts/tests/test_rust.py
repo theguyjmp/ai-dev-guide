@@ -222,7 +222,7 @@ class RustSrcTest(unittest.TestCase):
 
 class RustPathsTest(unittest.TestCase):
     def test_anchors_and_property_file(self):
-        self.assertEqual(anchors.property_file("F01", ".rs"), "tests/property/test_f01.rs")
+        self.assertEqual(anchors.property_file("F01", anchors.BUILTIN["cargo"]), "tests/property/test_f01.rs")
         self.assertEqual(anchors.property_file("F01"), "tests/property/test_f01.py")
         self.assertTrue(anchors.is_test("tests/acceptance/entry/mod.rs"))
         self.assertTrue(anchors.is_test("tests/acceptance/test_x.py"))
