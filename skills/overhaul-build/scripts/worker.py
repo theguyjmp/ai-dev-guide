@@ -1,8 +1,9 @@
 """worker.py: how drive.py launches a `claude -p` worker lean, and watches its event stream.
 
 Lean launch. A worker gets only what its role needs: no user or global CLAUDE.md, no auto-memory, no skills list,
-no MCP servers and a short tool list. The project's own rules reach it through its brief. The `project` setting
-source stays, so the worktree's lint hook (.claude/settings.json) still loads. Prompt caching is untouched.
+one MCP server (codesearch over its own worktree at HEAD, pre-allowed) and a short tool list. The project's own rules
+reach it through its brief. The `project` setting source stays, so the worktree's lint hook (.claude/settings.json)
+still loads. Prompt caching is untouched.
 Measured on the pilot project (2026-11-09): the first call of a default worker carried 37.5k tokens of fixed context before
 it read anything, 48% of all replayed context.
 
@@ -29,6 +30,9 @@ from datetime import datetime
 from functools import cache
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import codesearch  # noqa: E402  beside this script: the one codesearch registration
+
 BUILD_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"  # builders, conflict and fix passes, plan fixes
 READ_TOOLS = "Read,Grep,Glob,Bash"  # reviewers, verifiers, auditors: they write their one file with a script
 READ_ROLES = ("review", "verify", "polish_review", "polish_verify", "polish_audit", "arch_audit", "proof")
@@ -51,9 +55,12 @@ def help_text(exe: str) -> str:
 def lean_flags(exe: str, role: str) -> list[str]:
     """The lean flags for a worker of this role, each one only if the installed claude lists it in --help."""
     tools = READ_TOOLS if role in READ_ROLES else BUILD_TOOLS
-    # --tools and --mcp-config take a variable number of values: a plain flag follows each, never the prompt
-    wanted = [("--tools", [tools]), ("--mcp-config", ['{"mcpServers":{}}']), ("--setting-sources", ["project,local"]),
-              ("--strict-mcp-config", []), ("--disable-slash-commands", [])]
+    # --tools, --mcp-config and --allowedTools take a variable number of values: a plain flag follows each, never the
+    # prompt. The one server is codesearch over the session's own worktree at HEAD (plan function-tags.md 8d), with
+    # no worktree path in it, so the same flags serve a laptop lane and a worker2 worktree; its tools are pre-allowed.
+    search = json.dumps(codesearch.mcp_config((codesearch.Repo.session(),)), separators=(",", ":"))
+    wanted = [("--tools", [tools]), ("--mcp-config", [search]), ("--allowedTools", [f"mcp__{codesearch.SERVER}"]),
+              ("--setting-sources", ["project,local"]), ("--strict-mcp-config", []), ("--disable-slash-commands", [])]
     have = help_text(exe)
     flags: list[str] = []
     for name, args in wanted:
