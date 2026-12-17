@@ -76,10 +76,12 @@ with tempfile.TemporaryDirectory() as d:
     check("batch_review sends the same prompt and parses the answer",
           h.batch_review([], cwd=repo, base=base) == [] and sent.get("stdin") == text)
 
-    cloud = (HERE.parent / "cloud" / "review_prompt.md").read_text(encoding="utf-8").split("-->", 1)[1].strip().splitlines()
-    mine = h.render_review_template(h.REVIEW_TEMPLATE, h.STACKS["rust"]).replace("{{", "{").replace("}}", "}").splitlines()
-    diff = [i for i, (a, b) in enumerate(zip(cloud, mine)) if a != b]
-    check("the cloud kit's review prompt is the harness template (rust profile) but for its two cwd lines",
-          len(cloud) == len(mine) and diff == [0, 1], diff)
+    kit = root / "kit"
+    h.cmd_cloud_kit(argparse.Namespace(out=str(kit)))
+    kit_text = (kit / "review_prompt.md").read_text(encoding="utf-8")
+    check("the cloud kit carries the rendered prompt for a session's branch, one body with the train's",
+          kit_text == h.cloud_review_prompt(h.P) and "{added}" in kit_text and "{{" not in kit_text and "merged train tree" not in kit_text
+          and h.review_prompt(["a: b"]).splitlines()[2] == "a: b")
+    check("no stored copy of the prompt in the skill", not (HERE.parent / "cloud" / "review_prompt.md").exists())
 
 done()
