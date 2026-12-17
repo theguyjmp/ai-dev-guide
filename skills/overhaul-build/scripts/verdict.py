@@ -54,6 +54,7 @@ from enum import StrEnum
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import anchors  # noqa: E402  beside this script: host_os, the one target_os of a platform
 import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader
 import land  # noqa: E402  beside this script: fill, the one expansion of a command's {scripts}
 import remote  # noqa: E402  beside this script: probe, the one body of host facts
@@ -331,8 +332,8 @@ class Bucket(StrEnum):
     NEEDS_PLAN = "needs-plan"
 
 
-BUCKET_OF = {"planned": Bucket.CLAIMABLE, "held": Bucket.HELD, "building": Bucket.BUILT, "review": Bucket.BUILT,
-             "landing": Bucket.BUILT, "proven": Bucket.PROVEN, "deferred": Bucket.DEFERRED,
+BUCKET_OF = {"planned": Bucket.CLAIMABLE, "held": Bucket.HELD, **{s: Bucket.BUILT for s in ACTIVE},
+             "proven": Bucket.PROVEN, "deferred": Bucket.DEFERRED,
              "needs-plan": Bucket.NEEDS_PLAN}  # a status missing here buckets nowhere: the count check fails on it
 
 
@@ -433,10 +434,16 @@ class Hosts:
         return self.lanes + self.cloud
 
     @staticmethod
-    def of(name, facts, cloud=0) -> Hosts:
-        """The probed hosts (remote.HostFacts) plus `cloud` sessions; only a Windows host's lanes gate."""
-        win = [h for h in facts if h.platform == "win32"]
-        return Hosts(name, sum(h.lanes for h in win), cloud, sum(h.desktops for h in win))
+    def of(name, facts, gate_os, cloud=0) -> Hosts:
+        """The probed hosts (remote.HostFacts) plus `cloud` sessions. Only hosts of target_os `gate_os` (the one the
+        acceptance tests need, anchors.host_os) gate, so only their lanes and desktops count."""
+        def os_of(h):
+            try:
+                return anchors.host_os(h.platform)
+            except ValueError:  # a platform no cfg value is known for gates nothing
+                return ""
+        gate = [h for h in facts if os_of(h) == gate_os]
+        return Hosts(name, sum(h.lanes for h in gate), cloud, sum(h.desktops for h in gate))
 
 
 @dataclass(frozen=True)
@@ -520,7 +527,7 @@ def proof_depth(rows) -> int:
 def measure(events, every, model) -> Terms | None:
     """T(N)'s terms from the run's events, its FUNCTIONS rows (`every`, deferred included) and overhaul.toml [model]
     for the scenario terms nothing emits yet (g, P, f, p, g_p; m, b_m and a_p default 0). None when a needed term
-    has no value: no builds, reviews or lands logged, or a scenario term missing."""
+    has no value: no builds, reviews or lands logged, a scenario term missing, or as many own failures as builds."""
     def mins(kinds):
         return [float(e["seconds"]) / 60 for e in events if e.get("event") in kinds and e.get("seconds")]
     builds, reviews, lands = mins(("build_end",)), mins(("review_pass", "review_fail")), mins(("land_ok",))
@@ -535,7 +542,10 @@ def measure(events, every, model) -> Terms | None:
             starts[e.get("fn")] = starts.get(e.get("fn"), 0) + 1
     landed = {e.get("fn") for e in events if e.get("event") == "land_ok"}
     n, rows = len(builds), [f for f in every if f["status"] != "deferred"]
-    q_b, own = Term.of(cls.count("review_quality") / n), cls.count("review_quality") + cls.count("other")
+    own = cls.count("review_quality") + cls.count("other")
+    if own >= n:  # routed parks and land fails outnumber builds: no share in [0, 1), so no model
+        return None
+    q_b = Term.of(cls.count("review_quality") / n)
     R = len(rows)
     w_low = math.ceil(math.log(R) / math.log(1 / q_b.low)) if R > 1 and 0 < q_b.low < 1 else 0
     s = lambda k, d=0: Term.of(sc[k] if sc[k] is not None else d, src=Source.SCENARIO)  # noqa: E731
@@ -545,7 +555,7 @@ def measure(events, every, model) -> Terms | None:
                  p=s("p"), g_p=s("g_p"), a_p=s("a_p"), m=s("m"), b_m=s("b_m", R), q_b=q_b,
                  q_p=Term.of(cls.count("other") / n, own / n), W_b=Term(w_low, max(starts.values(), default=1) - 1,
                                                                          Source.INFERRED),
-                 a=Term.of(1 / (1 - own / n) if own < n else math.inf, n / max(1, len(landed))),
+                 a=Term.of(1 / (1 - own / n), n / max(1, len(landed))),
                  D=Term.of(proof_depth(rows)), R=Term.of(R), K=Term.of(R, src=Source.INFERRED))
 
 
@@ -835,7 +845,7 @@ def walls_doc(p, events, hosts):
 def this_host(repo, model):
     """This machine, probed: its lanes and desktops for T(N) (more hosts come with the host seam, PB17a)."""
     facts = remote.probe("this", work=repo, lane_gb=float(model.get("lane_gb") or remote.LANE_GB))
-    return [Hosts.of("this", [facts], cloud=as_int(model.get("cloud")))]
+    return [Hosts.of("this", [facts], anchors.host_os(), cloud=as_int(model.get("cloud")))]
 
 
 def stacked_counts(events):

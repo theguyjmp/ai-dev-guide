@@ -6,8 +6,11 @@ Run from the scripts dir: py -3 -m unittest tests.test_wall_model
 """
 import dataclasses
 import datetime as dt
+import json
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 from collections import namedtuple
 
@@ -99,6 +102,13 @@ class Replay(unittest.TestCase):
         self.assertIsNone(vd.measure([], rows(), MODEL))
         self.assertIsNone(vd.measure(replay(), rows(), {k: v for k, v in MODEL.items() if k != "P"}))
 
+    def test_as_many_own_failures_as_builds_gives_no_model_never_a_crash(self):
+        evs = [e for e in replay() if e["event"] != "routed"]
+        evs += [{"t": vd.iso(T0), "fn": "F1", "event": "routed", "detail": "class=other -> x"}] * len(BUILD_MIN)
+        self.assertIsNone(vd.measure(evs, rows(), MODEL))
+        doc = vd.judge(dict(project(["planned"]), every=rows()), {}, vd.now(), None, evs, [TABLE[0][0]])
+        self.assertIsNone(doc["wall"])
+
 
 Usage = namedtuple("Usage", "total used free")
 
@@ -135,7 +145,7 @@ class Probe(unittest.TestCase):
         facts = remote.probe("laptop", work=SCRIPTS, lane_gb=9, platform="win32", environ={},
                              usage=self.usage({drive: int(75e9)}))  # 75 GB at 9 GB a lane: 8 lanes, 1 desktop
         linux = dataclasses.replace(facts, host="cloudbox", platform="linux")  # gates no Windows test: no lanes
-        hosts = vd.Hosts.of("laptop", [facts, linux])
+        hosts = vd.Hosts.of("laptop", [facts, linux], "windows")
         self.assertEqual((hosts.lanes, hosts.cloud, hosts.desktops), (8, 0, 1))
         terms = vd.measure(replay(), rows(), MODEL)
         self.assertEqual(vd.wall(terms, hosts), dataclasses.replace(vd.wall(terms, TABLE[0][0]), hosts=hosts))
@@ -171,6 +181,22 @@ class RowCountCheck(unittest.TestCase):
         self.assertEqual(doc["reds"][0]["kind"], "count")
         self.assertIn("dropped F3", doc["reds"][0]["what"])
         self.assertFalse(doc["row_count"]["ok"])
+
+    def test_through_fntable_an_unknown_status_and_a_duplicated_id_are_named(self):
+        d = tempfile.mkdtemp(prefix="rowcount-")
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "spec"))
+        os.makedirs(os.path.join(d, ".overhaul"))
+        head = "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n"
+        body = "".join(f"| {i} | 1 | m | - | src/m.py:run | test_x | {s} |\n" for i, s in (
+            ("F1", "planned"), ("F2", "proven"), ("F3", "deferred"), ("F4", "planned"), ("F4", "planned")))
+        with open(os.path.join(d, "spec", "FUNCTIONS.md"), "w", encoding="utf-8") as f:
+            f.write(head + body)
+        with open(os.path.join(d, ".overhaul", "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"functions": {"F1": {"status": "landed"}}}, f)  # a status no bucket takes
+        count = vd.load_project(d)["count"]
+        self.assertEqual((count.dropped, count.buckets[vd.Bucket.PROVEN], count.buckets[vd.Bucket.DEFERRED]),
+                         (("F1", "F4"), ("F2",), ("F3",)))  # F4: fntable's DUP_ID rows are not counted
 
     def test_a_row_the_view_lost_and_an_extra_row_fail_it(self):
         c = vd.row_count(["F1", "F2"], [{"id": "F1", "status": "planned"}, {"id": "F9", "status": "planned"}])
