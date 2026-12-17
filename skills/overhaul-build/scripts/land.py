@@ -490,12 +490,11 @@ class LandOutcome:
 
 
 def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
-    """Write a landing's row states into state.json's record: the one writer of `proven` and `held` there. It takes
-    only a LandOutcome, so no `proven` is written without a RanCall; proven_history counts the proven cells."""
+    """Write a landing's held evidence (held_why, held_names) into state.json's record, never a row state: the row's
+    state is its cell, write_proven's (RS1). proven_history counts the proven cells."""
     for landing in outcome.rows:
         rs = landing.state
-        entry = state["functions"].setdefault(landing.row, {"status": PLANNED, "attempts": 0})
-        entry["status"] = rs.status
+        entry = state["functions"].setdefault(landing.row, {"attempts": 0})
         if rs.status == HELD:
             entry.update(held_why=rs.held_why.value, held_names=list(rs.names))
         else:
@@ -506,23 +505,9 @@ def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
     return state
 
 
-def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUNCTIONS_DEFAULT) -> frozenset[str]:
-    """The rows landed `held` (the one reader): a planned cell whose state.json record is `held`, or, with no record
-    (state.json is untracked), whose newest land subject on main since the plan commit is a HELD one."""
-    plan = anchors.plan_commit(repo, main, fpath)
-    out = set()
-    for fid, row in rows.items():
-        if row["status"] == PROVEN:
-            continue
-        rec = state["functions"].get(fid)
-        if rec is not None:
-            out.update([fid] if rec.get("status") == HELD else [])
-            continue
-        span = f"{plan}..{main}" if plan else main
-        log = anchors.git_checked(repo, "log", "--format=%s", "-F", f"--grep=land {fid}:", span)
-        subjects = [s for s in map(land_subject, log.splitlines()) if s and s.fid == fid and s.kind is not LandKind.MERGE]
-        out.update([fid] if subjects and subjects[0].kind is LandKind.HELD else [])
-    return frozenset(out)
+def held_rows(rows: dict) -> frozenset[str]:
+    """The rows landed `held` (the one reader): their FUNCTIONS cell (RS1)."""
+    return frozenset(fid for fid, row in rows.items() if row["status"] == HELD)
 
 
 def prop_of(row, fid) -> str:
@@ -655,8 +640,9 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> 
     stuck = [r for r in rows if r.state.held_why is anchors.HeldWhy.STUB]
     if stuck and not hold_marked:
         raise stub_refusal(stuck[0].row, stuck[0].state.names)
-    for rid in proven_ids(rows):
-        text = set_status(text, parse_functions(text)[rid], PROVEN)
+    for r in rows:  # proven and held are cells (RS1); a NO_PROOF_TEST row's cell stays planned
+        if r.state.status in (PROVEN, HELD):
+            text = set_status(text, parse_functions(text)[r.row], r.state.status)
     with open(fp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     git(wt, "add", "--", fpath)
@@ -1509,7 +1495,7 @@ def stack_ok(before: dict, after: dict, stacked) -> bool:
 def landed_held(repo, main_sha, rows, fpath) -> frozenset[str]:
     """held_rows at main_sha with state.json as it is (fail closed: an unreadable record or git refuses the land)."""
     try:
-        return held_rows(repo, read_state(state_path(repo)), main_sha, rows, fpath)
+        return held_rows(rows)
     except (OSError, ValueError, anchors.AnchorsGitError) as e:
         raise LandFail(f"held rows unreadable: {e}") from e
 
@@ -1888,7 +1874,7 @@ def finish(repo, a, start, step):
             ok, detail = False, str(e)
         except Exception as e:  # noqa: BLE001 - any crash is one reason line, main untouched
             ok, detail = False, f"land error: {type(e).__name__}: {e}"
-        entry = state["functions"].setdefault(a.fid, {"status": "planned", "attempts": 0})
+        entry = state["functions"].setdefault(a.fid, {"attempts": 0})
         entry.setdefault("attempts", 0)
         entry.update(branch=f"fn/{a.fid}", updated=now_iso(), last_reason="" if ok else detail)
         if ok:
