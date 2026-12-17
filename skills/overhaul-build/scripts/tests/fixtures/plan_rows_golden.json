@@ -1,0 +1,130 @@
+{
+ "about": "plan_land.plan_rows (deleted by M5f) on every plan_land fixture, recorded by the old code at its last commit: test_plan_land.py's ARCH and FUNCTIONS at main, each case's files committed on top. (rows, modules touched, direct rows). FastForward's repos hold no FUNCTIONS and never reach the selector. M5f's old-behaviour test: each set is a subset of affected's on the same tree.",
+ "cases": [
+  {
+   "name": "PlanRows.test_a_spec_only_commit_reruns_nothing",
+   "files": {
+    "spec/FUNCTIONS.md": "# Functions\n\nPlan notes.\n\n| id | phase | module | deps | entry | acceptance | status |\n|----|-------|--------|------|-------|------------|--------|\n| P1 | 1 | alpha | - | `a` | tests/acceptance/test_p1.py::test_p1 | proven |\n| P2 | 1 | beta | P1 | `b` | tests/acceptance/test_p2.py::test_p2 | proven |\n| P3 | 1 | gamma | - | `c` | tests/acceptance/test_p3.py::test_p3 | proven |\n| P4 | 2 | gamma | - | `d` | tests/acceptance/test_p4.py::test_p4 | planned |\n",
+    "spec/DECISIONS.md": "# Decisions\n"
+   },
+   "rows": [],
+   "modules": [],
+   "direct": []
+  },
+  {
+   "name": "PlanRows.test_a_new_planned_test_reruns_nothing",
+   "files": {
+    "tests/acceptance/test_p4.py": "import json\nfrom pathlib import Path\n\n\ndef test_p4():\n    assert json.loads(Path(\"src/gamma/schema.json\").read_text())\n"
+   },
+   "rows": [],
+   "modules": [],
+   "direct": []
+  },
+  {
+   "name": "PlanRows.test_a_proven_test_file_reruns_its_row",
+   "files": {
+    "tests/acceptance/test_p3.py": "import json\nfrom pathlib import Path\n\n\ndef test_p3():\n    assert json.loads(Path(\"src/gamma/schema.json\").read_text())\n# touched\n"
+   },
+   "rows": [
+    "P3"
+   ],
+   "modules": [],
+   "direct": [
+    "P3"
+   ]
+  },
+  {
+   "name": "PlanRows.test_a_stub_in_a_module_reruns_its_module_and_its_dependents alpha",
+   "files": {
+    "src/alpha/new_stub.py": "def f():\n    raise NotImplementedError\n"
+   },
+   "rows": [
+    "P1",
+    "P2"
+   ],
+   "modules": [
+    "alpha"
+   ],
+   "direct": []
+  },
+  {
+   "name": "PlanRows.test_a_stub_in_a_module_reruns_its_module_and_its_dependents beta",
+   "files": {
+    "src/beta/new_stub.py": "def f():\n    raise NotImplementedError\n"
+   },
+   "rows": [
+    "P2"
+   ],
+   "modules": [
+    "beta"
+   ],
+   "direct": []
+  },
+  {
+   "name": "PlanRows.test_a_file_outside_every_module_reruns_every_proven_row",
+   "files": {
+    "Cargo.toml": "[package]\n"
+   },
+   "rows": [
+    "P1",
+    "P2",
+    "P3"
+   ],
+   "modules": [],
+   "direct": []
+  },
+  {
+   "name": "Cli plan/bad",
+   "files": {
+    "src/alpha/schema.json": "{not json\n"
+   },
+   "rows": [
+    "P1",
+    "P2"
+   ],
+   "modules": [
+    "alpha"
+   ],
+   "direct": []
+  },
+  {
+   "name": "Cli plan/good, plan/one, plan/held, plan/two",
+   "files": {
+    "src/beta/stub.py": "def f():\n    raise NotImplementedError\n"
+   },
+   "rows": [
+    "P2"
+   ],
+   "modules": [
+    "beta"
+   ],
+   "direct": []
+  },
+  {
+   "name": "Cli plan/idx",
+   "files": {
+    "src/beta/helpers.py": "def parse_query(text: str) -> dict:\n    return {}\n"
+   },
+   "rows": [
+    "P2"
+   ],
+   "modules": [
+    "beta"
+   ],
+   "direct": []
+  },
+  {
+   "name": "Cli plan/clash",
+   "files": {
+    "src/gamma/schema.json": "{\"a\": 1}\n"
+   },
+   "rows": [
+    "P3"
+   ],
+   "modules": [
+    "gamma"
+   ],
+   "direct": []
+  }
+ ]
+}

@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import json
 import sys
 import tempfile
 import unittest
@@ -78,6 +79,20 @@ class PlanRows(unittest.TestCase):
 
     def test_a_file_outside_every_module_reruns_every_proven_row(self):
         self.assertEqual(self.pick(["Cargo.toml"]), {"P1", "P2", "P3"})
+
+
+GOLDEN = json.loads((Path(__file__).resolve().parent / "fixtures" / "plan_rows_golden.json").read_text(encoding="utf-8"))
+
+
+class PlanRowsGolden(unittest.TestCase):
+    """The recording is the old selector's own output on every fixture (M5f's first commit, before plan_rows goes)."""
+
+    def test_each_recorded_case_is_what_plan_rows_selects(self):
+        rows = plan_land.land.parse_functions(FUNCTIONS)
+        for case in GOLDEN["cases"]:
+            with self.subTest(case["name"]):
+                got = plan_land.plan_rows(ARCH, rows, list(case["files"]), "spec/FUNCTIONS.md")
+                self.assertEqual([sorted(x) for x in got], [case["rows"], case["modules"], case["direct"]])
 
 
 class Cli(unittest.TestCase):
