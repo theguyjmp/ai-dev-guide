@@ -10,7 +10,8 @@ ends in /, * ? [ make a glob.
 
 Reads the hook JSON on stdin (tool_input.file_path or notebook_path, cwd), finds write-limits.json at or above cwd and
 refuses, with exit 2 and the reason on stderr (Claude Code hands it to the builder), a write outside the worktree
-(the system temp dir excepted) or to a worktree path in neither list. No limits file, or any setup problem, exits 0.
+(scratch in the system temp dir excepted, never a git checkout there) or to a worktree path in neither list. No
+limits file, or any setup problem, exits 0.
 Bash can still write files: the post-build visibility check and the review stay the backstop for that.
 """
 import fnmatch
@@ -42,6 +43,17 @@ def under(path: str, root: str) -> bool:
     return path == root or path.startswith(root + os.sep)
 
 
+def scratch(path: str) -> bool:
+    """Whether path is a scratch file in the system temp dir: under it, and in no git checkout below it (a worktree
+    or clone that itself sits under %TEMP% must not open its sibling checkouts to the builder)."""
+    tmp = tempfile.gettempdir()
+    for p, t in ((p, t) for p in (path, os.path.realpath(path)) for t in (tmp, os.path.realpath(tmp))):
+        if under(p, t):
+            dirs = (d for d in Path(p).parents if under(str(d), t) and os.path.normcase(str(d)) != os.path.normcase(t))
+            return not any((d / ".git").exists() for d in dirs)
+    return False
+
+
 def refusal(event: dict) -> str:
     """Why this write is outside the limits, or '' when it is allowed (or there are no limits)."""
     tool = event.get("tool_input") or {}
@@ -57,8 +69,7 @@ def refusal(event: dict) -> str:
     pairs = [(path, str(root)), (os.path.realpath(path), os.path.realpath(root))]
     inside = next(((p, r) for p, r in pairs if under(p, r)), None)
     if inside is None:
-        tmp = tempfile.gettempdir()
-        if any(under(p, t) for p in (path, os.path.realpath(path)) for t in (tmp, os.path.realpath(tmp))):
+        if scratch(path):
             return ""
         return f"{Path(path).as_posix()} is outside your worktree {root.as_posix()}"
     rel = Path(os.path.relpath(*inside)).as_posix()

@@ -33,11 +33,12 @@ def logged(drv: drive.Driver, event: str) -> list[str]:
 
 
 class Requests(Base):
-    def test_audit_phase_runs_a_phase_audit_a_finished_final_polish_had_hidden(self):
+    def test_audit_phase_runs_a_phase_audit_a_running_final_polish_hides(self):
         drv = self.driver()
         drv.st["functions"]["F1"]["status"] = "proven"
-        drv.st["polish"] = {"round": 3, "status": "done", "issues": 0, "history": []}
-        self.assertIsNone(drv.polish_phase())  # the bug: a done final polish hides every phase audit
+        # a done final polish no longer hides a phase audit (test_phase_audit AppSettings); a running one still does
+        drv.st["polish"] = {"round": 3, "status": "audit", "issues": None, "history": []}
+        self.assertIsNone(drv.polish_phase())  # drive's own schedule: no phase audit beside the final polish
         self.assertTrue(ask(drv, "audit-phase-1"))
         self.assertEqual(drv.polish_phase(), 1)
         self.assertEqual(logged(drv, "request_applied"), ["audit-phase-1"])

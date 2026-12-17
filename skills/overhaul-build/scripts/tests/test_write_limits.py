@@ -1,6 +1,7 @@
 """Per-worker write limits (pi-harness gap 23): write_guard.py, a PreToolUse hook drive.py installs in each builder
 worktree, refuses an Edit/Write outside the pass's claim and visibility paths when it is made, not after the build."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,12 +18,13 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 GUARD = SCRIPTS / "write_guard.py"
 
 
-def hook(cwd: Path, path, tool: str = "Write") -> subprocess.CompletedProcess:
-    """One fake hook call, the JSON Claude Code sends on stdin before the tool runs."""
+def hook(cwd: Path, path, tool: str = "Write", tmp: Path | None = None) -> subprocess.CompletedProcess:
+    """One fake hook call, the JSON Claude Code sends on stdin before the tool runs; tmp: the guard's system temp."""
     key = "notebook_path" if tool == "NotebookEdit" else "file_path"
     event = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(cwd), "tool_input": {key: str(path)}}
+    env = None if tmp is None else {**os.environ, "TMPDIR": str(tmp), "TEMP": str(tmp), "TMP": str(tmp)}
     return subprocess.run([sys.executable, str(GUARD)], input=json.dumps(event), capture_output=True, text=True,
-                          check=False, timeout=60)
+                          check=False, timeout=60, env=env)
 
 
 class TestGuard(unittest.TestCase):
@@ -55,6 +57,21 @@ class TestGuard(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("is outside your worktree", p.stderr)
         self.assertEqual(hook(self.wt, Path(tempfile.gettempdir()) / "scratch.txt").returncode, 0)
+
+    def test_a_checkout_in_the_temp_dir_is_not_scratch(self):
+        """A clone under %TEMP% let a builder write its sibling checkout: the temp exception covered the whole repo."""
+        tmp = Path(tempfile.mkdtemp(prefix="wgt_", dir=Path(__file__).resolve().parent)).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        for repo in ("clone", "other"):
+            (tmp / repo / ".git").mkdir(parents=True)
+        wt = tmp / "clone" / "wt"
+        shutil.copytree(self.wt / ".claude", wt / ".claude")
+        p = hook(wt, tmp / "clone" / "main-checkout" / "src" / "a" / "f9.py", tmp=tmp)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("is outside your worktree", p.stderr)
+        self.assertEqual(hook(wt, tmp / "other" / ".git" / "config", tmp=tmp).returncode, 2)
+        self.assertEqual(hook(wt, tmp / "scratch" / "notes.txt", tmp=tmp).returncode, 0)
+        self.assertEqual(hook(wt, wt / "src" / "a" / "f9.py", tmp=tmp).returncode, 0)
 
     def test_no_limits_or_a_bad_event_never_blocks(self):
         (self.wt / ".claude" / "write-limits.json").unlink()
