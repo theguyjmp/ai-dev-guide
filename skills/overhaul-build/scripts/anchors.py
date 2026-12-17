@@ -60,25 +60,36 @@ def plan_commit(repo, base, functions="spec/FUNCTIONS.md"):
     return added[0] if added else ""
 
 
-# Test paths FUNCTIONS names anywhere in its text, outside fntable on purpose: a superset of the acceptance cells
-# (prose and other tables included), so an anchor is never missed; J1 reads rows through acceptance_items instead.
-NAMED = re.compile(r"(tests/[\w./-]+\.(?:py|rs))::")
+def scope_dirs(kinds=None) -> list[str]:
+    """The dirs every kind's anchor scope sits under (its dirs and property dir), as a git pathspec."""
+    return sorted({d for k in (BUILTIN if kinds is None else kinds).values() for d in (*k.dirs, k.property_dir)})
 
 
-def planned_tests(repo, base, functions="spec/FUNCTIONS.md", plan=""):
-    """Every anchor at base: the plan commit's test files, the test files on base that FUNCTIONS at base names in an
-    acceptance cell, and the test files any `plan:` commit up to base touched."""
-    plan = plan or plan_commit(repo, base, functions)
-    planned = set(git(repo, "ls-tree", "-r", "--name-only", plan, "--", "tests").splitlines()) if plan else set()
-    on_base = set(git(repo, "ls-tree", "-r", "--name-only", base, "--", "tests").splitlines())
-    planned |= on_base & set(NAMED.findall(git(repo, "show", f"{base}:{functions}")))
-    planned |= set(git(repo, "log", "--format=", "--name-only", "-E", "--grep=^plan:", base, "--", "tests").split())
-    return {p for p in planned if is_test(p)}
+def named_tests(text: str, kinds=None) -> set[str]:
+    """Test paths FUNCTIONS names anywhere in its text (`<path>::`), outside fntable on purpose: a superset of the
+    acceptance cells (prose and other tables included), so an anchor is never missed; a path in a kind's scope dirs
+    with its suffix (the built-ins: tests/**.py, tests/**.rs)."""
+    out = set()
+    for k in (BUILTIN if kinds is None else kinds).values():
+        dirs = "|".join(re.escape(d) for d in (*k.dirs, k.property_dir))
+        out.update(re.findall(rf"((?:{dirs})/[\w./-]+{re.escape(k.suffix)})::", text))
+    return out
 
 
-def touched_anchors(repo, base, head, functions="spec/FUNCTIONS.md", plan=""):
+def planned_tests(repo, base, functions="spec/FUNCTIONS.md", plan="", kinds=None):
+    """Every anchor at base under `kinds` (BUILTIN when None): the plan commit's test files, the test files on base
+    that FUNCTIONS at base names in an acceptance cell, and the test files any `plan:` commit up to base touched."""
+    plan, scope = plan or plan_commit(repo, base, functions), scope_dirs(kinds)
+    planned = set(git(repo, "ls-tree", "-r", "--name-only", plan, "--", *scope).splitlines()) if plan else set()
+    on_base = set(git(repo, "ls-tree", "-r", "--name-only", base, "--", *scope).splitlines())
+    planned |= on_base & named_tests(git(repo, "show", f"{base}:{functions}"), kinds)
+    planned |= set(git(repo, "log", "--format=", "--name-only", "-E", "--grep=^plan:", base, "--", *scope).split())
+    return {p for p in planned if is_test(p, BUILTIN if kinds is None else kinds)}
+
+
+def touched_anchors(repo, base, head, functions="spec/FUNCTIONS.md", plan="", kinds=None):
     """Planned test files the branch head modifies, renames or deletes relative to base."""
-    planned = planned_tests(repo, base, functions, plan)
+    planned = planned_tests(repo, base, functions, plan, kinds)
     if not planned:
         return []
     out = []
@@ -261,9 +272,10 @@ class BuiltinKind(Kind):
         return re.fullmatch(re.escape(ACCEPTANCE) + ACCEPT_PATH + re.escape(self.suffix), path) is not None
 
 
+CARGO, PYTHON = "cargo", "python"  # the built-in kinds' names: spelt here once, read as anchors.CARGO / PYTHON
 BUILTIN: Mapping[str, Kind] = MappingProxyType({k.name: k for k in (
-    BuiltinKind("cargo", ".rs", ("tests",), "tests/property", "test_{id}", ()),
-    BuiltinKind("python", ".py", ("tests",), "tests/property", "test_{id}", (),
+    BuiltinKind(CARGO, ".rs", ("tests",), "tests/property", "test_{id}", ()),
+    BuiltinKind(PYTHON, ".py", ("tests",), "tests/property", "test_{id}", (),
                 lambda name: name.startswith("test_") or name.endswith("_test.py")),
 )})  # verb rows reach a built-in kind through their acceptance paths (kind_of_row), so `entries` is empty
 
@@ -302,7 +314,7 @@ def kinds(conf) -> Mapping[str, Kind]:
         for d in (*dirs, pdir):
             if not d or d == "." or ".." in d.split("/") or ":" in d or "\\" in d:
                 refuse(name, f"dir {d!r} is not a relative repo path")
-            if any(_overlap(d, b) for b in BUILTIN["cargo"].dirs):
+            if any(_overlap(d, b) for k in BUILTIN.values() for b in k.dirs):
                 refuse(name, f"dir {d!r} is inside the built-in scope {TESTS}")
             for other in out.values():
                 if other.name not in BUILTIN and any(_overlap(d, o) for o in (*other.dirs, other.property_dir)):
@@ -391,7 +403,7 @@ def kind_of_row(row, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     return found.pop() if len(found) == 1 and None not in found and next(iter(found)).name in BUILTIN else None
 
 
-def property_file(fid, kind: Kind | str = BUILTIN["python"]):
+def property_file(fid, kind: Kind | str = BUILTIN[PYTHON]):
     """The plan's property file for function `fid` under `kind`: <property_dir>/<property_name with {id} = slug>
     <suffix>, slug lower-case with other runs `_` (F01 -> tests/property/test_f01.py; cargo .rs). A `str` is read as
     the built-in Kind of that suffix (rollover R7b: harness code still passing ".rs")."""
@@ -560,7 +572,7 @@ def playwright_fns(rel: str, text: str, read: Reader | None = None) -> list[Test
 
 
 LISTERS: Mapping[str, Callable[[str, str, Reader | None], list[TestFn]]] = MappingProxyType({
-    "cargo": cargo_fns, "python": python_fns, "playwright": playwright_fns})  # a kind's lister, by its name
+    CARGO: cargo_fns, PYTHON: python_fns, "playwright": playwright_fns})  # a kind's lister, by its name
 
 
 

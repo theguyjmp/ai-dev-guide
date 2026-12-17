@@ -7,9 +7,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import anchors  # noqa: E402
-import entry_match  # noqa: E402
-from anchors import BUILTIN, Declared, KindError, ListerError, NoClass, Verb  # noqa: E402
+import anchors
+import entry_match
+from anchors import BUILTIN, Declared, KindError, ListerError, NoClass, Verb
 
 PLAYWRIGHT = {"suffix": ".spec.ts", "dirs": ["apps/studio/tests"], "property_dir": "apps/studio/tests/property",
               "property_name": "{id}", "entries": ["ui"]}
@@ -211,3 +211,23 @@ class ListerDispatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlannedUnderKindsTest(unittest.TestCase):
+    def test_a_named_spec_is_planned_under_its_kinds_only(self):
+        import subprocess
+        import tempfile
+        d = Path(tempfile.mkdtemp(prefix="kinds_planned_"))
+        files = {"spec/FUNCTIONS.md": f"| id | status | acceptance |\n|---|---|---|\n| RS1 | planned | {SPEC}::x |\n"
+                                      "| F1 | planned | tests/acceptance/a.rs::t |\n",
+                 SPEC: 'test("x", () => {});\n', "tests/acceptance/a.rs": "#[test]\nfn t() {}\n"}
+        for rel, text in files.items():
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text(text, encoding="utf-8")
+        git = ["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", "add"], check=True)
+        self.assertEqual(anchors.named_tests(files["spec/FUNCTIONS.md"]), {"tests/acceptance/a.rs"})
+        self.assertEqual(anchors.planned_tests(str(d), "HEAD"), {"tests/acceptance/a.rs"})
+        self.assertEqual(anchors.planned_tests(str(d), "HEAD", kinds=KINDS), {"tests/acceptance/a.rs", SPEC})

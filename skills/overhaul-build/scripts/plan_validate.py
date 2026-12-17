@@ -1325,7 +1325,7 @@ def check_property(rows, cfg, repo, problems, flabel):
     for r in rows:
         if not ID.match(r["rid"]):
             continue
-        rel, where = anchors.property_file(r["rid"]), f"{flabel}:{r['line']} {r['rid']}"
+        rel, where = anchors.property_file(r["rid"], anchors.BUILTIN[anchors.PYTHON]), f"{flabel}:{r['line']} {r['rid']}"
         n = given_tests(repo / rel) if (repo / rel).is_file() else None
         if n is None:
             problems.append(f"{where}: no property tests: write {rel} with 1 to 3 Hypothesis @given tests")
@@ -1342,7 +1342,7 @@ def check_property_rust(rows, repo, problems, flabel):
     for r in rows:
         if not ID.match(r["rid"]):
             continue
-        rel, where = anchors.property_file(r["rid"], anchors.BUILTIN["cargo"]), f"{flabel}:{r['line']} {r['rid']}"
+        rel, where = anchors.property_file(r["rid"], anchors.BUILTIN[anchors.CARGO]), f"{flabel}:{r['line']} {r['rid']}"
         try:
             n = proptest_tests(repo, rel) if (repo / rel).is_file() else None
         except anchors.ListerError as e:

@@ -29,7 +29,7 @@ HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 ANY = object()  # a call argument that is not a string literal
 
 
-PREFIX = re.compile(r"([a-z][a-z0-9-]*)\s*:", re.IGNORECASE)  # an entry's leading prefix token, case-folded
+PREFIX = re.compile(rf"({anchors.PREFIX.pattern})\s*:", re.IGNORECASE)  # an entry's leading prefix token, case-folded
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ def parse_entry(cell: str) -> Entry:
 def tokens(entry):
     """(kind, tokens) of an entry cell; kind is cli, http, lib or '' (not checkable)."""
     e = parse_entry(entry)
-    return (e.prefix if e.prefix in ("cli", "http", "lib") else ""), re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", e.words)
+    return (e.prefix if e.prefix in anchors.VERB_PREFIXES else ""), re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", e.words)
 
 
 def grammar_regex(parts):

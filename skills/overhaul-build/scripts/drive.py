@@ -3553,10 +3553,11 @@ class Driver(mainred.MainRed):
             grep = run(["git", "grep", "-l", "-F", "-e", "#[cfg(test)]", self.main, "--", *paths], self.repo)
             units = [ln.split(":", 1)[1] for ln in grep.stdout.splitlines() if ln.endswith(".rs") and ":" in ln]
             cands = units + [p.rstrip("/") + "/tests" for p in paths if not p.endswith(".rs")]
-            cargo = land_mod.anchors.BUILTIN["cargo"]
+            cargo = land_mod.anchors.BUILTIN[land_mod.anchors.CARGO]
             cands += [land_mod.anchors.property_file(f.id, cargo) for f in self.order if f.module == module]
         else:
-            cands = [f"tests/unit/{module}"] + [land_mod.anchors.property_file(f.id) for f in self.order
+            python = land_mod.anchors.BUILTIN[land_mod.anchors.PYTHON]
+            cands = [f"tests/unit/{module}"] + [land_mod.anchors.property_file(f.id, python) for f in self.order
                                                 if f.module == module]
         return [c for c in cands
                 if run(["git", "cat-file", "-e", f"{self.main}:{c}"], self.repo).returncode == 0]
