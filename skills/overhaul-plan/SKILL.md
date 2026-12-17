@@ -32,7 +32,7 @@ plan_validate.py checks the table in exactly this form:
 ```
 FUNCTIONS.md table: `| id | phase | module | deps | entry | acceptance | status | files | needs |`
   phase = integer from 1; deps = comma-separated ids or `-`; entry = the public CLI command, route or UI action;
-  acceptance = `tests/acceptance/<f>.py::<test>` (Rust: `<f>.rs`), `;`-separated; status = planned|building|review|landing|proven|needs-plan.
+  acceptance = `<test file>::<test>` of the row's kind (`tests/acceptance/<f>.py` or `<f>.rs`; a [kinds.<name>]: its dirs), `;`-separated; status = planned|building|review|landing|proven|needs-plan.
   files = the function's own files (its stub), comma-separated, at most 3, inside its module's Paths. REQUIRED.
   needs = `stub` (default), `behaviour`, or `F03:behaviour, F04:stub` per dep. REQUIRED.
 ```

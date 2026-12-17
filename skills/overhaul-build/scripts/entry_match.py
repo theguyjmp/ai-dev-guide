@@ -60,9 +60,10 @@ def parse_entry(cell: str, kinds=anchors.BUILTIN) -> Entry:
     return Entry("http" if first.upper() in HTTP_METHODS else "cli", text, implied=True)
 
 
-def tokens(entry):
-    """(kind, tokens) of an entry cell; kind is cli, http, lib or '' (not checkable); KindError as parse_entry."""
-    e = parse_entry(entry)
+def tokens(entry, kinds=anchors.BUILTIN):
+    """(kind, tokens) of an entry cell under `kinds`; kind is cli, http, lib or '' (not checkable); KindError as
+    parse_entry."""
+    e = parse_entry(entry, kinds)
     return (e.prefix if e.prefix in anchors.VERB_PREFIXES else ""), re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", e.words)
 
 
@@ -189,7 +190,8 @@ def rust_uses(toks):
 
 def read_calls(repo, r):
     """(every call inside a row's acceptance tests, crates the Rust files `use`, [(path, tokens, text)] of each Rust
-    test file read)."""
+    test file read). By each file's kind (anchors.kind_of_item; a built-in kind's files are the same under any kind
+    set): cargo, the token walk; python, `ast`; any other kind, no calls."""
     calls, uses, rust_files = [], set(), []
     names = {name for _, name in r.get("tests") or []}
     items = {item for item, _ in r.get("tests") or []}
@@ -198,7 +200,10 @@ def read_calls(repo, r):
             text = (repo / path).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if path.endswith(".rs"):
+        kind = anchors.kind_of_item(path)
+        if kind is None:  # a declared kind's test: no calls read (its row's entry is no verb)
+            continue
+        if kind.name == anchors.CARGO:
             toks = rust_src.tokens(text)
             spans = {f.span for f in anchors.test_fns(path, text, anchors.dir_reader(repo)) if f.id in items}  # the listed tests, by id
             for f in rust_src.functions(toks):
@@ -242,12 +247,18 @@ def binary_texts(repo, rust_files, table):
 RUNS_BINARY = re.compile(r"CARGO_BIN_EXE_|cargo_bin\s*\(")
 
 
-def entry_problems(repo, rows, flabel):
-    """Rows whose acceptance tests never invoke the row's entry, as plan_validate problem lines."""
+def entry_problems(repo, rows, flabel, kinds=anchors.BUILTIN):
+    """Rows whose acceptance tests never invoke the row's entry, and rows of no class (anchors.NoClass: a known entry
+    prefix that neither the verb class nor a kind of `kinds` claims), as plan_validate problem lines. `rows`: the
+    plan's rows other than the deferred ones."""
     problems = []
     table = rust_tests.targets(repo)  # once per plan: every grouped test file's group root
     for r in rows:
-        kind, parts = tokens(r.get("entry", ""))
+        if isinstance(cls := anchors.row_class(r, kinds), anchors.NoClass):
+            problems.append(f"{flabel}:{r.get('line', '?')}: {r.get('id', '?')} entry prefix `{cls.prefix}:` is in no "
+                            "class: `cli:`, `http:`, `lib:` or a declared kind's")
+            continue
+        kind, parts = tokens(r.get("entry", ""), kinds)
         if not kind or not parts or not r.get("tests"):
             continue
         calls, uses, rust_files = read_calls(repo, r)
@@ -270,12 +281,12 @@ def row_calls(repo, r):
     return read_calls(repo, r)[0]
 
 
-def cross_problems(repo, rows, flabel, waits_on):
+def cross_problems(repo, rows, flabel, waits_on, kinds=anchors.BUILTIN):
     """Rows whose acceptance tests drive another row's entry without waiting on that row's behaviour: the builder
     cannot make such a test green inside its own paths (trial 8: F02's test ran F05's `stock price`).
     waits_on(id) is the set of rows whose real behaviour the row's build waits for, transitively."""
     problems = []
-    entries = [(r.get("id", "?"), *tokens(r.get("entry", ""))) for r in rows]
+    entries = [(r.get("id", "?"), *tokens(r.get("entry", ""), kinds)) for r in rows]
     owners = {}  # one entry may be several rows' (a verb a later row extends), in plan order: the first creates it
     for oid, _, parts in entries:
         owners.setdefault(tuple(parts or ()), []).append(oid)
@@ -284,7 +295,7 @@ def cross_problems(repo, rows, flabel, waits_on):
         calls, uses, _ = read_calls(repo, r)
         if not calls:
             continue
-        mine, before, own = r.get("id", "?"), waits_on(r.get("id", "?")), tokens(r.get("entry", ""))[1]
+        mine, before, own = r.get("id", "?"), waits_on(r.get("id", "?")), tokens(r.get("entry", ""), kinds)[1]
         seen = set()  # one line per entry: the fix is the same for every owner of it
         for oid, kind, parts in entries:
             if oid == mine or oid in before or not kind or not parts or parts == own or tuple(parts) in seen:

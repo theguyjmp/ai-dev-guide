@@ -11,7 +11,7 @@ then `PLAN OK n functions` (exit 0) or `PLAN FAIL k problems` (exit 1); exit 2 i
 
 FUNCTIONS.md table: `| id | phase | module | deps | entry | acceptance | status | files | needs |`
   phase = integer from 1; deps = comma-separated ids or `-`; entry = the public CLI command, route or UI action;
-  acceptance = `tests/acceptance/<f>.py::<test>` (Rust: `<f>.rs`), `;`-separated; status = planned|building|review|landing|proven|needs-plan.
+  acceptance = `<test file>::<test>` of the row's kind (`tests/acceptance/<f>.py` or `<f>.rs`; a [kinds.<name>]: its dirs), `;`-separated; status = planned|building|review|landing|proven|needs-plan.
   files = the function's own files (its stub), comma-separated, at most 3, inside its module's Paths. REQUIRED.
   needs = `stub` (default), `behaviour`, or `F03:behaviour, F04:stub` per dep. REQUIRED.
 ARCHITECTURE.md: `## Module <name>` sections, each with `Paths:` and `Depends on:` (`-` or `none` = none), and one
@@ -55,9 +55,13 @@ Problems (each is one line):
   - the longest deps chain is over [plan] max_depth, default max(4, ceil(N/4)); depth and widest level print to stderr;
   - with --run: a non-proven function's acceptance test PASSES (it must be red before the build), or a proven one FAILS
     (a proven failure reruns once alone first; one that passes then is only a "flaky under load" note on stderr).
-  - a Python plan (acceptance in .py files) without tests/property/test_<id>.py per function holding 1 to 3 Hypothesis
-    tests (`def test_*` under `@given`); a Rust plan without tests/property/test_<id>.rs holding 1 to 3 `#[test]` fns
-    inside `proptest!`; [probe] property_tests = false turns this off. With --run and a [commands].property template
+    --run runs the built-in kinds only: a declared kind's tests are a "pv runs built-in kinds only" note, no verdict.
+  - per row by its kind: a python row without tests/property/test_<id>.py holding 1 to 3 Hypothesis tests (`def
+    test_*` under `@given`); a cargo row without tests/property/test_<id>.rs holding 1 to 3 `#[test]` fns inside
+    `proptest!`; a declared kind's row (a `ui:` row) without its census (its property file) of 1 to 3 tests, none
+    ignored, each titled by an identifier, a direct `cli:`/`http:` dep, and no built-in source in its files cell;
+    a row whose entry prefix no class claims (NoClass) unless deferred; [probe] property_tests = false turns the
+    property files off. With --run and a [commands].property template
     ({file} = the property file, {stem} its stem), a non-proven function's property file must FAIL and a proven one
     must PASS. Planned tests are anchors: land.py rejects a branch that modifies one (anchors.py).
   - row size and work packet (owner 2026-11-10): a row's files cell names more than 3 files, or its ARCHITECTURE API
@@ -117,7 +121,7 @@ WRITE_ROUTE = re.compile(r"\b(POST|PUT|PATCH|DELETE)\b")
 SERIAL = re.compile(r"single[- ]threaded|serial", re.I)
 RUFF_STRICT = ("E", "W", "F", "I", "B", "UP", "SIM", "RUF", "ARG", "A", "ANN201", "PLR0915")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-ACCEPT = re.compile(r"^tests/acceptance/[\w./-]+\.(py|rs)(::[A-Za-z_]\w*)+$")
+ACCEPT = re.compile(rf"^{anchors.ACCEPT_PATH}(::[A-Za-z_]\w*)+$")  # an item's shape; where: anchors.acceptance_kind
 NO_ENTRY = archmap.NO_ENTRY
 STUB_COLUMNS = ("files", "needs")  # required beside COLUMNS, in any order after them
 OPTIONAL_COLUMNS = ("rules",)  # allowed beside them: the project rule ids (P07, S18) a row must hold
@@ -255,16 +259,43 @@ def find_cycles(graph):
     return cycles
 
 
-def rust_test_fns(repo, rel):
-    """The test fns of the test file `rel` by its kind's lister (anchors.test_fns: a Rust file as cargo names it, a
-    Python file as pytest does; the name is older than the dispatch); anchors.ListerError for a file it refuses."""
+def rust_test_fns(repo, rel, kinds=anchors.BUILTIN):
+    """The test fns of the test file `rel` by its kind's lister under `kinds` (anchors.test_fns: a Rust file as cargo
+    names it, a Python file as pytest does, a declared kind's by its lister; the name is older than the dispatch);
+    anchors.ListerError for a file it refuses (a KindError included)."""
     text = (Path(repo) / rel).read_text(encoding="utf-8", errors="replace")
-    return anchors.test_fns(rel, text, anchors.dir_reader(repo))
+    return anchors.test_fns(rel, text, anchors.dir_reader(repo), kinds)
 
 
 def proptest_tests(repo, rel):
     """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (rust_test_fns)."""
     return sum(f.proptest for f in rust_test_fns(repo, rel))
+
+
+def item_kind(item, kinds=anchors.BUILTIN):
+    """The kind of the acceptance item `item`: None unless it has the item shape (ACCEPT) and its file sits where a
+    kind's acceptance tests sit (anchors.acceptance_kind; a `..` part is refused there). pv's one read of an item's
+    kind: every check reads an admitted item's kind here."""
+    return anchors.acceptance_kind(anchors.test_file(item), kinds) if ACCEPT.match(item) else None
+
+
+def row_kind(r, kinds=anchors.BUILTIN):
+    """anchors.kind_of_row of the FUNCTIONS row `r` under `kinds`; None for an entry prefix no kind knows (check_rows
+    refuses that row once)."""
+    try:
+        return anchors.kind_of_row(r, kinds)
+    except anchors.KindError:
+        return None
+
+
+def missing_test(where, kind, rel, rest, fns):
+    """The line for a listed test `rest` that the file `rel` (its lister's `fns`) lacks, in its kind's words."""
+    if kind.name == anchors.CARGO:
+        return f"{where}: {rel} has no #[test] fn {rest}"
+    if kind.name == anchors.PYTHON:
+        near = [f.id for f in fns if f.path.endswith(f"::{rest}")]
+        return f"{where}: {rel} has no def {rest}" + (f" (a method is named with its class: {near[0]})" if near else "")
+    return f"{where}: {rel} has no test {rest}"
 
 
 def refused(problems, err):
@@ -283,21 +314,23 @@ def cargo_target_problem(rel, targets):
     return rust_tests.problem(rel, targets)
 
 
-def check_cargo_targets(rows, repo, problems, flabel):
-    """Every .rs acceptance file is built by a test target: its own [[test]] or a group root's module (rust_tests)."""
+def check_cargo_targets(rows, repo, problems, flabel, kinds=anchors.BUILTIN):
+    """Every cargo-kind acceptance file (item_kind) is built by a test target: its own [[test]] or a group root's
+    module (rust_tests)."""
     targets, seen = cargo_test_targets(repo), set()
     for r in rows:
         for item in anchors.acceptance_items(r["acceptance"]):
-            rel = anchors.test_file(item)
-            if rel.endswith(".rs") and ACCEPT.match(item) and rel not in seen and (repo / rel).is_file():
+            rel, kind = anchors.test_file(item), item_kind(item, kinds)
+            if kind and kind.name == anchors.CARGO and rel not in seen and (repo / rel).is_file():
                 seen.add(rel)
                 bad = cargo_target_problem(rel, targets)
                 if bad:
                     problems.append(f"{flabel}:{r['line']} {bare(r['id'])}: {bad}")
 
 
-def check_rows(rows, mods, repo, problems, flabel):
-    """Per-row checks. Returns {id: row} of the rows with a usable id, and each row's parsed `tests` [(file, def name)]."""
+def check_rows(rows, mods, repo, problems, flabel, kinds=anchors.BUILTIN):
+    """Per-row checks under the plan's `kinds`. Sets each row's `tests` [(item, name)]: the items whose kind
+    (item_kind) is the row's (kind agreement, anchors.kind_of_row) and whose file's lister lists the item's id."""
     by_id, phases = {}, {}
     for r in rows:
         rid = bare(r["id"])
@@ -334,7 +367,7 @@ def check_rows(rows, mods, repo, problems, flabel):
             problems.append(f"{where}: no entry (the public CLI command, HTTP route or UI action)")
         else:
             try:
-                entry_match.parse_entry(r["entry"])
+                entry_match.parse_entry(r["entry"], kinds)
             except anchors.KindError as e:  # refused once here; validate checks the row no further
                 problems.append(f"{where}: {e.reason}")
                 r["entry_refused"] = True
@@ -357,30 +390,36 @@ def check_rows(rows, mods, repo, problems, flabel):
             continue
         items = anchors.acceptance_items(r["acceptance"])
         if not items:
-            problems.append(f"{where}: no acceptance (want tests/acceptance/<f>.py::<test>)")
+            problems.append(f"{where}: no acceptance (want <test file>::<test>)")
+        try:
+            cls = None if r.get("entry_refused") else anchors.row_class(r, kinds)
+        except anchors.KindError:  # an entry cell with no prefix parse_entry reads: no row class to agree with
+            cls = None
+        want = row_kind(r, kinds) if cls is not None else None
         for item in items:
             rel, rest = anchors.split_item(item)
-            if not ACCEPT.match(item) or ".." in rel.split("/"):
-                problems.append(f"{where}: malformed acceptance {item!r} (want tests/acceptance/<f>.py::<test>)")
+            kind = item_kind(item, kinds)
+            if kind is None:
+                problems.append(f"{where}: malformed acceptance {item!r} (want <test file>::<test>)")
+                continue
+            if cls is not None and not isinstance(cls, anchors.NoClass) and kind != want:  # NoClass: entry_problems
+                problems.append(f"{where}: acceptance {item!r} is a {kind.name} test; the row wants "
+                                f"{want.name if want else 'one built-in kind'} (anchors.kind_of_row)")
                 continue
             src = repo / rel
             if not src.is_file():
                 problems.append(f"{where}: acceptance file {rel} is missing")
             else:  # the listed item is a test id whole: no name is taken out of it (a method names its class)
                 try:
-                    fns = rust_test_fns(repo, rel)
+                    fns = rust_test_fns(repo, rel, kinds)
                 except anchors.ListerError as e:
                     refused(problems, e)
                     continue
                 fn = next((f for f in fns if f.id == item), None)
                 if fn:
-                    r["tests"].append((item, fn.path if rel.endswith(".rs") else py_name(rest)))
-                elif rel.endswith(".rs"):
-                    problems.append(f"{where}: {rel} has no #[test] fn {rest}")
+                    r["tests"].append((item, py_name(rest) if kind.name == anchors.PYTHON else fn.path))
                 else:
-                    near = [f.id for f in fns if f.path.endswith(f"::{rest}")]
-                    problems.append(f"{where}: {rel} has no def {rest}"
-                                    + (f" (a method is named with its class: {near[0]})" if near else ""))
+                    problems.append(missing_test(where, kind, rel, rest, fns))
     for cyc in find_cycles(graph):
         problems.append(f"{flabel}: dependency cycle {' -> '.join(cyc)}")
 
@@ -485,7 +524,6 @@ def check_stubs(rows, repo, problems, flabel, timeout=120, added=(), ids=None):
 MAX_PHASE_SIZE = 40
 
 
-TEST_ITEM = re.compile(r"^\s*(?:#\[|@|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s)")
 
 
 def py_name(rest):
@@ -493,26 +531,20 @@ def py_name(rest):
     return rest.rsplit("::", 1)[-1]
 
 
-def test_block(read, rel, text, item):
-    """The source of the listed test `item` of the file `rel` (its text `text`; `read`: anchors.Reader of its repo) with
-    the comment, decorator and attribute lines just above it; '' if absent. A Rust test is the lister's fn of that id, to its closing brace
-    (TestFn.span); a Python test is the first def of its name, up to the next test item."""
+def test_block(read, rel, text, item, kinds=anchors.BUILTIN):
+    """The source of the listed test `item` of the file `rel` (its text `text`; `read`: anchors.Reader of its repo)
+    under `kinds`: the lines of the TestFn.span of that id (anchors.test_fns, every kind), the blank lines after it,
+    and the comment, decorator and attribute lines just above it; '' if absent or its file is refused."""
+    try:
+        fn = next((f for f in anchors.test_fns(rel, text, read, kinds) if f.id == item), None)
+    except anchors.ListerError:
+        fn = None
+    if fn is None:
+        return ""
     lines = text.splitlines()
-    if rel.endswith(".rs"):
-        fn = next((f for f in anchors.test_fns(rel, text, read) if f.id == item), None)
-        if fn is None:
-            return ""
-        at, end = fn.span[0] - 1, fn.span[1]
-    else:
-        name = py_name(anchors.split_item(item)[1])
-        at = next((i for i, ln in enumerate(lines) if re.match(
-            rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|fn)\s+{re.escape(name)}\s*[(<]", ln)), None)
-        if at is None:
-            return ""
-        end = next((i for i in range(at + 1, len(lines)) if TEST_ITEM.match(lines[i])), len(lines))
-        while end < len(lines) and end - 1 > at and re.match(r"^\s*(?:#(?!\[)|//)", lines[end - 1]):
-            end -= 1  # the comments just above the next item are that item's
-    start = at
+    start, end = fn.span[0] - 1, fn.span[1]
+    while end < len(lines) and not lines[end].strip():
+        end += 1
     while start > 0 and re.match(r"^\s*(?:#|//|@)", lines[start - 1]):
         start -= 1
     return "\n".join(lines[start:end])
@@ -546,7 +578,7 @@ def head_comment(text):
     return comment_text(head) + "\n" + doc
 
 
-def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
+def check_deferred_green(rows, repo, problems, flabel, waits_on, every=(), kinds=anchors.BUILTIN):
     """A row whose acceptance test (its head comment or its own comments) says it goes green with a later row that
     waits on it cannot land alone (land.py has no deferred path): the verdict belongs in the later row's test
     (the project, 12-12: R4515a/b/c green with R4515h). A proven row is skipped; a deferred row is neither checked
@@ -562,13 +594,14 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
             continue
         for item, name in r.get("tests") or []:
             rel = anchors.test_file(item)
+            test = item if anchors.split_item(item)[1] else f"{rel}::{name}"  # an item naming its file alone: by name
             try:
                 text = (repo / rel).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             alone = sharing[rel] == {mine}
             head = head_comment(text) if alone else ""
-            flat = head + "\n" + comment_text(test_block(anchors.dir_reader(repo), rel, text, f"{rel}::{name}").splitlines())
+            flat = head + "\n" + comment_text(test_block(anchors.dir_reader(repo), rel, text, test, kinds).splitlines())
             for named in dict.fromkeys(GREEN_WITH.findall(flat)):
                 if named in ids and named != mine and named not in waits_on(mine) and mine in waits_on(named):
                     problems.append(f"{flabel}:{r['line']} {mine}: acceptance {name} goes green only with {named}, "
@@ -584,7 +617,7 @@ def interactive_row(r, verbs):
         re.search(rf"(?<![\w-]){re.escape(v.lower())}(?![\w-])", entry) for v in verbs)
 
 
-def check_project_rules(rows, cfg, paths, repo, problems, flabel):
+def check_project_rules(rows, cfg, paths, repo, problems, flabel, kinds=anchors.BUILTIN):
     """The optional rules column (X12/X14): every cited id is defined in the [paths] patterns or standards file,
     every interactive row names at least one pattern id, and each pattern id it names appears in its acceptance
     test (name or comment). Off when neither the column nor [paths] patterns is set."""
@@ -620,7 +653,8 @@ def check_project_rules(rows, cfg, paths, repo, problems, flabel):
         for item, _ in r["tests"]:
             rel = anchors.test_file(item)
             src = repo / rel
-            blocks.append(test_block(anchors.dir_reader(repo), rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else "")
+            blocks.append(test_block(anchors.dir_reader(repo), rel, src.read_text(encoding="utf-8", errors="replace"), item, kinds)
+                          if src.is_file() else "")
         text = "\n".join(blocks)
         for rid in cited:
             if not re.search(rf"(?<![A-Za-z0-9]){re.escape(rid)}(?![0-9])", text, re.I):
@@ -755,7 +789,7 @@ def check_writers(pol, writers, rows, problems, alabel, deferred=frozenset()):
                             "Concurrent writers; list it, or declare the Concurrency policy single-threaded")
 
 
-def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="", repo=None):
+def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="", repo=None, kinds=anchors.BUILTIN):
     """Every operation that saves more than once has a crash test: fail between the saves, then the stored state is
     consistent and a retry applies the change once (trial 11: pay crashed between saves took the stock twice). With
     a `Fault hook: NAME` policy line, each crash test's body names NAME (the env var or hook that injects the fault)."""
@@ -774,7 +808,8 @@ def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="
         for item, _ in crash if hook and repo is not None else ():
             rel = anchors.test_file(item)
             src = Path(repo) / rel
-            body = test_block(anchors.dir_reader(repo), rel, src.read_text(encoding="utf-8", errors="replace"), item) if src.is_file() else ""
+            body = test_block(anchors.dir_reader(repo), rel, src.read_text(encoding="utf-8", errors="replace"), item, kinds) \
+                if src.is_file() else ""
             if hook not in body:
                 problems.append(f"{alabel}:{multi[0]} {fid} crash test {item} does not name the fault hook {hook} "
                                 "(inject the fault through it, so the crash is the product's, not the test's)")
@@ -1049,7 +1084,8 @@ def check_policy_lists(extra, lists, rows, problems, alabel, deferred=frozenset(
                                 f"whose name matches `{rx.pattern}`")
 
 
-def check_policies(text, mods, rows, problems, alabel, deferred=frozenset(), cfg=None, repo=None):
+def check_policies(text, mods, rows, problems, alabel, deferred=frozenset(), cfg=None, repo=None,
+                   kinds=anchors.BUILTIN):
     """One owner per cross-cutting policy, tests for concurrent writers and boundaries, one home per domain rule.
     Ids of deferred rows on a list are skipped: their tests come with a later plan commit."""
     extra = policy_lists(cfg or {}, problems)
@@ -1063,7 +1099,7 @@ def check_policies(text, mods, rows, problems, alabel, deferred=frozenset(), cfg
     if hook.lower() in ("-", "none"):
         hook = ""
     if "multi-store writes" in lists:
-        check_crash_safe(lists["multi-store writes"], rows, problems, alabel, deferred, hook, repo)
+        check_crash_safe(lists["multi-store writes"], rows, problems, alabel, deferred, hook, repo, kinds)
     else:
         problems.append(f"{alabel}: ## Policies has no `Multi-store writes:` line (write - for none)")
     check_policy_lists(extra, lists, rows, problems, alabel, deferred)
@@ -1091,16 +1127,42 @@ def plan_checks(cfg, problems):
     return {c for c in raw if c in PLAN_CHECKS}
 
 
-def check_ui_verb(rows, problems, flabel):
-    """Every `ui:` row depends on a `cli:` or `http:` row: each GUI action is a verb the harness tests apart (D5)."""
+def check_ui_verb(rows, problems, flabel, kinds=anchors.BUILTIN, opted=True):
+    """Every row of a declared kind (a `ui:` row; with the [plan] checks opt-in `opted`, also a `ui:` row no kind
+    claims) depends directly on a `cli:` or `http:` row: each GUI action is a verb the harness tests apart (D5)."""
     by_id = {r.get("rid"): r for r in rows}
     for r in rows:
-        if entry_match.parse_entry(r["entry"]).prefix != "ui":
+        try:
+            cls = anchors.row_class(r, kinds)
+        except anchors.KindError:  # refused once by check_rows
             continue
-        if not any((e := entry_match.parse_entry(by_id[d]["entry"])).prefix in ("cli", "http") and not e.implied
+        if not isinstance(cls, anchors.Declared) and not (opted and isinstance(cls, anchors.NoClass) and cls.prefix == "ui"):
+            continue
+        if not any((e := entry_match.parse_entry(by_id[d]["entry"], kinds)).prefix in ("cli", "http") and not e.implied
                    for d in row_deps(r) if d in by_id):
             problems.append(f"{flabel}:{r['line']} {r['rid']}: ui row depends on no cli: or http: row; add the "
                             "verb row it presents to its deps (behaviour in the verb, presentation in the ui row)")
+
+
+def check_declared_files(rows, problems, flabel, kinds=anchors.BUILTIN):
+    """A declared kind's row (a `ui:` row) names no built-in kind's source in its files cell: its build is its own
+    kind's, so check_stubs never asks a stub of it."""
+    for r in rows:
+        if not isinstance(row_kind(r, kinds) and anchors.row_class(r, kinds), anchors.Declared):
+            continue
+        for f in row_files(r):
+            if (k := next((k for k in anchors.BUILTIN.values() if f.endswith(k.suffix)), None)) is not None:
+                problems.append(f"{flabel}:{r['line']} {r['rid']}: files cell names {f}, a {k.name} source; a "
+                                f"{row_kind(r, kinds).name} row's files are its own kind's")
+
+
+def check_conftest(rows, repo, problems, kinds=anchors.BUILTIN):
+    """tests/conftest.py is required when tests/acceptance is a dir and a row names a python-kind item (item_kind),
+    or no row names any item."""
+    items = [x for r in rows for x in anchors.acceptance_items(r["acceptance"])]
+    python = any((k := item_kind(x, kinds)) is not None and k.name == anchors.PYTHON for x in items)
+    if (repo / "tests" / "acceptance").is_dir() and (python or not items) and not (repo / "tests" / "conftest.py").is_file():
+        problems.append("tests/conftest.py: missing; scaffold the shared fixtures there, once, for every test file")
 
 
 def cargo_manifests(repo):
@@ -1285,50 +1347,74 @@ def given_tests(path):
                and n.name.startswith("test_") and any(is_given(d) for d in n.decorator_list))
 
 
-def check_property(rows, cfg, repo, problems, flabel):
-    """Python plans: 1 to 3 Hypothesis property tests per function in tests/property/test_<id>.py, written now.
-    Rust plans: 1 to 3 `#[test]` fns inside `proptest!` in tests/property/test_<id>.rs, a root Cargo.toml [[test]]."""
+def check_property(rows, cfg, repo, problems, flabel, kinds=anchors.BUILTIN):
+    """1 to 3 property tests per function, written now, in its property file (anchors.property_file) by the row's own
+    kind (row_kind): python, Hypothesis @given tests; cargo, `#[test]` fns inside `proptest!` built by a root
+    Cargo.toml [[test]]; a declared kind, its census (check_census). A row of no kind is refused elsewhere."""
     if (cfg.get("probe") or {}).get("property_tests") is False:
         return
-    files = [anchors.test_file(item) for r in rows for item, _ in r.get("tests", [])]
-    if not any(f.endswith(".py") for f in files):
-        if any(f.endswith(".rs") for f in files):
-            check_property_rust(rows, repo, problems, flabel)
+    targets = None
+    for r in rows:
+        kind = row_kind(r, kinds)
+        if kind is None or not ID.match(r["rid"]):
+            continue
+        rel, where = anchors.property_file(r["rid"], kind), f"{flabel}:{r['line']} {r['rid']}"
+        if kind.name == anchors.PYTHON:
+            property_python(r, rel, where, repo, problems)
+        elif kind.name == anchors.CARGO:
+            targets = cargo_test_targets(repo) if targets is None else targets
+            property_cargo(r, rel, where, repo, problems, targets)
+        else:
+            check_census(rel, where, repo, problems, kinds)
+
+
+def property_python(r, rel, where, repo, problems):
+    n = given_tests(repo / rel) if (repo / rel).is_file() else None
+    if n is None:
+        problems.append(f"{where}: no property tests: write {rel} with 1 to 3 Hypothesis @given tests")
+    elif n < 0:
+        problems.append(f"{where}: {rel} does not parse")
+    elif not 1 <= n <= 3:
+        problems.append(f"{where}: {rel} has {n} @given tests, want 1 to 3")
+    else:
+        r["property"] = rel
+
+
+def property_cargo(r, rel, where, repo, problems, targets):
+    try:
+        n = proptest_tests(repo, rel) if (repo / rel).is_file() else None
+    except anchors.ListerError as e:
+        refused(problems, e)
         return
-    for r in rows:
-        if not ID.match(r["rid"]):
-            continue
-        rel, where = anchors.property_file(r["rid"], anchors.BUILTIN[anchors.PYTHON]), f"{flabel}:{r['line']} {r['rid']}"
-        n = given_tests(repo / rel) if (repo / rel).is_file() else None
-        if n is None:
-            problems.append(f"{where}: no property tests: write {rel} with 1 to 3 Hypothesis @given tests")
-        elif n < 0:
-            problems.append(f"{where}: {rel} does not parse")
-        elif not 1 <= n <= 3:
-            problems.append(f"{where}: {rel} has {n} @given tests, want 1 to 3")
-        else:
-            r["property"] = rel
+    if n is None:
+        problems.append(f"{where}: no property tests: write {rel} with 1 to 3 #[test] fns inside proptest!")
+    elif not 1 <= n <= 3:
+        problems.append(f"{where}: {rel} has {n} #[test] fns inside proptest!, want 1 to 3")
+    elif cargo_target_problem(rel, targets):
+        problems.append(f"{where}: {cargo_target_problem(rel, targets)}")
+    else:
+        r["property"] = rel
 
 
-def check_property_rust(rows, repo, problems, flabel):
-    targets = cargo_test_targets(repo)
-    for r in rows:
-        if not ID.match(r["rid"]):
-            continue
-        rel, where = anchors.property_file(r["rid"], anchors.BUILTIN[anchors.CARGO]), f"{flabel}:{r['line']} {r['rid']}"
-        try:
-            n = proptest_tests(repo, rel) if (repo / rel).is_file() else None
-        except anchors.ListerError as e:
-            refused(problems, e)
-            continue
-        if n is None:
-            problems.append(f"{where}: no property tests: write {rel} with 1 to 3 #[test] fns inside proptest!")
-        elif not 1 <= n <= 3:
-            problems.append(f"{where}: {rel} has {n} #[test] fns inside proptest!, want 1 to 3")
-        elif cargo_target_problem(rel, targets):
-            problems.append(f"{where}: {cargo_target_problem(rel, targets)}")
-        else:
-            r["property"] = rel
+def check_census(rel, where, repo, problems, kinds):
+    """A declared kind's row (a `ui:` row): its census, the property file `rel`, holds 1 to 3 tests as its kind's
+    lister lists them (anchors.test_fns), ignored ones counted and refused, each titled by an identifier. pv runs
+    none of them (--run: built-in kinds only)."""
+    if not (repo / rel).is_file():
+        problems.append(f"{where}: no census: write {rel} with 1 to 3 tests")
+        return
+    try:
+        fns = rust_test_fns(repo, rel, kinds)
+    except anchors.ListerError as e:
+        refused(problems, e)
+        return
+    if not 1 <= len(fns) <= 3:
+        problems.append(f"{where}: {rel} has {len(fns)} tests, want 1 to 3")
+    for f in fns:
+        if f.ignore.when is not anchors.IgnoreWhen.NEVER:
+            problems.append(f"{where}: {rel}: census test {f.path!r} is ignored; a census test runs")
+        if not re.fullmatch(r"[A-Za-z_]\w*", f.path):
+            problems.append(f"{where}: {rel}: census test {f.path!r} is not an identifier")
 
 
 def row_files(r):
@@ -1450,6 +1536,11 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
             cfg, toml_ok = load_toml(toml), True
         except Exception as e:  # tomllib.TOMLDecodeError, ValueError
             problems.append(f"overhaul.toml: unreadable ({str(e)[:100]})")
+    try:
+        kinds = anchors.kinds(cfg)  # the plan's test kinds: BUILTIN plus overhaul.toml's [kinds.<name>]
+    except anchors.KindError as e:
+        problems.append(str(e))
+        kinds = anchors.BUILTIN
     paths.update({k: v for k, v in (cfg.get("paths") or {}).items() if isinstance(v, str) and v})
     cmds = cfg.get("commands") if isinstance(cfg.get("commands"), dict) else {}
     cmd = {k: cmds[k].strip() for k in COMMANDS if isinstance(cmds.get(k), str) and cmds[k].strip()}
@@ -1494,18 +1585,19 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
         problems.append(f"{paths['functions']}: missing")
     else:
         rows = parse_functions(fun_file.read_text(encoding="utf-8", errors="replace"), problems, paths["functions"])
-        check_rows(rows, mods, repo, problems, paths["functions"])
+        check_rows(rows, mods, repo, problems, paths["functions"], kinds)
         # deferred rows and rows whose entry prefix is refused: check_rows only
         every, rows = rows, [r for r in rows if r.get("st") != DEFERRED and not r.get("entry_refused")]
-        check_cargo_targets(rows, repo, problems, paths["functions"])
+        check_cargo_targets(rows, repo, problems, paths["functions"], kinds)
         check_phase_size(rows, cfg, problems, paths["functions"])
-        check_project_rules(rows, cfg, paths, repo, problems, paths["functions"])
+        check_project_rules(rows, cfg, paths, repo, problems, paths["functions"], kinds)
         problems += entry_match.entry_problems(
-            repo, [r for r in rows if r["entry"].strip().strip("`").strip().lower() not in NO_ENTRY], paths["functions"])
+            repo, [r for r in rows if r["entry"].strip().strip("`").strip().lower() not in NO_ENTRY], paths["functions"],
+            kinds)
         check_needs(rows, problems, paths["functions"])
-        check_deferred_green(rows, repo, problems, paths["functions"], waits_on_fn(rows), every)
+        check_deferred_green(rows, repo, problems, paths["functions"], waits_on_fn(rows), every, kinds)
         check_control_chars(repo, problems)
-        problems += entry_match.cross_problems(repo, rows, paths["functions"], waits_on_fn(rows))
+        problems += entry_match.cross_problems(repo, rows, paths["functions"], waits_on_fn(rows), kinds)
         try:
             was = (anchors.show_at(repo, base, paths["functions"]) or "") if base else None
         except anchors.AnchorsGitError as e:
@@ -1513,18 +1605,18 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
             was = None
         check_stubs(rows, repo, problems, paths["functions"], added=added_ids(rows, was) if was is not None else (),
                     ids={bare(r["id"]) for r in every})
-        check_property(rows, cfg, repo, problems, paths["functions"])
+        check_property(rows, cfg, repo, problems, paths["functions"], kinds)
+        check_declared_files(rows, problems, paths["functions"], kinds)
         check_packets(rows, packet_text(repo, arch_file, paths["packets"]), cfg, repo, problems,
                       notes if notes is not None else [], paths["functions"])
-        if "ui_verb" in checks:
-            check_ui_verb(rows, problems, paths["functions"])
+        check_ui_verb(rows, problems, paths["functions"], kinds, "ui_verb" in checks)
         depth, width, _ = check_depth(rows, cfg, problems, paths["functions"])
         if notes is not None:
             notes.append(f"{paths['functions']}: critical path {depth} functions, widest level {width}"
                          + (f", {n} deferred" if (n := sum(r.get("st") == DEFERRED for r in every)) else ""))
     if arch_file.is_file():
         check_policies(arch_file.read_text(encoding="utf-8", errors="replace"), mods, rows, problems,
-                       paths["architecture"], {r.get("rid") for r in every if r.get("st") == DEFERRED}, cfg, repo)
+                       paths["architecture"], {r.get("rid") for r in every if r.get("st") == DEFERRED}, cfg, repo, kinds)
     if "float_roundtrip" in checks:
         check_float_roundtrip(repo, problems)
     check_traces(cfg, mods, every, repo, problems)
@@ -1535,10 +1627,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
         if len(problems) == before and lint:  # a lax lint config is the problem to fix first
             check_lint_green(repo, cmd["lint"], problems)
 
-    accepted = [anchors.test_file(x) for r in rows for x in anchors.acceptance_items(r["acceptance"])]
-    rust_only = bool(accepted) and all(f.endswith(".rs") for f in accepted)
-    if (repo / "tests" / "acceptance").is_dir() and not rust_only and not (repo / "tests" / "conftest.py").is_file():
-        problems.append("tests/conftest.py: missing; scaffold the shared fixtures there, once, for every test file")
+    check_conftest(rows, repo, problems, kinds)
     for k in ("cycles", "entry_lint", "literals", "shape"):
         if k in cmd:
             code, tail = run_cmd(cmd[k], repo, timeout)
@@ -1546,7 +1635,12 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
                 problems.append(f"overhaul.toml: {k} command exited {code}" + (f": {tail}" if tail else ""))
 
     if run and "acceptance" in cmd:
-        tests = [(r, item, f"{anchors.test_file(item)}::{name}") for r in rows for item, name in r.get("tests", [])]
+        tests = [(r, item, f"{anchors.test_file(item)}::{name}") for r in rows for item, name in r.get("tests", [])
+                 if item_kind(item, kinds).name in anchors.BUILTIN]  # pv runs built-in kinds only (B4-5)
+        for r in rows:
+            for k in dict.fromkeys(item_kind(item, kinds) for item, _ in r.get("tests", [])):
+                if k.name not in anchors.BUILTIN and notes is not None:  # never red, never green
+                    notes.append(f"{paths['functions']}:{r['line']} {r['rid']}: pv runs built-in kinds only: {k.name} not run")
         # one command per test target ({test} = the bare test name, {stem} = the file stem), mapped back to ids
         acc = drive.land_mod.acceptance_template({**cmds, "acceptance": cmd["acceptance"]})
         runner = lambda c: run_cmd(c, repo, timeout, full=True)  # noqa: E731
