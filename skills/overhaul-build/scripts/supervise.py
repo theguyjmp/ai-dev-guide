@@ -286,7 +286,7 @@ class Supervisor:
                             return None, f"installed code changed ({', '.join(p.name for p in moved)})"
                         self.live_step()
             except BaseException:
-                drive.kill_tree(proc)
+                drivelock.kill_tree(proc)
                 raise
         return proc.returncode, last_line(drive.read_text(out))
 
@@ -631,7 +631,7 @@ class Supervisor:
                 if proc.poll() is None and time.monotonic() < deadline:
                     continue
                 if proc.poll() is None:
-                    drive.kill_tree(proc)
+                    drivelock.kill_tree(proc)
                     self.log(f"agent {tag}: killed after {self.agent_timeout_s / 60:.0f} min")
                 elif proc.returncode:
                     self.log(f"agent {tag}: exit {proc.returncode}")
