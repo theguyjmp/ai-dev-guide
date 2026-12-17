@@ -210,7 +210,14 @@ class StaticChecks(Base):
                 self.only(self.problems(self.make(table(R1, R2, bad))), needle)
 
     def test_duplicate_id_and_missing_table(self):
-        self.only(self.problems(self.make(table(R1, R2, r3(), r3(i="F002")))), "duplicate id")
+        # fntable's decided reading: DUP_ID on each copy, and plan_validate reports each, naming the other copy's line
+        p = self.problems(self.make(table(R1, R2, r3(), r3(i="F002"))))
+        pairs = [re.search(r":(\d+): F002: duplicate id \(also on line (\d+)\)", x) for x in p]
+        self.assertEqual(len(p), 2, p)
+        self.assertTrue(all(pairs), p)
+        (a, b), (c, d) = (m.groups() for m in pairs)
+        self.assertEqual((a, b), (d, c), p)
+        self.assertNotEqual(a, b, p)
         self.only(self.problems(self.make("# Functions\n\nnothing here\n")), "no table with the header")
         self.assertTrue(self.has(self.problems(self.make(table())), "no function rows"))
 
