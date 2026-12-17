@@ -83,12 +83,12 @@ import ast
 import fnmatch
 import os
 import re
-import signal
 import subprocess
 import sys
 from pathlib import Path
 
 import anchors  # beside this script
+import drivelock  # beside this script: kill_pid, the one process-tree killer
 import fntable  # beside this script: the one FUNCTIONS reader and table-row splitter
 import drive  # beside this script: parse_needs, the one reading of the needs cell
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
@@ -176,10 +176,7 @@ def run_cmd(cmd, cwd, timeout, full=False):
         out, _ = p.communicate(timeout=timeout)
         code = p.returncode
     except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
-        else:
-            os.killpg(p.pid, signal.SIGKILL)
+        drivelock.kill_pid(p.pid)
         out, _ = p.communicate()
         code, out = 124, f"timed out after {timeout}s"
     lines = [x.strip() for x in (out or "").splitlines() if x.strip()]
