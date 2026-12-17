@@ -19,6 +19,7 @@ suffix of it by whole `::` segments, and a call shorter than the full path needs
 import ast
 import functools
 import re
+from dataclasses import dataclass
 
 import anchors  # beside this script: the one test lister and the one split of a test item
 import rust_src  # beside this script
@@ -28,16 +29,32 @@ HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 ANY = object()  # a call argument that is not a string literal
 
 
+PREFIX = re.compile(r"([a-z][a-z0-9-]*)\s*:", re.IGNORECASE)  # an entry's leading prefix token, case-folded
+
+
+@dataclass(frozen=True)
+class Entry:
+    """An entry cell parsed: `prefix` its leading token, case-folded (a prefix-less entry's is `http` when it starts
+    with an HTTP method, else `cli`, and `implied` is True); `words` the text after it, a trailing `(...)` note and
+    the cell's backticks dropped."""
+    prefix: str
+    words: str
+    implied: bool = False
+
+
+def parse_entry(cell: str) -> Entry:
+    """The one entry parser: every reader of an entry's prefix calls it."""
+    text = re.sub(r"\([^)]*\)\s*$", "", cell.strip().strip("`")).strip()
+    if m := PREFIX.match(text):
+        return Entry(m.group(1).lower(), text[m.end():].strip())
+    first = text.split(None, 1)[0] if text else ""
+    return Entry("http" if first.upper() in HTTP_METHODS else "cli", text, implied=True)
+
+
 def tokens(entry):
-    """(kind, tokens) of an entry cell; kind is cli, http or '' (not checkable)."""
-    text = re.sub(r"\([^)]*\)\s*$", "", entry.strip().strip("`")).strip()
-    m = re.match(r"(cli|http|ui|gui|lib)\s*:\s*", text, re.I)
-    kind = m.group(1).lower() if m else ""
-    text = text[m.end():] if m else text
-    parts = re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", text)
-    if not kind:
-        kind = "http" if parts and parts[0].upper() in HTTP_METHODS else "cli"
-    return (kind if kind in ("cli", "http", "lib") else ""), parts
+    """(kind, tokens) of an entry cell; kind is cli, http, lib or '' (not checkable)."""
+    e = parse_entry(entry)
+    return (e.prefix if e.prefix in ("cli", "http", "lib") else ""), re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", e.words)
 
 
 def grammar_regex(parts):

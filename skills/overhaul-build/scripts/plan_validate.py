@@ -107,7 +107,6 @@ POLICY_LINE = re.compile(r"^[\s>*-]*\**\s*(concurrency|persistence|errors|untrus
                          r"|boundaries|domain rules|fault hook)\s*\**\s*:\s*(.*)$", re.I)
 ANY_POLICY_LINE = re.compile(r"^[\s>*-]*\**\s*([A-Za-z][\w -]*?)\s*\**\s*:\s*(.*)$")  # [plan] policy_lists names
 PLAN_CHECKS = ("ui_verb", "float_roundtrip")  # [plan] checks: opt-in plan checks
-VERB_ENTRY = re.compile(r"^(cli|http)\s*:", re.I)
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 RULE_HOME = re.compile(r"^(\S.*?)\s*->\s*`?([\w\-]+)\.([A-Za-z_]\w*)`?$")
 NEGATIVE = re.compile(r"invalid|malformed|bad|reject|corrupt|oversize|too_large|missing|negative|empty|injection", re.I)
@@ -338,7 +337,7 @@ def check_cargo_targets(rows, repo, problems, flabel):
     """Every .rs acceptance file is built by a test target: its own [[test]] or a group root's module (rust_tests)."""
     targets, seen = cargo_test_targets(repo), set()
     for r in rows:
-        for item in (bare(x) for x in r["acceptance"].split(";")):
+        for item in anchors.acceptance_items(r["acceptance"]):
             rel = anchors.test_file(item)
             if rel.endswith(".rs") and ACCEPT.match(item) and rel not in seen and (repo / rel).is_file():
                 seen.add(rel)
@@ -402,10 +401,10 @@ def check_rows(rows, mods, repo, problems, flabel):
             graph[rid] = [d for d in deps if d in phases]
         if status == DEFERRED:  # planned later: no files, stubs or tests yet
             continue
-        items = [bare(x) for x in r["acceptance"].split(";")]
-        if not any(items):
+        items = anchors.acceptance_items(r["acceptance"])
+        if not items:
             problems.append(f"{where}: no acceptance (want tests/acceptance/<f>.py::<test>)")
-        for item in filter(None, items):
+        for item in items:
             rel, rest = anchors.split_item(item)
             if not ACCEPT.match(item) or ".." in rel.split("/"):
                 problems.append(f"{where}: malformed acceptance {item!r} (want tests/acceptance/<f>.py::<test>)")
@@ -608,8 +607,8 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
 def interactive_row(r, verbs):
     """A row the patterns bind: its entry is `ui:` or names one of [plan] interactive_verbs as a word."""
     entry = bare(r["entry"]).lower()
-    return entry.startswith("ui:") or any(re.search(rf"(?<![\w-]){re.escape(v.lower())}(?![\w-])", entry)
-                                          for v in verbs)
+    return entry_match.parse_entry(entry).prefix == "ui" or any(
+        re.search(rf"(?<![\w-]){re.escape(v.lower())}(?![\w-])", entry) for v in verbs)
 
 
 def check_project_rules(rows, cfg, paths, repo, problems, flabel):
@@ -1123,9 +1122,10 @@ def check_ui_verb(rows, problems, flabel):
     """Every `ui:` row depends on a `cli:` or `http:` row: each GUI action is a verb the harness tests apart (D5)."""
     by_id = {r.get("rid"): r for r in rows}
     for r in rows:
-        if not bare(r["entry"]).lower().startswith("ui:"):
+        if entry_match.parse_entry(r["entry"]).prefix != "ui":
             continue
-        if not any(VERB_ENTRY.match(bare(by_id[d]["entry"])) for d in row_deps(r) if d in by_id):
+        if not any((e := entry_match.parse_entry(by_id[d]["entry"])).prefix in ("cli", "http") and not e.implied
+                   for d in row_deps(r) if d in by_id):
             problems.append(f"{flabel}:{r['line']} {r['rid']}: ui row depends on no cli: or http: row; add the "
                             "verb row it presents to its deps (behaviour in the verb, presentation in the ui row)")
 
@@ -1165,7 +1165,7 @@ def check_traces(cfg, mods, every, repo, problems):
     if not isinstance(traces, list) or not all(isinstance(t, str) for t in traces):
         problems.append("overhaul.toml: [plan] traces must be a list of file paths")
         return
-    nodes = {bare(x) for r in every for x in r.get("acceptance", "").split(";") if bare(x)}
+    nodes = {x for r in every for x in anchors.acceptance_items(r.get("acceptance", ""))}
     for rel in traces:
         f = Path(repo) / rel
         if not f.is_file():
@@ -1342,7 +1342,7 @@ def check_property_rust(rows, repo, problems, flabel):
     for r in rows:
         if not ID.match(r["rid"]):
             continue
-        rel, where = anchors.property_file(r["rid"], ".rs"), f"{flabel}:{r['line']} {r['rid']}"
+        rel, where = anchors.property_file(r["rid"], anchors.BUILTIN["cargo"]), f"{flabel}:{r['line']} {r['rid']}"
         try:
             n = proptest_tests(repo, rel) if (repo / rel).is_file() else None
         except anchors.ListerError as e:
@@ -1554,7 +1554,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         if len(problems) == before and lint:  # a lax lint config is the problem to fix first
             check_lint_green(repo, cmd["lint"], problems)
 
-    accepted = [anchors.test_file(bare(x)) for r in rows for x in r["acceptance"].split(";") if bare(x)]
+    accepted = [anchors.test_file(x) for r in rows for x in anchors.acceptance_items(r["acceptance"])]
     rust_only = bool(accepted) and all(f.endswith(".rs") for f in accepted)
     if (repo / "tests" / "acceptance").is_dir() and not rust_only and not (repo / "tests" / "conftest.py").is_file():
         problems.append("tests/conftest.py: missing; scaffold the shared fixtures there, once, for every test file")

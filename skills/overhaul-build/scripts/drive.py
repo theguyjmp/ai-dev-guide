@@ -566,7 +566,7 @@ def parse_functions(text: str) -> list[Fn]:
         fns.append(Fn(
             id=r.id, phase=bare(r.cell("phase")), module=bare(r.cell("module")),
             deps=deps, needs=deps if NEEDS_COLUMN in r.cells and needs is None else needs,
-            entry=r.cell("entry"), acceptance=[bare(a) for a in r.cell("acceptance").split(";") if bare(a)],
+            entry=r.cell("entry"), acceptance=anchors.acceptance_items(r.cell("acceptance")),
             status=r.status, header=lines[table.header_of(r)].strip(), row=lines[r.line].strip(), order=len(fns),
             files=[bare(x) for x in re.split(r"[,;]", r.cell(FILES_COLUMN)) if bare(x) not in ("", "-")],
             rules=list(dict.fromkeys(RULE_ID.findall(r.cell(RULES_COLUMN))))))
@@ -3553,7 +3553,8 @@ class Driver(mainred.MainRed):
             grep = run(["git", "grep", "-l", "-F", "-e", "#[cfg(test)]", self.main, "--", *paths], self.repo)
             units = [ln.split(":", 1)[1] for ln in grep.stdout.splitlines() if ln.endswith(".rs") and ":" in ln]
             cands = units + [p.rstrip("/") + "/tests" for p in paths if not p.endswith(".rs")]
-            cands += [land_mod.anchors.property_file(f.id, ".rs") for f in self.order if f.module == module]
+            cargo = land_mod.anchors.BUILTIN["cargo"]
+            cands += [land_mod.anchors.property_file(f.id, cargo) for f in self.order if f.module == module]
         else:
             cands = [f"tests/unit/{module}"] + [land_mod.anchors.property_file(f.id) for f in self.order
                                                 if f.module == module]

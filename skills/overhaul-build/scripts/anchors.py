@@ -10,7 +10,10 @@ plan commits). New test files are fine. The plan commit is overhaul.toml [probe]
 commit that added the FUNCTIONS file. Prints each touched anchor and exits 1, or exits 0.
 land.py calls touched_anchors() for every land, polish and probe fix included.
 
-test_fns(rel, text, read) lists the test fns of a Rust test file as cargo names them (TestFn), under a closed grammar:
+Kind is the one typed test kind (BUILTIN: cargo and python; kinds() adds overhaul.toml's [kinds.<name>]): its anchor
+scope (is_test), acceptance location (accepts) and property file; kind_of_path, acceptance_kind, kind_of_item,
+row_class and kind_of_row read them. test_fns(rel, text, read, kinds) lists a test file by its kind's lister (LISTERS).
+cargo_fns lists the test fns of a Rust test file as cargo names them (TestFn), under a closed grammar:
 the shapes it can name exactly are listed, every other shape raises ListerError with its class (R1-R5), never a guess.
 `read` (dir_reader) gives the text of a helper module a test file declares (`mod entry;`), which the lister judges too,
 with every module file the helper declares in turn. A test fn under a platform cfg lists with it (TestFn.platform);
@@ -27,10 +30,11 @@ import re
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 
 import rust_src  # beside this script: the one Rust token and item scanner (read only inside test_fns)
 import rust_tests  # beside this script: the one rule of which include! a test file may hold
@@ -38,24 +42,10 @@ import rust_tests  # beside this script: the one rule of which include! a test f
 LISTER_MODULES = ("anchors", "rust_src", "rust_tests")  # every skill module the test lister reads: its code identity
 
 
-def property_file(fid, suffix=".py"):
-    """The plan's property tests for function `fid`: tests/property/test_<id>.py (F01 -> test_f01.py); Rust plans
-    pass suffix=".rs" (proptest)."""
-    return f"tests/property/test_{re.sub(r'[^a-z0-9]+', '_', fid.lower()).strip('_')}{suffix}"
-
-
 def git(repo, *args):
     p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", check=False)
     return p.stdout if p.returncode == 0 else ""
-
-
-def is_test(path):
-    """A test file: tests/**/test_*.py or tests/**/*_test.py, or any tests/**.rs (cargo test targets and helpers)."""
-    name = path.rsplit("/", 1)[-1]
-    if path.startswith("tests/") and name.endswith(".rs"):
-        return True
-    return path.startswith("tests/") and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
 def plan_commit(repo, base, functions="spec/FUNCTIONS.md"):
@@ -216,6 +206,205 @@ class ListerError(ValueError):
         self.rel, self.reason = rel, reason
 
 
+TESTS = "tests/"  # the built-in kinds' anchor scope
+ACCEPTANCE = "tests/acceptance/"  # where a built-in kind's acceptance item sits: code in BUILTIN, not a data field
+ACCEPT_PATH = r"[\w./-]+"  # an acceptance item's path characters (plan_validate's ACCEPT path half)
+PREFIX = re.compile(r"[a-z][a-z0-9-]*")  # a kind's name and an entry prefix (entry_match.parse_entry's token)
+VERB_PREFIXES = ("cli", "http", "lib")  # the verb class: a row with one is code, tested by a built-in kind
+KIND_FIELDS = ("suffix", "dirs", "property_dir", "property_name", "entries")  # exactly the data of [kinds.<name>]
+
+
+def _under(path: str, dirs) -> bool:
+    return any(path.startswith(d + "/") for d in dirs)
+
+
+def _overlap(a: str, b: str) -> bool:
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A test kind: files of `suffix` under `dirs` (acceptance and other tests) and `property_dir` (its property
+    files, named `property_name` with `{id}`), and the entry prefixes of the rows it tests (`entries`). Frozen and
+    hashable: a reader keys a cache on the kinds it lists under."""
+    name: str
+    suffix: str
+    dirs: tuple[str, ...]
+    property_dir: str
+    property_name: str
+    entries: tuple[str, ...]
+
+    def is_test(self, path: str) -> bool:
+        """The anchor scope: a file of the kind's suffix under its dirs or its property dir, any depth."""
+        return path.endswith(self.suffix) and _under(path, (*self.dirs, self.property_dir))
+
+    def accepts(self, path: str) -> bool:
+        """Where an acceptance item of the kind may sit: under its dirs with its suffix, never its property dir (a
+        census is no acceptance test), and no `..` part (the one `..` refusal, for every kind)."""
+        return self._accepted(path) and ".." not in path.split("/")
+
+    def _accepted(self, path: str) -> bool:
+        return path.endswith(self.suffix) and _under(path, self.dirs) and not _under(path, (self.property_dir,))
+
+
+@dataclass(frozen=True)
+class BuiltinKind(Kind):
+    """A kind the skill spells in code (cargo, python): its scope and acceptance dir are today's rules, not data;
+    `test_name` is its file-name rule inside tests/."""
+    test_name: Callable[[str], bool] = field(default=lambda name: True, compare=False, repr=False)
+
+    def is_test(self, path: str) -> bool:
+        name = path.rsplit("/", 1)[-1]
+        return path.startswith(TESTS) and name.endswith(self.suffix) and self.test_name(name)
+
+    def _accepted(self, path: str) -> bool:
+        return re.fullmatch(re.escape(ACCEPTANCE) + ACCEPT_PATH + re.escape(self.suffix), path) is not None
+
+
+BUILTIN: Mapping[str, Kind] = MappingProxyType({k.name: k for k in (
+    BuiltinKind("cargo", ".rs", ("tests",), "tests/property", "test_{id}", ()),
+    BuiltinKind("python", ".py", ("tests",), "tests/property", "test_{id}", (),
+                lambda name: name.startswith("test_") or name.endswith("_test.py")),
+)})  # verb rows reach a built-in kind through their acceptance paths (kind_of_row), so `entries` is empty
+
+
+class KindError(ListerError):
+    """A kind set or a path the kinds cannot name: `[kinds]` of overhaul.toml refused, or a file of no kind (or of a
+    kind with no lister) given to the lister."""
+
+
+def kinds(conf) -> Mapping[str, Kind]:
+    """{name: Kind}: BUILTIN plus each `[kinds.<name>]` of the parsed overhaul.toml `conf`, holding exactly
+    KIND_FIELDS; KindError (rel `overhaul.toml`) for a set the rules refuse."""
+    out, table = dict(BUILTIN), (conf or {}).get("kinds") or {}
+
+    def refuse(name, reason):
+        raise KindError("overhaul.toml", f"[kinds.{name}]: {reason}")
+
+    if not isinstance(table, dict):
+        raise KindError("overhaul.toml", "[kinds] is not a table")
+    owners = {}
+    for name, sec in table.items():
+        if name in BUILTIN:
+            refuse(name, "a built-in kind, spelt in the skill; delete the section")
+        if not PREFIX.fullmatch(name) or not isinstance(sec, dict):
+            refuse(name, "want a lower-case name and a table")
+        if sorted(sec) != sorted(KIND_FIELDS):
+            refuse(name, f"want exactly the fields {', '.join(KIND_FIELDS)}")
+        suffix, dirs, pdir, pname, entries = (sec[f] for f in KIND_FIELDS)
+        if not all(isinstance(v, str) for v in (suffix, pdir, pname)) or not isinstance(dirs, list) \
+                or not isinstance(entries, list) or not all(isinstance(v, str) for v in (*dirs, *entries)):
+            refuse(name, "suffix, property_dir and property_name are strings, dirs and entries lists of strings")
+        if not suffix.startswith(".") or any(suffix.endswith(k.suffix) for k in BUILTIN.values()):
+            refuse(name, f"suffix {suffix!r} is no suffix of its own (a built-in suffix ends it)")
+        dirs = tuple(d.strip("/") for d in dirs)
+        pdir = pdir.strip("/")
+        for d in (*dirs, pdir):
+            if not d or d == "." or ".." in d.split("/") or ":" in d or "\\" in d:
+                refuse(name, f"dir {d!r} is not a relative repo path")
+            if any(_overlap(d, b) for b in BUILTIN["cargo"].dirs):
+                refuse(name, f"dir {d!r} is inside the built-in scope {TESTS}")
+            for other in out.values():
+                if other.name not in BUILTIN and any(_overlap(d, o) for o in (*other.dirs, other.property_dir)):
+                    refuse(name, f"dir {d!r} overlaps [kinds.{other.name}]'s")
+        if not dirs:
+            refuse(name, "dirs is empty")
+        if pname.count("{id}") != 1 or "/" in pname or {"{", "}"} & set(pname.replace("{id}", "")):
+            refuse(name, f"property_name {pname!r} wants exactly one {{id}} and no /")
+        for e in entries:
+            if not PREFIX.fullmatch(e) or e in VERB_PREFIXES:
+                refuse(name, f"entry prefix {e!r} is not a declared prefix (the verb class "
+                             f"{', '.join(VERB_PREFIXES)} is code)")
+            if e in owners:
+                refuse(name, f"entry prefix {e!r} is [kinds.{owners[e]}]'s")
+            owners[e] = name
+        out[name] = Kind(name, suffix, dirs, pdir, pname, tuple(entries))
+    return MappingProxyType(out)
+
+
+def kind_of_path(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
+    """The kind whose anchor scope (Kind.is_test) admits `path`, else None."""
+    return next((k for k in kinds.values() if k.is_test(path)), None)
+
+
+def acceptance_kind(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
+    """The kind whose acceptance location (Kind.accepts) admits `path`, else None."""
+    return next((k for k in kinds.values() if k.accepts(path)), None)
+
+
+def kind_of_item(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
+    """The kind of a file an acceptance cell or the lister names: acceptance_kind, else kind_of_path."""
+    return acceptance_kind(path, kinds) or kind_of_path(path, kinds)
+
+
+def is_test(path, kinds=BUILTIN):
+    """A test file: one any kind's anchor scope admits (Kind.is_test); the built-ins: tests/**/test_*.py or
+    tests/**/*_test.py, or any tests/**.rs (cargo test targets and helpers)."""
+    return kind_of_path(path, kinds) is not None
+
+
+def acceptance_items(cell: str) -> list[str]:
+    """The items of an acceptance cell: each `;` part bare (fntable.bare), empties dropped. The one split of a cell."""
+    import fntable  # inside: anchors also imports beside the scanner modules alone (an older kit)
+    return [b for x in cell.split(";") if (b := fntable.bare(x))]
+
+
+@dataclass(frozen=True)
+class Verb:
+    """A row whose entry is of the verb class (cli, http, lib, or prefix-less): code, tested by a built-in kind."""
+    prefix: str
+
+
+@dataclass(frozen=True)
+class Declared:
+    """A row whose entry prefix a declared kind claims (its `entries`)."""
+    kind: Kind
+
+
+@dataclass(frozen=True)
+class NoClass:
+    """A row whose entry prefix neither the verb class nor any kind claims."""
+    prefix: str
+
+
+RowClass = Verb | Declared | NoClass
+
+
+def row_class(row, kinds: Mapping[str, Kind] = BUILTIN) -> RowClass:
+    """The class of a FUNCTIONS row (a mapping with an `entry` cell), from entry_match.parse_entry only."""
+    import entry_match  # inside: it imports anchors back, and anchors imports beside the scanner modules alone
+    prefix = entry_match.parse_entry(row.get("entry", "")).prefix
+    if prefix in VERB_PREFIXES:
+        return Verb(prefix)
+    return next((Declared(k) for k in kinds.values() if prefix in k.entries), NoClass(prefix))
+
+
+def kind_of_row(row, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
+    """A Declared row's kind; a Verb row's built-in kind its acceptance items name (kind_of_item of each item's file),
+    None for none or two; None for NoClass."""
+    cls = row_class(row, kinds)
+    if isinstance(cls, Declared):
+        return cls.kind
+    if isinstance(cls, NoClass):
+        return None
+    found = {kind_of_item(test_file(i), kinds) for i in acceptance_items(row.get("acceptance", "")) if "::" in i}
+    return found.pop() if len(found) == 1 and None not in found and next(iter(found)).name in BUILTIN else None
+
+
+def property_file(fid, kind: Kind | str = BUILTIN["python"]):
+    """The plan's property file for function `fid` under `kind`: <property_dir>/<property_name with {id} = slug>
+    <suffix>, slug lower-case with other runs `_` (F01 -> tests/property/test_f01.py; cargo .rs). A `str` is read as
+    the built-in Kind of that suffix (rollover R7b: harness code still passing ".rs")."""
+    if isinstance(kind, str):
+        kind = next((k for k in BUILTIN.values() if k.suffix == kind), None) or _no_suffix(fid, kind)
+    slug = re.sub(r"[^a-z0-9]+", "_", fid.lower()).strip("_")
+    return f"{kind.property_dir}/{kind.property_name.format(id=slug)}{kind.suffix}"
+
+
+def _no_suffix(fid, suffix):
+    raise KindError(str(fid), f"no built-in kind has the suffix {suffix!r}")
+
+
 def parse_cfg(toks, a, b, grammar: CfgGrammar = IGNORE_CFG) -> Cfg | None:
     """The Cfg of the predicate toks[a:b], or None for a predicate outside `grammar` (the position's)."""
     if b == a + 1 and toks[a][0] == "ident" and toks[a][1] in grammar.names:
@@ -272,12 +461,106 @@ def dir_reader(root) -> Reader:
     return read
 
 
-def test_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
+def test_fns(rel: str, text: str, read: Reader | None = None, kinds: Mapping[str, Kind] = BUILTIN) -> list[TestFn]:
+    """The test fns of the test file `rel` (its text `text`), in source order, by the lister of its kind
+    (kind_of_item under `kinds`, LISTERS by the kind's name); KindError for a file of no kind or of a kind with no
+    lister. `read` gives the text of a file the listed one loads (a Rust helper module)."""
+    kind = kind_of_item(rel, kinds)
+    lister = LISTERS.get(kind.name) if kind else None
+    if lister is None:
+        raise KindError(rel, "a file of no test kind" if kind is None else f"kind {kind.name} has no test lister")
+    return lister(rel, text, read)
+
+
+def cargo_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
     """The test fns of the Rust test file `rel`, in source order, as cargo names them; ListerError for any shape
     outside the grammar (rows F1-F2, M1, T1-T2, P1, A1-A3, N1; refusals R1-R5). `read` gives the text of each helper
     module a member declares (row M1); with no reader a member's `mod` is refused (R3)."""
     toks = rust_src.tokens(rust_tests.strip_derived_include(rel, text))
     return _Walk(rel, toks, rust_tests.derived_include(rel) is not None, read).listing()
+
+
+def python_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
+    """Every `def`/`async def` of the Python test file `rel` at module level or in a class (nested classes too), as
+    pytest names it: `path` the class names then the fn name joined by `::`, id `rel::path`. A def inside a def is
+    not listed. ListerError for a file that does not parse. No ignore rule: each is Ignore(NEVER)."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError) as e:
+        raise ListerError(rel, f"does not parse: {getattr(e, 'msg', e)}") from None
+    out: list[TestFn] = []
+
+    def walk(body, scope):
+        for node in body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                path = "::".join((*scope, node.name))
+                span = (node.lineno, node.end_lineno)
+                out.append(TestFn(path, f"{rel}::{path}", Ignore(IgnoreWhen.NEVER), span, False))
+            elif isinstance(node, ast.ClassDef):
+                walk(node.body, (*scope, node.name))
+
+    walk(tree.body, ())
+    return out
+
+
+# a TypeScript token: a comment, a string or template literal, a name, or one other character (best effort: no regex
+# literals); (text, line) each
+TS_TOKEN = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`"
+                      r"|[A-Za-z_$][\w$]*|\S", re.DOTALL)
+SPEC_IGNORE = {"": IgnoreWhen.NEVER, "skip": IgnoreWhen.ALWAYS, "fixme": IgnoreWhen.ALWAYS}  # test(..), test.<m>(..)
+SPEC_REFUSED = {"only", "fail"}  # a focused or inverted test: never listed
+
+
+def playwright_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
+    """The tests of the Playwright spec `rel`: each `test("<title>"`, in a `describe` too, as Ignore(NEVER), each
+    `test.skip("<title>"`/`test.fixme("<title>"` as Ignore(ALWAYS); `path` the title, id `rel::<title>`, span the
+    call's lines. KindError on `test.only(`/`test.fail(` (also on a describe), a title that is not a plain string
+    literal (a conditional skip included), and a duplicate title in the file."""
+    toks, line, at = [], 1, 0
+    for m in TS_TOKEN.finditer(text):
+        line, at = line + text.count("\n", at, m.start()), m.start()
+        if not m.group().startswith(("//", "/*")):
+            toks.append((m.group(), line))
+    words = [t for t, _ in toks]
+    out, seen = [], set()
+
+    def refuse(i, shape):
+        raise KindError(rel, f"{shape} at line {toks[i][1]}: not in the spec lister's grammar")
+
+    for i, t in enumerate(words):
+        if t != "test" or i and words[i - 1] in (".", "function"):
+            continue
+        mods = []
+        j = i + 1
+        while j + 1 < len(words) and words[j] == "." and re.fullmatch(r"[A-Za-z_$][\w$]*", words[j + 1]):
+            mods.append(words[j + 1])
+            j += 2
+        if j >= len(words) or words[j] != "(":
+            continue
+        if SPEC_REFUSED & set(mods) or mods[:1] == ["describe"] and {"skip", "fixme"} & set(mods):
+            refuse(i, f"test.{'.'.join(mods)}(")
+        if len(mods) > 1 or (mods[0] if mods else "") not in SPEC_IGNORE:
+            continue  # test.describe(, test.step(, test.beforeEach(, ...: no test of its own
+        title = words[j + 1] if j + 2 < len(words) else ""
+        if title[:1] not in ("'", '"', "`") or "\\" in title or "${" in title or words[j + 2] not in (",", ")"):
+            refuse(i, f"test{'.' + mods[0] if mods else ''}( without a string-literal title")
+        title = title[1:-1]
+        if title in seen:
+            refuse(i, f"a second test titled {title!r}")
+        seen.add(title)
+        depth, end = 0, j
+        for end in range(j, len(words)):
+            depth += words[end] in "([{" and len(words[end]) == 1
+            depth -= words[end] in ")]}" and len(words[end]) == 1
+            if depth == 0:
+                break
+        out.append(TestFn(title, f"{rel}::{title}", Ignore(SPEC_IGNORE[mods[0] if mods else ""]),
+                          (toks[i][1], toks[end][1]), False))
+    return out
+
+
+LISTERS: Mapping[str, Callable[[str, str, Reader | None], list[TestFn]]] = MappingProxyType({
+    "cargo": cargo_fns, "python": python_fns, "playwright": playwright_fns})  # a kind's lister, by its name
 
 
 

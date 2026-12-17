@@ -23,6 +23,7 @@ import sys
 import tomllib
 
 import anchors  # beside this script: the one split of a test item
+import entry_match  # beside this script: the one entry parser
 import fntable  # beside this script: the one FUNCTIONS reader
 import rust_src  # beside this script
 import rust_tests  # beside this script: the derived group root layout
@@ -165,9 +166,10 @@ def lib_crates(repo):
         return {}
     out = {}
     for r in fntable.read(text).require().rows:
-        m = re.match(r"lib\s*:\s*`?\s*([\w-]+)", fntable.bare(r.cell("entry")), re.I)
-        for item in r.cell("acceptance").split(";") if m else ():
-            path = anchors.test_file(fntable.bare(item)).strip()
+        e = entry_match.parse_entry(r.cell("entry"))
+        m = re.match(r"`?\s*([\w-]+)", e.words) if e.prefix == "lib" else None
+        for item in anchors.acceptance_items(r.cell("acceptance")) if m else ():
+            path = anchors.test_file(item).strip()
             if path:
                 out.setdefault(posixpath.normpath(path), set()).add(m.group(1).replace("-", "_"))
     return out

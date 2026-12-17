@@ -1,5 +1,18 @@
 # overhaul-build changelog
 
+## Test kinds as data, row classes and the lister's kind dispatch, 2026-12-16
+`anchors.Kind(name, suffix, dirs, property_dir, property_name, entries)` (frozen) is the one typed home of a test
+kind: `BUILTIN` holds `cargo` and `python` (today's scopes, moved), and `anchors.kinds(conf)` adds each
+`[kinds.<name>]` of overhaul.toml with exactly those five data fields, refusing (`KindError`, a `ListerError`) a
+built-in section, a suffix a built-in suffix ends, dirs inside `tests/` or overlapping another kind's, a verb-class
+entry prefix and a `property_name` without one `{id}`. `Kind.is_test` is the anchor scope and `Kind.accepts` the one
+acceptance-location rule (the one `..` refusal); `kind_of_path`, `acceptance_kind`, `kind_of_item`, `row_class`
+(`Verb | Declared | NoClass`) and `kind_of_row` read them. `entry_match.parse_entry` is the one entry parser (`tokens`,
+plan_validate's `ui:` and verb checks and entry_lint call it); `anchors.acceptance_items` the one acceptance-cell
+split (plan_validate, entry_lint, land and drive call it). `test_fns(rel, text, read, kinds=BUILTIN)` lists by the
+file's kind (`LISTERS`: cargo unchanged, python an `ast` walk, playwright a spec scan); `property_file(fid, kind)`
+takes a `Kind` and reads a `str` suffix as its built-in kind. Defaults keep every current call. Tests: test_kinds.
+
 ## Tests read an injected free disk, never the machine's, 2026-12-16
 `remote.free_bytes`, the one free-disk reading, takes the reading from `OVERHAUL_FREE_GB` (`remote.FREE_GB_ENV`)
 when no reader is passed, so a test sets the free disk of every drive, watchdog or probe it starts. The toy fixture

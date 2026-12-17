@@ -282,8 +282,8 @@ def parse_functions(text):
         raise LandFail(str(e)) from e
     rows = {}
     for fid, r in table.items():
-        nodes = [fntable.bare(x) for x in r.cell("acceptance").split(";")]
-        rows[fid] = {"acceptance": [x for x in nodes if x and x != "-"], "status": r.status, "line": r.line,
+        nodes = anchors.acceptance_items(r.cell("acceptance"))
+        rows[fid] = {"acceptance": [x for x in nodes if x != "-"], "status": r.status, "line": r.line,
                      "module": fntable.bare(r.cell("module")), "row": r}
     return rows
 
