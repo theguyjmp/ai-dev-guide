@@ -33,7 +33,8 @@ for _p in (_HERE, Path(os.environ.get("HARNESS_QS", _HERE)), _HERE.parent.parent
         break
 import drivelock
 
-OK, NOT_NOW, YIELD = 0, 3, 75
+OK, YIELD = 0, 75
+NOT_NOW = drivelock.NOT_NOW  # the one not-now exit code
 TICK = 15.0
 LOCK_WAIT = 30.0
 NO_WINDOW = 0x08000000

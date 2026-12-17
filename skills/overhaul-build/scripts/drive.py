@@ -55,6 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import anchors  # noqa: E402  beside this script: the one split of a test item
+import codewatch  # noqa: E402  beside this script: the code this drive loaded, recorded in its drive lock
 import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader and table-row splitter
 import drivelock  # noqa: E402  beside this script: one drive per repo, orphans, slot markers
 import feasibility  # noqa: E402  beside this script: a row is checked buildable before its first build
@@ -786,6 +787,9 @@ class Driver(mainred.MainRed):
         self.probe_cmd = str(probe.get("cmd") or "")
         scripts = Path(str(har.get("scripts_dir") or HERE))
         self.scripts = scripts if scripts.is_absolute() else repo / scripts
+        self.code = codewatch.Watch([HERE])  # re-taken each round: a module imported at call time joins
+        self.code_recorded: dict[Path, str] = {}
+        self.code_stale = ""  # a land refused NOT_NOW: lands wait for the restart on the installed code
         self.ov = repo / ".overhaul"
         self.state_path = repo / cfg["paths"]["state"]
         self.jobs: dict[str, Job] = {}
@@ -1125,8 +1129,10 @@ class Driver(mainred.MainRed):
         self.record_proven()
         try:
             self.resume_step()
+            self.record_code()
             self.cycle("start")
             while True:
+                self.record_code()
                 changed = self.replan_step()
                 changed = self.harness_requests() or changed
                 changed = self.reap() or changed
@@ -2584,7 +2590,7 @@ class Driver(mainred.MainRed):
         self.land_queue.sort(key=self.rank)  # critical path first, as builds start (stable within a rank)
         flying = self.land_jobs()
         if (not self.land_queue or len(flying) >= self.max_lands or any(j.kind != "land" for j in flying)
-                or self.st.get("main_red")):
+                or self.st.get("main_red") or self.code_stale):
             return False
         queue = [q for q in self.land_queue if stack.landable(self, q)]  # a stacked row after its deps
         if not queue:
@@ -2635,6 +2641,8 @@ class Driver(mainred.MainRed):
             stack.landed(self, fid)  # rows stacked on it merge the new main
             self.cycle_due = f"landed {fid}"  # run after launch(): dependents start before verdict and dash
             return
+        if job.proc.returncode == drivelock.NOT_NOW and not job.timed_out:
+            return self.land_not_now(fid, last_line(out) or "NOT NOW")
         reason = "land.py timed out" if job.timed_out else (
             last_line(out) or last_line(err) or f"land.py exit {job.proc.returncode}")
         if not self.land_logged(fid, job.log_at):  # killed or crashed before land.py wrote its own land_fail line
@@ -2649,6 +2657,24 @@ class Driver(mainred.MainRed):
             return  # main moved under the branch: a conflict-fix pass, not an attempt
         else:
             self.fail(fid, f"land: {reason}")
+
+    def record_code(self) -> None:
+        """The modules this drive loaded (codewatch.Watch, re-taken each round) into its drive lock's record: land.py
+        and plan_land.py started under it refuse NOT_NOW when theirs differ, and supervise.py restarts drive when
+        their installed bytes move. Written only when it grew; a lost write is retried the next round."""
+        code = self.code.take()
+        if code != self.code_recorded and drivelock.record_code(self.repo, code):
+            self.code_recorded = code
+
+    def land_not_now(self, fid: str, reason: str) -> None:
+        """land.py refused NOT_NOW: the installed code changed since this drive started. Not an attempt: the row goes
+        back to the land queue and no land starts until drive restarts on the new code (supervise.py does)."""
+        self.set(fid, status="landing", last_reason=reason[:REASON_MAX])
+        if fid not in self.land_queue:
+            self.land_queue.append(fid)
+        if not self.code_stale:
+            self.say(f"{reason}: lands wait for drive's restart")
+        self.code_stale = reason
 
     def land_timed_out(self, fid: str, reason: str) -> bool:
         """land.py stopped at [harness] land_timeout_min. The first time the function is not charged an attempt: it

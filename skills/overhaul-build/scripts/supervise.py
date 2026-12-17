@@ -23,6 +23,9 @@ plan_validate, the tests they run) is capped too. Then, in a loop:
   that is still a row. A function that already had two plan fixes is never reset again: its agent must replace it
   with new rows. Then drive.py runs again; at most --max-rounds rounds (default 12);
 - any other exit: drive.py once more, then stop with its error line.
+- installed code changed: drive records the modules it loaded in the drive lock (codewatch); when their installed
+  bytes move and all parse, supervise stops drive by pid (detached builders run on to be re-adopted, as
+  `drive.py --stop --keep-builders`) and starts it again on the new code; not a failure, no round used.
 - while drive runs, router.py's route rounds: functions drive parked with a plan-class failure (files gap, missing dep,
   contract defect, oversized) get a plan-fix agent at once with the class and evidence in its brief; after an exit 3,
   the reset requests those rounds wrote are applied first (drive --reset), so no Exit-3 round redoes them.
@@ -62,6 +65,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import codewatch  # noqa: E402  drive's recorded code against the installed bytes
 import drivelock  # noqa: E402  one drive per repo
 import drive  # noqa: E402
 import memcap  # noqa: E402
@@ -224,6 +228,9 @@ class Supervisor:
             self.log(f"drive start (run {n})")
             with router.watching(self):  # routed plan fixes (router.py) while drive runs; defers to live rounds
                 rc, tail = self.run_drive()
+            if rc is None:  # stopped for new installed code: start it again, nothing spent
+                self.log(f"drive restart: {tail}")
+                continue
             self.log(f"drive exit {rc}: {tail}")
             if self.flight:
                 self.log(f"waiting for the live round(s) in flight: {' '.join(self.flight)}")
@@ -254,8 +261,9 @@ class Supervisor:
                 raise Stop(f"drive exit {rc} twice: {tail}")
             failed = True
 
-    def run_drive(self) -> tuple[int, str]:
-        """drive.py as a child; every LIVE_POLL_S, a live round for needs-plan functions. (exit code, last line)."""
+    def run_drive(self) -> tuple[int | None, str]:
+        """drive.py as a child; every LIVE_POLL_S, a live round for needs-plan functions. (exit code, last line);
+        (None, why) when its installed code changed and it was stopped for a restart."""
         out = self.ov / "drive.out"
         out.parent.mkdir(parents=True, exist_ok=True)
         with open(out, "wb") as fo:
@@ -271,11 +279,20 @@ class Supervisor:
                         proc.wait(timeout=LIVE_POLL_S)
                         break
                     except subprocess.TimeoutExpired:
+                        if moved := self.drive_code_moved():
+                            drivelock.kill_pid(proc.pid, tree=False)  # its detached builders are re-adopted
+                            proc.wait()
+                            return None, f"installed code changed ({', '.join(p.name for p in moved)})"
                         self.live_step()
             except BaseException:
                 drive.kill_tree(proc)
                 raise
         return proc.returncode, last_line(drive.read_text(out))
+
+    def drive_code_moved(self) -> list[Path]:
+        """The modules the running drive recorded whose installed bytes moved since it loaded them (all parse)."""
+        code = drivelock.holder_code(drivelock.holder(self.repo))
+        return codewatch.changed(code, codewatch.stamp(code)) if code else []
 
     def live_step(self) -> None:
         """Start live rounds while drive runs, critical path first (pilot 2026-11-10: Q09 blocked 80 rows and sat
