@@ -125,7 +125,7 @@ class Heal(Fixture):
 
     def test_one_known_red_rule_filters_every_gate_selection_and_verdict(self):
         h.save(Q.KNOWN, {RED: "manager entry", MINE: "quarantined"})
-        self.assertEqual(h.gate_tests(["R1"], dict(ROWS)), [OTHER], "a landing row's known-red test is skipped too")
+        self.assertEqual(h.gate_tests(["R1"], dict(ROWS)).verdict, [OTHER], "a landing row's known-red test is skipped too")
         landed = self.batch([[MINE, RED]])  # a verdict gated elsewhere may still name known-red tests
         self.assertEqual(len(landed), 2)
         self.assertFalse(self.runs, "a known-red failure is never run on main, blamed or probed")

@@ -79,7 +79,7 @@ def test_every_path_offloads():
     for p in (h.ST / "unit-baseline.json",):
         p.unlink(missing_ok=True)
     h.fmt_tree, h.regen_tree, h.quality_problems = (lambda cwd: None), (lambda cwd: ""), (lambda *a, **k: "")
-    h.gate_tests = lambda new_rows, rows: list(T)
+    h.gate_tests = lambda new_rows, rows: h.GateTests(list(T), {})
     REPLIES.extend([{"runs": [{"rc": 1, "out": "not ok 1 - flaky one\n"}]},  # gate unit: red
                     {"runs": [{"rc": 0, "out": "ok 1 - flaky one\n"}]},  # main baseline: green
                     {"runs": [{"rc": 0, "out": "ok 1 - flaky one\n"}]},  # unit_one rerun: passes alone

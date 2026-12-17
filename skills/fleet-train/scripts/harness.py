@@ -554,9 +554,7 @@ def cmd_release(a):
         claims = load("claims.json", {})
         c = claims.pop(str(a.slot), None)
         save("claims.json", claims)
-        rj = load("rejects.json", {})
-        rj.setdefault(a.row, []).append({"t": iso(), "by": "builder", "reason": a.reason[:1500]})
-        save("rejects.json", rj)
+        record_reject(a.row, a.reason, "builder", locked=True)
         event("release", slot=a.slot, row=a.row, reason=a.reason[:300])
         print(json.dumps({"ok": True}))
 
@@ -1450,13 +1448,66 @@ def landing_text(text: str, landing: Landing) -> tuple:
     return text, Landing(landing.ids, proven, landing.held, landing.planned, deps)
 
 
-def gate_tests(new_rows, rows) -> list:
-    """Both gate paths' acceptance tests: landing and proven rows', less known_red_tests()."""
+@dataclass(frozen=True)
+class GateTests:
+    verdict: list
+    held: dict  # {held row: own tests}; known-red or test-less rows stay out (N3, N6)
+
+
+def gate_tests(new_rows, rows, held=()) -> GateTests:
+    """Both gate paths' acceptance tests, from one known_red_tests() read."""
+    known = known_red_tests()
     tests = {t for i in new_rows for t in rows[i]["tests"]}
     tests |= {t for r_ in rows.values() if r_["status"] == "proven" for t in r_["tests"]}
-    if skipped := sorted(tests & known_red_tests()):
+    if skipped := sorted(tests & known):
         event("gate_stage", stage="known-red-skipped", tests=skipped[:5], n=len(skipped))
-    return sorted(tests - set(skipped))
+    own = {r: tuple(rows[r]["tests"]) for r in held if r in rows}
+    return GateTests(sorted(tests - set(skipped)), {r: ts for r, ts in own.items() if ts and not set(ts) & known})
+
+
+LAST_HELD, HELD_BY, HELD_BACK = "last-held.txt", "held", "held-back"
+
+
+def acceptance_run(tests, log="last-gate.txt") -> TestRun:
+    """The acceptance stage's TestRun, its failure log in `log`."""
+    gate_log, keep = ST / "last-gate.txt", None
+    if log != gate_log.name and gate_log.exists():
+        keep = gate_log.read_bytes()
+    fails = frozenset(acceptance_tests(tests))
+    capped = frozenset(t for t in load(CAPPED, {}) if t in fails)
+    if log != gate_log.name:
+        (ST / log).unlink(missing_ok=True)
+        if gate_log.exists():
+            gate_log.replace(ST / log)
+        if keep is not None:
+            gate_log.write_bytes(keep)
+    # SEAM(PB18v-carrier): `ran` from each runner's per-id output (anchors.id_results); none yet, so none proves
+    return TestRun(frozenset(), fails, capped)
+
+
+@dataclass(frozen=True)
+class HeldRun:
+    subject: dict
+    run: "TestRun | None"
+    landing: Landing  # proven, and planned at a second FAIL
+
+
+def held_run(rows, deps) -> HeldRun:
+    """Ready held rows run as their own subject (N3, N5); a FAIL is a held entry, never a verdict."""
+    import stack
+    ready = stack.ready_held({i: r["status"] for i, r in rows.items()}, deps, ())
+    subject = gate_tests([], rows, sorted(ready)).held
+    if not subject:
+        return HeldRun({}, None, Landing(()))
+    run = acceptance_run(sorted({t for ts in subject.values() for t in ts}), LAST_HELD)
+    proof = own_proof(subject, run, known_red_tests())
+    tail = (ST / LAST_HELD).read_text(encoding="utf-8", errors="replace")[-1200:] if (ST / LAST_HELD).exists() else ""
+    back = []
+    for row, ids in proof.failed:
+        again = held_fails(load("rejects.json", {}).get(row, [])) >= 1
+        record_reject(row, f"held FAIL {' '.join(ids)}: {tail}", HELD_BACK if again else HELD_BY)
+        back += [row] if again else []
+    return HeldRun(subject, run, Landing(proof.proven + tuple(back), proof.proven, (), tuple(back)))
 
 
 def gate(new_rows, rows, quick=False):
@@ -1478,7 +1529,7 @@ def gate(new_rows, rows, quick=False):
         if q:
             return False, ["quality"], q
         t0 = now()
-        fails = acceptance_tests(gate_tests(new_rows, rows))
+        fails = acceptance_tests(gate_tests(new_rows, rows).verdict)
         event("gate_stage", stage="acceptance-quick", secs=round(now() - t0), fails=len(fails), failed=sorted(fails)[:20])
         log = (ST / "last-gate.txt").read_text(encoding="utf-8", errors="replace")[-20000:] if fails else ""
         return (not fails), fails, log
@@ -1510,7 +1561,7 @@ def gate(new_rows, rows, quick=False):
         event("gate_stage", stage="quality", secs=round(now() - t0), rc=1 if q else 0)
         if q:
             return False, ["quality"], q
-    tests = gate_tests(new_rows, rows)
+    tests = gate_tests(new_rows, rows).verdict
     t0 = now()
     fails = acceptance_tests(tests)
     event("gate_stage", stage="acceptance", secs=round(now() - t0), n=len(tests), fails=len(fails), failed=sorted(fails)[:20])
@@ -1689,13 +1740,29 @@ def tighten_shrink_lists(tree, base) -> list:
     return cut
 
 
+def record_reject(row: str, reason: str, by: str, sha: str | None = None, locked=False) -> None:
+    """The one rejects.json writer; a held entry has no sha."""
+    with nullcontext() if locked else lock("state"):
+        rj = load("rejects.json", {})
+        rj.setdefault(row, []).append({"t": iso(), "by": by, **({"sha": sha} if sha else {}), "reason": reason[:1500]})
+        save("rejects.json", rj)
+
+
+def held_fails(entries) -> int:
+    """The held FAIL count (N5): trailing `held` entries; any other entry ends the run."""
+    n = 0
+    for e in reversed(entries):
+        if e.get("by") != HELD_BY:
+            break
+        n += 1
+    return n
+
+
 def reject(q, reason, locked=False):
     """Record the reject AND dequeue the row (every reject path), so it is never picked again. locked=True: the
     caller holds the state lock."""
     with nullcontext() if locked else lock("state"):
-        rj = load("rejects.json", {})
-        rj.setdefault(q["row"], []).append({"t": iso(), "by": "train", "sha": q["sha"], "reason": reason[:1500]})
-        save("rejects.json", rj)
+        record_reject(q["row"], reason, "train", q["sha"], locked=True)
         save("queue.json", [x for x in load("queue.json", []) if x["sha"] != q["sha"]])
     event("reject", row=q["row"], reason=reason[:300])
 

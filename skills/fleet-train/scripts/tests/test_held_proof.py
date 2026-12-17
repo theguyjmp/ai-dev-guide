@@ -17,7 +17,7 @@ import harness as h  # noqa: E402
 A, B, C = "tests/acceptance/a.rs::test_a", "tests/acceptance/b.rs::test_b", "tests/acceptance/c.rs::test_c"
 TABLE = """# Functions
 
-| id | phase | module | deps | entry | files | status | tests |
+| id | phase | module | deps | entry | files | status | acceptance |
 |---|---|---|---|---|---|---|---|
 | F01 | 1 | a | - | cli:x | a.rs | {s1} | {A} |
 | F02 | 1 | a | F01 | cli:y | a.rs | {s2} | {B} |
@@ -95,6 +95,63 @@ class FinishSpec(unittest.TestCase):
         (self.train / h.SPEC).write_text(table("held"), encoding="utf-8")
         h.finish_spec(h.Landing(("F01",), (), (), ("F01",)))
         self.assertEqual(self.cells(), {"F01": "planned", "F02": "planned", "F03": "planned"})
+
+
+def rows(s1="planned", s2="planned", s3="planned") -> dict:
+    return h.parse_spec(table(s1, s2, s3))
+
+
+class HeldSubject(unittest.TestCase):
+    def setUp(self):
+        mock.patch.object(h, "known_red_tests", lambda: {C}).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_gate_tests_puts_a_held_row_in_its_held_subject_and_keeps_the_verdict_list(self):
+        g = h.gate_tests(["F01"], rows(s2="proven"), ["F03"])
+        self.assertEqual(g.verdict, [A, B])
+        self.assertEqual(dict(g.held), {}, "a held row with a known-red own test stays held, unrun")
+        self.assertEqual(dict(h.gate_tests([], rows(s1="held"), ["F01"]).held), {"F01": (A,)})
+
+
+class HeldRun(unittest.TestCase):
+    def setUp(self):
+        h.ST.mkdir(parents=True, exist_ok=True)
+        h.save("rejects.json", {})
+        self.runs = []
+        self.result = run()
+        mock.patch.object(h, "known_red_tests", lambda: set()).start()
+        mock.patch.object(h, "acceptance_run", self.fake).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def fake(self, tests, log=None):
+        self.runs.append((tuple(tests), log))
+        return self.result
+
+    def test_no_ready_held_row_runs_nothing(self):
+        out = h.held_run(rows(s1="held"), {"F01": ("F02",)})
+        self.assertEqual((self.runs, list(out.landing)), ([], []))
+
+    def test_a_ready_held_row_runs_as_its_own_subject_and_proves(self):
+        self.result = run(passed=[A])
+        out = h.held_run(rows(s1="held"), {})
+        self.assertEqual(self.runs, [((A,), h.LAST_HELD)])
+        self.assertEqual(out.landing.proven, ("F01",))
+        self.assertEqual(h.load("rejects.json", {}), {})
+
+    def test_a_held_fail_adds_one_sha_less_entry_and_the_second_sends_it_back(self):
+        self.result = run(failed=[A])
+        first = h.held_run(rows(s1="held"), {})
+        self.assertEqual(list(first.landing), [], "a first FAIL writes no cell")
+        [entry] = h.load("rejects.json", {})["F01"]
+        self.assertEqual((entry["by"], "sha" in entry), ("held", False))
+        second = h.held_run(rows(s1="held"), {})
+        self.assertEqual(second.landing.planned, ("F01",))
+        self.assertEqual([e["by"] for e in h.load("rejects.json", {})["F01"]], ["held", "held-back"])
+
+    def test_held_fails_counts_the_trailing_held_entries_only(self):
+        es = [{"by": "held"}, {"by": "verifier"}, {"by": "held"}]
+        self.assertEqual(h.held_fails(es), 1)
+        self.assertEqual(h.held_fails(es + [{"by": "held-back"}]), 0, "a send-back restarts the count")
 
 
 if __name__ == "__main__":
