@@ -1224,6 +1224,8 @@ class TestLock(Toy):
         self.assertFalse(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py", legacy=land.LOCK_LEGACY))  # a live holder keeps it
         put(Path(land.lock_path(str(repo))), "")
         self.assertFalse(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py", legacy=land.LOCK_LEGACY))  # created a moment ago, not written yet
+        self.assertFalse(drive.drivelock.drop(land.lock_path(str(repo))))  # an empty lock is no one's: release leaves it
+        self.assertTrue(Path(land.lock_path(str(repo))).exists())
         Path(land.lock_path(str(repo))).unlink()
         self.assertTrue(drive.drivelock.try_take(drive.lock_path(repo), "drive.py", legacy=drive.land_mod.LOCK_LEGACY))
         drive.drivelock.drop(drive.lock_path(repo))
