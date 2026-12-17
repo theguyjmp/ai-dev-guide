@@ -223,6 +223,8 @@ def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
 
 
 def host_id() -> str:
-    """This machine's id in trace events. PB17a re-points it to remote.Host's id."""
+    """This machine's id in trace events: the hub Host's id (drive's `Driver.hub` builds remote.hub from it). The
+    body stays here and this module a leaf: fleet-train's own remote.py wins `import remote` where this folder is
+    appended to sys.path, and remote.py ships itself to ssh hosts, importing only the stdlib."""
     return socket.gethostname().lower() or "unknown"
 
