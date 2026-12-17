@@ -141,7 +141,7 @@ class HolderCodeLandTest(unittest.TestCase):
         Holder(self, Path(repo)).record()
         code, out, _ = self.land(repo)
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "proven")
+        self.assertEqual(test_land.cell(repo, "F2"), "proven")
 
     def test_no_holder_and_a_holder_without_code_land_as_today(self):
         repo = self.make_repo()

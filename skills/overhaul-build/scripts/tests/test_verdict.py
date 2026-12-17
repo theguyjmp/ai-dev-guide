@@ -14,6 +14,7 @@ import unittest
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
+import stack  # noqa: E402
 import verdict as vd
 import dash  # noqa: E402
 
@@ -167,9 +168,11 @@ class VerdictTest(unittest.TestCase):
         self.assertNotIn("F1", line)
 
     def test_reds_capped_at_five(self):
-        statuses = ["proven"] + ["needs-plan"] * 7
+        # needs-plan is drive's stage (its state.json record, stack.Stage), never a FUNCTIONS cell (RS1)
+        statuses = ["proven"] + ["planned"] * 7
+        state = {"cycle": 4, "functions": {f"F{i}": {"status": stack.Stage.NEEDS_PLAN.value} for i in range(2, 9)}}
         prev = {"t": ago(hours=1), "proven": 0, "needs_plan_since": {f"F{i}": 1 for i in range(2, 9)}}
-        d = self.repo(statuses, state={"cycle": 4}, prev=prev)
+        d = self.repo(statuses, state=state, prev=prev)
         code, line, doc = self.verdict(d, "--no-checks")
         self.assertEqual((len(doc["reds"]), doc["reds_total"]), (5, 7))
         self.assertTrue(line.endswith("(+2 more)"), line)
