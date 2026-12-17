@@ -143,7 +143,7 @@ The collector is a second watchdog process.
 A receipt is one JSON line per push, appended BEFORE the CAS.
 A trunk range with no receipt or a different patch-id is `unrecorded` and reverted before any gate.
 A receipt records the harness revision and host that made it (specified); landing recomputes what its current rule requires.
-`trunk.py` appends `{reverted, reason, revert_sha}` to `reverted.jsonl` for each reverted push.
+`trunk.py` writes a `revert` event (sha, reverted, reason) to the train's events.jsonl for each reverted push.
 One hold file: pushes stop until `unhold --why`.
 A stop carries the red's own text and names the fix-forward that answers it.
 The verifier lifts it once the head with the fix is green; never unhold beside a verifier.
