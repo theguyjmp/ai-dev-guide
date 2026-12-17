@@ -103,6 +103,21 @@ class AddedRowsTest(unittest.TestCase):
     def test_no_base_table_adds_every_row(self):
         self.assertEqual(pv.added_ids(self.ROWS, ""), {"A1", "B2", "C3"})
 
+    def test_validate_passes_check_stubs_the_rows_its_base_lacks(self):
+        with tempfile.TemporaryDirectory() as d:
+            for args in (("init", "-q"), ("config", "user.email", "t@e.x"), ("config", "user.name", "t")):
+                tl.git(d, *args)
+            rows = HEAD + F1.format(f1="") + F2.format(f2="")
+            tl.write(d, {"overhaul.toml": "", "spec/FUNCTIONS.md": rows})
+            tl.git(d, "add", "-A")
+            tl.git(d, "commit", "-q", "-m", "plan")
+            tl.write(d, {"spec/FUNCTIONS.md": rows + F3})
+            seen = []
+            with mock.patch.object(pv, "check_stubs", lambda *a, **kw: seen.append((kw["added"], kw["ids"]))):
+                pv.validate(d, lint=False, base="HEAD")
+                pv.validate(d, lint=False)
+        self.assertEqual(seen, [({"F3"}, {"F1", "F2", "F3"}), ((), {"F1", "F2", "F3"})])
+
     def test_plan_land_names_main_as_the_base(self):
         done = subprocess.CompletedProcess([], 0, "PLAN OK 3 functions\n", "")
         with tempfile.TemporaryDirectory() as d, mock.patch.object(plan_land.subprocess, "run", return_value=done) as run:

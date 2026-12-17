@@ -459,7 +459,8 @@ class Supervisor:
         try:  # no land moves main while the plan is rebased, checked and fast-forwarded
             self.check_main()
             self.rebase(branch, merge_wt)
-            code, line = self.run([*self.validate_cmd, "--repo", str(merge_wt)], work / "validate-static.txt")
+            code, line = self.run([*self.validate_cmd, "--repo", str(merge_wt), "--base", self.main],
+                                  work / "validate-static.txt")
             if code or not line.startswith("PLAN OK"):
                 raise Stop(f"{branch} on {self.main} is not PLAN OK: {line}")
             if self.git("rev-parse", self.main).strip() != checked:
@@ -668,7 +669,8 @@ class Supervisor:
         """Check PLAN OK on the merged branch, fast-forward main to it, then plan_validate --run once on main."""
         if int(self.git("rev-list", "--count", f"{self.main}..{branch}").strip() or 0) == 0:
             raise Stop(f"round {rnd}: {branch} has no commit to land")
-        code, line = self.run([*self.validate_cmd, "--repo", str(merge_wt)], work / "validate-static.txt")
+        code, line = self.run([*self.validate_cmd, "--repo", str(merge_wt), "--base", self.main],
+                              work / "validate-static.txt")
         self.log(f"plan_validate {branch}: {line}")
         if code or not line.startswith("PLAN OK"):
             raise Stop(f"round {rnd}: {branch} is not PLAN OK: {line}")

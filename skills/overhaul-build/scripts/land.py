@@ -600,7 +600,8 @@ def stub_gate(repo, wt, base, rows, own, landed, touched) -> None:
     now = rust_tests.stub_rows(wt, owners)
     for rid in own:
         if ms := now.get(rid):
-            raise LandFail(f"{rid} still holds stub markers: {', '.join(f'{m.path}:{m.line}' for m in ms[:5])}")
+            raise LandFail(f"{rid} still holds stub markers: " + ", ".join(
+                f"{m.path}:{m.line}" + ("" if m.row else " (unkeyed: lead its message with its row id)") for m in ms[:5]))
     rs = sorted({f for f in touched if f.endswith(".rs")})
     try:
         was = rust_tests.keyed_rows(((f, t) for f in rs if (t := anchors.show_at(repo, base, f)) is not None), owners)

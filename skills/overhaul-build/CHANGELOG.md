@@ -1,5 +1,10 @@
 # overhaul-build changelog
 
+## A landing is refused while a stub marker keyed to its row remains, 2026-12-17
+land.stub_gate (parallel-build term 1, PB12) refuses a landing whose merged tree holds a marker keyed to its row, and
+one that adds a marker keyed to a landed row (a regression); reprove refuses such a target. plan_validate --base (passed by
+plan_land.py and supervise.py) and fleet-train's row_plan_problems pass check_stubs the rows a plan adds (added_ids).
+
 ## A failing batch with no failed id reruns each id alone, 2026-12-17
 anchors.crashed now holds for any non-zero, non-timeout run whose output names no FAILED id (a summary line included), so land.run_ids reruns each id alone and an id is FAIL only on its own run (N45). land.kill_tree uses drivelock.kill_pid, the one process-tree killer.
 
