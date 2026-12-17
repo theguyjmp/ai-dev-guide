@@ -6,7 +6,8 @@ Each rule is decided once, in `select`:
 - touched modules: the modules whose declared ARCHITECTURE Paths hold a changed path (a rename counts both sides),
   plus each own row's module;
 - their `Depends on:` closure and every row of a module ARCHITECTURE does not list: proven rows only;
-- `newly`: rows proven at head and not at base; `direct`: proven rows whose acceptance file changed;
+- `newly`: rows proven at head and not at base; `direct`: proven rows whose acceptance file changed; `files`:
+  proven rows whose FUNCTIONS files cell holds a changed path (fleet-train's owner rule);
 - [tiers]: a tier test of a row picked by closure, an unlisted module or the full trigger runs only when the row's
   module is touched or holds an own or newly proven row;
 - held rows: exactly the ones the caller passes (J1's INPUTS and NO_VERDICT rows; with PB18 stack.ready_held's DEPS
@@ -14,7 +15,8 @@ Each rule is decided once, in `select`:
 - the full trigger: a changed path outside every module's Paths other than spec/*.md and the FUNCTIONS file
   (.overhaul/ and tests/ included); then every proven row is picked;
 - a changed test file present at head is a node of its own (its whole file).
-A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs.
+A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs
+(pin_roots, pin_suffixes).
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
@@ -50,6 +52,7 @@ class Pick(StrEnum):
     HELD = "held"
     NEWLY = "newly"
     DIRECT = "direct"
+    FILES = "files"
     CLOSURE = "closure"
     UNLISTED = "unlisted"
     FULL = "full"
@@ -65,7 +68,8 @@ class Settings:
     """What a project changes about selection. tiers: [tiers] globs. full_on_files: paths whose change selects every
     row. full_on_public_api: dirs where a public item (`public_item`, a -U0 diff line) added or removed selects every
     row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
-    or a quoted dir holding one below those roots."""
+    or a quoted dir holding one below those roots; a quoting file is a test of `kinds`, or of a pin_suffixes suffix
+    (a project whose tests no kind lists)."""
     functions: str = anchors.FUNCTIONS_DEFAULT
     architecture: str = ARCHITECTURE_DEFAULT
     tiers: tuple[str, ...] = ()
@@ -75,6 +79,7 @@ class Settings:
     public_item: str = PUB_ITEM
     pin_dirs: tuple[str, ...] = ()
     pin_roots: tuple[str, ...] = ()
+    pin_suffixes: tuple[str, ...] = ()
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
@@ -88,7 +93,7 @@ class Settings:
                    architecture=paths.get("architecture", ARCHITECTURE_DEFAULT), tiers=tuple(tier_globs(conf)),
                    kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
-                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"))
+                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), pin_suffixes=strs("pin_suffixes"))
 
 
 def tier_globs(conf: dict) -> list[str]:
@@ -106,6 +111,7 @@ class Row:
     status: str
     module: str
     acceptance: tuple[str, ...]
+    files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -131,7 +137,8 @@ def rows_of(text: str | None) -> dict[str, Row]:
     if text is None:
         return {}
     return {fid: Row(fid, r.status, fntable.bare(r.cell("module")),
-                     tuple(x for x in anchors.acceptance_items(r.cell("acceptance")) if x != "-"))
+                     tuple(x for x in anchors.acceptance_items(r.cell("acceptance")) if x != "-"),
+                     tuple(b for x in re.split(r"[;,]", r.cell("files")) if (b := fntable.bare(x)) not in ("", "-")))
             for fid, r in fntable.read(text).by_id().items()}
 
 
@@ -190,6 +197,8 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     for r in proven:
         if any(anchors.test_file(n) in paths for n in r.acceptance):
             picks.setdefault(r.id, Pick.DIRECT)
+        elif any(archmap.under(p, r.files) for p in paths):
+            picks.setdefault(r.id, Pick.FILES)
         elif r.module in closure:
             picks.setdefault(r.id, Pick.CLOSURE)
         elif r.module not in arch.modules:
@@ -236,7 +245,7 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
     pins = set()
     if settings.pin_dirs and paths:
         pins = {p for p in at.holders(pin_words(paths, settings.pin_roots), settings.pin_dirs)
-                if anchors.is_test(p, settings.kinds)}
+                if anchors.is_test(p, settings.kinds) or p.endswith(settings.pin_suffixes)}
 
     def proof(r: Row) -> list[str]:  # the acceptance cell in order, then the property file's ids
         ids = anchors.proof_tests(r.acceptance, anchors.row_property(r.id, r.acceptance, settings.kinds), at.read,

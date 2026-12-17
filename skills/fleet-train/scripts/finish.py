@@ -6,13 +6,15 @@ Last line: SUBMIT <rc>, GATES OK (FINISH_NO_SUBMIT=1) or NOT SUBMITTED <reason>.
 """
 from __future__ import annotations
 
-import argparse, os, posixpath, subprocess, sys, time
+import argparse, os, subprocess, sys, time
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cargo_slots  # noqa: E402
 import cargo_failures as cf  # noqa: E402
-import harness as h  # noqa: E402
+import harness as h  # noqa: E402  (puts overhaul-build's scripts on sys.path)
+import affected, anchors, archmap  # noqa: E401,E402  overhaul-build's one selector and its readers
 
 COMPILE_STAGES = ("clippy", "unit", "quality")  # the gate's train_stage marks
 TRAIN_WAIT = int(os.environ.get("FINISH_TRAIN_WAIT", "2700"))
@@ -61,36 +63,43 @@ def train_holds(events: list, row: str) -> bool:
     return not any(e.get("event") == "reject" and e.get("row") == row for e in events[marks[-1]:])
 
 
-def changed(cwd: Path, base: str) -> list:
-    names = h.git("diff", "--name-only", f"{base}...HEAD", cwd=cwd).stdout.split()
-    status = h.git("diff", "--name-status", f"{base}...HEAD", cwd=cwd).stdout.splitlines()
-    return sorted(set(names) | {ln.split("\t")[1] for ln in status if ln.startswith("R")})
+@dataclass(frozen=True)
+class Selection:
+    """What finish runs for HEAD over its merge-base with `base`: affected's test files and the unit and lint package
+    flags of its modules' crates; pkgs None is the whole workspace (a full selection, or a path naming no one crate)."""
+    tests: tuple[str, ...]
+    pkgs: str | None
+    reason: str
 
 
-def _parents(f: str):
-    p = posixpath.dirname(f)
-    while p:
-        yield p
-        p = posixpath.dirname(p)
+def selection(cwd: Path, base: str) -> Selection:
+    head = h.git("rev-parse", "HEAD", cwd=cwd).stdout.strip()
+    fork = h.git("merge-base", base, head, cwd=cwd).stdout.strip()
+    settings = h.select_settings()
+    a = affected.affected(cwd, fork, head, (), settings)
+    tests = tuple(sorted({anchors.test_file(n) for n in a.nodes}))
+    if a.full:
+        return Selection(tests, None, a.reason)
+    return Selection(tests, packages(a.modules, archmap.read(anchors.Tree(cwd, head).read(settings.architecture) or "")),
+                     a.reason)
 
 
-def pinned_tests(cwd: Path, files: list) -> list:
-    """Test files under pin_dirs quoting a changed source file, or a directory holding one (below a source root)."""
-    src = [f for f in files if h.in_src(f) and f.endswith(tuple(h.P["src_exts"]))]
-    roots = {d.rstrip("/") for d in h.P["src_dirs"]}
-    dirs = {d for f in src for d in _parents(f) if d not in roots}
-    quoted = [f'"{p}"' for p in src] + [f'"{d}"' for d in dirs] + [f'"{d}/"' for d in dirs]
-    out = []
-    for d in h.P["pin_dirs"]:
-        for t in sorted((cwd / d).rglob("*")) if (cwd / d).is_dir() else []:
-            if t.is_file() and t.suffix in h.P["src_exts"] and any(q in t.read_text(encoding="utf-8", errors="replace") for q in quoted):
-                out.append(t.relative_to(cwd).as_posix())
-    return out
-
-
-def scope_pkgs(files: list) -> str:
-    pk = {f"-p {h.CRATE}-{f.split('/')[1]}" if f.startswith("crates/") else f"-p {h.CRATE}"
-          for f in files if f.startswith(("crates/", "src/", "tests/"))}
+def packages(modules, arch: archmap.ArchMap) -> str | None:
+    """The -p flags of the modules' paths: crates/<c>/ is <CRATE>-<c>, src/ and tests/ the root package, other paths
+    none; None (the whole workspace) for an unknown module or a path that names no one crate."""
+    pk = set()
+    for name in modules:
+        if name not in arch.modules:
+            return None
+        for path in arch.modules[name].paths:
+            top, _, rest = path.strip("/").partition("/")
+            crate = rest.split("/")[0] if top == "crates" else ""
+            if any(c in f"{top}/{crate}" for c in "*?[") or (top == "crates" and not crate):
+                return None
+            if crate:
+                pk.add(f"-p {h.CRATE}-{crate}")
+            elif top in ("src", "tests"):
+                pk.add(f"-p {h.CRATE}")
     return " ".join(sorted(pk))
 
 
@@ -139,8 +148,9 @@ def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
     if bad := limits_problems(cwd, "origin/main"):
         raise NotSubmitted(f"size and rule limits: {bad[-600:]}")
     print("self-review x2, static and limits ok")
-    files = changed(cwd, "origin/main")
-    for t in sorted({t.split("::")[0] for t in tests} | set(pinned_tests(cwd, files))):
+    sel = selection(cwd, "origin/main")
+    print(f"selected {len(sel.tests)} test files ({sel.reason})")
+    for t in sorted({t.split("::")[0] for t in tests} | set(sel.tests)):
         if run(h.P["test_file"].replace("{file}", t).replace("{stem}", Path(t).stem), cwd, step(Path(t).stem), slots):
             raise NotSubmitted(f"test {t} red")
         print(f"test {t} ok")
@@ -148,7 +158,7 @@ def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
         raise NotSubmitted("shrink-only ratchets red")
     flag = h.P["scope_flag"] if scope == "crates" else ""
     if flag:
-        if not (pkgs := scope_pkgs(files)):
+        if (pkgs := flag if sel.pkgs is None else sel.pkgs) == "":
             return print("no crate touched: unit and lint skipped")
         if red := unit_red(h.P["unit"].replace(flag, pkgs), cwd, step("unit"), slots):
             raise NotSubmitted(f"unit tests: {red}")

@@ -25,7 +25,7 @@ sys.path.append(str(QS))
 SKILLS = QS.parents[1]
 
 import batch, cargo_failures as cf, desk, quarantine, rules_gate, rules_langs
-import fntable
+import affected, anchors, fntable  # overhaul-build's one selector, its tree reader, the FUNCTIONS reader
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -258,11 +258,11 @@ def parse_spec(text: str) -> dict:
     return rows
 
 
-def owner_tests(rows: dict, changed) -> list:
-    """Proven `rows`' tests on `changed` files (a planned row's are red by design)."""
-    changed = set(changed)
-    return sorted(t for r in rows.values() if r["status"] == "proven" for t in r["tests"]
-                  if changed & set(r["file_list"]) or t.split("::")[0] in changed)
+def select_settings() -> affected.Settings:
+    """The profile as affected's settings: pins are pin_dirs files of a src_exts suffix quoting a changed path below
+    src_dirs ("." is the whole tree)."""
+    return affected.Settings(pin_dirs=tuple(P["pin_dirs"]), pin_roots=tuple(d for d in P["src_dirs"] if d.strip("./")),
+                             pin_suffixes=tuple(P["src_exts"]))
 
 
 def main_spec() -> dict:
@@ -2474,7 +2474,7 @@ def pick_verdict(q: dict, base: str, cache: dict, slot: PickSlot | None = None, 
     return ""
 
 
-# Pick acceptance (`harness.py pick-accept`, on while <state>/pick-accept-on exists): each queued row's owner_tests on
+# Pick acceptance (`harness.py pick-accept`, on while <state>/pick-accept-on exists): each queued row's affected tests on
 # the desk, merged onto what the next pick sees. Never during acceptance (desk.pick_stop). pick_screen rejects a red
 # verdict while main's code equals its base; no verdict leaves the row to the gate.
 PICK_ACCEPT_ON = "pick-accept-on"
@@ -2504,14 +2504,29 @@ def pick_accept_base() -> str:
     return git("rev-parse", "main").stdout.strip()
 
 
+def pick_tests(base: str, merged: str) -> list:
+    """The test ids affected selects for merged over base, a whole-file node as its listed fns; a file no lister
+    reads is NoVerdict (the gate judges the row)."""
+    at, out = anchors.Tree(REPO, merged), set()
+    for n in affected.affected(REPO, base, merged, (), select_settings()).nodes:
+        try:
+            out |= {n} if "::" in n else {t.id for t in anchors.test_fns(n, at.read(n) or "", at.read)}
+        except anchors.ListerError as e:
+            raise NoVerdict(f"pick check: {e}") from None
+    return sorted(out)
+
+
 def pick_accept_check(q: dict, base: str, run=None) -> dict | None:
     """Row q's verdict on `base`; None on a conflict, a row already in base, or no verdict."""
     merged = merged_commit(base, q["sha"])
     if merged is None or git("merge-base", "--is-ancestor", q["sha"], base, check=False).returncode == 0:
         return None
-    files = git("diff", "--name-only", "--no-renames", base, merged).stdout.split()
     kr = known_red_tests()
-    tests = [t for t in owner_tests(parse_spec(git("show", f"{base}:{SPEC}").stdout), files) if t not in kr]
+    try:
+        tests = [t for t in pick_tests(base, merged) if t not in kr]
+    except NoVerdict as e:
+        event("pick_accept", row=q["row"], ok=None, why=str(e)[-200:], tests=0)
+        return None
     v, t0 = {"row": q["row"], "base": base, "ok": True, "fails": [], "tests": tests, "log": "", "secs": 0,
              "send_secs": 0}, now()
     if tests:
