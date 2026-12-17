@@ -66,6 +66,7 @@ LOADERS = {"import_module": 0, "__import__": 0, "run_module": 0, "run_path": 0, 
 NAMED = ("import_module", "__import__", "run_module")  # loaders whose argument is a module name, not a path
 # Third-party packages the engine may import (each guarded by an ImportError fallback): installed, never a file of
 # another skill or the harness. Decided by name because an installed package has no file in the skills folder.
+# This is the ONE declaration of the engine's third-party imports (no requirements file or pyproject exists here).
 THIRD_PARTY = frozenset({"psutil", "pytest"})
 EXPR_KINDS = ("path-write", "join", "direction")  # the findings whose text is the expression itself
 # (path, exact expression) not yet rewritten (N40): each entry absorbs one finding, so a second write in the same
