@@ -412,6 +412,66 @@ class TestRanking(unittest.TestCase):
         self.assertFalse(any("[purpose: " in ln for ln in lines))
 
 
+# Tagged items (a `tags:` line in the doc comment holds concept ids of vocabulary.toml, or a free word) beside untagged
+# decoys whose name or doc holds the query word itself. No tagged item's name, doc, signature or tag text holds the
+# synonym the tests search for.
+TAGGED = {
+    "tools/shapes.py": '"""Shape fitting."""\n\n\ndef fit_round(points):\n    """Best fit through the sample points.\n\n'
+                       '    tags: geometry.arc\n    """\n    return points\n\n\n'
+                       'def clamp_radius(r):\n    """Clamp the radius to the radius limit."""\n    return r\n\n\n'
+                       'def _hidden(points):\n    """A private helper.\n\n    tags: widget\n    """\n    return points\n\n\n'
+                       'def label_part(part):\n    """Name the part.\n\n    tags: widget\n    """\n    return part\n',
+    "crates/core/src/twist.rs": "/// Apply the angle to the part.\n///\n/// tags: math.transform.rotate\n"
+                                "pub fn twist_part(angle: f64) -> f64 {\n    angle\n}\n\n"
+                                "/// Spin the wheel of the toy.\npub fn spin_wheel() -> u8 {\n    1\n}\n",
+    "tools/snap.ts": "/**\n * Snap the node to the grid.\n * tags: geometry.distance\n */\n"
+                     "export function snapNode(node: number): number {\n  return node;\n}\n",
+}
+
+
+class TestTagsFind(Repo):
+    """`--find` reads each public item's `tags:` doc line and reaches it through vocabulary synonyms; a tag weighs
+    above a word of the item's name or doc."""
+
+    def setUp(self):
+        super().setUp()
+        for p, text in TAGGED.items():
+            put(self.repo / p, text)
+        index_api.write(self.repo, self.mods)
+
+    def find(self, text):
+        return index_api.find(str(self.repo), text, top=3)
+
+    def test_a_synonym_only_query_finds_the_tagged_item_in_the_top_three(self):
+        for query, name in (("radius", "fit_round"), ("spin", "twist_part"), ("nearest", "snapNode")):
+            with self.subTest(query=query):
+                got = self.find(query)
+                self.assertTrue(any(f" {name}(" in ln for ln in got), got)
+
+    def test_a_tag_outranks_the_query_word_in_a_name_or_doc(self):
+        self.assertIn(" fit_round(", self.find("radius")[0])  # clamp_radius holds the word twice, untagged
+        self.assertIn(" twist_part(", self.find("spin")[0])  # spin_wheel holds it in name and doc
+
+    def test_the_tags_ride_the_index_line_and_stay_out_of_the_doc(self):
+        tools = (self.repo / "spec/index/tools.md").read_text(encoding="utf-8")
+        self.assertIn("tools/shapes.py:4  pub fn fit_round(points)  // Best fit through the sample points.  "
+                      "[tags: geometry.arc]\n", tools)
+        self.assertIn("tools/snap.ts:5  pub fn snapNode(node: number) -> number  // Snap the node to the grid.  "
+                      "[tags: geometry.distance]\n", tools)
+        self.assertIn("fn _hidden(points)  // A private helper.\n", tools)  # a private item's tags are not read
+        core = (self.repo / "spec/index/core.md").read_text(encoding="utf-8")
+        self.assertIn("pub fn twist_part(angle: f64) -> f64  // Apply the angle to the part.  "
+                      "[tags: math.transform.rotate]\n", core)
+        rows = {m["label"]: m for _, m in index_api.index_lines(str(self.repo))}
+        self.assertEqual(rows["fit_round"]["tags"], "geometry.arc")
+        self.assertEqual(rows["fit_round"]["rest"], "(points)  // Best fit through the sample points.")
+        self.assertIsNone(rows["clamp_radius"]["tags"])
+
+    def test_a_free_word_tag_matches_its_typed_word(self):
+        self.assertIn(" label_part(", self.find("widget")[0])
+        self.assertFalse(any(" _hidden(" in ln for ln in self.find("widget")))
+
+
 class TestBriefs(Toy):
     def test_build_and_review_briefs_list_ranked_index_lines(self):
         repo = self.make_repo()
