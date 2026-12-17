@@ -53,7 +53,6 @@ import memcap  # beside this script: names a process memory cap hit in a red's r
 import priority  # beside this script: periodic gates run at NORMAL, above the builders
 
 BENCH = re.compile(r"^\s*BENCH\s+(\S+)\s+(\S+)\s+([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\b", re.M)
-LAND_MSG = re.compile(r"^(?:land|polish)\s+([A-Za-z0-9][A-Za-z0-9._-]*):")
 UNAVAILABLE = 75  # EX_TEMPFAIL: the gate could not run at all; not a code red
 UNAVAIL_MSG = re.compile(r"^ci: unavailable: (.+)$", re.M)
 # GitHub annotations on jobs that never started: billing, spending limit, a runner label it does not offer
@@ -107,8 +106,8 @@ def next_mid(lo: int, hi: int) -> int | None:
 
 def culprit_fid(message: str) -> str:
     """The function or fix id of a land.py commit subject (`land F012: proven`), else ''."""
-    m = LAND_MSG.match(message or "")
-    return m.group(1) if m else ""
+    m = land.LAND_MSG.match(message or "")  # the subjects' one home: their writer, land.py
+    return (m.group(1) or "") if m else ""
 
 
 def config_red(code: int, text: str) -> bool:

@@ -1,0 +1,120 @@
+{
+ "about": "Before/after FUNCTIONS texts and the proven moves between them (judge-files ownership 1, the fix-10 ruling). land.proven_moves reads every case; the harness's status_changes pins the same texts.",
+ "cases": [
+  {
+   "name": "a cell moved to proven",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | tests/acceptance/r1.rs::a |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n",
+   "merged": [],
+   "moves": [
+    [
+     "r1",
+     "to_proven"
+    ]
+   ]
+  },
+  {
+   "name": "a row added as proven",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | tests/acceptance/r1.rs::a |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | tests/acceptance/r1.rs::a |\n| r2 | proven | tests/acceptance/r2.rs::b |\n",
+   "merged": [],
+   "moves": [
+    [
+     "r2",
+     "added_proven"
+    ]
+   ]
+  },
+  {
+   "name": "a renamed proven row is an added row",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1b | proven | tests/acceptance/r1.rs::a |\n",
+   "merged": [],
+   "moves": [
+    [
+     "r1b",
+     "added_proven"
+    ]
+   ]
+  },
+  {
+   "name": "proven kept over a changed acceptance cell",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r2.rs::b |\n",
+   "merged": [],
+   "moves": [
+    [
+     "r1",
+     "kept_proven"
+    ]
+   ]
+  },
+  {
+   "name": "the same with planned written",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | tests/acceptance/r2.rs::b |\n",
+   "merged": [],
+   "moves": []
+  },
+  {
+   "name": "a demotion",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | tests/acceptance/r1.rs::a |\n",
+   "merged": [],
+   "moves": []
+  },
+  {
+   "name": "a deleted row",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n| r2 | planned | tests/acceptance/r2.rs::b |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r2 | planned | tests/acceptance/r2.rs::b |\n",
+   "merged": [],
+   "moves": []
+  },
+  {
+   "name": "a re-rendered table",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n",
+   "after": "| id    | status    | acceptance |\n|-------|-----------|---|\n| r1    | proven    | tests/acceptance/r1.rs::a |\n",
+   "merged": [],
+   "moves": []
+  },
+  {
+   "name": "a merge whose second parent holds the land commit",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | tests/acceptance/r1.rs::a |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n",
+   "merged": [
+    "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | tests/acceptance/r1.rs::a |\n"
+   ],
+   "moves": []
+  },
+  {
+   "name": "the escaped-pipe row edited to proven",
+   "before": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | f(\\|a\\| a) |\n",
+   "after": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven | f(\\|a\\| a) |\n",
+   "merged": [],
+   "moves": [
+    [
+     "r1",
+     "to_proven"
+    ]
+   ]
+  }
+ ],
+ "problems": [
+  {
+   "name": "a duplicate id",
+   "text": "| id | status | acceptance |\n|---|---|---|\n| r1 | planned | tests/acceptance/r1.rs::a |\n| r1 | proven | tests/acceptance/r1.rs::a |\n"
+  },
+  {
+   "name": "a short row",
+   "text": "| id | status | acceptance |\n|---|---|---|\n| r1 | proven |\n"
+  },
+  {
+   "name": "a decorated cell",
+   "text": "| id | status | acceptance |\n|---|---|---|\n| r1 | **proven** | tests/acceptance/r1.rs::a |\n"
+  },
+  {
+   "name": "a duplicated column",
+   "text": "| id | status | `status` |\n|---|---|---|\n| r1 | proven | x |\n"
+  }
+ ]
+}

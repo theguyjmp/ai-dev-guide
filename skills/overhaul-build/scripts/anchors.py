@@ -875,6 +875,28 @@ def git_checked(repo, *args) -> str:
     return p.stdout
 
 
+def show_at(repo, rev: str, path: str) -> str | None:
+    """`path`'s text at `rev`, None when the rev holds no such path (the one allowed absence); any other failure
+    (a bad rev, an unreadable object) raises AnchorsGitError."""
+    if not git_checked(repo, "ls-tree", "--name-only", rev, "--", path).strip():
+        return None
+    return git_checked(repo, "show", f"{rev}:{path}")
+
+
+def toml_at(repo, rev: str, path: str) -> dict:
+    """A TOML file at `rev`, {} when absent; JudgeConfigError when it does not parse (never read as {})."""
+    text = show_at(repo, rev, path)
+    try:
+        return tomllib.loads(text) if text is not None else {}
+    except tomllib.TOMLDecodeError as e:
+        raise JudgeConfigError(f"{path} at {rev}: {e}") from e
+
+
+def functions_at(repo, rev: str) -> str:
+    """The FUNCTIONS path `[paths] functions` of overhaul.toml at `rev` names (default spec/FUNCTIONS.md)."""
+    return str((toml_at(repo, rev, "overhaul.toml").get("paths") or {}).get("functions") or "spec/FUNCTIONS.md")
+
+
 def shrink_entry(line: str) -> tuple[str, int] | None:
     """(key, count) of a shrink-only list's `key count` line (no line ending), None for a comment or any other line:
     the one parser of the grammar (harness.list_entry delegates here)."""

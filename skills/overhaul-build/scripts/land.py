@@ -61,6 +61,8 @@ import sys
 import threading
 import time
 import tomllib
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import PurePosixPath
 
 import anchors  # beside this script
@@ -317,6 +319,154 @@ def commit_status(repo, main, fpath, fid, message):
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
     return new
+
+
+# ---- one writer of `proven` (judge-files ownership 1, the fix-10 ruling): land subjects and the move check ---------
+
+FID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+# a land.py subject; group 1 its fid, if any (periodic.culprit_fid reads it)
+LAND_MSG = re.compile(rf"^(?:(?:land|polish)\s+({FID})|reprove):")
+LAND_SUBJECT = re.compile(
+    rf"^(?:land (?P<lfid>{FID}): (?:(?P<proven>proven)|(?P<held>held \([^)]*\))|(?P<lmerge>(?:merge|stack) .+))"
+    rf"|polish (?P<pfid>{FID}): (?:(?P<polish>regenerate INDEX)|(?P<pmerge>merge .+))"
+    rf"|reprove: proven (?P<rids>{FID}(?: {FID})*)(?: \(evidence [^)]+\))?)"
+    rf"(?:; proven (?P<ids>{FID}(?: {FID})*))?$")
+
+
+class LandKind(StrEnum):
+    """The shapes of land.py's commit subjects. Every kind but MERGE is a tip shape: the last commit of a landing's
+    main update, proving the rows it names; a MERGE proves nothing and passes only below such a tip."""
+    PROVEN = "proven"  # land <fid>: proven[; proven <ids>]
+    HELD = "held"  # land <fid>: held (<reason>)[; proven <ids>]
+    POLISH = "polish"  # polish <fid>: regenerate INDEX[; proven <ids>]
+    REPROVE = "reprove"  # reprove: proven <ids>[ (evidence <file>)]
+    MERGE = "merge"  # land <fid>: merge|stack ..., polish <fid>: merge ...
+
+
+@dataclass(frozen=True)
+class LandSubject:
+    kind: LandKind
+    fid: str | None
+    proven: frozenset[str]  # the rows this commit may move to `proven`
+
+
+def land_subject(subject: str) -> LandSubject | None:
+    """The one typed parser of land.py's subjects (periodic, held_rows and hand_proven read it), None for any other."""
+    m = LAND_SUBJECT.match(subject or "")
+    if not m:
+        return None
+    if m["lmerge"] or m["pmerge"]:
+        return LandSubject(LandKind.MERGE, m["lfid"] or m["pfid"], frozenset())
+    ids = frozenset((m["ids"] or "").split()) | frozenset((m["rids"] or "").split())
+    if m["rids"]:
+        return LandSubject(LandKind.REPROVE, None, ids)
+    if m["polish"]:
+        return LandSubject(LandKind.POLISH, m["pfid"], ids)
+    kind = LandKind.PROVEN if m["proven"] else LandKind.HELD
+    return LandSubject(kind, m["lfid"], ids | ({m["lfid"]} if kind is LandKind.PROVEN else set()))
+
+
+class MoveWhy(StrEnum):
+    TO_PROVEN = "to_proven"  # a status cell moved to `proven`
+    ADDED_PROVEN = "added_proven"  # a row added as `proven` (a renamed id is an added row)
+    KEPT_PROVEN = "kept_proven"  # `proven` kept over an acceptance cell that changed: tests that never ran
+
+
+@dataclass(frozen=True)
+class ProvenMove:
+    row: str
+    why: MoveWhy
+
+
+def _fn_rows(text: str | None) -> dict[str, fntable.FnRow]:
+    """{id: row} of a FUNCTIONS text (None: no such file, no rows); FnTableError on any table problem."""
+    return {} if text is None else fntable.read(text).by_id()
+
+
+def _moves(before: dict, after: dict) -> dict[str, MoveWhy]:
+    out = {}
+    for fid, r in after.items():
+        b = before.get(fid)
+        if r.status != "proven" or (b is not None and b.status == "proven"
+                                    and b.cell("acceptance") == r.cell("acceptance")):
+            continue
+        out[fid] = MoveWhy.ADDED_PROVEN if b is None else \
+            MoveWhy.KEPT_PROVEN if b.status == "proven" else MoveWhy.TO_PROVEN
+    return out
+
+
+def proven_moves(before: str | None, after: str | None, merged=()) -> tuple[ProvenMove, ...]:
+    """The rows a FUNCTIONS change moves to `proven` (read through fntable only; FnTableError on any problem in any
+    text: fail closed). `merged`: a merge commit's other parents' texts; a move holds only against every parent (a
+    cell `proven` in any parent is a carried land commit, no move). A demotion, a deleted row and a re-render are no
+    move. None: no such file."""
+    rows = _fn_rows(after)
+    moves = _moves(_fn_rows(before), rows)
+    for other in merged:
+        theirs = _moves(_fn_rows(other), rows)
+        moves = {f: w for f, w in moves.items() if f in theirs}
+    return tuple(ProvenMove(f, w) for f, w in moves.items())
+
+
+def _named(subject: LandSubject | None) -> frozenset[str]:
+    return subject.proven if subject and subject.kind is not LandKind.MERGE else frozenset()
+
+
+def _commit_moves(repo, sha: str, parents: list[str]) -> tuple[ProvenMove, ...]:
+    """A commit's moves against every parent (the root against no file), FUNCTIONS at its own overhaul.toml's path."""
+    fpath = anchors.functions_at(repo, sha)
+    texts = [anchors.show_at(repo, p, fpath) for p in parents] or [None]
+    return proven_moves(texts[0], anchors.show_at(repo, sha, fpath), texts[1:])
+
+
+def hand_proven(repo, old: str, new: str, writer: str) -> list[str]:
+    """One line per refused `proven` move in the main update old..new (old empty or zeros: from the root). Only
+    land.py's tip commit (`writer` == "land") may move rows, exactly those its subject names; a land subject on any
+    other commit, a MERGE tip and every KEPT_PROVEN are refused; then the net check over old..new. AnchorsGitError,
+    JudgeConfigError or FnTableError on a failure: fail closed."""
+    whole = not old or not old.strip("0")
+    lines = anchors.git_checked(repo, "rev-list", "--reverse", "--parents", new if whole else f"{old}..{new}")
+    commits = [line.split() for line in lines.splitlines() if line.strip()]
+    tip = commits[-1][0] if commits else ""
+    out = []
+    for sha, *parents in commits:
+        subject = land_subject(anchors.git_checked(repo, "log", "-1", "--format=%s", sha).strip())
+        own_tip = writer == "land" and sha == tip and subject is not None and subject.kind is not LandKind.MERGE
+        if subject and writer != "land":
+            out.append(f"{sha[:12]}: a land subject on a {writer} commit")
+        elif subject and not own_tip and subject.kind is not LandKind.MERGE:
+            out.append(f"{sha[:12]}: a land subject below land.py's tip")
+        elif subject and sha == tip and subject.kind is LandKind.MERGE:
+            out.append(f"{sha[:12]}: a merge is no landing's tip")
+        moved = _commit_moves(repo, sha, parents)
+        named = _named(subject) if own_tip else frozenset()
+        exact = {m.row for m in moved if m.why is not MoveWhy.KEPT_PROVEN} == named
+        out += [f"{sha[:12]} {m.row}: {m.why.value} by {writer}" for m in moved
+                if m.why is MoveWhy.KEPT_PROVEN or not exact or m.row not in named]
+    tip_named = _named(land_subject(anchors.git_checked(repo, "log", "-1", "--format=%s", tip).strip())) \
+        if tip and writer == "land" else frozenset()
+    fpath = anchors.functions_at(repo, new)
+    net = proven_moves(None if whole else anchors.show_at(repo, old, fpath), anchors.show_at(repo, new, fpath))
+    out += [f"net {m.row}: {m.why.value} that no land tip names" for m in net
+            if m.why is not MoveWhy.KEPT_PROVEN and m.row not in tip_named]
+    return out
+
+
+def hand_proven_main(argv) -> int:
+    """`land.py --hand-proven OLD NEW --writer W --repo R`: exit 1 with the refused moves, 2 on a failure."""
+    ap = argparse.ArgumentParser(description="refuse a main update that moves a row to proven by hand")
+    ap.add_argument("--hand-proven", nargs=2, metavar=("OLD", "NEW"), required=True)
+    ap.add_argument("--writer", required=True)
+    ap.add_argument("--repo", default=".")
+    a = ap.parse_args(argv)
+    try:
+        bad = hand_proven(a.repo, *a.hand_proven, a.writer)
+    except (anchors.AnchorsGitError, anchors.JudgeConfigError, fntable.FnTableError) as e:
+        print(f"overhaul guard: cannot judge proven moves: {e}", file=sys.stderr)
+        return 2
+    for line in bad:
+        print(f"overhaul guard: {line}", file=sys.stderr)
+    return 1 if bad else 0
 
 
 # ---- commands -------------------------------------------------------------------------------------------------------
@@ -1323,6 +1473,8 @@ def proc_mem_gb(repo):
 
 
 def main(argv=None):
+    if "--hand-proven" in (sys.argv[1:] if argv is None else argv):  # the guard's call: no lock, no landing
+        return hand_proven_main(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--fn", required=True, dest="fid")
