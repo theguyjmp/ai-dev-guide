@@ -214,5 +214,15 @@ class VerdictTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(empty, "dash", "index.html")))
 
 
+class HeldView(unittest.TestCase):
+    def test_a_held_row_shows_held_never_proven_and_is_not_counted_proven(self):
+        rows = [{"id": "F1", "status": "planned"}, {"id": "F2", "status": "proven"}]
+        state = {"functions": {"F1": {"status": "held", "held_why": "inputs"}, "F2": {"status": "proven"}}}
+        view = vd.function_view(rows, state)
+        self.assertEqual([v["status"] for v in view], ["held", "proven"])
+        self.assertIn("held", vd.STATUSES)
+        self.assertEqual(sum(v["status"] == "proven" for v in view), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -67,7 +67,7 @@ except ImportError:  # Python < 3.11
 
 UTC = dt.timezone.utc
 CHECKS = ("test", "lint", "dup", "cycles", "entry_lint")
-STATUSES = ("planned", "building", "review", "landing", "proven", "needs-plan")
+STATUSES = ("planned", "building", "review", "landing", "held", "proven", "needs-plan")  # held: landed, not proven
 ACTIVE = ("building", "review", "landing")
 MAX_REDS = 5
 RATE_WINDOW_H = 3.0

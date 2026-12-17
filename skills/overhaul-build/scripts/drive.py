@@ -960,7 +960,7 @@ class Driver(mainred.MainRed):
                 rec["status"] = "building"
                 continue
             if f.status == "proven":
-                rec["status"] = "proven"
+                rec["status"] = f.status  # the cell land.py wrote: drive copies it, never decides proven
             elif rec["status"] in IN_FLIGHT or (stage and rec["status"] == "planned"):
                 self.resume_mark(f.id, rec, stage or rec["status"])  # a previous drive stopped mid-flight
             rec.pop("blocked_on", None)  # its dependency fix died with the previous drive
@@ -2633,7 +2633,7 @@ class Driver(mainred.MainRed):
         if job.proc.returncode == 0 and not job.timed_out:  # land.py's outcome is in state.json: adopt it, never assume
             rec = (self.disk_state().get("functions") or {}).get(fid) or {}
             if rec.get("status") == land_mod.PROVEN:
-                self.set(fid, status=land_mod.PROVEN, last_reason="")
+                self.set(fid, status=rec["status"], last_reason="")  # land.py's apply_outcome wrote it
                 self.say(f"landed {fid}")
                 self.record_proven()
             else:  # landed, not proven: never rebuilt, not proven for any count

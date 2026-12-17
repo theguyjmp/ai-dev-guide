@@ -5,9 +5,11 @@ proves it in its land commit; `--reprove` proves a held row on main by a run, ne
 stand-in) and its FUNCTIONS has the files column plan_validate requires.
 Run from the scripts dir:  py -3 -m unittest tests.test_land_gate
 """
+import ast
 import inspect
 import json
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -15,6 +17,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import land  # noqa: E402
 from tests.test_land import ACCEPTANCE, LAND, PY, PYTEST_LITE, _force_remove, git, toy, write  # noqa: E402
 
@@ -175,6 +178,57 @@ class GateTest(unittest.TestCase):
     def test_commit_status_is_gone_and_set_status_needs_a_status(self):
         self.assertFalse(hasattr(land, "commit_status"))
         self.assertIs(inspect.signature(land.set_status).parameters["status"].default, inspect.Parameter.empty)
+
+
+def proven_writes(path):
+    """`<x>["status"] = <proven>`, `status=<proven>` and `{"status": <proven>}` outside apply_outcome, where
+    <proven> is the literal "proven" or a name or attribute PROVEN: (line, function) each."""
+    tree = ast.parse(pathlib.Path(path).read_text(encoding="utf-8"))
+
+    def proven(v):
+        return (isinstance(v, ast.Constant) and v.value == "proven") or \
+            (isinstance(v, ast.Name) and v.id == "PROVEN") or (isinstance(v, ast.Attribute) and v.attr == "PROVEN")
+
+    def status(k):
+        return isinstance(k, ast.Constant) and k.value == "status"
+
+    out = []
+
+    def walk(node, fn):
+        fn = node.name if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn
+        hit = (isinstance(node, ast.Assign) and proven(node.value) and any(
+            isinstance(t, ast.Subscript) and status(t.slice) for t in node.targets)) or \
+            (isinstance(node, ast.Call) and any(k.arg == "status" and proven(k.value) for k in node.keywords)) or \
+            (isinstance(node, ast.Dict) and any(status(k) and proven(v) for k, v in zip(node.keys, node.values)))
+        if hit and fn != "apply_outcome":
+            out.append((node.lineno, fn))
+        for child in ast.iter_child_nodes(node):
+            walk(child, fn)
+    walk(tree, "")
+    return out
+
+
+class OneWriterTest(unittest.TestCase):
+    """judge-files J1 (the fix-10 ruling, judge5 P3-1): `proven` reaches state.json only through apply_outcome, which
+    takes a LandOutcome; HeldWhy (anchors.py) is the one StrEnum with an INPUTS member (N26)."""
+
+    def test_no_proven_status_write_outside_apply_outcome(self):
+        for name in ("land.py", "drive.py"):
+            with self.subTest(name=name):
+                self.assertEqual(proven_writes(os.path.join(SCRIPTS, name)), [])
+
+    def test_no_second_strenum_with_an_inputs_member(self):
+        hits = []
+        for path in sorted(pathlib.Path(SCRIPTS).glob("*.py")):
+            if path.name == "anchors.py":
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ClassDef) and any(getattr(b, "id", getattr(b, "attr", "")) == "StrEnum"
+                                                          for b in node.bases) and any(
+                        isinstance(s, ast.Assign) and any(getattr(t, "id", "") == "INPUTS" for t in s.targets)
+                        for s in node.body):
+                    hits.append(f"{path.name}:{node.lineno} {node.name}")
+        self.assertEqual(hits, [])
 
 
 if __name__ == "__main__":

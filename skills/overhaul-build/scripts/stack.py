@@ -13,6 +13,10 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import land  # PROVEN and HELD: the row states land.py writes
+
+LANDED = (land.PROVEN, land.HELD)  # a landed row: `held` is landed (never rebuilt), not proven
+
 RESET = "stack_reset"
 
 
@@ -125,11 +129,11 @@ def check(drv) -> bool:
         hit = None
         for fid, rec in recs.items():
             on = rec.get("stacked_on")
-            if not on or rec.get("status") in ("planned", "proven", "needs-plan"):
+            if not on or rec.get("status") in ("planned", "needs-plan", *LANDED):
                 continue
             for d in on:
                 st = recs.get(d, {}).get("status")
-                if st not in ("landing", "proven"):
+                if st not in ("landing", *LANDED):
                     hit = (fid, d, f"is {st}" if st else "is gone")
                     break
             if hit:
@@ -148,7 +152,7 @@ def landable(drv, fid: str) -> bool:
     if not on:
         return True
     recs = drv.st["functions"]
-    if any(recs.get(d, {}).get("status") != "proven" for d in on):
+    if any(recs.get(d, {}).get("status") not in LANDED for d in on):  # a held dep ends the wait (judge4 P2-2)
         return False
     for d, sha in on.items():
         if _git(drv.repo, "merge-base", "--is-ancestor", sha, drv.main).returncode != 0:

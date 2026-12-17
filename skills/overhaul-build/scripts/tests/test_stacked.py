@@ -159,6 +159,26 @@ class TestStackedLand(StackedToy):
         self.assertEqual(resets, [("F2", "dep F1 is planned"), ("F3", "dep F2 is planned")])
         self.assertFalse(stack.check(drv))
 
+    def test_a_held_dep_is_landed_never_a_reset_and_its_dependents_never_relaunch(self):
+        """A dep that landed `held` (judge-files J1): its stacked row is not reset, its queued row may land (the
+        land regates it on the new main, judge4 P2-2), and a held row is never launched again."""
+        drv = self.driver()
+        self.branch("F1", "src/alpha/f1.py", "def run():\n    return 'F1'\n")
+        recs = drv.st["functions"]
+        recs["F1"]["status"] = "landing"
+        self.started(drv, "F2")
+        self.reviewed(drv, "F2")
+        git(self.repo, "merge", "-q", "--no-ff", "-m", "land F1: held (inputs)", "fn/F1")
+        recs["F1"].update(status="held", held_why="inputs", held_names=["toml:commands.test"])
+        self.assertFalse(stack.check(drv))
+        self.assertEqual(recs["F2"]["status"], "landing")
+        self.assertTrue(stack.landable(drv, "F2"))
+        self.assertFalse(stack.stackable(drv, "F1"))  # no new row stacks on a held one: it waits for proven
+        with self.no_spawn(drv):
+            drv.launch()
+        self.assertNotIn("F1", drv.jobs)
+        self.assertEqual(recs["F1"]["status"], "held")
+
     def test_dep_landed_another_branch_resets_at_land(self):
         drv = self.driver()
         self.branch("F1", "src/alpha/f1.py", "def run():\n    return 'F1'\n")
