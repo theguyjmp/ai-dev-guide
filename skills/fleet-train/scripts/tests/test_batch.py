@@ -255,5 +255,58 @@ class Batches(Fixture):
         self.assertEqual(got, {"core": (1, 1, 2), "design": (1, 0, 1)})
 
 
+class Settings(unittest.TestCase):
+    """One test per Config setting a project lane relies on (M6-batch): the lane passes plain dicts and float seconds."""
+
+    @staticmethod
+    def pool(tasks, flying=(), done=(), held=(), names=("core",)):
+        return B.Pool(tuple(names), lambda r: "core", tuple(tasks), frozenset(flying), frozenset(done), frozenset(held))
+
+    def test_held_as_names_the_reason_a_held_row_rolls_with(self):
+        for cfg, why in ((B.Config(size=2), "held"), (B.Config(size=2, held_as="parked"), "parked"),
+                         (B.Config.read({"size": 2, "held_as": "parked"}), "parked")):
+            teams = {"core": {"n": 1, "rows": ["A", "B"], "opened": 0.0, "rolled": {}}}
+            events = B.admit(teams, self.pool(["A", "B"], held=["A"]), ["B"], cfg, 2, 10.0)
+            self.assertEqual(teams["core"]["rolled"], {"A": why})
+            self.assertEqual(events[0], ("batch_rolled", {"team": "core", "n": 1, "row": "A", "reason": why}))
+
+    def test_zero_hours_is_no_hourly_cap(self):
+        rec = {"n": 1, "rows": ["A", "B"], "opened": 0.0, "rolled": {}}
+        pool = self.pool(["A", "B"])
+        self.assertTrue(B.due(rec, pool, 1.0, 3600.0))
+        self.assertFalse(B.due(rec, pool, 0, 10 ** 9))
+        self.assertTrue(B.due(rec, self.pool([], done=["A", "B"]), 0, 1.0))  # settled still ends it
+        self.assertEqual(B.Config.read({"hours": 0}).hours, 0)
+
+    def test_claimed_first_leads_a_new_batch_with_claimed_rows(self):
+        pool = self.pool(["A", "B", "C"], flying=["C"])
+        self.assertEqual(B.pick_rows("core", pool, ["A", "B", "C"], 2), ["A", "B"])
+        self.assertEqual(B.pick_rows("core", pool, ["A", "B", "C"], 2, claimed_first=True), ["C", "A"])
+        self.assertTrue(B.Config.read({"claimed_first": True}).claimed_first)
+        teams = {}
+        B.admit(teams, pool, ["A", "B", "C"], B.Config(size=2, claimed_first=True), 2, 0.0)
+        self.assertEqual(teams["core"]["rows"], ["C", "A"])
+
+    def test_ranked_may_be_lazy_and_is_called_once_and_only_when_needed(self):
+        calls = []
+        rank = lambda: calls.append(1) or ["A", "B"]  # noqa: E731
+        cfg, teams = B.Config(size=2), {}
+        B.admit(teams, self.pool(["A", "B"], names=("core", "ui")), rank, cfg, 2, 0.0)
+        self.assertEqual((teams["core"]["rows"], len(calls)), (["A", "B"], 1))  # two teams, one call
+        B.admit(teams, self.pool(["A", "B"]), rank, cfg, 2, 10.0)  # open batch, no free slot: no ranking
+        self.assertEqual(len(calls), 1)
+        B.admit({}, self.pool([]), rank, cfg, 2, 10.0)  # nothing to add: no ranking
+        self.assertEqual(len(calls), 1)
+
+    def test_free_slots_has_open_and_totals(self):
+        rec = {"n": 1, "rows": ["A", "B", "C"], "opened": 0.0, "rolled": {"C": "held"}}
+        pool = self.pool(["D"], done=["A"], held=["E"])
+        self.assertEqual(B.free_slots(rec, pool, 3), 2)
+        self.assertEqual(B.free_slots(rec, pool, 1), 0)
+        self.assertTrue(B.has_open("core", pool))
+        self.assertFalse(B.has_open("core", pool, skip=["D"]))
+        self.assertEqual(B.totals([B.Progress("a", 1, 1, 2, 0), B.Progress("b", 1, 2, 3, 0)]), (3, 5))
+
+
 if __name__ == "__main__":
     unittest.main()
