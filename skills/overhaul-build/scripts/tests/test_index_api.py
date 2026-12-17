@@ -778,7 +778,8 @@ class TestFind(unittest.TestCase):
         got = self.found("klaxon")
         self.assertEqual(got[str(play)].matched, (index_api.Match("klaxon", vocab.Via.TYPED, index_api.On.TAG),))
         got = self.found("earcon")  # a synonym of the record's concept audio.chime, whose label is "chime"
-        self.assertEqual(got[str(play)].matched, (index_api.Match("chime", vocab.Via.SYNONYM, index_api.On.TAG),))
+        self.assertEqual(got[str(play)].matched, (index_api.Match("chime", vocab.Via.SYNONYM, index_api.On.TAG),
+                                                  index_api.Match("audio", vocab.Via.BROADER, index_api.On.TAG)))
 
     def test_json_shape(self):
         code, out = self.cli("rotate", "--json")

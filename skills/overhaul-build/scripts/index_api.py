@@ -25,21 +25,32 @@ tags (spec/tags/) attach by id and re-attach by hash after a rename.
                                          exit 1 when the committed files differ from a fresh generation, or when
                                          overhaul.toml's `[index] repo` key changed against commit REV
     py -3 index_api.py [repo] --pairs N  print the N strongest duplicate pairs of the tree (threshold tuning)
-    py -3 index_api.py [repo] --find "<purpose words>" [--top 25]
-                                         print the index lines most related to the words, best first
+    py -3 index_api.py [repo]... --find "<purpose words>" [--repo KEY]... [--top 25] [--json]
+                                         print the index lines of the repos (each named by its `[index] repo`
+                                         key; --repo narrows them) most related to the words, best first: the
+                                         words expanded through the vocabulary (vocab.py) and met in names,
+                                         purpose words and tags (spec/tags/); --json prints id, path, line, kind,
+                                         signature, doc, score and the matched words (word, via, on)
 """
 import ast
 import hashlib
+import json
 import math
 import os
 import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, Protocol
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_src  # noqa: E402
+
+if TYPE_CHECKING:
+    import vocab  # vocab imports index_api: typing only
 
 INDEX_DIR = "spec/index"
 SUMMARY = "spec/INDEX.md"
@@ -1034,30 +1045,150 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
             "writing a function; a new helper whose job an indexed one does is a review FAIL (C05)")
 
 
-# ---- ranking for the briefs and for --find ----
-def rank(entries, text, top=40):
-    """The lines of entries ([(line, token set, name token set)]) most related to text, by IDF-weighted overlap of
-    tokens, a word of the item's own name counting twice; ties keep entry order. Only entries sharing at least one
-    word are listed."""
-    want = set(words(text))
-    n = max(1, len(entries))
-    df = Counter(w for _, ws, _ in entries for w in ws)
-    scored = []
-    for k, (line, ws, name) in enumerate(entries):
-        s = sum(math.log(1 + n / (1 + df[w])) * (2 if w in name else 1) for w in ws & want)
-        if s > 0:
-            scored.append((-s, k, line))
-    scored.sort(key=lambda x: (x[0], x[1]))
-    return [line for _, _, line in scored[:top]]
-
-
-def ranked(items, text, top=40):
-    """The INDEX lines of items most related to text (a row and its acceptance test), by their purpose tokens."""
-    return rank([(line_of(it), set(purpose(it)), set(words(label(it)))) for it in items], text, top)
-
-
+# ---- search: entries, expansion, ranking, --find (function-tags section 7) ----
 INDEX_LINE = re.compile(r"^(?P<path>\S+):(?P<line>\d+)  (?P<vis>pub )?(?P<kind>trait fn|\w+) "
                         rf"(?P<label>{LABEL.pattern}(?:#\d+)?)(?P<rest>.*)$")  # line_of; label: the id's label
+DOC_SEP = "  // "  # line_of: the signature and return, then the first doc line
+
+
+class SearchError(ValueError):
+    """A search refused: the message names the repo or key and why."""
+
+
+class On(StrEnum):
+    """Where a query word met an entry: its name, its other INDEX line words, or its tags."""
+    NAME = "name"
+    PURPOSE = "purpose"
+    TAG = "tag"
+
+
+class Tagged(Protocol):
+    """What search reads of a tag record (tags.TagRecord, the one owner: TG4): vocabulary ids and free words."""
+    id: ItemId
+    categories: tuple[str, ...]
+    concepts: tuple[str, ...]
+    words: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One searchable item: its INDEX line and the words a query can meet, by where they come from. `id` is None
+    only for a repo with no `[index] repo` key (text output needs no id; JSON and tags do)."""
+    id: ItemId | None
+    text: str  # the INDEX line
+    path: str
+    line: int
+    kind: str
+    signature: str
+    doc: str
+    name: frozenset[str]
+    purpose: frozenset[str]
+    tags: frozenset[str]
+
+    @property
+    def tokens(self) -> frozenset[str]:
+        return self.name | self.purpose | self.tags
+
+    def on(self, word: str) -> On:
+        return On.NAME if word in self.name else On.PURPOSE if word in self.purpose else On.TAG
+
+
+@dataclass(frozen=True)
+class Match:
+    word: str  # the entry's word the query reached
+    via: "vocab.Via"
+    on: On
+
+
+@dataclass(frozen=True)
+class Found:
+    entry: Entry
+    score: float
+    matched: tuple[Match, ...]  # best weight first, then the word
+
+    def json(self) -> dict:
+        """The `--find --json` row (codesearch's `find` returns the same)."""
+        e = self.entry
+        return {"id": str(e.id), "path": e.path, "line": e.line, "kind": e.kind, "signature": e.signature,
+                "doc": e.doc, "score": round(self.score, 4),
+                "matched": [{"word": m.word, "via": m.via.value, "on": m.on.value} for m in self.matched]}
+
+
+@dataclass(frozen=True)
+class Source:
+    """A repo search serves: its `[index] repo` key (None: none set yet) and its checkout."""
+    key: str | None
+    root: str
+
+
+@dataclass(frozen=True)
+class Search:
+    found: tuple[Found, ...]  # best first
+    gaps: tuple[str, ...]  # query words no served vocabulary holds, searched as typed
+
+
+def tag_words(record: Tagged, vocabulary: "vocab.Vocabulary") -> frozenset[str]:
+    """The searchable words of a record: its category and concept labels' words and its free words. Synonyms are
+    never copied in (expansion is at query time); an id the vocabulary lacks adds nothing (tags.check refuses it)."""
+    labels = [vocabulary.concepts[c].label for c in (*record.categories, *record.concepts) if c in vocabulary.concepts]
+    return frozenset(words(" ".join([*labels, *record.words])))
+
+
+def _entry(key, text, path, line, kind, lab, signature, doc, purpose_words, records, vocabulary):
+    iid = ItemId.parse(f"{key}:{path}:{lab}") if key is not None else None
+    rec = records.get(iid) if iid is not None else None
+    if rec is not None and vocabulary is None:
+        raise ValueError(f"tag record {iid} needs the vocabulary that labels its concept ids")
+    tags = tag_words(rec, vocabulary) if rec is not None else frozenset()
+    return Entry(iid, text, path, line, kind, signature, doc, frozenset(words(lab.split("#")[0])),
+                 frozenset(purpose_words), tags)
+
+
+def entries(items_or_lines, records: Mapping[ItemId, Tagged], vocabulary, key: str | None) -> list[Entry]:
+    """The one entries builder every ranking reads: parsed items (ranked: the briefs' helpers) or `index_lines`
+    pairs (find: the committed INDEX), each joined by id to its tag record in `records`."""
+    out = []
+    for row in items_or_lines:
+        if isinstance(row, dict):
+            sig = f"{row['sig'] or ''}{' -> ' + row['ret'] if row['ret'] else ''}"
+            out.append(_entry(key, line_of(row), row["path"], row["line"], row["kind"], label(row), sig, row["doc"],
+                              purpose(row), records, vocabulary))
+        else:
+            text, m = row
+            sig, _, doc = m["rest"].partition(DOC_SEP)
+            out.append(_entry(key, text, m["path"], int(m["line"]), m["kind"], m["label"], sig, doc,
+                              words(m["rest"]), records, vocabulary))
+    return out
+
+
+def rank(groups, top=40) -> list[Found]:
+    """The entries most related to a query, best first: groups are (expansion, entries) pairs, each repo's entries
+    with its own vocabulary's expansion. A shared word scores idf x its expansion weight, twice on a name word;
+    document frequency spans every group. Ties keep entry order; only entries sharing a word are listed."""
+    every = [e for _, es in groups for e in es]
+    n = max(1, len(every))
+    df = Counter(w for e in every for w in e.tokens)
+    scored = []
+    for exp, es in groups:
+        for e in es:
+            hits = [(w, exp.hits[w]) for w in sorted(e.tokens) if w in exp.hits]  # sorted: one float sum order
+            if not hits:
+                continue
+            s = sum(math.log(1 + n / (1 + df[w])) * h.weight * (2 if w in e.name else 1) for w, h in hits)
+            matched = tuple(Match(w, h.via, e.on(w)) for w, h in sorted(hits, key=lambda x: (-x[1].weight, x[0])))
+            scored.append(Found(e, s, matched))
+    order = sorted(range(len(scored)), key=lambda k: (-scored[k].score, k))
+    return [scored[k] for k in order[:top]]
+
+
+def ranked(items, text, top=40, *, records=None, vocabulary=None, key=None):
+    """The INDEX lines of items most related to text (a row and its acceptance test) by their purpose words and,
+    given `records` (keyed by id, so `key` names the repo), their tags. Without a vocabulary the words are matched
+    as typed: no synonym reaches them."""
+    import vocab  # vocab imports index_api: imported where used
+    v = vocabulary if vocabulary is not None else vocab.build({})
+    es = entries(items, records or {}, vocabulary, key)
+    return [f.entry.text for f in rank([(vocab.expand(words(text), v), es)], top)]
 
 
 def index_lines(repo):
@@ -1069,37 +1200,112 @@ def index_lines(repo):
     return out
 
 
+def tag_records(root, key) -> Mapping[ItemId, Tagged]:
+    """{id: record} of the repo's committed sidecars (spec/tags/)."""
+    # SEAM(TG4): tags.read(root) once tags.py lands; no sidecar exists before then (TG11 writes the first).
+    return {}
+
+
+def trace(kind: str, **fields) -> None:
+    """Emit a search-side trace event (`search`, `vocab_gap`) for T5's report."""
+    # SEAM(TG6): tracelog.emit(<trace>, tracelog.typed(Kind(kind), ...)) once Kind.SEARCH and VOCAB_GAP land.
+    return None
+
+
+def sources(roots) -> tuple[Source, ...]:
+    """The repos a search serves, each with its `[index] repo` key."""
+    return tuple(Source(repo_key(r), str(r)) for r in roots)
+
+
+def search(served, text, top=25, repos=()) -> Search:
+    """The served repos' INDEX entries (their committed INDEX files and tag sidecars) most related to text, its
+    words expanded through each repo's vocabulary. `repos` (keys) narrows the served set; none means every repo.
+    Emits a `search` event and a `vocab_gap` event per gap word."""
+    import vocab  # vocab imports index_api: imported where used
+    keys = [s.key for s in served if s.key is not None]
+    if len(set(keys)) < len(keys):
+        raise SearchError(f"two served repos share one key ({', '.join(keys)}): their ids would collide")
+    for k in repos:
+        if k not in keys:
+            raise SearchError(f"repo {k!r} is not served (served: {', '.join(keys) or 'no keyed repo'})")
+    chosen = [s for s in served if not repos or s.key in repos]
+    query, groups, gaps = words(text), [], None
+    for s in chosen:
+        v = vocab.load(s.root)
+        exp = vocab.expand(query, v)
+        recs = tag_records(s.root, s.key) if s.key is not None else {}
+        groups.append((exp, entries(index_lines(s.root), recs, v, s.key)))
+        gaps = set(exp.gaps) if gaps is None else gaps & set(exp.gaps)
+    gap = tuple(w for w in dict.fromkeys(query) if w in (gaps or set()))
+    found = tuple(rank(groups, top))
+    trace("search", query=text, repos=tuple(s.key for s in chosen), hits=len(found))
+    for w in gap:
+        trace("vocab_gap", word=w, query=text)
+    return Search(found, gap)
+
+
 def find(repo, text, top=25):
-    """The committed INDEX lines most related to text. Reads the generated files, not the source (a full parse takes
-    about 30 s on a large tree), so a line's tokens are those of its name, signature and first doc line."""
-    entries = [(ln, set(words(m["rest"])), set(words(m["label"]))) for ln, m in index_lines(repo)]
-    return rank(entries, text, top)
+    """The committed INDEX lines of one repo most related to text. Reads the generated files and sidecars, not the
+    source (a full parse takes about 30 s on a large tree)."""
+    return [f.entry.text for f in search(sources([repo]), text, top).found]
+
+
+def find_cli(roots, argv):
+    """`--find "<words>" [--repo <key>]... [--top N] [--json]` over the repos at roots: exit 0 with the hits, 1
+    with why the search was refused."""
+    top = int(argv[argv.index("--top") + 1]) if "--top" in argv else 25
+    repos = tuple(argv[k + 1] for k, a in enumerate(argv) if a == "--repo")
+    try:
+        served = sources(roots)
+        if "--json" in argv and (keyless := [s.root for s in served if s.key is None]):
+            raise SearchError(f"no `[index] repo` key in overhaul.toml of {', '.join(keyless)}: ids need it")
+        result = search(served, argv[argv.index("--find") + 1], top, repos)
+    except (ValueError, OSError) as e:  # SearchError, IdError, a malformed overhaul.toml or vocabulary
+        print(f"find refused: {e}")
+        return 1
+    if "--json" in argv:
+        print(json.dumps([f.json() for f in result.found], indent=1))
+    else:
+        print("\n".join(f.entry.text for f in result.found) or "no index line shares a word with the search")
+    return 0
+
+
+def repo_key(repo):
+    """The `[index] repo` key of overhaul.toml in repo's working tree, or None."""
+    import anchors  # the one TOML reader (index_api stays a leaf for its importers)
+    path = os.path.join(repo, "overhaul.toml")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        return (anchors.parse_toml(fh.read(), "overhaul.toml").get("index") or {}).get("repo")
 
 
 def base_key_problem(repo, base):
     """key_change of overhaul.toml's `[index] repo` from commit `base` to the working tree, or why it cannot be read
     (the CLI's `--check --base`)."""
     import anchors  # the CLI only: the one TOML reader at a rev (index_api stays a leaf for its importers)
-    path, head = os.path.join(repo, "overhaul.toml"), None
     try:
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as fh:
-                head = fh.read()
         old = (anchors.toml_at(repo, base, "overhaul.toml").get("index") or {}).get("repo")
-        new = (anchors.parse_toml(head, "overhaul.toml").get("index") or {}).get("repo")
+        new = repo_key(repo)
     except (OSError, anchors.AnchorsGitError, anchors.JudgeConfigError) as e:
         return f"cannot read [index] repo against {base}: {e}"
     return key_change(old, new)
 
 
+def _roots(argv):
+    """The leading repo paths of argv ('.' when none) and the options after them."""
+    n = next((k for k, a in enumerate(argv) if a.startswith("--")), len(argv))
+    return argv[:n] or ["."], argv[n:]
+
+
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
-    repo = argv.pop(0) if argv and not argv[0].startswith("--") else "."
+    roots, argv = _roots(list(sys.argv[1:] if argv is None else argv))
     if "--find" in argv:
-        top = int(argv[argv.index("--top") + 1]) if "--top" in argv else 25
-        lines = find(repo, argv[argv.index("--find") + 1], top)
-        print("\n".join(lines) if lines else "no index line shares a word with the search")
-        return 0
+        return find_cli(roots, argv)
+    if len(roots) > 1:
+        print(f"index_api: only --find takes more than one repo ({', '.join(roots)})")
+        return 2
+    repo = roots[0]
     import land  # the CLI only: land.py's ARCHITECTURE parser, one copy
     apath = os.path.join(repo, "spec", "ARCHITECTURE.md")
     with open(apath, encoding="utf-8") as fh:
