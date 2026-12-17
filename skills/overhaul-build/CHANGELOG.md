@@ -16,6 +16,11 @@ one reader) lists the shared modules the skill imports, and fails a partial inst
 shrinks and a stale entry fails. `codewatch.pin(skills_root, skills, home)` copies the named skills' scripts folders
 (no tests) into `<home>/state/pins/<content id>/<skill>/scripts`, so the bootstrap resolves inside the pin. legacy/
 (tick_fleet.py, verdict_fleet.py, run and imported by nothing) is deleted, and remote.py's `SHIP_SKIP` entry with it.
+`codewatch.kit_layout(skills_root, skills, home)` is the one kit layout for every host (N40): `{kit path: source}`
+as `<skill>/scripts/...`, tests, caches and the home's state left out; `pin` copies it, fleet-train desk.py sends it
+to the second machine, and a cloud bundle reuses it later. `ALLOW` is keyed by (file, exact expression), each entry
+absorbing one finding, so a second path write in an allowed file fails. Not yet read by the keep-check: `joinpath`,
+`expanduser` and f-string paths (a later small addition).
 Tests: test_skill_lint, test_codewatch.
 
 ## Test kinds as data, row classes and the lister's kind dispatch, 2026-12-16

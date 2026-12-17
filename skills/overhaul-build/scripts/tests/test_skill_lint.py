@@ -14,7 +14,8 @@ import skill_lint  # noqa: E402
 from testcheck import check, done  # noqa: E402
 
 SKILLS = SCRIPTS.parents[1]  # this checkout's skills folder, laid out as check_skills.py installs it
-TODAY = frozenset({("overhaul-build/scripts/tests/test_codewatch.py", "path-write")})  # ALLOW when it landed
+CW_TEST = "overhaul-build/scripts/tests/test_codewatch.py"
+TODAY = frozenset({(CW_TEST, "sys.path.insert(0, str(self.dir))")})  # ALLOW when it landed, re-keyed by N40
 SHARED = skill_lint.SHARED  # the shared skill's folder name, from its one owner
 REQ = "Requires: the overhaul-build skill installed beside this one; scripts/ import its `fntable.py`."
 BOOT = 'sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))\n'
@@ -83,10 +84,25 @@ with tempfile.TemporaryDirectory() as d:
     check("--code exits 1 and prints the requirements line", run.returncode == 1 and REQ in run.stdout, run.stdout[-400:])
 
     real = skill_lint.ALLOW
-    skill_lint.ALLOW = real | {("x/scripts/gone.py", "path-write")}
+    skill_lint.ALLOW = real | {("x/scripts/gone.py", "sys.path.insert(0, qs)")}
     stale = [f for f in skill_lint.keep_check(root) if f.kind == "stale-allow"]
     skill_lint.ALLOW = real
     check("an allow-list entry that matches nothing is itself a finding", "x/scripts/gone.py" in [f.path for f in stale], stale)
+
+with tempfile.TemporaryDirectory() as d:  # N40: ALLOW is keyed by (file, exact expression), never by file
+    root = Path(d) / "skills"
+    layout(root)
+    planted = root / CW_TEST
+    planted.parent.mkdir(parents=True)
+    allowed = (SKILLS / CW_TEST).read_text(encoding="utf-8")
+    planted.write_text(allowed + "sys.path.insert(0, str(Path.home()))\n", encoding="utf-8")
+    got = [f.text for f in skill_lint.keep_check(root) if f.path == CW_TEST]
+    check("a second path write in test_codewatch.py fails; its allowed one passes",
+          got == ["sys.path.insert(0, str(Path.home()))"], got)
+    planted.write_text(allowed + "sys.path.insert(0, str(self.dir))\n", encoding="utf-8")
+    got = [f.text for f in skill_lint.keep_check(root) if f.path == CW_TEST]
+    check("an allowed expression written a second time fails: an entry absorbs one write",
+          got == ["sys.path.insert(0, str(self.dir))"], got)
 
 check("the allow-list only shrinks: every entry was there when it landed", skill_lint.ALLOW <= TODAY, skill_lint.ALLOW - TODAY)
 req = skill_lint.requires(SKILLS / "devping")

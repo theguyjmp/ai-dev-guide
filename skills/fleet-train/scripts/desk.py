@@ -45,6 +45,7 @@ CONF = load_conf(os.environ, Path(os.environ.get("HARNESS_HOME", str(Path(__file
 HOST, ROOT, ENV = CONF.host, CONF.root, CONF.env
 LEASE, PROJECT = CONF.lease, CONF.project
 KIT = ROOT + "\\desk-kit"
+ACCEPT = "py -3 -u " + Path(__file__).resolve().parents[1].name + "\\scripts\\desk.py accept --rid %1"  # from the kit root
 RREPO = ROOT + "\\repo.git"
 ON = "desk-on"
 MAX_UNITS = 12  # place() tries 2^n splits
@@ -125,10 +126,11 @@ def send(h, sha: str) -> str:
     return err
 
 
-def kit_files(h) -> list:
-    """Every module beside the harness and the stack profile: the desk runs this same code."""
+def kit_files(h) -> dict:
+    """{kit path: source}: this code in the one kit layout (codewatch.kit_layout, N40), harness.toml at the root."""
+    import codewatch
     toml = h.HOME / "harness.toml"
-    return sorted(Path(h.__file__).resolve().parent.glob("*.py")) + ([toml] if toml.exists() else [])
+    return codewatch.kit_layout(h.SKILLS, h.kit_skills(), h.HOME) | ({toml.name: toml} if toml.exists() else {})
 
 
 def runner_scripts(h) -> dict:
@@ -137,7 +139,7 @@ def runner_scripts(h) -> dict:
                                                            "HARNESS_WT": ROOT + "\\vh"}.items()))
     return {
         "run.cmd": f"@echo off\r\n{ENV}\r\n{env}cd /d {KIT}\r\n"
-                   f"{leased('py -3 -u desk.py accept --rid %1')} > runs\\%1.out 2>&1\r\n",
+                   f"{leased(ACCEPT)} > runs\\%1.out 2>&1\r\n",
         "start.ps1": "param($rid)\r\n" f"$k = '{KIT}'\r\n"
                      "Remove-Item \"$k\\runs\\$rid.result.json\" -ErrorAction SilentlyContinue\r\n"
                      "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
@@ -165,18 +167,23 @@ def lease_refusal(h) -> str:
     return "desk lease: " + ((r.stdout or r.stderr).strip().splitlines() or [f"exit {r.returncode}"])[0][:300]
 
 
+def in_kit(rel: str) -> str:
+    return KIT + "\\" + rel.replace("/", "\\")
+
+
 def kit(h) -> str:
     """The kit into <ROOT>\\desk-kit when it changed. "" or why not."""
     local = h.ST / "desk" / "kit"
     local.mkdir(parents=True, exist_ok=True)
     for name, text in runner_scripts(h).items():
         (local / name).write_text(text, encoding="utf-8", newline="")
-    files = kit_files(h) + sorted(local.iterdir())
-    sig = hashlib.sha1(b"".join(p.name.encode() + p.read_bytes() for p in files) + f"{HOST}|{KIT}".encode()).hexdigest()
+    files = sorted({**kit_files(h), **{p.name: p for p in local.iterdir()}}.items())
+    sig = hashlib.sha1(b"".join(rel.encode() + p.read_bytes() for rel, p in files) + f"{HOST}|{KIT}".encode()).hexdigest()
     if h.load(KIT_SIG, {}).get("sig") == sig:
         return ""
-    ssh(h, f"mkdir {KIT}\\runs {KIT}\\state 2>nul & echo ok")
-    bad = [p.name for p in files if not scp(h, p, f"{KIT}\\{p.name}")]
+    dirs = sorted({"runs", "state"} | {rel.rpartition("/")[0] for rel, _ in files} - {""})
+    ssh(h, "mkdir " + " ".join(map(in_kit, dirs)) + " 2>nul & echo ok")
+    bad = [rel for rel, p in files if not scp(h, p, in_kit(rel))]
     if bad:
         return "kit scp failed: " + " ".join(bad)
     h.save(KIT_SIG, {"sig": sig})

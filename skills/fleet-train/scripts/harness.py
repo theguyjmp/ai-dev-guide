@@ -22,6 +22,7 @@ from queue import SimpleQueue
 
 QS = Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"
 sys.path.append(str(QS))
+SKILLS = QS.parents[1]
 
 import batch, cargo_failures as cf, desk, quarantine, rules_gate, rules_langs
 import fntable
@@ -2791,10 +2792,15 @@ def append_note(text: str, at: datetime | None = None) -> Path:
     return path
 
 
-def cmd_pin(a):
-    import codewatch, skill_lint
+def kit_skills() -> list:  # this skill and its Requires: skills, in every kit (N40)
+    import skill_lint
     here = Path(__file__).resolve().parents[1]
-    print(codewatch.pin(here.parent, [here.name, *skill_lint.requires(here).skills], HOME).as_posix())
+    return [here.name, *skill_lint.requires(here).skills]
+
+
+def cmd_pin(a):
+    import codewatch
+    print(codewatch.pin(SKILLS, kit_skills(), HOME).as_posix())
 
 
 def cmd_note(a):

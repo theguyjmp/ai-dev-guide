@@ -30,6 +30,7 @@ SHA = "abc123def4567890"
 
 sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
 from testcheck import check, run_tests  # noqa: E402
+from skill_lint import SHARED  # noqa: E402
 
 
 def fake_h(red_local=(), par_secs=0.0):
@@ -259,7 +260,7 @@ def test_desk_side_and_kit():
     check("desk side: runs its unit with its solo set", calls == [([T[3]], [T[3]])])
     check("desk side: result written with fails, head and log", on_disk == res and res["fails"] == [T[3]]
           and res["head"] == SHA and "local log" in res["log"], res)
-    names = {p.name for p in desk.kit_files(h)}
+    names = {p.name for p in desk.kit_files(h).values()}
     tree = ast.parse((HERE / "harness.py").read_text(encoding="utf-8"))
     local = {a.name + ".py" for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
              if (HERE / (a.name + ".py")).exists()}
@@ -267,11 +268,12 @@ def test_desk_side_and_kit():
           local - names)
     kit_dir = TMP / "kit-alone"  # the kit loads on its own, as on the desk (a module it lacks crashes every unit)
     kit_dir.mkdir(exist_ok=True)
-    for p in desk.kit_files(h):
-        shutil.copyfile(p, kit_dir / p.name)
+    for rel, p in desk.kit_files(h).items():
+        (kit_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(p, kit_dir / rel)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "HARNESS_"))}
     env.update(HARNESS_HOME=str(kit_dir), HARNESS_REPO=str(TMP / "repo"), HARNESS_WT=str(TMP / "wt"))
-    r = subprocess.run([sys.executable, "-E", "-s", "desk.py", "--help"], cwd=kit_dir, env=env, capture_output=True,
+    r = subprocess.run([sys.executable, "-E", "-s", "fleet-train/scripts/desk.py", "--help"], cwd=kit_dir, env=env, capture_output=True,
                        text=True, timeout=120)
     check("kit loads on its own: desk.py runs from a copy of the kit alone", r.returncode == 0,
           (r.stdout + r.stderr)[-400:])
@@ -283,6 +285,50 @@ def test_desk_side_and_kit():
     os.environ.pop("HARNESS_CRATE")
     import remote
     check("remote.py takes the second machine's config from desk.py", remote.HOST is desk.HOST and remote.ROOT is desk.ROOT)
+
+
+def test_kit_is_one_skills_folder():
+    """N40: the desk kit is the one skills-folder layout (codewatch.kit_layout): desk.py accept, run on a second machine
+    from the kit alone, imports harness.py and the engine beside it."""
+    kit = TMP / "second-machine" / "desk-kit"
+
+    def scp(h_, src, dst, timeout=600):  # the transport as a local copy: the kit lands where the desk would hold it
+        Path(dst.replace("\\", "/")).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst.replace("\\", "/"))
+        return True
+    real = desk.ssh, desk.scp, desk.KIT
+    desk.ssh, desk.scp, desk.KIT = (lambda h_, cmd, timeout=180: SimpleNamespace(stdout="ok", stderr="", returncode=0)), \
+        scp, str(kit)
+    h.save(desk.KIT_SIG, {})
+    try:
+        why, run_cmd = desk.kit(h), desk.runner_scripts(h)["run.cmd"]
+    finally:
+        desk.ssh, desk.scp, desk.KIT = real
+        h.save(desk.KIT_SIG, {})
+    check("the kit is a skills folder: fleet-train's scripts beside the engine's, none flat at the kit root",
+          why == "" and (kit / "fleet-train" / "scripts" / "harness.py").is_file()
+          and (kit / SHARED / "scripts" / "fntable.py").is_file() and not (kit / "harness.py").exists(), why)
+    check("run.cmd starts desk.py from the kit's fleet-train scripts", "fleet-train\\scripts\\desk.py accept --rid %1" in run_cmd,
+          run_cmd)
+    repo = kit.parent / "repo"  # the desk's mirror: one commit to check out
+    repo.mkdir()
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty",
+                                  "-m", "c"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    (kit / "runs").mkdir(exist_ok=True)
+    (kit / "runs" / "g-9.json").write_text(json.dumps({"rid": "g-9", "sha": sha, "op": "cmd", "cmds": ["git rev-parse HEAD"],
+                                                       "timeout": 120, "first_fail": True}), "utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "HARNESS_"))}
+    env.update(HARNESS_HOME=str(kit), HARNESS_REPO=str(repo), HARNESS_WT=str(kit.parent / "vh"))
+    r = subprocess.run([sys.executable, "-E", "-s", "fleet-train/scripts/desk.py", "accept", "--rid", "g-9"], cwd=kit,
+                       env=env, capture_output=True, text=True, timeout=300)
+    out = kit / "runs" / "g-9.result.json"
+    res = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else {}
+    check("desk.py accept runs from the kit alone: harness.py and the engine import, the result is written",
+          r.returncode == 0 and res.get("head") == sha and not res.get("error")
+          and [x["rc"] for x in res.get("runs", [])] == [0] and sha in res["runs"][0]["out"],
+          ((r.stdout + r.stderr)[-400:], res.get("error", "")[-200:]))
 
 
 def test_kit_resend():

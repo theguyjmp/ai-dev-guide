@@ -18,7 +18,8 @@ It fails on:
   - a Path or os.path join whose literal parts name overhaul-build, unless it is the bootstrap's path;
   - code importing a shared module its SKILL.md `Requires:` line does not list, and a partial install: a skill or
     module that line names is missing from the skills folder (the line is printed).
-ALLOW holds path-finders still to delete; it only shrinks, and an entry that matches nothing fails.
+ALLOW holds path-finders still to delete, keyed by (file, exact expression) (N40); it only shrinks, and an entry
+that matches nothing fails.
   py -3 skill_lint.py --code <skills folder>   exit 1 on any finding
 """
 from __future__ import annotations
@@ -55,8 +56,11 @@ BOOT = (SHARED, "scripts")  # the bootstrap's target, relative to the skills fol
 REQUIRES = re.compile(r"^Requires:.*$", re.M)
 REQ_SKILL = re.compile(r"\bthe ([\w-]+) skill\b")
 REQ_MODULE = re.compile(r"`(\w+)\.py`")
-ALLOW: frozenset[tuple[str, str]] = frozenset({  # (path, kind) not yet rewritten; only shrinks
-    ("overhaul-build/scripts/tests/test_codewatch.py", "path-write"),  # puts its planted module folder on sys.path
+EXPR_KINDS = ("path-write", "join")  # the findings whose text is the expression itself
+# (path, exact expression) not yet rewritten (N40): each entry absorbs one finding, so a second write in the same
+# file, even the same expression again, fails. Only shrinks.
+ALLOW: frozenset[tuple[str, str]] = frozenset({
+    ("overhaul-build/scripts/tests/test_codewatch.py", "sys.path.insert(0, str(self.dir))"),  # its planted module folder
 })
 
 
@@ -229,9 +233,13 @@ def keep_check(root: Path) -> list[Finding]:
             f"{m}.py" for m in req.modules if m not in shared]
         if missing:
             found.append(Finding(f"{skill.name}/SKILL.md", 0, "partial-install", f"missing {', '.join(missing)}; {req.line}"))
-    hits = {(f.path, f.kind) for f in found}
-    return [f for f in found if (f.path, f.kind) not in ALLOW] + [
-        Finding(p, 0, "stale-allow", f"ALLOW entry ({p}, {k}) matches nothing: delete it") for p, k in sorted(ALLOW - hits)]
+    unused, kept = set(ALLOW), []
+    for f in found:
+        if f.kind in EXPR_KINDS and (f.path, f.text) in unused:
+            unused.discard((f.path, f.text))
+        else:
+            kept.append(f)
+    return kept + [Finding(p, 0, "stale-allow", f"ALLOW entry ({p}, {e}) matches nothing: delete it") for p, e in sorted(unused)]
 
 
 def main():

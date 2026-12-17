@@ -6,8 +6,10 @@
   sys.modules under `roots`. A loop re-takes it each round (Watch), so a module it imports at call time joins on the
   round it loads, with the content it loaded, and only a later change to it counts.
 - `changed` holds a restart back while any watched module fails to parse (an install still writing files).
-- `pin` copies the code a check runs into a skills folder keyed by its content id, so the check re-enters from a
-  copy that a skill sync mid-check never changes and the one bootstrap resolves inside it (M3d).
+- `kit_layout` is the one kit layout for every host (N40): named skills' scripts as a skills folder
+  (`<skill>/scripts/...`, the engine beside fleet-train), so the one bootstrap resolves inside any copy of it.
+  `pin` copies it into a folder keyed by its content id, so a check re-enters from a copy that a skill sync mid-check
+  never changes (M3d); fleet-train desk.py sends it to a second machine; a cloud bundle reuses it (M3c).
 - A code manifest (`CodeFile` records, `manifest`/`read_manifest`) lists what a process installed elsewhere runs: a
   RESIDENT file it loads once and keeps, a PER_USE file it reads again at each use.
 Callers: drive.py records its Watch in the drive lock (drivelock.record_code); land.py and plan_land.py started under
@@ -101,27 +103,40 @@ class Watch:
         return changed(born, stamp(born))
 
 
-PIN_SKIP = frozenset({"tests", "__pycache__"})  # never part of the code a check runs
+PIN_SKIP = frozenset({"tests", "__pycache__"})  # never part of the code a kit runs
+
+
+def kit_layout(skills_root: Path, skills, home: Path) -> dict[str, Path]:
+    """The one kit layout (N40): {posix path in the kit: source file} for each named skill's scripts folder as
+    `<skill>/scripts/...`, tests and caches left out, and `<home>/state` (pins included) when a home lies inside a
+    scripts folder: state is never code. A named skill with no scripts folder is a partial install."""
+    root, state = Path(skills_root), (Path(home) / "state").resolve()
+    out: dict[str, Path] = {}
+    for skill in skills:
+        src = root / skill / "scripts"
+        if not src.is_dir():
+            raise FileNotFoundError(f"no {skill}/scripts in {root}: a partial install (see its SKILL.md Requires: line)")
+        for folder, dirs, files in os.walk(src):
+            dirs[:] = sorted(d for d in dirs if d not in PIN_SKIP and (Path(folder) / d).resolve() != state)
+            for name in sorted(files):
+                f = Path(folder) / name
+                out[f"{skill}/scripts/{f.relative_to(src).as_posix()}"] = f
+    return out
 
 
 def pin(skills_root: Path, skills, home: Path) -> Path:
-    """The pinned skills folder `<home>/state/pins/<id>/`: each named skill's scripts folder copied in the skills-folder
-    layout (`<id>/<skill>/scripts`), tests and caches left out, so the one bootstrap resolves inside the pin. `<id>` is
-    the content id over every copied file's path and bytes, taken from the copy: a sync mid-copy pins what was copied,
-    and the same files reuse one folder."""
-    root, state = Path(skills_root), (Path(home) / "state").resolve()
-    pins = state / "pins"
+    """The pinned skills folder `<home>/state/pins/<id>/`: kit_layout copied, so the one bootstrap resolves inside the
+    pin. `<id>` is the content id over every copied file's path and bytes, taken from the copy: a sync mid-copy pins
+    what was copied, and the same files reuse one folder."""
+    pins = (Path(home) / "state").resolve() / "pins"
+    pins.mkdir(parents=True, exist_ok=True)
+    files = kit_layout(skills_root, skills, home)
     tmp = pins / f".new-{os.getpid()}-{time.monotonic_ns()}"
-
-    def skip(folder, names):  # a home inside a copied folder: its state (the pins included) is never code
-        return [n for n in names if n in PIN_SKIP or (Path(folder) / n).resolve() == state]
     try:
-        for skill in skills:
-            src = root / skill / "scripts"
-            if not src.is_dir():
-                raise FileNotFoundError(f"no {skill}/scripts in {root}: a partial install (see its SKILL.md Requires: line)")
-            shutil.copytree(src, tmp / skill / "scripts", ignore=skip)
-        ids = stamp(f for f in tmp.rglob("*") if f.is_file())
+        for rel, src in files.items():
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, tmp / rel)
+        ids = stamp(tmp / rel for rel in files)
         dst = pins / code_id(f"{f.relative_to(tmp).as_posix()}:{cid}" for f, cid in ids.items())
         try:
             tmp.rename(dst)

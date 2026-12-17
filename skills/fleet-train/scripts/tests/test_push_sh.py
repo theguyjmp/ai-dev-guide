@@ -14,6 +14,7 @@ BASH = shutil.which("bash") or "bash"  # PATH order: on Windows Git bash, not Sy
 
 sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts"))
 from testcheck import check, done  # noqa: E402
+from skill_lint import SHARED  # noqa: E402  (the engine skill's folder name, from its one owner)
 
 
 def git(d, *a) -> str:
@@ -25,7 +26,7 @@ with tempfile.TemporaryDirectory() as d:
     d = Path(d)
     skills, repo, home = d / "skills", d / "repo", d / "home"
     kit = skills / "fleet-train" / "scripts"  # a skills folder laid out as check_skills.py installs it
-    for skill in ("fleet-train", "overhaul-build"):
+    for skill in ("fleet-train", SHARED):
         shutil.copytree(SCRIPTS.parents[1] / skill / "scripts", skills / skill / "scripts",
                         ignore=shutil.ignore_patterns("tests", "__pycache__"))
         shutil.copy(SCRIPTS.parents[1] / skill / "SKILL.md", skills / skill / "SKILL.md")
@@ -115,7 +116,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # the pin is a skills folder: the pinned push imports overhaul-build code through the one bootstrap, inside the pin
     work("h", "h\n")
-    shared = skills / "overhaul-build" / "scripts" / "fntable.py"
+    shared = skills / SHARED / "scripts" / "fntable.py"
     real_shared = shared.read_bytes()
     (kit / "finish.py").write_text(
         "import sys\nfrom pathlib import Path\n"
