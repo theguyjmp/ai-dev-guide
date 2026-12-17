@@ -138,9 +138,9 @@ def free_slot(claims) -> int:
 
 
 def deps_on_origin(origin_rows, rows, queue):
-    """Sessions branch from origin/cloud-base: claimable when every dep is proven there or queued (stacked)."""
+    """Sessions branch from origin/cloud-base: deps are read there, queued ones stacked."""
     queued = {q["row"] for q in queue}
-    return lambda r: all(origin_rows.get(d, {}).get("status") == "proven" or d in queued for d in rows[r]["deps"])
+    return lambda r: h.startable(rows[r], origin_rows, queued)
 
 
 def cmd_assign(a):

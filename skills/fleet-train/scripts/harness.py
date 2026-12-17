@@ -312,13 +312,20 @@ def held_rows() -> set:
 SETTLED = ("proven", "deferred")  # statuses a row never leaves: nothing left to build
 
 
+def startable(row, source, queued) -> bool:
+    import stack
+    deps = stack.states(row["deps"], lambda d: stack.dep_state(source.get(d, {}).get("status"), d in queued))
+    return stack.buildable(deps, stack.StackMode.REVIEWED)
+
+
 def ready_rows(rows, claims, queue, attempts, pri, held) -> list:
-    """Rows startable by dependencies (not settled, held or in flight), best first."""
+    """Rows startable by dependencies (open, not held or in flight), best first."""
+    import stack
     busy = {c["row"] for c in claims.values()} | landing_ids(queue) | held
     queued = {q["row"] for q in queue}
     b = blockers(rows)
-    out = [r["id"] for r in rows.values() if r["status"] not in SETTLED and r["id"] not in busy
-           and all(rows[d]["status"] == "proven" or d in queued for d in r["deps"])]
+    out = [r["id"] for r in rows.values() if stack.open_row(r["status"]) and r["id"] not in busy
+           and startable(r, rows, queued)]
     stacked = lambda i: sum(1 for d in rows[i]["deps"] if d in queued)
     out.sort(key=lambda i: (i not in pri, attempts.get(i, 0) >= 3, stacked(i) > 0, -b[i], attempts.get(i, 0), i))
     return out
