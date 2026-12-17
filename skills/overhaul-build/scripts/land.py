@@ -469,6 +469,85 @@ def hand_proven_main(argv) -> int:
     return 1 if bad else 0
 
 
+# ---- the landing's outcome (judge-files J1, the fix-8 and fix-9 rulings): typed, one writer of row states ----------
+
+PROVEN, PLANNED, HELD = "proven", "planned", "held"  # HELD: landed, not proven (not proven for every count)
+
+
+@dataclass(frozen=True)
+class RowState:
+    status: str  # PROVEN, PLANNED or HELD
+    held_why: anchors.HeldWhy | None = None  # set exactly when HELD
+    names: tuple[str, ...] = ()  # the inputs (INPUTS) or `<id>: <why>` (NO_VERDICT) behind a held state
+
+
+@dataclass(frozen=True)
+class RowLanding:
+    """One row's landing: the judge's verdict and whether its proof tests ran and passed, by id."""
+    call: anchors.JudgeCall
+    ran: anchors.RanCall
+
+    @property
+    def row(self) -> str:
+        return self.call.row
+
+    @property
+    def state(self) -> RowState:
+        """The one rule (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is proven;
+        NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held INPUTS; UNCHANGED but not PASSED is held NO_VERDICT."""
+        verdict = self.call.verdict
+        if verdict is anchors.Judge.NO_PROOF_TEST:
+            return RowState(PLANNED)
+        if verdict in (anchors.Judge.INPUTS, anchors.Judge.UNKNOWN):
+            return RowState(HELD, anchors.HeldWhy.INPUTS, tuple(sorted(self.call.inputs)))
+        if self.ran.verdict is anchors.Ran.PASSED:
+            return RowState(PROVEN)
+        return RowState(HELD, anchors.HeldWhy.NO_VERDICT,
+                        tuple(f"{i}: {why.value if why else 'fail'}" for i, why in self.ran.ids))
+
+
+@dataclass(frozen=True)
+class LandOutcome:
+    sha: str
+    rows: tuple[RowLanding, ...]  # the landing's own row (none for a polish or --reprove) and every held row
+
+
+def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
+    """Write a landing's row states into state.json's record: the one writer of `proven` and `held` there. It takes
+    only a LandOutcome, so no `proven` is written without a RanCall; proven_history counts proven rows only."""
+    for landing in outcome.rows:
+        rs = landing.state
+        entry = state["functions"].setdefault(landing.row, {"status": PLANNED, "attempts": 0})
+        entry["status"] = rs.status
+        if rs.status == HELD:
+            entry.update(held_why=rs.held_why.value, held_names=list(rs.names))
+        else:
+            entry.pop("held_why", None)
+            entry.pop("held_names", None)
+    if any(landing.state.status == PROVEN for landing in outcome.rows):
+        state["proven_history"].append([now_iso(), sum(e.get("status") == PROVEN for e in state["functions"].values())])
+    return state
+
+
+def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUNCTIONS_DEFAULT) -> frozenset[str]:
+    """The rows landed `held` (the one reader): a planned cell whose state.json record is `held`, or, with no record
+    (state.json is untracked), whose newest land subject on main since the plan commit is a HELD one."""
+    plan = anchors.plan_commit(repo, main, fpath)
+    out = set()
+    for fid, row in rows.items():
+        if row["status"] == PROVEN:
+            continue
+        rec = state["functions"].get(fid)
+        if rec is not None:
+            out.update([fid] if rec.get("status") == HELD else [])
+            continue
+        span = f"{plan}..{main}" if plan else main
+        log = anchors.git_checked(repo, "log", "--format=%s", "-E", f"--grep=^land {re.escape(fid)}:", span)
+        subjects = [s for s in map(land_subject, log.splitlines()) if s and s.fid == fid and s.kind is not LandKind.MERGE]
+        out.update([fid] if subjects and subjects[0].kind is LandKind.HELD else [])
+    return frozenset(out)
+
+
 # ---- commands -------------------------------------------------------------------------------------------------------
 
 def passes(cmd, code):

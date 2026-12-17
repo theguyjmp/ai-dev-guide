@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import posixpath
 import re
 import subprocess
@@ -33,6 +34,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import MappingProxyType
 
@@ -51,14 +53,12 @@ def git(repo, *args):
 
 
 def plan_commit(repo, base, functions="spec/FUNCTIONS.md"):
-    try:
-        conf = tomllib.loads(git(repo, "show", f"{base}:overhaul.toml"))
-    except tomllib.TOMLDecodeError:
-        conf = {}
-    pinned = str((conf.get("probe") or {}).get("plan_commit") or "").strip()
+    """overhaul.toml [probe] plan_commit at base, else the first commit that added FUNCTIONS (fail closed: a failed
+    git call raises AnchorsGitError, an overhaul.toml that does not parse JudgeConfigError)."""
+    pinned = str((toml_at(repo, base, "overhaul.toml").get("probe") or {}).get("plan_commit") or "").strip()
     if pinned:
         return pinned
-    added = git(repo, "log", "--diff-filter=A", "--format=%H", "--reverse", base, "--", functions).split()
+    added = git_checked(repo, "log", "--diff-filter=A", "--format=%H", "--reverse", base, "--", functions).split()
     return added[0] if added else ""
 
 
@@ -82,10 +82,10 @@ def planned_tests(repo, base, functions="spec/FUNCTIONS.md", plan="", kinds=None
     """Every anchor at base under `kinds` (BUILTIN when None): the plan commit's test files, the test files on base
     that FUNCTIONS at base names in an acceptance cell, and the test files any `plan:` commit up to base touched."""
     plan, scope = plan or plan_commit(repo, base, functions), scope_dirs(kinds)
-    planned = set(git(repo, "ls-tree", "-r", "--name-only", plan, "--", *scope).splitlines()) if plan else set()
-    on_base = set(git(repo, "ls-tree", "-r", "--name-only", base, "--", *scope).splitlines())
-    planned |= on_base & named_tests(git(repo, "show", f"{base}:{functions}"), kinds)
-    planned |= set(git(repo, "log", "--format=", "--name-only", "-E", "--grep=^plan:", base, "--", *scope).split())
+    files = lambda rev: set(git_checked(repo, "ls-tree", "-r", "--name-only", rev, "--", *scope).splitlines())  # noqa: E731
+    planned = files(plan) if plan else set()
+    planned |= files(base) & named_tests(show_at(repo, base, functions) or "", kinds)
+    planned |= set(git_checked(repo, "log", "--format=", "--name-only", "-E", "--grep=^plan:", base, "--", *scope).split())
     return {p for p in planned if is_test(p, BUILTIN if kinds is None else kinds)}
 
 
@@ -1125,6 +1125,679 @@ def proof_ran(row: str, proof: frozenset[str], results: Mapping[str, IdResult]) 
     none = tuple((i, results[i].why if i in results else IdWhy.ABSENT) for i in sorted(proof)
                  if i not in results or results[i].outcome is IdOutcome.NONE)
     return RanCall(row, Ran.NO_VERDICT, none) if none else RanCall(row, Ran.PASSED)
+
+
+# ---- the report: every changed path classed against the push's proof paths (judge-files J1, ownership 6, 7, 10) ---
+
+class Diff(StrEnum):
+    A = "A"
+    M = "M"
+    D = "D"
+    R = "R"  # a rename: the entry carries both paths
+
+
+class PathClass(StrEnum):
+    """A changed path's class: the eight closed shapes (ALLOWED, each one mechanical check) are no judge input; every
+    other class is, for the lane rules, first match wins: ROW_TEST, SHARED_TEST, SOURCE, OTHER (the default). INPUT
+    entries sit beside the paths, one per protected input whose value differs."""
+    ROW_SRC = "row_src"
+    OWN_TEST_FN = "own_test_fn"
+    DERIVED_INDEX = "derived_index"
+    SHRINK_LOWERED = "shrink_lowered"
+    CARGO_PRODUCT = "cargo_product"
+    LOCK_PRODUCT = "lock_product"
+    STATUS_FILE = "status_file"
+    SPEC_DOC = "spec_doc"
+    ROW_TEST = "row_test"
+    SHARED_TEST = "shared_test"
+    SOURCE = "source"
+    OTHER = "other"
+    INPUT = "input"
+
+
+ALLOWED = frozenset(list(PathClass)[:8])
+STATUS_FILES = ("HANDOFF-*.md",)  # the cloud lanes' hand-back files at the repo root
+INDEX_PATHS = ("spec/index/", "spec/INDEX.md")
+FUNCTIONS_DEFAULT = "spec/FUNCTIONS.md"
+
+
+@dataclass(frozen=True)
+class ProofPaths:
+    """The push's proof paths, read at base by the caller's one row reader (anchors never parses FUNCTIONS for it):
+    `src` every row's files cell, `tests` the test files of the rows the push may prove whose proof tests are
+    non-empty at base, `ids` every acceptance-cell id of every row at base (the plan's fns: no builder writes one)."""
+    src: frozenset[str]
+    ids: frozenset[str]  # required: an empty set would drop the "no cell names this fn" check (fail open)
+    tests: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class JudgedPath:
+    path: str
+    diff: Diff
+    cls: PathClass
+    input: str = ""  # an INPUT entry's JudgeInput id
+    old: str = ""  # a rename's old path
+
+
+@dataclass(frozen=True)
+class JudgeReport:
+    base: str  # the merge base the diff used
+    entries: tuple[JudgedPath, ...]
+
+
+def input_change(report: JudgeReport) -> frozenset[str]:
+    """The one definition of "this push changes a judge input" (ownership 10): every entry outside the allow-list,
+    by its path or its INPUT id."""
+    return frozenset(e.input or e.path for e in report.entries if e.cls not in ALLOWED)
+
+
+class Tree:
+    """One rev of a repo, read fail closed: files, texts, TOML and a fixed-string grep."""
+    def __init__(self, repo, rev: str):
+        self.repo, self.rev, self._files, self._text = repo, rev, None, {}
+
+    @property
+    def files(self) -> frozenset[str]:
+        if self._files is None:
+            self._files = frozenset(git_checked(self.repo, "ls-tree", "-r", "--name-only", self.rev).splitlines())
+        return self._files
+
+    def read(self, path: str) -> str | None:
+        if path not in self._text:
+            self._text[path] = git_checked(self.repo, "show", f"{self.rev}:{path}") if path in self.files else None
+        return self._text[path]
+
+    def toml(self, path: str) -> dict:
+        text = self.read(path)
+        try:
+            return tomllib.loads(text) if text is not None else {}
+        except tomllib.TOMLDecodeError as e:
+            raise JudgeConfigError(f"{path} at {self.rev}: {e}") from e
+
+    def names(self, word: str, pathspecs) -> bool:
+        """Whether any file under `pathspecs` holds `word` (git grep -F; exit 1 is none, any other failure raises)."""
+        if not pathspecs:
+            return False
+        p = subprocess.run(["git", "-C", str(self.repo), "grep", "-l", "-F", "-e", word, self.rev, "--", *pathspecs],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        if p.returncode not in (0, 1):
+            raise AnchorsGitError(("grep", word, self.rev), p.stderr)
+        return p.returncode == 0
+
+
+def _deps(manifest: dict, table: str) -> dict:
+    """A manifest's `table` entries, its `[target.*.<table>]` entries included."""
+    out = dict(manifest.get(table) or {})
+    for t in (manifest.get("target") or {}).values():
+        out.update(t.get(table) or {})
+    return out
+
+
+def _join(d: str, rel: str) -> str:
+    return posixpath.normpath(posixpath.join(d, rel)) if d else posixpath.normpath(rel)
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """A cargo workspace at one rev, from its manifests: crate dirs ("" the root package), the dev-only crates (a root
+    dev-dependency path no root dependency names), build scripts, dev and build dependency keys, test features."""
+    crates: Mapping[str, dict]
+    dev_only: frozenset[str]
+    build_scripts: frozenset[str]
+    dev_keys: frozenset[str]
+    test_features: frozenset[tuple[str, str]]  # (crate dir, feature)
+
+    def crate_of(self, path: str) -> str | None:
+        hits = [d for d in self.crates if not d or path.startswith(d + "/")]
+        return max(hits, key=len) if hits else None
+
+    def is_source(self, path: str) -> bool:
+        """The closed source shape: a `.rs` under the `src/` of the root package or of a crate that is not dev-only."""
+        d = self.crate_of(path)
+        return d is not None and d not in self.dev_only and path.endswith(".rs") and \
+            path.startswith(f"{d}/src/" if d else "src/")
+
+    def in_dev_only(self, path: str) -> bool:
+        return any(path.startswith(d + "/") for d in self.dev_only)
+
+
+def workspace(tree: Tree) -> Workspace:
+    root = tree.toml("Cargo.toml")
+    members = (root.get("workspace") or {}).get("members") or []
+    crates = {"": root} if "package" in root else {}
+    for f in sorted(tree.files):
+        d = posixpath.dirname(f)
+        if posixpath.basename(f) == "Cargo.toml" and d and any(fnmatchcase(d, m.rstrip("/")) for m in members):
+            crates[d] = tree.toml(f)
+    names = {(m.get("package") or {}).get("name"): d for d, m in crates.items()}
+    prod = _deps(root, "dependencies")
+    dev_only = frozenset(_join("", e["path"]) for k, e in _deps(root, "dev-dependencies").items()
+                         if isinstance(e, dict) and "path" in e and k not in prod)
+    scripts = set()
+    for d, m in crates.items():
+        build = (m.get("package") or {}).get("build")
+        if isinstance(build, str):
+            scripts.add(_join(d, build))
+        elif build is None and _join(d, "build.rs") in tree.files:
+            scripts.add(_join(d, "build.rs"))
+    keys, enabled = set(), set()
+    for d, m in crates.items():
+        for table in ("dev-dependencies", "build-dependencies"):
+            for k, e in _deps(m, table).items():
+                keys.add(k)
+                dep = names.get(e.get("package", k) if isinstance(e, dict) else k)
+                if table == "dev-dependencies" and dep is not None and isinstance(e, dict):
+                    enabled.update((dep, f) for f in e.get("features") or [])
+    return Workspace(crates, dev_only, frozenset(scripts), frozenset(keys), _closed(enabled, crates, names))
+
+
+def _closed(enabled: set, crates: Mapping[str, dict], names: Mapping) -> frozenset[tuple[str, str]]:
+    """The (crate, feature) pairs `enabled` brings, closed over each crate's [features] table."""
+    todo, seen = list(enabled), set()
+    while todo:
+        d, f = todo.pop()
+        if (d, f) in seen:
+            continue
+        seen.add((d, f))
+        m = crates.get(d) or {}
+        for item in (m.get("features") or {}).get(f) or []:
+            dep, slash, feat = item.replace("?/", "/").partition("/")
+            if not slash:
+                todo.append((d, item))
+                continue
+            entry = {**_deps(m, "dependencies"), **_deps(m, "dev-dependencies")}.get(dep.removeprefix("dep:"))
+            target = names.get(entry.get("package", dep) if isinstance(entry, dict) else dep)
+            if target is not None:
+                todo.append((target, feat))
+    return frozenset(seen)
+
+
+def _test_cfg(toks, a: int, b: int, features) -> bool:
+    """Whether an attribute span toks[a:b] is a cfg/cfg_attr naming one of `features`."""
+    texts = [t for _, t, _ in toks[a:b]]
+    texts = texts[:1] + texts[2:] if texts[1:2] == ["!"] else texts  # an inner `#![..]` covers the whole file
+    if len(texts) < 3 or texts[2] not in ("cfg", "cfg_attr"):
+        return False
+    return any(texts[i] == "feature" and texts[i + 1] == "=" and texts[i + 2] in features
+               for i in range(len(texts) - 2))
+
+
+@dataclass(frozen=True)
+class ModFacts:
+    found: bool  # the declaring `mod` was found from the crate root
+    gated: bool  # the file, its declaring mod or an enclosing one sits under a test-feature cfg
+    cfg_test: bool  # declared by a `#[cfg(test)] mod x;`: the whole file is a unit-test item
+
+
+def mod_facts(tree: Tree, ws: Workspace, path: str) -> ModFacts:
+    """Dev-gated (one reader): the file holds a cfg/cfg_attr naming a test feature, or the `mod` item declaring it
+    (found from the crate root by the module path rules, `#[path]` followed) or any enclosing one sits under one."""
+    d = ws.crate_of(path) or ""
+    feats = {f for c, f in ws.test_features if c == d}
+    text = tree.read(path)
+    if text is None:
+        return ModFacts(False, False, False)
+    toks = rust_src.tokens(text)
+    holds = any(_test_cfg(toks, i, rust_src.match_close(toks, i + 1) + 1, feats) for i in range(len(toks) - 1)
+                if toks[i][1] == "#" and toks[i + 1][1] in ("[", "!"))
+    return _chain(tree, f"{d}/src" if d else "src", path, feats, holds)
+
+
+def _chain(tree: Tree, src: str, path: str, feats, gated: bool) -> ModFacts:
+    """Walk the declaring `mod` items from `path` up to the crate root; ModFacts(found=False) when one is missing."""
+    cfg_test = False
+    while path not in (f"{src}/lib.rs", f"{src}/main.rs"):
+        found = _declaring(tree, src, path)
+        if found is None:
+            return ModFacts(False, gated, cfg_test)
+        parent, ptoks, i = found
+        spans = rust_src.item_attrs(ptoks, i)
+        cfg_test = cfg_test or any([t for _, t, _ in ptoks[a:e + 1]] == ["#", "[", "cfg", "(", "test", ")", "]"]
+                                   for a, e in spans)
+        gated = gated or any(_test_cfg(ptoks, a, e + 1, feats) for a, e in spans) or \
+            any(ptoks[j][1] == "mod" and _encloses(ptoks, j, i) and
+                any(_test_cfg(ptoks, a, e + 1, feats) for a, e in rust_src.item_attrs(ptoks, j)) for j in range(i))
+        path = parent
+    return ModFacts(True, gated, cfg_test)
+
+
+def _encloses(toks, j: int, i: int) -> bool:
+    k = j + 2
+    return k < len(toks) and toks[k][1] == "{" and rust_src.match_close(toks, k) > i
+
+
+def _declaring(tree: Tree, src: str, path: str):
+    """(parent file, its tokens, the `mod` token index) declaring `path`, None when no parent declares it."""
+    stem = posixpath.splitext(posixpath.basename(path))[0]
+    here = posixpath.dirname(path)
+    name = posixpath.basename(here) if stem == "mod" else stem
+    up = posixpath.dirname(here) if stem == "mod" else here
+    parents = [f"{up}.rs", f"{up}/mod.rs"] if up != src else [f"{src}/lib.rs", f"{src}/main.rs"]
+    for parent in [*parents, *sorted(f for f in tree.files if f.startswith(src + "/") and f.endswith(".rs"))]:
+        text = tree.read(parent) if parent != path else None
+        if text is None:
+            continue
+        toks = rust_src.tokens(text)
+        for i, mod, kind in rust_src.mod_items(toks):
+            if kind != "decl":
+                continue
+            at = [(a, e) for a, e in rust_src.item_attrs(toks, i) if toks[a + 2][1] == "path"]
+            target = _join(posixpath.dirname(parent), toks[at[0][1] - 1][1]) if at else None
+            if target == path or (not at and parent in parents and mod == name):
+                return parent, toks, i
+    return None
+
+
+def _unit_items(toks) -> dict[str, tuple[str, ...]]:
+    """{mod name: token texts} of a file's `#[cfg(test)] mod x { .. }` items (comments and whitespace no tokens)."""
+    out = {}
+    for a, b in rust_src.cfg_test_spans(toks):
+        name = next((toks[k + 1][1] for k in range(a, b) if toks[k][1] == "mod"), "")
+        out[name] = tuple(t for _, t, _ in toks[a:b + 1])
+    return out
+
+
+def unit_test_ok(path: str, base: str | None, head: str, ids: frozenset[str], proof_free: bool,
+                 whole_item: bool = False) -> bool:
+    """The unit-test rule over `#[cfg(test)]` items, by rust_src's tokens at base and at w: (1) every new fn is a
+    test fn with no ignore whose name occurs nowhere in the file at base and whose id no acceptance cell names, a new
+    item's name occurs nowhere at base; (2) an existing item changed or removed only in a proof-free crate."""
+    btoks, htoks = rust_src.tokens(base or ""), rust_src.tokens(head)
+    whole = ("",) if whole_item else ()
+    old = {"": tuple(t for _, t, _ in btoks)} if whole_item and base is not None else _unit_items(btoks)
+    new = {"": tuple(t for _, t, _ in htoks)} if whole_item else _unit_items(htoks)
+    base_words = {t for _, t, _ in btoks}
+    for name, texts in old.items():
+        if name not in new and not proof_free:
+            return False
+    for name, texts in new.items():
+        if name not in old and name not in whole and name in base_words:
+            return False
+        before = old.get(name, ())
+        kept, added = _strip_new(texts, before)
+        if before and kept != before and not proof_free:
+            return False
+        if not all(_new_fn_ok(path, f, base_words, ids) for f in added):
+            return False
+    return True
+
+
+def _strip_new(texts: tuple[str, ...], before: tuple[str, ...]):
+    """(item tokens without the fns `before` lacks, those new fns' dicts)."""
+    have = {f["name"] for f in rust_src.functions(_as_toks(before))}
+    toks = _as_toks(texts)
+    cut, added = [], []
+    for f in rust_src.functions(toks):
+        if f["name"] not in have:
+            first = f["attrs"][0][0] if f["attrs"] else f["start"]
+            while first > 0 and toks[first - 1][1] == "pub":
+                first -= 1
+            cut.append((first, f["body"][1] if f["body"] else f["start"]))
+            added.append({**f, "toks": toks})
+    drop = {k for a, b in cut for k in range(a, b + 1)}
+    return tuple(t for k, t in enumerate(texts) if k not in drop), added
+
+
+def _as_toks(texts):
+    return [("ident" if re.fullmatch(r"\w+", t) else "punct", t, 0) for t in texts]
+
+
+def _new_fn_ok(path: str, f: dict, base_words: set, ids: frozenset[str]) -> bool:
+    toks = f["toks"]
+    ignored = any(t == "ignore" for a, e in f["attrs"] for _, t, _ in toks[a:e + 1])
+    named = any(test_file(i) == path and i.rsplit("::", 1)[-1] == f["name"] for i in ids)
+    return f["test"] and not ignored and f["name"] not in base_words and not named
+
+
+def shrink_lowered(old: str | None, new: str | None) -> bool:
+    """A shrink list only lowered: at base every line blank, a `#` comment or an entry (one at least); at w every
+    other line kept in order and every entry's key present at base with a count no higher."""
+    if old is None or new is None:
+        return False
+    before = [ln for ln in old.splitlines()]
+    entries = {e[0]: e[1] for e in map(shrink_entry, before) if e}
+    if not entries or any(ln.strip() and not ln.startswith("#") and not shrink_entry(ln) for ln in before):
+        return False
+    after = new.splitlines()
+    if [ln for ln in after if not shrink_entry(ln)] != [ln for ln in before if not shrink_entry(ln)]:
+        return False
+    return all(e[0] in entries and e[1] <= entries[e[0]] for e in map(shrink_entry, after) if e)
+
+
+def _flat(d, at=()) -> dict[tuple, object]:
+    if isinstance(d, dict) and d:
+        return {k: v for key, sub in d.items() for k, v in _flat(sub, (*at, key)).items()}
+    return {at: d}
+
+
+def _changed_keys(old: dict, new: dict) -> set[tuple]:
+    a, b = _flat(old), _flat(new)
+    return {k for k in a.keys() | b.keys() if a.get(k, None) != b.get(k, None) or (k in a) != (k in b)}
+
+
+DEP_TABLES = ("dependencies", "workspace.dependencies")
+PACKAGE_OFF = ("build", "links")
+
+
+def cargo_product(path: str, old: dict, new: dict, ws: Workspace, keys: frozenset[str], proof_free: bool) -> bool:
+    """CARGO_PRODUCT: every changed key path lies in a crate's [package] (not the root's, never build, links or an
+    auto* key) of a proof-free crate, or in a product dependency entry (no dev or build key anywhere) but its
+    `features` and `default-features`."""
+    for k in _changed_keys(old, new):
+        if k[0] == "package" and path != "Cargo.toml" and len(k) > 1 and proof_free and \
+                k[1] not in PACKAGE_OFF and not k[1].startswith("auto"):
+            continue
+        entry = k[1:] if k[0] == "dependencies" else k[2:] if k[:2] == ("workspace", "dependencies") else \
+            k[3:] if k[0] == "target" and len(k) > 2 and k[2] == "dependencies" else None
+        if entry and entry[0] not in keys and (len(entry) < 2 or entry[1] not in ("features", "default-features")):
+            continue
+        return False
+    return True
+
+
+def _lock_packages(lock: dict) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for p in lock.get("package") or []:
+        out.setdefault(p.get("name", ""), []).append(p)
+    return out
+
+
+def dev_closure(lock: dict, ws: Workspace) -> frozenset[str]:
+    """The package names the lock's dependency graph reaches from every dev and build dependency key and dev-only
+    crate, never entering a workspace member that is neither."""
+    pkgs = _lock_packages(lock)
+    names = {(m.get("package") or {}).get("name"): d for d, m in ws.crates.items()}
+    todo = [*ws.dev_keys, *((ws.crates.get(d, {}).get("package") or {}).get("name") or posixpath.basename(d)
+                            for d in ws.dev_only)]
+    seen = set()
+    while todo:
+        n = todo.pop()
+        if n in seen or (n in names and names[n] not in ws.dev_only and n not in ws.dev_keys):
+            continue
+        seen.add(n)
+        todo += [dep.split()[0] for p in pkgs.get(n, []) for dep in p.get("dependencies") or []]
+    return frozenset(seen)
+
+
+def lock_product(old: dict, new: dict, ws_old: Workspace, ws_new: Workspace) -> bool:
+    """LOCK_PRODUCT: no changed sourced [[package]] is in the dev or build closure at base or at w."""
+    a, b = _lock_packages(old), _lock_packages(new)
+    changed = {n for n in a.keys() | b.keys() if a.get(n) != b.get(n)
+               and any("source" in p for p in [*a.get(n, []), *b.get(n, [])])}
+    return not changed & (dev_closure(old, ws_old) | dev_closure(new, ws_new))
+
+
+def shared_test(path: str, ws: Workspace, gated: bool = False, helpers=()) -> bool:
+    """The one shared-test reader (ownership 7), asked after ROW_TEST: any path under tests/, a file under a
+    dev-only crate's dir, a dev-gated file, or a file under a kind's `helpers` dir."""
+    return path.startswith(TESTS) or ws.in_dev_only(path) or gated or any(path.startswith(h) for h in helpers)
+
+
+class InputClass(StrEnum):
+    FILE = "file"
+    TOML_KEY = "toml"
+    TOML_TABLE_OF = "tomlof"
+
+
+@dataclass(frozen=True)
+class JudgeInput:
+    id: str  # file:<path>, toml:<key>, tomlof:<path>#<key>
+    cls: InputClass
+
+
+TEMPLATE_KEYS = ("commands.acceptance", "commands.acceptance_by", "harness.heavy_tests", "harness.heavy_runner")
+RUN_KEYS = TEMPLATE_KEYS + ("commands.property", "commands.test")
+
+
+def _dotted(conf: dict, key: str):
+    for part in key.split("."):
+        conf = conf.get(part) if isinstance(conf, dict) else None
+    return conf
+
+
+def _kinds_value(conf: dict):
+    try:
+        kinds(conf)
+    except KindError as e:
+        return ("KindError", str(e))
+    return conf.get("kinds")
+
+
+def _entries_changed(old: dict, new: dict) -> bool:
+    """An entry of base changed or removed (an added entry is no edit)."""
+    return any(new.get(k) != v for k, v in old.items())
+
+
+def _tests_changed(old: list, new: list) -> bool:
+    canon = lambda e: json.dumps(e, sort_keys=True)  # noqa: E731
+    return not {canon(e) for e in old} <= {canon(e) for e in new} or any("harness" in e for e in [*old, *new])
+
+
+def _profiles(cargo: dict) -> set[str]:
+    prof, todo, seen = cargo.get("profile") or {}, ["test", "dev"], set()
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.add(p)
+            parent = (prof.get(p) or {}).get("inherits")
+            todo += [parent] if parent else []
+    return seen
+
+
+def protected_inputs(old: Tree, new: Tree, ws_old: Workspace, ws_new: Workspace) -> tuple[JudgeInput, ...]:
+    """The owner-protected inputs whose value differs between base and head (the union of both sides' inputs)."""
+    co, cn = old.toml("overhaul.toml"), new.toml("overhaul.toml")
+    ko, kn = old.toml("Cargo.toml"), new.toml("Cargo.toml")
+    out = [JudgeInput(f"toml:{k}", InputClass.TOML_KEY) for k in RUN_KEYS if _dotted(co, k) != _dotted(cn, k)]
+    if _kinds_value(co) != _kinds_value(cn):
+        out.append(JudgeInput("toml:kinds", InputClass.TOML_KEY))
+    root_build = {str((c.get("package") or {}).get("build") or "build.rs") for c in (ko, kn)}
+    kits = sorted(f"{d}/Cargo.toml" for d in ws_old.dev_only | ws_new.dev_only)
+    files = [".cargo/config.toml", *sorted(root_build), *kits]
+    out += [JudgeInput(f"file:{f}", InputClass.FILE) for f in dict.fromkeys(files) if old.read(f) != new.read(f)]
+    po, pn = ko.get("package") or {}, kn.get("package") or {}
+    dev = set(ko.get("dev-dependencies") or {}) | set(kn.get("dev-dependencies") or {})
+    wo, wn = ((k.get("workspace") or {}).get("dependencies") or {} for k in (ko, kn))
+    lo, ln = _lock_packages(old.toml("Cargo.lock")), _lock_packages(new.toml("Cargo.lock"))
+    tables = {
+        "Cargo.toml#package": any(po.get(k) != pn.get(k) for k in ("build", "autotests")),
+        "Cargo.toml#test": _tests_changed(ko.get("test") or [], kn.get("test") or []),
+        "Cargo.toml#dev-dependencies": _entries_changed(*(k.get("dev-dependencies") or {} for k in (ko, kn))),
+        "Cargo.toml#workspace.dependencies": any(wo.get(k) != wn.get(k) for k in dev),
+        "Cargo.toml#patch": ko.get("patch") != kn.get("patch"),
+        "Cargo.toml#replace": ko.get("replace") != kn.get("replace"),
+        "Cargo.toml#profile": any((ko.get("profile") or {}).get(p) != (kn.get("profile") or {}).get(p)
+                                  for p in _profiles(ko) | _profiles(kn)),
+        "Cargo.lock#package": any(lo.get(k) and lo.get(k) != ln.get(k) for k in dev),
+    }
+    out += [JudgeInput(f"tomlof:{t}", InputClass.TOML_TABLE_OF) for t, changed in tables.items() if changed]
+    return tuple(out)
+
+
+def _diff(repo, base: str, head: str) -> list[tuple[Diff, str, str]]:
+    """[(diff, path, old path)] of base..head, renames found (-M)."""
+    out = []
+    for line in git_checked(repo, "diff", "--name-status", "-M", base, head).splitlines():
+        parts = line.split("\t")
+        kind = Diff(parts[0][0]) if parts[0][:1] in "AMDR" else Diff.M
+        out.append((kind, parts[-1], parts[1] if kind is Diff.R else ""))
+    return out
+
+
+@dataclass
+class _Ctx:
+    old: Tree
+    new: Tree
+    ws_old: Workspace
+    ws_new: Workspace
+    paths: ProofPaths
+    planned: frozenset[str]
+    named: frozenset[str]
+    index: Callable[[], Mapping[str, str]] | None
+
+    def proof_free(self, path: str) -> bool:
+        d = self.ws_new.crate_of(path) or self.ws_old.crate_of(path) or ""
+        return not any((self.ws_new.crate_of(t) or "") == d for t in self.planned | self.named)
+
+    def readers(self) -> list[str]:
+        dirs = [TESTS, *(d + "/" for d in self.ws_old.dev_only | self.ws_new.dev_only)]
+        return dirs + sorted(self.ws_old.build_scripts | self.ws_new.build_scripts)
+
+    def srcs(self) -> list[str]:
+        return sorted({f"{d}/src/" if d else "src/" for d in [*self.ws_old.crates, *self.ws_new.crates]})
+
+
+def _allowed(c: _Ctx, kind: Diff, path: str) -> PathClass | None:
+    """The allow-list shape `path` meets, None when it meets none (a check that cannot read its input fails it)."""
+    ws = c.ws_new
+    if kind in (Diff.A, Diff.M) and path in c.paths.src and _source_ok(c, kind, path):
+        return PathClass.ROW_SRC
+    if kind is Diff.M and path in c.paths.tests and _own_test_fn(c, path):
+        return PathClass.OWN_TEST_FN
+    if path.startswith(INDEX_PATHS[0]) or path == INDEX_PATHS[1]:
+        return PathClass.DERIVED_INDEX if c.index is not None and _index_ok(c) else None
+    if kind is Diff.M and path.endswith("_left.txt") and not path.startswith(TESTS) and not ws.in_dev_only(path) \
+            and shrink_lowered(c.old.read(path), c.new.read(path)):
+        return PathClass.SHRINK_LOWERED
+    if kind is Diff.M and posixpath.basename(path) == "Cargo.toml" and posixpath.dirname(path) in ws.crates \
+            and posixpath.dirname(path) not in ws.dev_only and \
+            cargo_product(path, c.old.toml(path), c.new.toml(path), ws, c.ws_old.dev_keys | ws.dev_keys,
+                          c.proof_free(path)):
+        return PathClass.CARGO_PRODUCT
+    if kind is Diff.M and path == "Cargo.lock" and \
+            lock_product(c.old.toml(path), c.new.toml(path), c.ws_old, ws):
+        return PathClass.LOCK_PRODUCT
+    if "/" not in path and any(fnmatchcase(path, p) for p in STATUS_FILES) and \
+            not any(t.names("HANDOFF", c.readers()) or t.names("HANDOFF-", c.srcs()) for t in (c.old, c.new)):
+        return PathClass.STATUS_FILE
+    if path.startswith("spec/") and path != FUNCTIONS_DEFAULT and \
+            not any(t.names(posixpath.basename(path), c.readers() + c.srcs()) for t in (c.old, c.new)):
+        return PathClass.SPEC_DOC
+    return None
+
+
+def _source_ok(c: _Ctx, kind: Diff, path: str) -> bool:
+    """The closed source shape, no build script, not dev-gated at base or w, and the unit-test rule."""
+    if not (c.ws_new.is_source(path) and (kind is Diff.A or c.ws_old.is_source(path))):
+        return False
+    if path in c.ws_old.build_scripts | c.ws_new.build_scripts:
+        return False
+    try:
+        facts = [mod_facts(c.new, c.ws_new, path)] + ([mod_facts(c.old, c.ws_old, path)] if kind is Diff.M else [])
+        if any(not f.found or f.gated for f in facts):
+            return False
+        return unit_test_ok(path, c.old.read(path), c.new.read(path) or "", c.paths.ids, c.proof_free(path),
+                            any(f.cfg_test for f in facts))
+    except ListerError:
+        return False
+
+
+def _own_test_fn(c: _Ctx, path: str) -> bool:
+    """OWN_TEST_FN: every changed line inside a fn absent at base, each a test fn with no ignore, unnamed by any cell
+    and by the base file, and the file outside those spans byte-identical."""
+    old, new = c.old.read(path), c.new.read(path)
+    try:
+        before = {f.path for f in test_fns(path, old, dir_reader_at(c.old))}
+        added = [f for f in test_fns(path, new, dir_reader_at(c.new)) if f.path not in before]
+    except ListerError:
+        return False
+    lines = new.splitlines(keepends=True)
+    if not added or any(f.ignore.when is not IgnoreWhen.NEVER or f.id in c.paths.ids or
+                        re.search(rf"\b{re.escape(f.path.rsplit('::', 1)[-1])}\b", old) for f in added):
+        return False
+    drop = set()
+    for f in added:
+        first, end = _item_lines(lines, f.span)
+        while first > 0 and not lines[first - 1].strip():  # the blank lines separating the new fn go with it
+            first -= 1
+        while end < len(lines) and not lines[end].strip() and first == 0:
+            end += 1
+        drop.update(range(first, end))
+    return "".join(ln for n, ln in enumerate(lines) if n not in drop) == old
+
+
+def _item_lines(lines: list[str], span: tuple[int, int]) -> tuple[int, int]:
+    """[first, end) line indexes of a listed fn with its attribute and doc lines above it."""
+    first = span[0] - 1
+    while first > 0 and lines[first - 1].lstrip().startswith(("#[", "///")):
+        first -= 1
+    return first, span[1]
+
+
+def dir_reader_at(tree: Tree) -> Reader:
+    """The Reader of the files of one rev."""
+    return tree.read
+
+
+def _index_ok(c: _Ctx) -> bool:
+    """Every index path at w equals the index writer's generation at w, byte for byte."""
+    want = c.index()
+    have = {f for f in c.new.files if f.startswith(INDEX_PATHS[0]) or f == INDEX_PATHS[1]}
+    return have == set(want) and all(c.new.read(f) == want[f] for f in have)
+
+
+def _off_list(c: _Ctx, kind: Diff, path: str) -> PathClass:
+    if path in c.planned or (kind is Diff.A and path in c.named):
+        return PathClass.ROW_TEST
+    gated = False
+    if path.endswith(".rs") and kind is not Diff.D:
+        try:
+            gated = mod_facts(c.new, c.ws_new, path).gated
+        except ListerError:
+            gated = False
+    if shared_test(path, c.ws_new, gated) or c.ws_old.in_dev_only(path):
+        return PathClass.SHARED_TEST
+    if kind in (Diff.A, Diff.M) and path not in c.paths.src and _source_ok(c, kind, path):
+        return PathClass.SOURCE
+    return PathClass.OTHER
+
+
+def judge_report(repo, base: str, head: str, paths: ProofPaths, named=frozenset(), plan: str = "",
+                 index: Callable[[], Mapping[str, str]] | None = None) -> JudgeReport:
+    """Every path base...head changes, classed, plus one INPUT entry per protected input whose value differs. `named`:
+    the test files rows own at w; `index`: the index writer's generation at head ({path: text}), None to fail every
+    index path closed. AnchorsGitError, JudgeConfigError: nothing is judged on a guess."""
+    mb = git_checked(repo, "merge-base", base, head).strip()
+    old, new = Tree(repo, mb), Tree(repo, head)
+    c = _Ctx(old, new, workspace(old), workspace(new), paths,
+             frozenset(planned_tests(repo, mb, functions_at(repo, mb), plan)) | {test_file(i) for i in paths.ids},
+             frozenset(named), index)
+    entries = [JudgedPath(path, kind, _allowed(c, kind, path) or _off_list(c, kind, path), old=prev)
+               for kind, path, prev in _diff(repo, mb, head)]
+    entries += [JudgedPath(i.id.split(":", 1)[1].split("#")[0], Diff.M, PathClass.INPUT, i.id)
+                for i in protected_inputs(old, new, c.ws_old, c.ws_new)]
+    return JudgeReport(mb, tuple(entries))
+
+
+def _fn_tokens(path: str, text: str, span: tuple[int, int]) -> tuple:
+    lines = text.splitlines(keepends=True)
+    first, end = _item_lines(lines, span)
+    body = "".join(lines[first:end])
+    return tuple(t for _, t, _ in rust_src.tokens(body)) if path.endswith(".rs") else tuple(body.split())
+
+
+def proof_test_changes(repo, base: str, w: str, rows: Mapping[str, tuple]) -> tuple[str, ...]:
+    """The proof tests the push changes (one reader on every path): `rows` {row: (cell ids, property file)} at base,
+    expanded by proof_tests at base; each id whose fn changed tokens or attributes, is absent at w (its file deleted
+    included) or, named but absent at base, is written at w."""
+    mb = git_checked(repo, "merge-base", base, w).strip()
+    old, new = Tree(repo, mb), Tree(repo, w)
+    ids = sorted(frozenset().union(*(proof_tests(i, p, old.read) for i, p in rows.values())) if rows else ())
+    fns = {}
+    for tree in (old, new):
+        for file in {test_file(i) for i in ids}:
+            text = tree.read(file)
+            fns[tree.rev, file] = {} if text is None else {f.id: (f, text) for f in test_fns(file, text, tree.read)}
+    out = []
+    for i in ids:
+        a, b = fns[mb, test_file(i)].get(i), fns[w, test_file(i)].get(i)
+        if a is None:
+            out += [i] if b is not None else []
+        elif b is None or a[0].ignore != b[0].ignore or a[0].platform != b[0].platform or \
+                _fn_tokens(test_file(i), a[1], a[0].span) != _fn_tokens(test_file(i), b[1], b[0].span):
+            out.append(i)
+    return tuple(out)
 
 
 def _bangs(toks):
