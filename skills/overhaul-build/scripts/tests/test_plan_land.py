@@ -151,63 +151,6 @@ class Cli(unittest.TestCase):
         self.assertIn("parse_query", git(self.repo, "show", "plan/idx:spec/index/beta.md"))
         self.assertEqual(git(wt, "status", "--porcelain", "--untracked-files=no"), "")
 
-    def test_a_second_run_waits_for_the_first_instead_of_running_in_parallel(self):
-        self.branch("plan/one", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
-        import land
-        self.assertTrue(land.acquire_lock(str(self.repo), 5, "plan_land.py branch plan/first", plan_land.LOCK_NAME))
-        p = subprocess.Popen([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
-                              "plan/one", "--tests-only", "--timeout", "120"], stdout=subprocess.PIPE, text=True)
-        try:
-            first = p.stdout.readline()  # its wait note: it reached the held lock
-            self.assertIsNone(p.poll(), "ran while the lock was held")
-        finally:
-            land.release_lock(str(self.repo), plan_land.LOCK_NAME)
-        out = first + p.communicate(timeout=120)[0]
-        self.assertEqual(p.returncode, 0, out)
-        self.assertIn(f"waiting for plan_land of plan/first (pid {os.getpid()})", out)
-        self.assertIn("PLAN LAND OK", out)
-        self.assertFalse(os.path.exists(land.lock_path(str(self.repo), plan_land.LOCK_NAME)))
-
-    def test_a_holder_hands_its_lock_to_the_plan_land_it_runs(self):
-        self.branch("plan/held", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
-        import land
-        lp = land.lock_path(str(self.repo), plan_land.LOCK_NAME)
-        self.assertTrue(land.acquire_lock(str(self.repo), 5, "supervise round 1 branch plan/held", plan_land.LOCK_NAME))
-        self.addCleanup(land.release_lock, str(self.repo), plan_land.LOCK_NAME)
-        p = subprocess.run([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
-                            "plan/held", "--tests-only", "--timeout", "120"], capture_output=True, text=True,
-                           env={**os.environ, plan_land.LOCK_ENV: str(os.getpid())})
-        self.assertEqual(p.returncode, 0, p.stdout)
-        self.assertNotIn("waiting for plan_land", p.stdout)
-        self.assertIn("PLAN LAND OK", p.stdout)
-        self.assertTrue(os.path.exists(lp), "the child released its caller's lock")
-
-    def test_only_the_lock_holders_own_pid_is_handed_down(self):
-        import land
-        lp = Path(land.lock_path(str(self.repo), plan_land.LOCK_NAME))
-        lp.parent.mkdir(parents=True, exist_ok=True)
-        me = os.getpid()
-        cases = {"no lock": (None, str(me), False), "no env": (me, None, False),
-                 "another pid": (me, str(me + 1), False), "the holder": (me, str(me), True),
-                 "a dead holder": (999999, "999999", False)}
-        for name, (holder, env, want) in cases.items():
-            lp.unlink(missing_ok=True)
-            if holder is not None:
-                lp.write_text(f"supervise round 1 branch b pid {holder} since now\n")
-            with mock.patch.dict(os.environ, {plan_land.LOCK_ENV: env} if env else {}):
-                if env is None:
-                    os.environ.pop(plan_land.LOCK_ENV, None)
-                self.assertEqual(plan_land.held_by_caller(self.repo), want, name)
-
-    def test_a_dead_holders_lock_is_broken(self):
-        self.branch("plan/two", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
-        import land
-        lp = land.lock_path(str(self.repo), plan_land.LOCK_NAME)
-        os.makedirs(os.path.dirname(lp), exist_ok=True)
-        Path(lp).write_text("plan_land.py branch plan/x pid 999999 since now\n")
-        code, line = self.run_cli("plan/two")
-        self.assertEqual(code, 0, line)
-
     def test_a_branch_that_does_not_merge_with_main_is_red(self):
         self.branch("plan/clash", {"src/gamma/schema.json": '{"a": 1}\n'})
         put(self.repo / "src" / "gamma" / "schema.json", '{"b": 2}\n')
@@ -340,3 +283,82 @@ class TestsOnlyStillLints(unittest.TestCase):
     def test_no_lint_configured_passes(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(plan_land.lint_check(Path(d), {"commands": {}}, Path(d) / "out"), "")
+
+
+class PlanFixesWithoutASerialStop(unittest.TestCase):
+    """PB9b: no plan_land lock; each plan check claims its own target dir (lane) .overhaul/target/plan-<k>; a plan
+    fix's own rows run scoped (plan_validate --run --rows); main moves through land.advance_main."""
+    setUp, branch, run_cli = Cli.setUp, Cli.branch, Cli.run_cli  # Cli's fixture, none of its cases
+
+    def test_two_plan_checks_run_at_once_on_two_lanes(self):
+        import drivelock
+        self.branch("plan/one", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
+        lane = drivelock.take_slot(self.repo / ".overhaul" / "target", "plan", "another plan check")
+        self.addCleanup(drivelock.drop, lane / drivelock.SLOT_LOCK)
+        self.assertEqual(lane.name, "plan-0")
+        p = subprocess.run([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
+                            "plan/one", "--tests-only", "--timeout", "120"], capture_output=True, text=True)
+        out = p.stdout.strip().splitlines()  # plan-0 is busy: it runs at once on plan-1, never waits
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertEqual(out[-2], "lane plan-1")
+        self.assertIn("PLAN LAND OK", out[-1])
+        self.assertFalse((self.repo / ".overhaul" / "target" / "plan-1" / drivelock.SLOT_LOCK).exists())
+        self.assertFalse(hasattr(plan_land, "LOCK_NAME"), "plan_land.lock is deleted")
+
+    def test_the_static_check_runs_the_fixs_own_rows_scoped(self):
+        done = subprocess.CompletedProcess([], 0, "PLAN OK 4 functions\n", "")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(plan_land.subprocess, "run",
+                                                                   return_value=done) as run:
+            self.assertEqual(plan_land.static_check(Path(d), {"commands": {}}, Path(d) / "out", "main",
+                                                    rows={"P4", "P2"}), "")
+        argv = run.call_args_list[0].args[0]
+        self.assertEqual(argv[argv.index("--run"):argv.index("--run") + 3], ["--run", "--rows", "P2,P4"])
+
+    def test_the_fixs_rows_are_the_rows_it_adds_or_changes(self):
+        import land
+        before = land.parse_functions(FUNCTIONS)
+        after = land.parse_functions(FUNCTIONS.replace("test_p4.py::test_p4 | planned", "test_p4.py::test_p4b | planned")
+                                     + "| P5 | 2 | gamma | - | `e` | tests/acceptance/test_p5.py::test_p5 | planned |\n")
+        self.assertEqual(plan_land.fix_rows(before, after), {"P4", "P5"})
+        moved = land.parse_functions(FUNCTIONS.replace("| P4 | 2 | gamma | - | `d` | tests/acceptance/test_p4.py::"
+                                                       "test_p4 | planned |", "| P4 | 2 | gamma | - | `d` | tests/"
+                                                       "acceptance/test_p4.py::test_p4 | building |"))
+        self.assertEqual(plan_land.fix_rows(before, moved), set())  # a status cell alone is not a plan change
+
+    def test_a_moved_main_merges_into_the_fix_reruns_its_check_and_lands(self):
+        self.branch("plan/ff", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
+        wt = self.root / "wt"
+        git(self.repo, "worktree", "add", "-q", str(wt), "plan/ff")
+        git(self.repo, "checkout", "-q", "--detach")  # main is not checked out here: its ref moves alone
+        real, calls = plan_land.check, []
+
+        def check(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:  # a batch land moves main while the first check runs
+                git(self.repo, "branch", "-f", "side", "main")
+                git(self.repo, "checkout", "-q", "side")
+                put(self.repo / "spec" / "DECISIONS.md", "D1: x\n")
+                git(self.repo, "add", "-A")
+                git(self.repo, "commit", "-q", "-m", "m1")
+                git(self.repo, "branch", "-f", "main", "side")
+                git(self.repo, "checkout", "-q", "--detach")
+            return real(*a, **k)
+        with mock.patch.object(plan_land, "check", check):
+            code = plan_land.main(["--repo", str(self.repo), "--branch", "plan/ff", "--wt", str(wt), "--tests-only",
+                                   "--timeout", "120", "--ff"])
+        self.assertEqual((code, len(calls)), (0, 2))
+        self.assertEqual(git(self.repo, "rev-parse", "main"), git(self.repo, "rev-parse", "plan/ff"))
+        self.assertEqual(git(self.repo, "show", "main:spec/DECISIONS.md"), "D1: x\n")
+        self.assertFalse(os.path.exists(self.repo / ".overhaul" / "lock"))
+
+    def test_ff_on_a_host_other_than_main_host_refuses_and_main_does_not_move(self):
+        import remote
+        put(self.repo / "overhaul.toml", (self.repo / "overhaul.toml").read_text() + '\n[harness]\nmain_host = "hub"\n')
+        git(self.repo, "commit", "-q", "-am", "main_host")
+        self.branch("plan/host", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
+        head = git(self.repo, "rev-parse", "main")
+        with mock.patch.object(remote, "this_host", return_value="laptop"):
+            code = plan_land.main(["--repo", str(self.repo), "--branch", "plan/host", "--tests-only", "--timeout",
+                                   "120", "--ff"])
+        self.assertEqual(code, 1)
+        self.assertEqual(git(self.repo, "rev-parse", "main"), head)

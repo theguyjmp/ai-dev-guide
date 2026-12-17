@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## One mover of main and plan fixes without a serial stop (PB9b), 2026-12-17
+land.advance_main is the only code that moves main: under .overhaul/lock it compares main with the gate's base and
+swaps; a moved main releases the lock, reruns outside it (regate) and retries. Row lands, polish, reprove, drive's
+polish revert and every plan land (plan_land --ff, supervise, router) go through it, only on `[harness] main_host`
+(unset: the hub). plan_land.lock is gone: each plan check takes its own lane .overhaul/target/plan-<k>
+(drivelock.take_slot) and runs its own rows scoped (plan_validate --run --rows). supervise runs no --run on main.
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the

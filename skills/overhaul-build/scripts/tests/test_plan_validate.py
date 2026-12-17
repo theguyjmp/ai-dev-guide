@@ -406,6 +406,19 @@ class RunChecks(Base):
         self.only(p, "F001", "proven", "FAILS (exit 124)", "timed out after 2s")
 
 
+class RunRows(Base):
+    """--run --rows (PB9b): a plan fix's scoped run covers only the rows it adds or changes; the rest keep the
+    verdict the full --run gave them at PLAN OK."""
+
+    def test_only_the_named_rows_run(self):
+        root = self.make(table(R1, row("F002", deps="F001", acc=f"{CALC_T}::test_add", status="planned")))
+        self.assertEqual(self.problems(root, run=True, only={"F001"}), [])  # F002's green test is not run
+        self.only(self.problems(root, run=True, only={"F002"}), "F002", "planned", "already PASSES")
+
+    def test_an_unknown_row_is_a_problem_never_an_empty_run(self):
+        self.only(self.problems(self.make(), run=True, only={"F404"}), "--rows", "F404", "no such row")
+
+
 class Cli(Base):
     SCRIPT = str(SCRIPTS / "plan_validate.py")
 
@@ -426,6 +439,13 @@ class Cli(Base):
     def test_bad_usage_exit_2(self):
         self.assertEqual(self.cli()[0], 2)
         self.assertEqual(self.cli("--repo", str(Path(tempfile.gettempdir()) / "pv_no_such_dir_x"))[0], 2)
+
+    def test_rows_scopes_the_run_and_needs_it(self):
+        passing = table(R1, row("F002", deps="F001", acc=f"{CALC_T}::test_add", status="planned"))
+        root = str(self.make(passing))
+        self.assertEqual(self.cli("--repo", root, "--run", "--rows", "F001")[:2], (0, ["PLAN OK 2 functions"]))
+        self.assertEqual(self.cli("--repo", root, "--run", "--rows", "F001,F002")[0], 1)
+        self.assertEqual(self.cli("--repo", root, "--rows", "F001")[0], 2)  # --rows scopes --run, nothing else
 
     @unittest.skipUnless(HAVE_PYTEST, "pytest is not installed")
     def test_run_flag(self):

@@ -110,9 +110,8 @@ class AdvanceMain(unittest.TestCase):
         git(self.repo, "checkout", "-q", "--detach")
         head = git(self.repo, "rev-parse", "main")
         fake = Fake(self.repo)
-        with mock.patch.object(remote, "this_host", return_value="laptop"):
-            with self.assertRaises(land.NotMainHost) as cm:
-                land.advance_main(self.repo, "main", head, fake)
+        with mock.patch.object(remote, "this_host", return_value="laptop"), self.assertRaises(land.NotMainHost) as cm:
+            land.advance_main(self.repo, "main", head, fake)
         self.assertEqual((cm.exception.host, cm.exception.main_host), ("laptop", "worker2"))
         self.assertEqual((fake.seen, git(self.repo, "rev-parse", "main")), ([], head))
         with mock.patch.object(remote, "this_host", return_value="Worker2"):  # host names ignore case
@@ -145,7 +144,9 @@ class CommitLandOutsideTheLock(unittest.TestCase):
         code, out, err = self.land(repo)  # F2 lands meanwhile
         self.assertEqual(code, 0, out + err)
         seen, regate, advance = [], land.regate, land.advance
-        locked = lambda: os.path.exists(land.lock_path(repo))  # noqa: E731
+
+        def locked():
+            return os.path.exists(land.lock_path(repo))
 
         def spy_regate(*a, **k):
             seen.append(("regate", locked()))

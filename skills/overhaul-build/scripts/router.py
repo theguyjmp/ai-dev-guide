@@ -648,7 +648,7 @@ def land_plan(sup, land_mod, branch: str, merge_wt: Path, work: Path, label: str
         code, line = sup.run([*sup.validate_cmd, "--repo", str(merge_wt)], work / "validate-static.txt")
         if code or not line.startswith("PLAN OK"):
             raise supervise.Stop(f"{branch} after rebase is not PLAN OK: {line}")
-        sup.git("merge", "-q", "--ff-only", branch)
+        sup.fast_forward(branch, merge_wt, sup.git("rev-parse", sup.main).strip(), held=True)  # the one mover
         sup.log(f"router main -> {branch} {sup.git('rev-parse', '--short=12', 'HEAD').strip()}")
     finally:
         land_mod.release_lock(str(sup.repo))

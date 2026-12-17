@@ -407,6 +407,23 @@ def owns(slot_dir: Path, drive_id: str, fid: str) -> bool:
     return rec.get("drive") == drive_id and rec.get("fid") == fid
 
 
+SLOT_LOCK = ".slot.lock"  # a lane taken by one process for one job (take_slot), beside drive's slot MARKER
+
+
+def take_slot(root: Path, prefix: str, owner: str, limit: int = 64) -> Path:
+    """The first lane `<root>/<prefix>-<k>` no live process holds, taken for this process through its SLOT_LOCK
+    (take: exclusive create, a dead holder's taken over), so two jobs never share a target dir and neither waits:
+    each plan check gets its own (PB9b). The caller drops `<lane>/SLOT_LOCK` when its job ends."""
+    for k in range(limit):
+        lane = Path(root) / f"{prefix}-{k}"
+        try:
+            take(lane / SLOT_LOCK, owner, why=f"lane {lane.name}")
+        except Held:
+            continue
+        return lane
+    raise Held(f"{Path(root).as_posix()}: all {limit} {prefix}-<k> lanes are held")
+
+
 def check_slots(slots: dict, target: Path, drive_id: str) -> tuple[dict[str, int], list[str]]:
     """The persisted fid -> k map, checked at start: one fid per slot, and no slot another live drive holds.
     Returns (kept, dropped notes)."""

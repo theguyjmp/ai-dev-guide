@@ -246,9 +246,7 @@ class Exit3(Toy):
         self.assertEqual(merge[0]["model"], "sonnet")
         runs = self.calls("validate")
         self.assertTrue(runs[0]["repo"].endswith("_merge") and not runs[0]["run"])
-        self.assertEqual((Path(runs[1]["repo"]), runs[1]["run"]), (self.repo, True))
         self.assertEqual(self.calls("reset"), [])  # both rows were replaced, none resets
-        self.assertIn("flaky under load: 1", self.log())
         self.assertIn("new rows: S04 S09", self.log())
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s", "main").strip(), "plan: round merge: fake")
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
@@ -422,15 +420,14 @@ class PlanLandGate(Toy):
         self.assertEqual(git(self.repo, "rev-parse", "main"), head)
         self.assertEqual(self.calls("reset"), [])
 
-    def test_the_plan_land_child_runs_under_the_rounds_lock_never_waiting_on_it(self):
+    def test_a_plan_land_runs_no_full_run_on_main_and_moves_main_through_advance_main(self):
         self.make(exits=[3, 0], needs=["S01"], kinds={"S01": "acceptance"})
-        sup = self.sup()
-        held = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import plan_land; "
-                "r = Path(sys.argv[sys.argv.index('--repo') + 1]); ok = plan_land.held_by_caller(r); "
-                "print('PLAN LAND OK: held' if ok else 'PLAN LAND RED: not held'); sys.exit(0 if ok else 1)")
-        sup.plan_land_cmd = [sys.executable, "-c", held, str(Path(supervise.__file__).parent)]
-        self.assertEqual(sup.supervise(), 0, self.log())
-        self.assertIn("plan_land plan/fixes-r1: PLAN LAND OK: held", self.log())
+        with mock.patch.object(supervise.plan_land.land, "advance_main",
+                               wraps=supervise.plan_land.land.advance_main) as adv:
+            self.assertEqual(self.sup().supervise(), 0, self.log())
+        self.assertEqual([c["run"] for c in self.calls("validate")], [False])  # PB9b: the post-ff --run is gone
+        self.assertEqual(adv.call_count, 1)
+        self.assertEqual(git(self.repo, "rev-parse", "main"), git(self.repo, "rev-parse", "plan/fixes-r1"))
 
     def test_a_green_plan_land_is_logged_before_main_moves(self):
         self.make(exits=[3, 0], needs=["S01"], kinds={"S01": "acceptance"})
@@ -607,20 +604,3 @@ class CriticalPath(unittest.TestCase):
         self.assertNotIn("L1", self.sup.reserved)
         self.sup.round_file("L2", done=True)
         self.assertFalse((self.sup.ov / "supervise" / "round.json").exists())
-
-
-class LandPlanTakesThePlanLandLock(unittest.TestCase):
-    def test_land_plan_runs_under_the_plan_land_lock(self):
-        sup = mock.Mock(repo=Path("."))
-        with mock.patch.object(supervise.plan_land.land, "acquire_lock", return_value=True) as acq, \
-                mock.patch.object(supervise.plan_land.land, "release_lock") as rel:
-            supervise.Supervisor.land_plan(sup, "plan/fixes-rL1", Path("."), Path("."), 1)
-        self.assertEqual(acq.call_args.kwargs["name"], supervise.plan_land.LOCK_NAME)
-        sup.land_plan_unlocked.assert_called_once()
-        rel.assert_called_once()
-
-    def test_busy_lock_stops_the_round(self):
-        sup = mock.Mock(repo=Path("."))
-        with mock.patch.object(supervise.plan_land.land, "acquire_lock", return_value=False):
-            with self.assertRaises(supervise.Stop):
-                supervise.Supervisor.land_plan(sup, "b", Path("."), Path("."), 1)

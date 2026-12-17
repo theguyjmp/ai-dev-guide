@@ -10,7 +10,7 @@ R/.overhaul/plan-land/ that merges main and is removed afterwards):
 2. the proven acceptance tests the commit can break: each proven row whose acceptance file it touches, every proven
    row of a module it touches or of a module depending on one (land.py's footprint_rows), and every proven row when it
    touches a file outside every module's Paths that is neither spec/*.md nor an acceptance file. Batched like a land
-   (land.regression), CARGO_TARGET_DIR R/.overhaul/target/plan.
+   (land.regression), CARGO_TARGET_DIR its own lane R/.overhaul/target/plan-<k> (drivelock.take_slot; no plan lock).
 3. green with --wt (B checked out there): regenerate the capability INDEX (land.commit_index, the helper land.py
    uses) and commit it on B, so main fast-forwards to a plan commit whose spec/index matches its tree. Without
    --wt the merged tree is thrown away, so the next land regenerates it.
@@ -49,25 +49,6 @@ STATIC_GATES = ("dup", "literals")
 OK, RED = "PLAN LAND OK", "PLAN LAND RED"
 
 
-LOCK_NAME = "plan_land.lock"
-LOCK_WAIT_S = 6 * 3600.0
-LOCK_NOTE_S = 60.0
-LOCK_ENV = "OVERHAUL_PLAN_LAND_LOCK"  # the pid of a holder that runs this script under its own hold
-
-
-def held_by_caller(repo: Path) -> bool:
-    """True when the caller holds the plan_land lock and handed it down: LOCK_ENV and the lock file name the same live
-    pid. supervise's plan land runs plan_land.py --tests-only under its hold, where acquiring waited 6 h on itself."""
-    pid = os.environ.get(LOCK_ENV, "")
-    if not pid.isdigit():
-        return False
-    try:
-        holder = Path(land.lock_path(str(repo), LOCK_NAME)).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return re.search(rf"\bpid {pid}\b", holder) is not None and land.pid_alive(int(pid))
-
-
 def load_conf(tree: Path) -> dict:
     try:
         return tomllib.loads((tree / "overhaul.toml").read_text(encoding="utf-8"))
@@ -79,6 +60,16 @@ def touched(tree: Path, main: str) -> list[str]:
     """Files the tree's HEAD changes against its merge base with main."""
     base = land.git(str(tree), "merge-base", main, "HEAD", check=False).stdout.strip() or main
     return [f for f in land.git(str(tree), "diff", "--name-only", base, "HEAD").stdout.splitlines() if f]
+
+
+def fix_rows(before: dict, after: dict) -> set[str]:
+    """The rows a plan fix adds or changes (any cell but status: its judge, entry, deps or files), from land's
+    FUNCTIONS projection on main and on the fix: the rows its scoped `plan_validate --run --rows` runs (PB9b). The
+    rows it leaves untouched keep the verdict the full --run gave them at PLAN OK. Seam (PB3): index_api's stub items
+    per row add the rows whose interface items the fix changes."""
+    def cells(row) -> tuple:
+        return tuple(v for k, v in row["row"].cells.items() if k != "status")
+    return {r for r, row in after.items() if r not in before or cells(row) != cells(before[r])}
 
 
 def plan_rows(arch: str, rows: dict, files: list[str], fpath: str) -> tuple[set[str], set[str], set[str]]:
@@ -127,12 +118,14 @@ def proven_check(tree: Path, main: str, conf: dict, timeout: float, out: Path) -
     return True, f"{len(ids)} proven rows green: {' '.join(sorted(ids)[:12])}{' ...' if len(ids) > 12 else ''}"
 
 
-def static_check(tree: Path, conf: dict, out_dir: Path, base: str = "") -> str:
+def static_check(tree: Path, conf: dict, out_dir: Path, base: str = "", rows: set[str] | frozenset = frozenset()) -> str:
     """'' when plan_validate says PLAN OK and the dup and literals gates pass in tree, else the first problem. `base`
-    (main): the rows of tree's FUNCTIONS it lacks are the ones the plan adds (plan_validate --base)."""
+    (main): the rows of tree's FUNCTIONS it lacks are the ones the plan adds (plan_validate --base). `rows` (fix_rows):
+    their acceptance runs too, scoped (`--run --rows`): non-proven red, proven green."""
     out_dir.mkdir(parents=True, exist_ok=True)
     p = subprocess.run([sys.executable, str(HERE / "plan_validate.py"), "--repo", str(tree),
-                        *(["--base", base] if base else [])], check=False,
+                        *(["--base", base] if base else []), *(["--run", "--rows", ",".join(sorted(rows))] if rows else [])],
+                       check=False,
                        capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
     line = _last(p.stdout) or _last(p.stderr)  # plan_validate notes go to stderr; the PLAN line ends stdout
     if p.returncode or not line.startswith("PLAN OK"):
@@ -186,14 +179,22 @@ def lint_check(tree: Path, conf: dict, out_dir: Path) -> str:
     return f"lint red (main would go red): {first[:300]}"
 
 
-def check(repo: Path, branch: str, main: str, wt: Path | None, tests_only: bool, timeout: float) -> tuple[int, str]:
-    out = repo / ".overhaul" / "plan-land" / "tests.out"
+def own_rows(tree: Path, main: str, conf: dict) -> set[str]:
+    """fix_rows of the tree's FUNCTIONS against main's."""
+    fpath = str((conf.get("paths") or {}).get("functions") or "spec/FUNCTIONS.md")
+    before = land.parse_functions(land.git(str(tree), "show", f"{main}:{fpath}", check=False).stdout)
+    return fix_rows(before, land.parse_functions(_read(tree / fpath)))
+
+
+def check(repo: Path, branch: str, main: str, wt: Path | None, tests_only: bool, timeout: float,
+          lane: str = "plan") -> tuple[int, str]:
+    out = repo / ".overhaul" / "plan-land" / lane / "tests.out"  # one per lane: parallel checks never share it
     tree, why = (wt, "") if wt else merged_tree(repo, branch, main)
     try:
         if why:
             return 1, f"{RED}: {why}"
         conf = load_conf(tree)
-        if not tests_only and (why := static_check(tree, conf, out.parent, main)):
+        if not tests_only and (why := static_check(tree, conf, out.parent, main, own_rows(tree, main, conf))):
             return 1, f"{RED}: {branch} {why}"
         if tests_only and (why := lint_check(tree, conf, out.parent)):  # --tests-only never skips lint: two plan lands
             return 1, f"{RED}: {branch} {why}"  # without it turned main lint-red (pilot 2026-11-10 20:36, 21:20)
@@ -279,6 +280,39 @@ def fast_forward(repo: Path, branch: str, main: str = "main", harness: bool | No
     return True, f"{main} -> {branch} {new[:12]}"
 
 
+class PlanCandidate:
+    """A plan commit's three steps for land.advance_main, the one moved-main rule: the candidate is the branch, the
+    swap is fast_forward, and a moved main is merged into the branch (in its worktree) and checked again.
+    Seam (A PB18, ruling H1): the merged FUNCTIONS is settled by stack.mark with no ids once it exists."""
+
+    def __init__(self, repo: Path, branch: str, main: str, wt: Path | None, tests_only: bool, timeout: float,
+                 lane: str, line: str, harness: bool | None = None):
+        self.repo, self.branch, self.main, self.wt, self.harness = repo, branch, main, wt, harness
+        self.tests_only, self.timeout, self.lane, self.line = tests_only, timeout, lane, line
+
+    def commit(self, main_at_gate: str) -> str:
+        return land.git(str(self.repo), "rev-parse", "--verify", f"refs/heads/{self.branch}^{{commit}}").stdout.strip()
+
+    def move(self, new: str, main_at_gate: str) -> None:
+        ok, why = fast_forward(self.repo, self.branch, self.main, self.harness)
+        if not ok:
+            raise land.LandFail(f"fast-forward {why}")
+        self.line += f"; {why}"
+
+    def rerun(self, main_at_gate: str, main_now: str) -> None:
+        if self.wt is None:  # no worktree of the branch to merge in: today's refusal
+            raise land.LandFail(f"{self.main} moved during the check; rebase {self.branch} onto {self.main} first")
+        p = land.git(str(self.wt), "-c", "user.name=plan_land.py", "-c", "user.email=plan_land@localhost", "merge",
+                     "-q", "--no-edit", main_now, check=False)
+        if p.returncode:
+            land.git(str(self.wt), "merge", "--abort", check=False)
+            raise land.LandFail(f"{self.branch} does not merge with the moved {self.main}: {_last(p.stdout + p.stderr)}")
+        code, line = check(self.repo, self.branch, self.main, self.wt, self.tests_only, self.timeout, self.lane)
+        if code:
+            raise land.LandFail(f"on the moved {self.main}: {line}")
+        self.line = line
+
+
 def _unchanged(wt: Path | None, before: str, ok: bool, line: str) -> tuple[bool, str]:
     after = _g(wt, "status", "--porcelain").stdout if wt else ""
     if after != before:
@@ -312,28 +346,28 @@ def main(argv: list[str] | None = None) -> int:
     if why := codewatch.not_now(repo, [HERE]):  # an old drive must not land a plan with new code
         print(why, flush=True)
         return drivelock.NOT_NOW
-    os.environ["CARGO_TARGET_DIR"] = str(repo / ".overhaul" / "target" / "plan")
+    try:  # each check its own lane (target dir): parallel checks never share test binaries, and none waits
+        lane = drivelock.take_slot(repo / ".overhaul" / "target", "plan", f"plan_land.py branch {a.branch}")
+    except drivelock.Held as e:
+        print(f"{RED}: {a.branch}: {e}", flush=True)
+        return 1
+    os.environ["CARGO_TARGET_DIR"] = str(lane)
     if not os.environ.get(memcap.ENV):  # run by a planner by hand: the same [limits] proc_mem_gb cap as a land
         memcap.cap_self(land.proc_mem_gb(str(repo)))
-    # One plan_land per repo at a time: parallel runs collided on shared test binaries (pilot 2026-11-10, 80 min).
-    def note(holder):
-        m = re.search(r"branch (\S+) pid (\d+)", holder)
-        print(f"waiting for plan_land of {m.group(1) if m else '?'} (pid {m.group(2) if m else '?'})", flush=True)
-
-    inherited = held_by_caller(repo)
-    if not inherited and not land.acquire_lock(str(repo), wait=LOCK_WAIT_S, owner=f"plan_land.py branch {a.branch}",
-                                               name=LOCK_NAME, on_wait=note, every=LOCK_NOTE_S):
-        print(f"{RED}: {a.branch}: plan_land lock busy", flush=True)
-        return 1
+    wt = Path(os.path.abspath(a.wt)) if a.wt else None
     try:
-        code, line = check(repo, a.branch, a.main, Path(os.path.abspath(a.wt)) if a.wt else None, a.tests_only,
-                           a.timeout)
+        at_gate = land.git(str(repo), "rev-parse", "--verify", f"refs/heads/{a.main}^{{commit}}").stdout.strip()
+        code, line = check(repo, a.branch, a.main, wt, a.tests_only, a.timeout, lane.name)
         if code == 0 and a.ff:
-            ok, why = fast_forward(repo, a.branch, a.main)
-            code, line = (0, f"{line}; {why}") if ok else (1, f"{RED}: {a.branch}: fast-forward {why}")
+            plan = PlanCandidate(repo, a.branch, a.main, wt, a.tests_only, a.timeout, lane.name, line)
+            try:
+                land.advance_main(str(repo), a.main, at_gate, plan, wait=a.timeout)
+                line = plan.line
+            except land.LandFail as e:
+                code, line = 1, f"{RED}: {a.branch}: {e}"
     finally:
-        if not inherited:
-            land.release_lock(str(repo), LOCK_NAME)
+        drivelock.drop(lane / drivelock.SLOT_LOCK)
+    print(f"lane {lane.name}", flush=True)  # the last line stays the verdict callers read
     print(line, flush=True)
     return code
 

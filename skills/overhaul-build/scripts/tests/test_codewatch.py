@@ -161,7 +161,7 @@ class HolderCodeLandTest(unittest.TestCase):
             self.assertEqual(plan_land.main(["--repo", str(repo), "--branch", "fn/F2"]), drivelock.NOT_NOW)
         self.assertIn("NOT NOW: installed code changed since the drive started (plan_land.py)", out.getvalue())
         holder.record()
-        with mock.patch.object(plan_land, "held_by_caller", side_effect=RuntimeError("past the gate")):
+        with mock.patch.object(plan_land.drivelock, "take_slot", side_effect=RuntimeError("past the gate")):
             with self.assertRaisesRegex(RuntimeError, "past the gate"):
                 plan_land.main(["--repo", str(repo), "--branch", "fn/F2"])
 

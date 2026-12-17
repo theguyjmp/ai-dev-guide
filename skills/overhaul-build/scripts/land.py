@@ -1562,7 +1562,7 @@ def commit_land(repo, ctx, main, timeout, held=True):
     aside) and no gate reruns; otherwise it is gated again (regate). main only fast-forwards, and only to a tree a gate
     passed. held: the caller holds the main lock for the whole land (a plain land); else advance_main takes it for
     the compare-and-swap alone and every rerun runs outside it (main_stacked)."""
-    wt, fpath, fid, branch = ctx["wt"], ctx["fpath"], ctx["fid"], ctx["branch"]
+    wt, fpath, branch = ctx["wt"], ctx["fpath"], ctx["branch"]
     landing = RowCandidate(repo, ctx, main, timeout)
     if ctx["stacked"]:  # the gated tree carried stacked code: it never lands as gated
         landing.rerun(ctx["main_sha"], git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip())

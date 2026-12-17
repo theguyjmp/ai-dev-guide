@@ -465,17 +465,22 @@ class Supervisor:
                 raise Stop(f"{branch} on {self.main} is not PLAN OK: {line}")
             if self.git("rev-parse", self.main).strip() != checked:
                 self.plan_tests(branch, merge_wt, work, label)
-            self.fast_forward(branch)
+            self.fast_forward(branch, merge_wt, self.git("rev-parse", self.main).strip(), held=True)
         finally:
             drive.release_lock(self.repo)
         self.log(f"main -> {branch} {self.git('rev-parse', '--short=12', self.main).strip()} (live)")
 
-    def fast_forward(self, branch: str) -> None:
-        """main -> branch via plan_land.fast_forward: a refusal (the guard, local changes) leaves main and the
-        checkout as they were and stops the round."""
-        ok, why = plan_land.fast_forward(self.repo, branch, self.main, harness=True)
-        if not ok:
-            raise Stop(f"{branch}: fast-forward {why}")
+    def fast_forward(self, branch: str, merge_wt: Path, at: str, held: bool) -> None:
+        """main -> branch through land.advance_main (the one mover of main), its swap plan_land.fast_forward: a
+        refusal (the guard, local changes) leaves main and the checkout as they were and stops the round. Main moved
+        since `at`: it is merged into the branch in merge_wt and the proven tests rerun there, outside the lock.
+        held: the caller holds .overhaul/lock (land_live)."""
+        plan = plan_land.PlanCandidate(self.repo, branch, self.main, merge_wt, True, self.test_timeout, "plan", "",
+                                       harness=True)
+        try:
+            plan_land.land.advance_main(str(self.repo), self.main, at, plan, held=held, wait=LIVE_LOCK_WAIT_S)
+        except plan_land.land.LandFail as e:
+            raise Stop(f"{branch}: {e}") from e
 
     def rebase(self, branch: str, merge_wt: Path) -> None:
         try:
@@ -506,13 +511,12 @@ class Supervisor:
                 continue
         return False
 
-    def plan_tests(self, branch: str, merge_wt: Path, work: Path, rnd: int | str, held: bool = False) -> None:
+    def plan_tests(self, branch: str, merge_wt: Path, work: Path, rnd: int | str) -> None:
         """plan_land.py --tests-only on the merged branch: the proven acceptance tests the plan commit can break.
-        Red: Stop, main never moves (pilot 2026-11-10: phase-10 stubs failed proven tests, main red 03:30-05:20).
-        held: this call runs under our plan_land lock (land_plan), handed to the child so it does not wait on us."""
+        Red: Stop, main never moves (pilot 2026-11-10: phase-10 stubs failed proven tests, main red 03:30-05:20)."""
         code, line = self.run([*self.plan_land_cmd, "--repo", str(self.repo), "--branch", branch, "--main", self.main,
                                "--wt", str(merge_wt), "--tests-only", "--timeout", f"{self.test_timeout:.0f}"],
-                              work / "plan-land.txt", extra={plan_land.LOCK_ENV: str(os.getpid())} if held else None)
+                              work / "plan-land.txt")
         self.log(f"plan_land {branch}: {line}")
         if code:
             raise Stop(f"round {rnd}: {branch} fails proven tests (main would go red): {line}")
@@ -653,20 +657,9 @@ class Supervisor:
         self.git("worktree", "prune", check=False)
 
     def land_plan(self, branch: str, merge_wt: Path, work: Path, rnd: int) -> None:
-        """land_plan_unlocked under plan_land.py's per-repo lock, so a live round, the manager's plan_land and an
-        agent's plan_land never race to fast-forward main (pilot 2026-11-10 22:33: 3 plan lands at once)."""
-        repo = str(self.repo)
-        if not plan_land.land.acquire_lock(repo, wait=3600.0, owner=f"supervise round {rnd} branch {branch}",
-                                           name=plan_land.LOCK_NAME,
-                                           on_wait=lambda who: self.log(f"round {rnd}: waiting for plan_land of {who}")):
-            raise Stop(f"round {rnd}: plan_land lock busy for an hour")
-        try:
-            self.land_plan_unlocked(branch, merge_wt, work, rnd)
-        finally:
-            plan_land.land.release_lock(repo, name=plan_land.LOCK_NAME)
-
-    def land_plan_unlocked(self, branch: str, merge_wt: Path, work: Path, rnd: int) -> None:
-        """Check PLAN OK on the merged branch, fast-forward main to it, then plan_validate --run once on main."""
+        """Check PLAN OK on the merged branch, then move main to it through land.advance_main (PB9b): no plan lock
+        (each plan check has its own lane), no full --run on main after (it ran at PLAN OK; a fix's rows run scoped)."""
+        at = self.git("rev-parse", self.main).strip()
         if int(self.git("rev-list", "--count", f"{self.main}..{branch}").strip() or 0) == 0:
             raise Stop(f"round {rnd}: {branch} has no commit to land")
         code, line = self.run([*self.validate_cmd, "--repo", str(merge_wt), "--base", self.main],
@@ -675,20 +668,9 @@ class Supervisor:
         if code or not line.startswith("PLAN OK"):
             raise Stop(f"round {rnd}: {branch} is not PLAN OK: {line}")
         self.static_gates(branch, merge_wt, work, rnd)
-        self.plan_tests(branch, merge_wt, work, rnd, held=True)
-        self.fast_forward(branch)
+        self.plan_tests(branch, merge_wt, work, rnd)
+        self.fast_forward(branch, merge_wt, at, held=False)
         self.log(f"main -> {branch} {self.git('rev-parse', '--short=12', 'HEAD').strip()}")
-        out = work / "validate-run.txt"
-        code, line = self.run([*self.validate_cmd, "--repo", str(self.repo), "--run",
-                               "--timeout", str(self.validate_timeout)], out)
-        flaky = [ln for ln in drive.read_text(out).splitlines() if "flaky under load" in ln]
-        self.log(f"plan_validate --run: {line}" + (f"; flaky under load: {len(flaky)}" if flaky else ""))
-        for ln in flaky:
-            self.log(f"  {ln.strip()}")
-        if code or not line.startswith("PLAN OK"):
-            problems = [ln for ln in drive.read_text(out).splitlines() if ln.strip() and not ln.startswith("PLAN")]
-            raise Stop(f"round {rnd}: plan_validate --run on main: {line}"
-                       + (f"; first: {problems[0][:300]}" if problems else ""))
 
     def static_gates(self, branch: str, merge_wt: Path, work: Path, rnd: int | str) -> None:
         """The whole-tree checks that need no build (dup, literals) on the merged plan branch before main moves:

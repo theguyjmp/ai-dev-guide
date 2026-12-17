@@ -1475,9 +1475,10 @@ def check_packets(rows, arch_text, cfg, repo, problems, notes, flabel):
             (problems if hard else notes).append(line)
 
 
-def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
+def validate(repo, run=False, timeout=600, notes=None, lint=True, base="", only=None):
     """Returns (problems, n functions). `repo` is the rebuild repo root; `base` (a rev of it, '' for none) is the tree
-    the plan lands on: a row its FUNCTIONS lacks is one the plan adds (check_stubs' unkeyed-marker refusal)."""
+    the plan lands on: a row its FUNCTIONS lacks is one the plan adds (check_stubs' unkeyed-marker refusal). `only`
+    (a set of row ids, --rows) scopes --run to those rows: a plan fix's own rows (PB9b); every other check is whole."""
     repo, problems = Path(repo), []
     cfg, paths, toml_ok = {}, dict(DEFAULT_PATHS), False
     toml = repo / "overhaul.toml"
@@ -1583,8 +1584,13 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
             if code:
                 problems.append(f"overhaul.toml: {k} command exited {code}" + (f": {tail}" if tail else ""))
 
+    ran = rows
+    if only is not None:
+        known = {r["rid"] for r in rows}
+        problems += [f"--rows: {rid}: no such row in {paths['functions']}" for rid in sorted(set(only) - known)]
+        ran = [r for r in rows if r["rid"] in only]
     if run and "acceptance" in cmd:
-        tests = [(r, item, f"{anchors.test_file(item)}::{name}") for r in rows for item, name in r.get("tests", [])]
+        tests = [(r, item, f"{anchors.test_file(item)}::{name}") for r in ran for item, name in r.get("tests", [])]
         # one command per test target ({test} = the bare test name, {stem} = the file stem), mapped back to ids
         acc = drive.land_mod.acceptance_template({**cmds, "acceptance": cmd["acceptance"]})
         runner = lambda c: run_cmd(c, repo, timeout, full=True)  # noqa: E731
@@ -1621,7 +1627,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
                                 "be red before the build")
     prop = cmds.get("property") if isinstance(cmds.get("property"), str) else ""
     if run and prop:
-        for r in rows:
+        for r in ran:
             if not r.get("property"):
                 continue
             one = prop.replace("{file}", r["property"]).replace("{stem}", Path(r["property"]).stem)
@@ -1707,12 +1713,17 @@ def main(argv=None):
                     "marker in a row its FUNCTIONS lacks is refused")
     ap.add_argument("--no-lint", action="store_true", help="skip running the lint command (drive's live plan reload: "
                     "a whole-tree clippy timed out at 300 s under build load; lint gates every land and plan land)")
+    ap.add_argument("--rows", default="", help="with --run: only these comma-separated row ids run (a plan fix's own "
+                    "rows, plan_land.py); every static check stays whole")
     a = ap.parse_args(argv)
+    only = {x.strip() for x in a.rows.split(",") if x.strip()} or None
+    if a.rows and not (a.run and only):
+        ap.error("--rows needs --run and at least one row id")
     if not Path(a.repo).is_dir():
         print(f"plan_validate: --repo {a.repo} is not a directory", file=sys.stderr)
         return 2
     notes = []
-    problems, n = validate(a.repo, a.run, a.timeout, notes, lint=not a.no_lint, base=a.base)
+    problems, n = validate(a.repo, a.run, a.timeout, notes, lint=not a.no_lint, base=a.base, only=only)
     if a.feasibility and not problems:  # a malformed plan first; the agent calls only on a plan that parses
         ids = set() if a.feasibility == "all" else {x.strip() for x in a.feasibility.split(",") if x.strip()}
         problems += feasibility_rows(Path(a.repo), ids)
