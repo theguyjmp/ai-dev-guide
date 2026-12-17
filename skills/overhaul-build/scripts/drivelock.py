@@ -186,12 +186,12 @@ TREE_PASSES = 50  # a hang guard on kill_pid's walk; a process tree deeper than 
 
 
 def kill_pid(pid: int, tree: bool = True) -> bool:
-    """Kill pid and (tree) every process under it, by pid, never by name: the one process-tree killer. True when pid
-    ran and has ended. Windows: `taskkill /T` walked the tree once, so a child the process started during the walk outlived
-    it (test_drive TestBudgets: a worker killed inside its child's Popen left the child running). Here each pass
-    kills, parents first, and waits until each kill has ended before one snapshot finds the next generation; the walk
-    ends when a pass finds no live process under the killed ones (a dead process starts nothing). A process counts
-    as a child only while its start time is not before its parent's, so a reused pid is never taken for one.
+    """Kill pid and (tree) every process under it, by pid, never by name: the one process-tree killer. True when pid ran
+    and has ended. Windows: `taskkill /T` walked the tree once, so a child the process started during the walk outlived
+    it (test_drive TestBudgets: a worker killed inside its child's Popen left the child running). Here each pass kills,
+    parents first, and waits until each kill has ended before one snapshot finds the next generation; the walk ends when
+    a pass finds no live process under the killed ones (a dead process starts nothing). A process counts as a child only
+    while its start time is not before its parent's, so a reused pid is never taken for one.
     POSIX: a pid that leads its own process group (spawn's start_new_session) takes its whole group."""
     if os.name != "nt":
         return _kill_posix(pid, tree)
