@@ -898,8 +898,13 @@ class Driver(mainred.MainRed):
         self.save()
 
     def log(self, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
-            tokens: int | None = None) -> None:
-        tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens)
+            tokens: int | None = None, **typed: object) -> None:
+        tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens, **typed)
+
+    def log_why(self, kind: tracelog.Kind, fn: str | None, event: str, detail: str, rule: str,
+                inputs: tuple[str, ...], **typed: object) -> None:
+        """A refusal, hold or defer drive decides (T2): its line with the kind, the rule and the inputs it read."""
+        tracelog.emit_why(self.ov / "log.jsonl", kind, rule, inputs, fn, event, detail, **typed)
 
     @staticmethod
     def say(msg: str) -> None:
@@ -1162,7 +1167,8 @@ class Driver(mainred.MainRed):
         except KeyboardInterrupt:  # the owner's stop: every builder goes too
             self.abort(owner=True)
             raise
-        except BaseException:  # a crash: detached builds keep running for the next drive to re-adopt
+        except BaseException as e:  # a crash: detached builds keep running for the next drive to re-adopt
+            tracelog.emit_defect(self.ov / "log.jsonl", e, "drive")
             self.abort()
             raise
 
@@ -1810,7 +1816,8 @@ class Driver(mainred.MainRed):
                 owner = {n: r for n, r in owner.items() if n not in off}
             res = land_mod.run_ids(tmpl, list(owner), wt, os.devnull, None, runner=runner)
         except land_mod.LandFail as e:  # a plan error, not the builder's: land fails on it the same way
-            self.log(fid, "footprint_error", str(e))
+            self.log_why(tracelog.Kind.DEFER, fid, "footprint_error", str(e), *land_mod.refusal_of(e, fid, self.main),
+                         step="footprint")
             return ""
         self.log(fid, "footprint", f"{len(owner)} proven tests of {len(set(owner.values()))} rows before review: "
                  f"{sum(1 for r in res.values() if r.outcome is not anchors.IdOutcome.PASS)} not passing")
@@ -3137,7 +3144,8 @@ class Driver(mainred.MainRed):
                                                 f"({len(issues)} issues > {best[1]} after round {best[0]})"):
             pol["best"] = [rnd, len(issues), sha]
             return issues, len(issues)
-        self.log(None, "polish_revert", f"round {rnd - 1} fixes reverted: {len(issues)} issues > {best[1]}")
+        self.log(None, "polish_revert", f"round {rnd - 1} fixes reverted: {len(issues)} issues > {best[1]}",
+                 kind=tracelog.Kind.REVERT)
         self.say(f"polish round {rnd - 1} raised issues {best[1]} -> {len(issues)}: reverted")
         return kept, len(kept)
 
@@ -3153,6 +3161,9 @@ class Driver(mainred.MainRed):
             land_mod.advance(str(self.repo), self.main, new, head)
             return True
         except (DriveError, land_mod.LandFail) as e:
+            rule, inputs = land_mod.refusal_of(e, good, head) if isinstance(e, land_mod.LandFail) else (
+                type(e).__name__, (good, head))
+            self.log_why(tracelog.Kind.REFUSE, None, "revert_refused", str(e), rule, inputs, step="revert")
             self.say(f"polish revert failed: {e}")
             return False
         finally:
@@ -3884,7 +3895,8 @@ class Driver(mainred.MainRed):
         problem = self.reload()
         if problem:
             self.refused_plan = head
-            self.log(None, "reload_refused", f"{head[:12]}: {problem}")
+            self.log_why(tracelog.Kind.REFUSE, None, "reload_refused", f"{head[:12]}: {problem}", "plan_validate",
+                         (f"{self.main}@{head[:12]}",), step="reload")
             self.say(f"plan reload refused ({head[:12]}): {problem}")
             return False
         for path in reqs:
@@ -3892,9 +3904,11 @@ class Driver(mainred.MainRed):
             if path.name.startswith("reload-"):
                 pass  # a split replaced every fixed row: the reload above was the request
             elif fid in self.fns and self.st["functions"][fid]["status"] == "proven":
-                self.log(fid, "reset_refused", "already proven")
+                self.log_why(tracelog.Kind.REFUSE, fid, "reset_refused", "already proven", "already-proven",
+                             (path.name, f"{self.main}@{head[:12]}"), step="reset")
             elif why := self.reset_problem(fid):
-                self.log(fid, "reset_refused", why)
+                self.log_why(tracelog.Kind.REFUSE, fid, "reset_refused", why, "reset", (path.name, f"{self.main}@{head[:12]}"),
+                             step="reset")
                 self.say(f"reset {fid} refused: {why}")
             else:
                 n = int(self.st["functions"][fid].get("resets", 0)) + 1
@@ -3917,7 +3931,11 @@ class Driver(mainred.MainRed):
         applied = False
         for path in reqs:
             why = self.harness_request(path.name)
-            self.log(None, "request_refused" if why else "request_applied", f"{path.name}" + (f": {why}" if why else ""))
+            if why:
+                self.log_why(tracelog.Kind.REFUSE, None, "request_refused", f"{path.name}: {why}", "harness-request",
+                             (path.name,), step="request")
+            else:
+                self.log(None, "request_applied", path.name)
             if why:
                 self.say(f"request {path.name} refused: {why}")
             applied = applied or not why
@@ -4027,7 +4045,8 @@ class Driver(mainred.MainRed):
         try:
             har = load_config(self.repo)["harness"]
         except Exception as e:  # noqa: BLE001 - a bad edit must not stop the run; the old numbers stay
-            self.log(None, "slots_reload_refused", str(e)[:300])
+            self.log_why(tracelog.Kind.REFUSE, None, "slots_reload_refused", str(e)[:300], type(e).__name__,
+                         ("overhaul.toml [harness]",), step="slots_reload")
             return
         local = max(1, int(har.get("max_parallel") or self.max_parallel))
         rem = int((har.get("remote") or {}).get("slots", 0) or 0)
@@ -4105,7 +4124,8 @@ class Driver(mainred.MainRed):
                              f"({rs.held_why.value if rs.held_why else 'no proof test'}: {', '.join(rs.names)})")
         land_mod.apply_outcome(self.st, outcome)
         self.save()
-        self.log(fid, "land_ok", f"proven by a reprove run; evidence {evidence.as_posix()}")
+        land_mod.trace_outcome(str(self.repo), fid, "land_ok", f"proven by a reprove run; evidence {evidence.as_posix()}",
+                               0.0, outcome)
         self.record_proven()
         if self.dirty:
             self.flush()

@@ -17,6 +17,7 @@ sys.path.insert(0, SCRIPTS)
 import anchors  # noqa: E402
 import drive  # noqa: E402
 import land  # noqa: E402
+import tracelog  # noqa: E402  events: a land's own records (N69)
 from tests.test_drive import FILES4, Toy  # noqa: E402
 from tests.test_land import ACCEPTANCE, FUNCTIONS, LAND, PY, TOML, LandTest, git, write  # noqa: E402
 
@@ -109,7 +110,7 @@ class ParallelLandTest(LandTest):
         self.assertEqual((code, p.returncode), (0, 0), out + err + out3 + err3)
         self.assertTrue("(parallel, " in out and "(parallel, " in out3, out + out3)
         self.assertTrue("partial regate" in out + out3 or "no second gate" in out + out3, out + out3)
-        self.assertEqual([e["event"] for e in self.log(repo)], ["land_ok", "land_ok"])
+        self.assertEqual([e.name for e in tracelog.events(land.trace_path(repo), *land.LAND_ENDS)], ["land_ok", "land_ok"])
         rows = git(repo, "show", "main:spec/FUNCTIONS.md")
         self.assertRegex(rows, r"(?m)^\| F2 \|.*\| proven *\|$")
         self.assertRegex(rows, r"(?m)^\| F3 \|.*\| proven *\|$")

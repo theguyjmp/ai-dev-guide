@@ -43,6 +43,7 @@ import codewatch  # noqa: E402  refuse while the drive that started us runs othe
 import drivelock  # noqa: E402  NOT_NOW
 import fntable  # noqa: E402
 import land  # noqa: E402
+import tracelog  # noqa: E402  the one trace writer: a plan land's refusals (T2)
 import memcap  # noqa: E402
 
 STATIC_GATES = ("dup", "literals")
@@ -107,8 +108,15 @@ def arch_of(conf: dict) -> str:
     return str((conf.get("paths") or {}).get("architecture") or "spec/ARCHITECTURE.md")
 
 
-def proven_check(tree: Path, main: str, conf: dict, timeout: float, out: Path) -> tuple[bool, str]:
-    """Rerun the proven acceptance tests the tree's change can break (plan_rows). (green, one line)."""
+def refused(repo: Path, rule: str, inputs: tuple[str, ...], line: str, step: str) -> str:
+    """Record a plan land's refusal (T2: kind refuse, the rule it applied, the inputs it read) and return its line."""
+    tracelog.emit_why(land.trace_path(str(repo)), tracelog.Kind.REFUSE, rule, inputs, None, "plan_land_refused", line,
+                      step=step, lane="plan")
+    return line
+
+
+def proven_check(repo: Path, tree: Path, main: str, conf: dict, timeout: float, out: Path) -> tuple[bool, str]:
+    """Rerun the proven acceptance tests the tree's change can break (plan_rows). (green, one line); red is recorded."""
     paths = conf.get("paths") or {}
     fpath = str(paths.get("functions") or "spec/FUNCTIONS.md")
     apath = arch_of(conf)
@@ -123,7 +131,8 @@ def proven_check(tree: Path, main: str, conf: dict, timeout: float, out: Path) -
     hit = land.regression(rows, sorted(ids), commands, str(tree), str(out), timeout, tiers=land.tier_globs(conf),
                           near=mods, extra=direct)
     if hit:
-        return False, f"{hit[2]} (output {out.as_posix()})"
+        return False, refused(repo, "regression", (f"{hit[0]}: {hit[1]}",), f"{hit[2]} (output {out.as_posix()})",
+                              "affected")
     return True, f"{len(ids)} proven rows green: {' '.join(sorted(ids)[:12])}{' ...' if len(ids) > 12 else ''}"
 
 
@@ -191,13 +200,14 @@ def check(repo: Path, branch: str, main: str, wt: Path | None, tests_only: bool,
     tree, why = (wt, "") if wt else merged_tree(repo, branch, main)
     try:
         if why:
-            return 1, f"{RED}: {why}"
+            return 1, refused(repo, "merge", (branch, main), f"{RED}: {why}", "merge")
         conf = load_conf(tree)
         if not tests_only and (why := static_check(tree, conf, out.parent, main)):
-            return 1, f"{RED}: {branch} {why}"
+            return 1, refused(repo, "static", (branch, main), f"{RED}: {branch} {why}", "gate")
         if tests_only and (why := lint_check(tree, conf, out.parent)):  # --tests-only never skips lint: two plan lands
-            return 1, f"{RED}: {branch} {why}"  # without it turned main lint-red (pilot 2026-11-10 20:36, 21:20)
-        green, line = proven_check(tree, main, conf, timeout, out)
+            return 1, refused(repo, "lint", (branch, main), f"{RED}: {branch} {why}", "gate")  # without it main went
+            # lint-red (pilot 2026-11-10 20:36, 21:20)
+        green, line = proven_check(repo, tree, main, conf, timeout, out)
         if not green:
             return 1, f"{RED}: {branch}: {line}"
         if wt and land.commit_index(str(tree), arch_of(conf), f"plan {branch}: regenerate INDEX"):
@@ -249,41 +259,49 @@ def fast_forward(repo: Path, branch: str, main: str = "main", harness: bool | No
     new = _g(repo, "rev-parse", "--verify", "-q", f"{branch}^{{commit}}").stdout.strip()
     old = _g(repo, "rev-parse", "--verify", "-q", f"refs/heads/{main}").stdout.strip()
     if not new or not old:
-        return False, f"no {branch if not new else main} to fast-forward"
+        return False, refused(repo, "no-ref", (branch, main), f"no {branch if not new else main} to fast-forward", FF)
     if new == old:
         return True, f"{main} already at {branch}"
     if _g(repo, "merge-base", "--is-ancestor", old, new).returncode:
-        return False, f"{branch} is not ahead of {main} (rebase it onto {main} first)"
+        return False, refused(repo, "ff-only", (f"{main}@{old}", f"{branch}@{new}"),
+                              f"{branch} is not ahead of {main} (rebase it onto {main} first)", FF)
     try:  # `proven` has one writer, land.py (the fix-10 ruling): judged before any ref or file moves
         bad = land.hand_proven(str(repo), old, new, writer="plan")
     except (anchors.AnchorsGitError, anchors.JudgeConfigError, fntable.FnTableError) as e:
-        return False, f"refused, {main} and the checkout unchanged: cannot judge proven moves: {e}"
+        return False, refused(repo, type(e).__name__, (old, new),
+                              f"refused, {main} and the checkout unchanged: cannot judge proven moves: {e}", FF)
     if bad:
-        return False, f"refused, {main} and the checkout unchanged: moves rows to proven by hand: " + "; ".join(bad[:5])
+        return False, refused(repo, "fix-10", tuple(bad[:5]), f"refused, {main} and the checkout unchanged: moves rows "
+                              "to proven by hand: " + "; ".join(bad[:5]), FF)
     wt = main_checkout(repo, main)
     before = _g(wt, "status", "--porcelain").stdout if wt else ""
     if wt:
         p = _g(wt, "read-tree", "-m", "-u", "-n", old, new)
         if p.returncode:
-            return False, f"the {main} checkout has local changes the fast-forward would overwrite: {_last(p.stderr)}"
+            return False, refused(repo, "dirty-checkout", (str(wt), f"{old}..{new}"), f"the {main} checkout has local "
+                                  f"changes the fast-forward would overwrite: {_last(p.stderr)}", FF)
     p = _g(repo, "update-ref", "-m", f"plan_land: fast-forward {main} to {branch}", f"refs/heads/{main}", new, old,
            env=env)
     if p.returncode:
         why = " / ".join(ln.strip() for ln in p.stderr.splitlines() if ln.strip())[:600] or f"exit {p.returncode}"
-        return _unchanged(wt, before, False, f"refused, {main} and the checkout unchanged: {why}")
+        return False, refused(repo, "main-guard", (f"refs/heads/{main}", new),
+                              _moved(wt, before, f"refused, {main} and the checkout unchanged: {why}"), FF)
     if wt:
         p = _g(wt, "read-tree", "-m", "-u", old, new)
         if p.returncode:  # raced by a local edit after the dry run: main goes back, the checkout never moved
             _g(repo, "update-ref", "-m", "plan_land: undo", f"refs/heads/{main}", old, new, env=_git_env(True))
-            return _unchanged(wt, before, False, f"checkout did not update, {main} put back: {_last(p.stderr)}")
+            return False, refused(repo, "dirty-checkout", (str(wt), f"{old}..{new}"),
+                                  _moved(wt, before, f"checkout did not update, {main} put back: {_last(p.stderr)}"), FF)
     return True, f"{main} -> {branch} {new[:12]}"
 
 
-def _unchanged(wt: Path | None, before: str, ok: bool, line: str) -> tuple[bool, str]:
+FF = "fast_forward"  # the step a fast-forward refusal names
+
+
+def _moved(wt: Path | None, before: str, line: str) -> str:
+    """line, told when the checkout changed after all (`git status --porcelain` differs from before)."""
     after = _g(wt, "status", "--porcelain").stdout if wt else ""
-    if after != before:
-        return False, f"{line}; CHECKOUT CHANGED (git status --porcelain differs): fix it by hand"
-    return ok, line
+    return f"{line}; CHECKOUT CHANGED (git status --porcelain differs): fix it by hand" if after != before else line
 
 
 def _read(path: Path) -> str:
