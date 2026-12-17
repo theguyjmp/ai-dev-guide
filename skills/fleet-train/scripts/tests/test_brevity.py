@@ -1,4 +1,4 @@
-"""The brevity mechanisms: `harness.py note`, proven-row pruning, held rows and brevity_check.py (the write hook, the
+"""The brevity mechanisms: `harness.py note`, held rows and brevity_check.py (the write hook, the
 push step, the session-start rules, the full scan, the shipped ratchet). Temp folders and temp git repos only."""
 import json
 import os
@@ -17,19 +17,6 @@ sys.path.insert(0, str(HERE))
 import brevity_check as bc  # noqa: E402
 import harness as h  # noqa: E402
 
-FUNCTIONS = """# Functions
-
-| id | phase | module | deps | entry | files | status | tests |
-|---|---|---|---|---|---|---|---|
-| F01 | 1 | a | - | cli:x | a.rs | planned | t::a |
-| F02 | 1 | a | - | cli:y | a.rs | planned | t::b |
-
-- F01: `x` prints the thing
-  and keeps going on this line.
-- F02: `y` stays.
-"""
-PACKETS = "# Phase 1\n\n- `F01` [F01] Packet: build x.\n  more of F01.\n- `F02` [F02] Packet: build y.\n"
-
 
 class Note(unittest.TestCase):
     def test_appends_dated_lines_and_refuses_bad_notes(self):
@@ -44,24 +31,6 @@ class Note(unittest.TestCase):
         for bad in ("", "x" * (h.NOTE_MAX_CHARS + 1)):
             with self.assertRaises(ValueError):
                 h.append_note(bad, at)
-
-
-class Prune(unittest.TestCase):
-    def test_proven_rows_lose_bullet_and_packet(self):
-        mock.patch.object(h, "TRAIN", TMP / "train").start()
-        self.addCleanup(mock.patch.stopall)
-        (h.TRAIN / "spec" / "packets").mkdir(parents=True)
-        (h.TRAIN / h.SPEC).write_text(FUNCTIONS, encoding="utf-8")
-        (h.TRAIN / h.PACKETS / "phase-1.md").write_text(PACKETS, encoding="utf-8")
-        with mock.patch.object(h, "sh"), mock.patch.object(h, "git"):  # the index refresh and the commit
-            h.finish_spec(["F01"])
-        spec = (h.TRAIN / h.SPEC).read_text(encoding="utf-8")
-        self.assertRegex(spec, r"\| F01 \|.*\| proven +\|")  # the one cell rewrite keeps the cell width
-        self.assertNotIn("F01: ", spec)
-        self.assertNotIn("keeps going", spec)
-        self.assertIn("- F02: `y` stays.", spec)
-        self.assertEqual((h.TRAIN / h.PACKETS / "phase-1.md").read_text(encoding="utf-8"),
-                         "# Phase 1\n\n- `F02` [F02] Packet: build y.\n")
 
 
 class Held(unittest.TestCase):

@@ -27,7 +27,7 @@ batch land train is deleted.
 | `scripts/dash.py` | a static dashboard page from state/events.jsonl |
 
 ## Gate rules (the verifier's full gate and the writer floor)
-- The gate's scope and owner are in CYCLE.md "Invariant and refs" and "What ships"; it needs the stack's `require_env`.
+- The gate's scope and owner are in CYCLE.md "Invariant and refs" and "What ships".
 - Merge drivers are registered by `ensure_merge_drivers`; another clone runs the `git config` line below once.
   ```
   git config merge.keyed.driver "py -3 <scripts>/keyed_merge.py %O %A %B %L %P"

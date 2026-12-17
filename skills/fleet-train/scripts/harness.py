@@ -558,10 +558,6 @@ STACKS = {
         "check": "cargo check -q --workspace --tests",
         "check_exts": [".rs"],
         "check_hint": "cargo check -q --workspace --tests 2>&1 | grep -E '^error' -A5 | head -40",
-        # the pick check's compile of main + one row
-        "pick_build": "cargo check -q --profile test --lib --bins --workspace",
-        "pick_env": {"CARGO_TARGET_DIR": "{targets}/pick"},
-        "pick_err_re": r"^error(\[E\d+\])?: (?!could not compile)",
         "fn_added_re": r"^\+\s*(pub(\([a-z]+\))?\s+)?fn\s+\w+",
         "fn_def_re": r"\bfn\s+{name}\b",
         "review_skip_re": r"/tests/",
@@ -575,9 +571,7 @@ STACKS = {
         "test_file": "cargo test -q --test {stem}",
         "include_re": r"include_(?:str|bytes)!\(\s*\"([^\"]+)\"\s*\)",
         "include_const_re": r"(?:const|static)\s+(\w+)\s*:[^=;]*=\s*include_(?:str|bytes)!\(\s*\"([^\"]+)\"\s*\)",
-        # MSVC and cc builds need ProgramFiles(x86), which Git Bash drops
-        "require_env": ["ProgramFiles(x86)"] if os.name == "nt" else [],
-        # a gate log line meaning a wrong toolchain env, not a bad row (fleet_beat TRAIN-ENV)
+        # a gate log line meaning a wrong toolchain env, not a bad row (gate_sha NO_VERDICT)
         "env_fail_re": r"linker `link\.exe` not found|cannot open input file 'kernel32\.lib'",
         "crate_blame": True,  # unit failures name `-p <CRATE>-x` -> crates/x/
         "owner_fns": True,  # flag local copies of fns core owns (owner_copies)
@@ -616,9 +610,6 @@ STACKS = {
         "check": "node --check {file}",
         "check_exts": [".js", ".mjs", ".cjs"],
         "check_hint": "node --check <each conflicted .js/.mjs file>",
-        "pick_build": "",  # no compile step
-        "pick_env": {},
-        "pick_err_re": "",
         "fn_added_re": (r"^\+\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+\w+|"
                         r"(?:const|let)\s+\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>)"),
         "fn_def_re": r"(?:\bfunction\*?\s+{name}\b|\b(?:const|let|var)\s+{name}\s*=)",
@@ -633,7 +624,6 @@ STACKS = {
         "scope_flag": "",
         "pin_dirs": ["test", "tests"],
         "test_file": "node --test {file}",
-        "require_env": [],
         "env_fail_re": "",
         "crate_blame": False,
         "owner_fns": False,
@@ -714,13 +704,6 @@ def run_env(extra):
     e = dict(os.environ)
     e.update(extra)
     return e
-
-
-def mark_proven(text: str, ids) -> str:
-    for r in fntable.read(text).require().rows:
-        if r.id in ids:
-            text = fntable.set_cell(text, r, "status", "proven")
-    return text
 
 
 def run_tests(tests, timeout=1800, solo=None):
@@ -1405,108 +1388,8 @@ def gate(new_rows, rows, quick=False):
     return (not fails), fails, log
 
 
-# A proven row's prose is dead text (its test is the contract): the proven commit deletes it.
-PACKETS = "spec/packets"
-BULLET_RE = re.compile(r"^- ([A-Za-z0-9][\w.-]*): ")
-PACKET_RE = re.compile(r"^- `([A-Za-z0-9][\w.-]*)` ")
-
-
-def drop_items(text: str, ids, head: re.Pattern) -> str:
-    """text without the list items `head` matches with group 1 in ids, continuation lines included."""
-    out, skip = [], False
-    for line in text.splitlines(keepends=True):
-        if skip and line[:1] in (" ", "\t") and line.strip():
-            continue
-        m = head.match(line)
-        skip = bool(m) and m.group(1) in ids
-        if not skip:
-            out.append(line)
-    return "".join(out)
-
-
-def finish_spec(ids):
-    ids = set(ids)
-    p = TRAIN / SPEC
-    p.write_text(drop_items(mark_proven(p.read_text(encoding="utf-8"), ids), ids, BULLET_RE), encoding="utf-8")
-    for f in sorted((TRAIN / PACKETS).glob("*.md")):
-        text = f.read_text(encoding="utf-8")
-        if (pruned := drop_items(text, ids, PACKET_RE)) != text:
-            f.write_text(pruned, encoding="utf-8")
-    # keep spec/INDEX.md + spec/index/* current: builders search them before writing any function (STANDARDS S6)
-    sh([*PY.split(), f"{QS}/index_api.py"], cwd=TRAIN, check=False, timeout=600)
-    tighten_shrink_lists(TRAIN, "main")  # tracked product lists: `commit -a` takes them
-    git("add", "-A", "spec", cwd=TRAIN, check=False)
-    git("commit", "-qam", f"train: proven {' '.join(ids)}", cwd=TRAIN, check=False)
-
-
-# The product's shrink-only list tests print each list tightened between these marks (SKILL.md "Gate rules")
-SHRINK_BEGIN = re.compile(r"--- tightened (\S+) ---")  # unanchored: progress dots share the line
-SHRINK_END = "--- end tightened ---"
-
-
-def printed_lists(out: str) -> dict:
-    """{list path: tightened text} of every complete marked block in out."""
-    lists = {}
-    for m in SHRINK_BEGIN.finditer(out):
-        body, sep, _ = out[m.end():].partition(SHRINK_END)
-        if sep:
-            lists[m.group(1)] = body
-    return lists
-
-
-def lowered_list(old: str, printed: str) -> tuple:
-    """(text, changes): each `path count` line of old lowered to printed's count (absent 0, dropped at 0), never raised."""
-    def entry(line):
-        file, _, n = line.rpartition(" ")
-        return (file, int(n)) if file and not line.startswith("#") and n.isdigit() else None
-    now_ = dict(e for e in map(entry, printed.splitlines()) if e)
-    out, changes = [], []
-    for line in old.splitlines(keepends=True):
-        body = line.rstrip("\r\n")
-        if (e := entry(body)) is None:
-            out.append(line)
-            continue
-        file, n = e
-        if (m := min(n, now_.get(file, 0))) < n:
-            changes.append(f"{file} {n}->{m}")
-        if m:
-            out.append(f"{file} {m}{line[len(body):]}")
-    return "".join(out), changes
-
-
 def in_src(rel: str) -> bool:
     return any(d in (".", "") or rel.startswith(d.rstrip("/") + "/") for d in P["src_dirs"])
-
-
-def tighten_shrink_lists(tree, base) -> list:
-    """When base..HEAD changed product files, lower each tracked .txt list shrink_cmd prints; anything else keeps them."""
-    if not P["shrink_cmd"]:
-        return []
-    changed = git("diff", "--name-only", "--no-renames", base, "HEAD", cwd=tree, check=False).stdout.split()
-    if not any(in_src(f) and f.endswith((*P["src_exts"], ".txt")) for f in changed):
-        return []
-    try:
-        r = sh(P["shrink_cmd"], cwd=tree, check=False, env=run_env(TRAIN_ENV), timeout=900)
-    except subprocess.TimeoutExpired:
-        event("shrink_lists_error", error="timeout")
-        return []
-    printed = printed_lists(r.stdout) if not r.returncode else {}
-    if not printed:
-        event("shrink_lists_error", rc=r.returncode, error=(r.stdout + r.stderr)[-300:])
-        return []
-    tracked = set(git("ls-files", "--", "*.txt", cwd=tree, check=False).stdout.split())
-    cut = []
-    for rel, text in printed.items():
-        if rel not in tracked:
-            continue
-        p = Path(tree) / rel
-        new, changes = lowered_list(p.read_bytes().decode("utf-8"), text)
-        if changes:
-            p.write_bytes(new.encode("utf-8"))
-            cut += [f"{rel}: {c}" for c in changes]
-    if cut:
-        event("shrink_lists_tightened", changes=cut[:20], n=len(cut))
-    return cut
 
 
 def dup_text(dups) -> str:

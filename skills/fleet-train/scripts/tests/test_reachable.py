@@ -20,15 +20,6 @@ from testcheck import check, done  # noqa: E402
 ENTRIES = ("trunk.py", "gate_sha.py", "verify_loop.sh", "push.sh", "finish.py", "cloud.py", "desk.py", "fleet_beat.py",
            "harness.py")
 PY_NAME = re.compile(r"\b(\w+)\.py\b")
-# defs kept unreached for the step that calls them; it only shrinks, and an entry that is reached or gone fails
-PENDING = {
-    "harness.finish_spec": "PB18v: the verifier's bookkeeping push calls it (plan section 2's H3 map, 'unchanged')",
-    "harness.mark_proven": "PB18v: finish_spec's spec writer until PB18's stack.mark replaces it",
-    "harness.drop_items": "PB18v: finish_spec drops a proven row's bullets and packet items",
-    "harness.tighten_shrink_lists": "PB18v: finish_spec tightens the product's shrink-only lists",
-    "harness.printed_lists": "PB18v: tighten_shrink_lists reads the printed lists",
-    "harness.lowered_list": "PB18v: tighten_shrink_lists lowers each list",
-}
 
 
 @dataclass(frozen=True, order=True)
@@ -134,11 +125,8 @@ if __name__ == "__main__":
     check("harness.py train is an unknown command", r.returncode == 2 and "invalid choice: 'train'" in r.stderr,
           r.stderr[-300:])
     check("the beat starts no process", not beat_starts(), beat_starts())
-    found = {f"{n.module}.{n.name}" for n in unreached(S)}
-    dead = sorted(found - set(PENDING))
+    dead = [f"{n.module}.{n.name}" for n in unreached(S)]
     for n in dead:
         print(f"unreached: {n}")
     check("no function of fleet-train/scripts is unreached from the live entries", not dead, dead[:40])
-    check("every PENDING entry is still unreached (the list only shrinks)", set(PENDING) <= found,
-          sorted(set(PENDING) - found))
     done()
