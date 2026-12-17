@@ -106,6 +106,13 @@ class Writer(unittest.TestCase):
         again = stack.mark(first.text, [], "proven", stubs)
         self.assertEqual((again.text, bool(again.demoted)), (first.text, False))  # byte-equal
 
+    def test_a_proven_dep_the_same_write_demotes_admits_no_id(self):  # a table proven before the dep term
+        text = spec(("X", "-", "planned"), ("D", "X", "proven"), ("R", "D", "planned"))
+        got = stack.mark(text, ["R"], "proven")
+        self.assertEqual((got.marked, dict(got.held)), ((), {"R": Hold(HeldWhy.DEPS, ("D",))}))
+        self.assertEqual((dict(got.demoted.held), dict(got.demoted.planned)), ({"D": Hold(HeldWhy.DEPS, ("X",))}, {}))
+        self.assertEqual(cells(got.text), {"X": "planned", "D": "held", "R": "held"})
+
     def test_term_one_keeps_a_marked_row_from_proven(self):
         text = spec(("A", "-", "held"), ("B", "A", "planned"), ("C", "-", "planned"))
         got = stack.mark(text, ["A", "B", "C"], "proven", MarkSettings(stubs={"A": ("src/a.rs:9",)}))
@@ -140,6 +147,8 @@ class StatusWriteCheck(unittest.TestCase):
         "x/kw.py": "from fntable import set_cell\ndef w(t, r, v):\n    return set_cell(t, r, name='status', value=v)\n",
         "x/var.py": "import fntable\ndef w(t, r, col):\n    return fntable.set_cell(t, r, col, 'x')\n",
         "x/top.py": "import fntable\nT = fntable.set_cell('', None, 'status', 'held')\n",
+        "x/alias.py": "from fntable import set_cell as put\ndef w(t, r):\n    return put(t, r, 'status', 'x')\n",
+        "x/ref.py": "import fntable\nWRITE = fntable.set_cell\n",
         "x/entry.py": "import fntable\ndef w(t, r):\n    return fntable.set_cell(t, r, 'entry', 'cli x')\n",
         "x/tests/fixture.py": "import fntable\ndef w(t, r):\n    return fntable.set_cell(t, r, 'status', 'x')\n",
         skill_lint.STATUS_OWNER[0]: ("import fntable\ndef mark(t, r):\n"
@@ -156,14 +165,15 @@ class StatusWriteCheck(unittest.TestCase):
     def test_a_status_set_cell_outside_mark_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             got = {(f.path, f.line) for f in skill_lint.status_writes(self.tree(d), {})}
-        self.assertEqual(got, {("x/lit.py", 3), ("x/kw.py", 3), ("x/var.py", 3), ("x/top.py", 2),
-                               (skill_lint.STATUS_OWNER[0], 5)})
+        self.assertEqual(got, {("x/lit.py", 3), ("x/kw.py", 3), ("x/var.py", 3), ("x/top.py", 2), ("x/alias.py", 1),
+                               ("x/ref.py", 2), (skill_lint.STATUS_OWNER[0], 5)})
 
     def test_an_entry_absorbs_its_function_and_a_stale_one_fails(self):
         with tempfile.TemporaryDirectory() as d:
             allow = {("x/lit.py", "w"): "test", ("x/gone.py", "w"): "test"}
             got = {(f.path, f.kind) for f in skill_lint.status_writes(self.tree(d), allow) if f.path.startswith("x/")}
         self.assertEqual(got, {("x/kw.py", "status-write"), ("x/var.py", "status-write"), ("x/top.py", "status-write"),
+                               ("x/alias.py", "status-write"), ("x/ref.py", "status-write"),
                                ("x/gone.py", "stale-allow")})
 
     def test_this_checkout_writes_status_cells_only_in_stack_mark(self):
