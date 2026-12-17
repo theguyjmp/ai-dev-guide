@@ -1,4 +1,4 @@
-"""Main-red self-heal (quarantine.py, its wiring in harness.try_batch) and the beat alarms built on it. Temp folders;
+"""Main-red self-heal (quarantine.py, its wiring in the verifier's gate gate_sha.judge) and the beat alarms built on it. Temp folders;
 git, cargo and the gate are fakes."""
 import json
 import os
@@ -16,22 +16,23 @@ TMP = Path(tempfile.mkdtemp(prefix="fleet-quarantine-"))
 os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / "repo"), "HARNESS_WT": str(TMP / "wt")})
 sys.path.insert(0, str(HERE))
 import beat_alarms  # noqa: E402
+import gate_sha  # noqa: E402
 import harness as h  # noqa: E402
 import quarantine as Q  # noqa: E402
 
 RED = "tests/acceptance/slow.rs::test_slow"  # a proven row's test, red on main
-MINE = "tests/acceptance/new.rs::test_new"  # the batch row's own test
+MINE = "tests/acceptance/new.rs::test_new"  # a planned row's test
 OTHER = "tests/acceptance/old.rs::test_old"  # a proven row's test, green on main
 ROWS = {"R1": {"id": "R1", "tests": [MINE], "status": "planned", "file_list": ["src/a.rs"]},
         "R2": {"id": "R2", "tests": [], "status": "planned", "file_list": ["src/b.rs"]},
         "P1": {"id": "P1", "tests": [RED], "status": "proven", "file_list": ["src/slow.rs"]},
         "P2": {"id": "P2", "tests": [OTHER], "status": "proven", "file_list": ["src/old.rs"]}}
-BATCH = [{"row": "R1", "sha": "1" * 40}, {"row": "R2", "sha": "2" * 40}]
+CAND = "1" * 40  # the trunk sha gated
 
 
 class Fixture(unittest.TestCase):
     def setUp(self):
-        for f in (h.ST / Q.KNOWN, h.ST / Q.BASELINE, h.ST / Q.CHECKS, h.ST / Q.BROKEN, h.ST / "events.jsonl"):
+        for f in (h.ST / Q.KNOWN, h.ST / Q.BASELINE, h.ST / Q.CHECKS, h.ST / "events.jsonl"):
             f.unlink(missing_ok=True)
         for f in (h.HOME / "notes").rglob("*.md*") if (h.HOME / "notes").exists() else []:
             f.unlink()
@@ -58,36 +59,24 @@ class Fixture(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def batch(self, gate_results, batch=None, rows=None):
-        it = iter(gate_results)
-
-        def gate(ids, rows, quick=False):  # verdicts as given: try_batch applies the known-red rule itself
-            fails = list(next(it))
+    def judge(self, fails):
+        """gate_sha.judge on CAND over main, its gate failing exactly `fails`: (code, fails)."""
+        def gate(ids, rows, quick=False):  # verdicts as given: judge applies the known-red rule itself
             self.log.append(("gate", tuple(fails)))
-            return not fails, fails, ""
-        fakes = {"build_train": lambda batch, rows: (list(batch), []), "batch_review": lambda merged, **k: [],
-                 "finish_spec": lambda ids: self.log.append(("land", tuple(ids))),
-                 "reject": lambda q, why: self.log.append(("reject", q["row"])),
-                 "probe_culprit": lambda merged, rows, fails: self.log.append(("probe", tuple(fails))), "gate": gate}
-        batch = batch or BATCH
-        h.save("queue.json", list(batch))  # a row lands only while queued with its sha (harness.superseded)
-        with mock.patch.multiple(h, **fakes):
-            return h.try_batch(list(batch), {**ROWS, **(rows or {})})
+            return not fails, list(fails), ""
+        with mock.patch.multiple(h, gate=gate, batch_review=lambda merged, **k: []), \
+                mock.patch.object(gate_sha, "checkout", lambda sha: None), mock.patch.object(h.desk, "offload", lambda h: False):
+            return gate_sha.judge(CAND, self.sha)
 
     def events(self):
         return [e["event"] for e in h.read_events()]
 
 
 class Heal(Fixture):
-    def test_red_on_main_only_is_quarantined_and_the_batch_lands_on_that_verdict(self):
+    def test_red_on_main_only_is_quarantined_and_the_candidate_is_green(self):
         self.main("a" * 40, {RED: "test_slow timed out after 900 seconds"})
-        landed = self.batch([[RED]])
-        self.assertEqual([q["row"] for q in landed], ["R1", "R2"])
-        self.assertIn(("land", ("R1", "R2")), self.log)
-        self.assertFalse([e for e in self.log if e[0] in ("reject", "probe")])
+        self.assertEqual(self.judge([RED]), (gate_sha.GREEN, [RED]))
         self.assertEqual([e[0] for e in self.log].count("gate"), 1, "the run's verdict stands: no re-gate")
-        only = [e for e in h.read_events() if e["event"] == "accept_main_red_only"]
-        self.assertEqual([(e["tests"], e["rows"]) for e in only], [([RED], ["R1", "R2"])])
         entry = h.known_red()[RED]
         self.assertIn("timed out", entry["evidence"])
         self.assertTrue(entry["reason"].startswith("red alone on main"))
@@ -98,57 +87,31 @@ class Heal(Fixture):
         Q.main_baseline(h, [RED])
         self.assertEqual(len(self.runs), n, "verdicts are cached per main sha")
 
-    def regated(self, red, gates, **main):
-        self.main("a" * 40, red, **main)
-        landed = self.batch(gates)
-        self.assertGreaterEqual([e[0] for e in self.log].count("gate"), 2)
-        self.assertNotIn("accept_main_red_only", self.events())
-        return landed
-
-    def test_main_red_plus_a_branch_failure_regates_then_probes(self):
-        landed = self.regated({RED: "red on main"}, [[RED, OTHER]] * 6)
+    def test_main_red_plus_a_candidate_failure_is_red(self):
+        self.main("a" * 40, {RED: "red on main"})
+        self.assertEqual(self.judge([RED, OTHER])[0], gate_sha.RED)
         self.assertIn(RED, h.known_red())
         self.assertNotIn(OTHER, h.known_red())
-        self.assertIn(("probe", (OTHER,)), self.log)
-        self.assertFalse(landed)
 
-    def test_unbuilt_on_main_is_no_verdict_never_quarantined_and_left_to_blame(self):
+    def test_unbuilt_on_main_is_no_verdict_never_quarantined_and_left_failing(self):
         self.main("a" * 40, {RED: h.BUILD_FAILED + "extern location missing"})
-        landed = self.batch([[RED]] * 3)
+        self.assertEqual(self.judge([RED])[0], gate_sha.RED)
         self.assertNotIn(RED, h.known_red(), "an exe that did not build on main proves nothing")
         self.assertNotIn("quarantine", self.events())
-        self.assertIn(("probe", (RED,)), self.log, "the failure stands for blame")
-        self.assertFalse(landed)
-
-    def test_main_moved_past_the_gated_tree_regates(self):
-        self.assertEqual(len(self.regated({RED: "red on main"}, [[RED], []], moved=True)), 2)
 
     def test_one_known_red_rule_filters_every_gate_selection_and_verdict(self):
         h.save(Q.KNOWN, {RED: "manager entry", MINE: "quarantined"})
         self.assertEqual(h.gate_tests(["R1"], dict(ROWS)), [OTHER], "a landing row's known-red test is skipped too")
-        landed = self.batch([[MINE, RED]])  # a verdict gated elsewhere may still name known-red tests
-        self.assertEqual(len(landed), 2)
-        self.assertFalse(self.runs, "a known-red failure is never run on main, blamed or probed")
-        self.assertFalse([e for e in self.log if e[0] in ("reject", "probe")])
+        # a verdict gated elsewhere may still name known-red tests
+        self.assertEqual(self.judge([MINE, RED])[0], gate_sha.GREEN)
+        self.assertFalse(self.runs, "a known-red failure is never run on main")
 
-    def test_a_failing_test_not_on_main_is_the_batch_own(self):
-        new = "tests/acceptance/added.rs::test_added"  # a test file only the batch adds, listed by no row
+    def test_a_failing_test_not_on_main_is_the_candidate_own(self):
+        new = "tests/acceptance/added.rs::test_added"  # a test file only the candidate adds, listed by no row
         self.main("a" * 40, {new: h.BUILD_FAILED + "no test target"}, missing=(new.split("::")[0],))
-        landed = self.batch([[new]] * 6)
+        self.assertEqual(self.judge([new])[0], gate_sha.RED)
         self.assertFalse(self.runs)
         self.assertNotIn(new, h.known_red())
-        self.assertIn(("probe", (new,)), self.log)
-        self.assertFalse(landed)
-
-    def test_an_absorbed_row_owns_its_test(self):
-        absorbed = "tests/acceptance/abs.rs::test_abs"
-        self.main("a" * 40, {RED: "red on main", absorbed: "red on main too"})
-        batch = [dict(BATCH[0], absorbs=["A1"]), BATCH[1]]
-        rows = {"A1": {"id": "A1", "tests": [absorbed], "status": "planned", "file_list": ["src/abs.rs"]}}
-        self.batch([[absorbed, RED], [absorbed], []], batch=batch, rows=rows)
-        self.assertNotIn(absorbed, h.known_red(), "a landing row's test is never main-red")
-        self.assertNotIn("accept_main_red_only", self.events())
-        self.assertIn(("reject", "R1"), self.log)
 
     def test_build_failure_is_not_cached(self):
         self.main("b" * 40, {OTHER: h.BUILD_FAILED + "extern location for sha2 does not exist"})
@@ -157,48 +120,23 @@ class Heal(Fixture):
         self.main("b" * 40, {})
         self.assertEqual(Q.main_baseline(h, [OTHER]), ({}, {}), "a test build failure is rerun, never cached red")
 
-    def test_green_on_main_bisects_as_before(self):
-        self.batch([[OTHER]] * 3)
+    def test_green_on_main_is_the_candidate_red(self):
+        self.assertEqual(self.judge([OTHER])[0], gate_sha.RED)
         self.assertNotIn(OTHER, h.known_red())
-        self.assertIn(("probe", (OTHER,)), self.log)
-        self.assertIn("reject", [e[0] for e in self.log])
 
-    def test_own_test_is_never_run_on_main(self):
-        self.main("a" * 40, {MINE: "unbuilt"})
-        self.batch([[MINE], []])
-        self.assertFalse(any(MINE in r for r in self.runs))
-        self.assertIn(("reject", "R1"), self.log)
-
-    def test_cap_raises_main_broken_and_pauses_until_main_moves(self):
+    def test_cap_raises_main_broken(self):
         h.save(Q.KNOWN, {f"tests/acceptance/x{i}.rs::t": "manager entry" for i in range(3)})
         self.main("b" * 40, {OTHER: "red too"})
-        with self.assertRaises(Q.MainBroken):
-            self.batch([[OTHER]])
-        self.assertNotIn("reject", [e[0] for e in self.log])
+        with self.assertRaises(Q.MainBroken):  # gate_sha.main: no verdict
+            self.judge([OTHER])
         self.assertIn("quarantine_cap", self.events())
-        self.assertTrue(Q.paused(h))
-        self.main("c" * 40, {})
-        self.assertFalse(Q.paused(h))
-        self.assertIn("main_unpaused", self.events())
-
-    def test_pause_leaves_only_fix_rows_and_clears_when_tests_pass_alone(self):
-        pq = [{"row": "R1", "ts": 1}, {"row": "CLEAN-fix-main", "ts": 2}]
-        broken = {"t": h.iso(), "sha": "e" * 40, "quarantined": [], "red": [OTHER]}
-        h.save(Q.BROKEN, dict(broken))
-        self.main("e" * 40, {OTHER: "still red"})
-        self.assertEqual([q["row"] for q in Q.train_queue(h, pq)], ["CLEAN-fix-main"])
-        self.assertTrue(Q.paused(h))
-        self.assertEqual(Q.train_queue(h, pq[:1]), [])
-        h.save(Q.BROKEN, dict(broken))  # forget the recheck throttle
-        self.main("e" * 40, {})  # green alone now, main unchanged
-        self.assertFalse(Q.paused(h))
-        self.assertEqual(Q.train_queue(h, pq), pq)
+        self.assertNotIn(OTHER, h.known_red())
 
 
 class Release(Fixture):
     def test_green_on_main_returns_to_the_gate_and_is_throttled(self):
         self.main("a" * 40, {RED: "slow"})
-        self.batch([[RED], []])
+        self.judge([RED])
         h.save(Q.KNOWN, {**h.known_red(), "tests/acceptance/x0.rs::t": "manager entry"})
         self.main("d" * 40, {"tests/acceptance/x0.rs::t": "still red"})
         self.assertEqual(Q.release(h), [RED])
@@ -241,9 +179,9 @@ class Alarms(Fixture):
         self.assertTrue(beat_alarms.origin_behind(lambda *a: "3\n")[0].startswith("ORIGIN-BEHIND origin main is 3"))
 
 
-class MergedSpec(Fixture):
-    def test_the_gate_reads_the_acceptance_the_batch_lands(self):
-        """A batch that rewrites R1's acceptance (MINE -> OTHER) is gated with OTHER: main's old line names a test the
+class TreeSpec(Fixture):
+    def test_the_gate_reads_the_acceptance_the_candidate_lands(self):
+        """A candidate that rewrites R1's acceptance (MINE -> OTHER) is gated with OTHER: main's old line names a test the
         row may have moved and deleted."""
         spec = h.TRAIN / h.SPEC
         spec.parent.mkdir(parents=True, exist_ok=True)
@@ -252,15 +190,11 @@ class MergedSpec(Fixture):
         self.addCleanup(spec.unlink)
         seen = []
         with mock.patch.object(h, "gate", lambda ids, rows, quick=False: (seen.append(rows["R1"]["tests"]), (True, [], ""))[1]), \
-                mock.patch.multiple(h, build_train=lambda batch, rows: (list(batch), []), batch_review=lambda m, **k: [],
-                                    finish_spec=lambda ids: None, reject=lambda q, why: None):
-            h.save("queue.json", list(BATCH))
-            h.try_batch(list(BATCH), dict(ROWS))
+                mock.patch.multiple(h, batch_review=lambda m, **k: []), mock.patch.object(gate_sha, "checkout", lambda sha: None), \
+                mock.patch.object(h.desk, "offload", lambda h: False):
+            gate_sha.judge(CAND, self.sha)
         self.assertEqual(seen, [[OTHER]])
         self.assertEqual(ROWS["R1"]["tests"], [MINE])  # main's rows are not mutated
-
-    def test_no_train_spec_keeps_main_rows(self):
-        self.assertIs(h.train_spec(ROWS), ROWS)
 
 
 class AloneRunner(unittest.TestCase):

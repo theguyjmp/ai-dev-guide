@@ -86,7 +86,8 @@ def test_table_covers_every_alarm():
                                     "BREVITY notes/ live-words 70000 > 60000")}
     ids |= set(re.findall(r'\[f?"([A-Z][A-Z0-9-]+) ', (HOME / "beat_alarms.py").read_text(encoding="utf-8")))
     ids.discard("BREVITY-COPIES")  # this brevity_check has no copy rule
-    check("fleet_beat raises 20+ alarm ids", len(ids) >= 20, sorted(ids))
+    # exact, not a count: a handler for an alarm the beat never raises is dead (the train's TRAIN-* rows were)
+    check("fleet_beat raises every TABLE alarm id", set(H.TABLE) <= ids, sorted(set(H.TABLE) - ids))
     missing = sorted(i for i in ids if i not in H.TABLE)
     check("every fleet_beat alarm id has a handler", not missing, missing)
     stray = sorted(set(H.TABLE) - ids)
@@ -169,7 +170,7 @@ def test_owned_and_manager():
 def test_agent_lifecycle():
     with tempfile.TemporaryDirectory() as td:
         h, ln = fake_h(Path(td)), FakeLauncher()
-        t = {"A": D.Agent("train-red", cap_min=30, cooldown_min=20)}
+        t = {"A": D.Agent("harness-fix", cap_min=30, cooldown_min=20)}
         d = dispatcher(h, t, ln)
         d.run(["A stuck 5"])
         at = h.load("dispatch.json", {})["A"]["attempts"][0]
@@ -214,7 +215,7 @@ def test_agent_lifecycle():
 def test_exit_judged_by_the_check():
     with tempfile.TemporaryDirectory() as td:
         h, ln = fake_h(Path(td)), FakeLauncher()
-        d = dispatcher(h, {"A": D.Agent("train-red")}, ln)
+        d = dispatcher(h, {"A": D.Agent("harness-fix")}, ln)
         d.run(["A stuck"])
         ln.live.clear()
         h.clock += 60
@@ -230,7 +231,7 @@ def failed_n(e):
 def test_agent_guards():
     with tempfile.TemporaryDirectory() as td:
         h, ln = fake_h(Path(td)), FakeLauncher()
-        t = {"A": D.Agent("train-red"), "B": D.Agent("main-red", slot=True), "C": D.Agent("fix-test", slot=True)}
+        t = {"A": D.Agent("harness-fix"), "B": D.Agent("main-red", slot=True), "C": D.Agent("fix-test", slot=True)}
         d = dispatcher(h, t, ln)
         d.run(["A 1", "B 1", "C 1"])
         st = h.load("dispatch.json", {})
@@ -240,7 +241,7 @@ def test_agent_guards():
         check("slot agents get distinct dispatch slots", slots == [300], slots)
 
         h2, ln2 = fake_h(Path(td) / "b"), FakeLauncher()
-        t2 = {"R": D.Agent("fix-test", slot=True, per_subject=True), "S": D.Agent("train-red", covered_by=("R",))}
+        t2 = {"R": D.Agent("fix-test", slot=True, per_subject=True), "S": D.Agent("harness-fix", covered_by=("R",))}
         d2 = dispatcher(h2, t2, ln2)
         d2.run(["S nothing landed", "R tests/acceptance/r9_x.rs::test_x red"])
         st2 = h2.load("dispatch.json", {})
@@ -249,7 +250,7 @@ def test_agent_guards():
               len(ln2.started) == 1 and st2["S"].get("note", "").startswith("handled-by R:"), st2["S"])
 
         h3, ln3 = fake_h(Path(td) / "c"), FakeLauncher()
-        d3 = dispatcher(h3, {"A": D.Agent("train-red")}, ln3, busy=lambda h, a, hd: "fix-r1-1")
+        d3 = dispatcher(h3, {"A": D.Agent("harness-fix")}, ln3, busy=lambda h, a, hd: "fix-r1-1")
         d3.run(["A 1"])
         check("no agent on an alarm another lane works", not ln3.started
               and h3.load("dispatch.json", {})["A"]["note"] == "handled-by lane fix-r1-1")
@@ -258,7 +259,7 @@ def test_agent_guards():
 def test_progress_and_resolve():
     with tempfile.TemporaryDirectory() as td:
         h, ln = fake_h(Path(td)), FakeLauncher()
-        t = {"P": D.Agent("train-red")}
+        t = {"P": D.Agent("harness-fix")}
         d = dispatcher(h, t, ln)
         d.run(["P rows ['a', 'b']"])
         ln.live.clear()
@@ -280,11 +281,11 @@ def test_progress_and_resolve():
 def test_annotate():
     with tempfile.TemporaryDirectory() as td:
         h, ln = fake_h(Path(td)), FakeLauncher()
-        dispatcher(h, H.TABLE, ln).run(["MAIN-RED 2 unit tests red on main", "TRAIN-PID no pid file"])
-        out = dict(D.annotate(h, ["MAIN-RED 2 unit tests red on main", "TRAIN-PID no pid file", "NEW-THING x"],
+        dispatcher(h, H.TABLE, ln).run(["MAIN-RED 2 unit tests red on main", "SCALING the line is slower than its agents"])
+        out = dict(D.annotate(h, ["MAIN-RED 2 unit tests red on main", "SCALING the line is slower than its agents", "NEW-THING x"],
                               H.TABLE, H.alarm_id, h.clock + 60))
         check("annotate: handled-by the agent", out["MAIN-RED 2 unit tests red on main"].startswith("handled-by main-red-1 since"), out)
-        check("annotate: manager items are ESCALATE", out["TRAIN-PID no pid file"].startswith("ESCALATE: manager"))
+        check("annotate: manager items are ESCALATE", out["SCALING the line is slower than its agents"].startswith("ESCALATE: manager"))
         check("annotate: an alarm without a handler is ESCALATE", out["NEW-THING x"] == "ESCALATE: no handler")
 
 
@@ -393,7 +394,7 @@ def test_request_alarm():
         check("one agent launched, the other request is held by its lane", len(ln.started) == 1, len(ln.started))
         check("request brief: RULE ZERO, the path, archive step, slot, no placeholder",
               brief.startswith("> RULE ZERO") and "notes/requests/fix-test-r1.md" in brief
-              and "notes/archive/requests/" in brief and "clean-submit" in brief and "--slot 300" in brief
+              and "notes/archive/requests/" in brief and "push.sh" in brief and "--slot 300" in brief
               and "{{" not in brief, re.findall(r"\{\{\w+\}\}", brief))
         d.run([a.text], now=T0 + 60)
         check("a running request agent is not dispatched twice", len(ln.started) == 1)
@@ -411,11 +412,11 @@ def test_cli():
     with tempfile.TemporaryDirectory() as td:
         st = Path(td) / "state"
         st.mkdir()
-        (st / "health.json").write_text(json.dumps({"ts": T0, "detail": ["TRAIN-PID no pid file", "MAIN-RED 2 red"]}))
+        (st / "health.json").write_text(json.dumps({"ts": T0, "detail": ["SCALING the line is slower than its agents", "MAIN-RED 2 red"]}))
         env = {**os.environ, "HARNESS_HOME": td, "HARNESS_REPO": td, "HARNESS_WT": td + "/wt"}
         r = subprocess.run([sys.executable, str(HOME / "alarm_dispatch.py"), "--no-beat", "--dry"], cwd=str(HOME), env=env,
                            capture_output=True, text=True, timeout=300)
-        check("the CLI dispatches with the table's own classes", "escalate TRAIN-PID" in r.stdout
+        check("the CLI dispatches with the table's own classes", "escalate SCALING" in r.stdout
               and "launch MAIN-RED" in r.stdout, (r.stdout + r.stderr)[-400:])
         check("a dry CLI run writes no state", not (st / "dispatch.json").exists())
 

@@ -471,8 +471,7 @@ def unkeyed_stubs(rid, rs, repo, ids, where):
 
 def added_ids(rows, was_text) -> frozenset[str]:
     """The ids of `rows` a plan adds: the ones the FUNCTIONS text `was_text` (the table before the plan, '' for none)
-    has no row of, deferred rows included. check_stubs' `added`, for its every caller (plan_validate --base and
-    fleet-train's row_plan_problems)."""
+    has no row of, deferred rows included. check_stubs' `added`, for its one caller (plan_validate --base)."""
     was = {bare(r["id"]) for r in parse_functions(was_text, [], "")} if was_text.strip() else set()
     return frozenset(bare(r["id"]) for r in rows) - was
 
