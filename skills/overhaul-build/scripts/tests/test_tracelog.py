@@ -50,8 +50,8 @@ def refused(make) -> str:
 
 
 # ---- the typed event ----
-check("Kind is the plan's ten kinds", [k.value for k in K] == ["claim", "build", "check", "verdict", "land", "revert",
-                                                               "refuse", "held", "defer", "overrule"], list(K))
+check("Kind is the plan's kinds, defect included", [k.value for k in K] == [
+    "claim", "build", "check", "verdict", "land", "revert", "refuse", "held", "defer", "overrule", "defect"], list(K))
 check("TraceEvent has the plan's twelve fields first, in order",
       [f.name for f in dataclasses.fields(tl.TraceEvent)][:12] == ["kind", "row", "sha", "host", "step", "start", "end",
                                                                    "outcome", "rule", "inputs", "run", "lane"])
@@ -186,5 +186,13 @@ got = tl.read(old_pid)
 check("an old line with a malformed patch_id still loads, the value kept in extra", len(got) == 1
       and got[0].patch_id is None and got[0].extra["patch_id"] == "not-a-patch-id", got)
 
+ev = tl.typed("refuse", "integ_refusal", 5.0, rule="stray-rows", inputs=["integ", "tip"], slot="3")
+check("typed fills the typed fields from its keys and keeps the rest in extra", ev.kind is K.REFUSE
+      and ev.rule == "stray-rows" and ev.inputs == ("integ", "tip") and ev.start == 5.0 and dict(ev.extra) == {"slot": "3"},
+      ev)
+check("typed refuses a refuse event without its rule, where legacy would keep it untyped",
+      "names its rule" in refused(lambda: tl.typed("refuse", "integ_refusal", inputs=["integ"])))
+check("typed refuses a kind outside Kind", "not a trace Kind" in refused(lambda: tl.typed("released", "x")))
+check("a loop's uncaught exception is a typed defect", tl.typed(K.DEFECT, "cloud_error", error="boom").kind is K.DEFECT)
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
 done()
