@@ -532,7 +532,15 @@ def row_proof(rows, fid, read) -> frozenset[str]:
     return anchors.proof_tests(rows[fid]["acceptance"], prop_of(rows[fid], fid), read)
 
 
-def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="") -> frozenset[str]:
+def index_writer(repo, rev, apath):
+    """judge_report's index writer for the tree at rev: index_api's generation from its ARCHITECTURE modules, or None
+    (every index path judged OTHER, fail closed) when rev has no ARCHITECTURE file."""
+    arch = anchors.show_at(repo, rev, apath)
+    return (lambda: index_api.generated(repo, module_paths(arch), rev)) if arch is not None else None
+
+
+def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
+               apath="spec/ARCHITECTURE.md") -> frozenset[str]:
     """The landing's judge (judge-files J1 part 5): an edit of the FUNCTIONS file and a change of any row's proof test
     (its cell ids at main and at the merge base, unioned, and its property fns) refuse; any other judge input lands
     the row unproven. Returns the bar: gate_bar of the push's report's input_change. Fails closed (LandFail)."""
@@ -552,7 +560,7 @@ def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="") -> 
             tests = frozenset(anchors.test_file(i) for i in proof) | ({prop_of(base[own], own)} - {""})
         paths = anchors.ProofPaths(frozenset(f for r in base.values() for f in r["files"]),
                                    frozenset(i for r in base.values() for i in r["acceptance"]), tests)
-        report = anchors.judge_report(repo, main_sha, fn_sha, paths)
+        report = anchors.judge_report(repo, main_sha, fn_sha, paths, index=index_writer(repo, fn_sha, apath))
     except (anchors.AnchorsGitError, anchors.JudgeConfigError, anchors.ListerError) as e:
         raise LandFail(f"judge: {e}") from e
     return anchors.gate_bar([anchors.BarPush(anchors.input_change(report))])
@@ -1173,7 +1181,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
     mine = acceptance_cmds(acc, rows[fid]["acceptance"])
 
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn_sha}").stdout.splitlines()
-    bar = judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, fid)
+    bar = judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, fid, arch_path(conf))
     held = landed_held(repo, main_sha, rows, fpath) - {fid}
     if dup := semantic_dup(repo, conf, main_sha, fn_sha, touched):
         raise LandFail(dup)
@@ -1447,7 +1455,7 @@ def commit_land(repo, ctx, main, timeout):
         ctx["regated"] = not same
         if not same:  # main moved by something the gate did not see: judge and gate the real tree, under the lock
             ctx["main_now"] = cur
-            ctx["bar"] = judge_gate(repo, cur, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid)
+            ctx["bar"] = judge_gate(repo, cur, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid, ctx["apath"])
             ctx["held"] = landed_held(repo, cur, now, fpath) - {fid}
             regate(repo, ctx, cur, now, timeout)
         ctx["main_sha"] = cur
@@ -1541,7 +1549,7 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
         raise LandFail("overhaul.toml has no [commands] acceptance")
     rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn.stdout.strip()}").stdout.splitlines()
-    bar = judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath, rows, touched)
+    bar = judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath, rows, touched, apath=arch_path(conf))
     if not touched:
         raise LandFail(f"{branch} changes nothing")
     held = sorted(landed_held(repo, main_sha, rows, fpath))
@@ -1642,8 +1650,9 @@ def main_polish(repo, fid, main, timeout):
     start = time.monotonic()
     try:
         outcome = land_polish(repo, fid, main, timeout)
-        spath = state_path(repo)
-        write_state(spath, apply_outcome(read_state(spath), outcome))
+        if outcome.rows:  # held rows re-evaluated; a polish with none writes no state entry
+            spath = state_path(repo)
+            write_state(spath, apply_outcome(read_state(spath), outcome))
         proven = [r.row for r in outcome.rows if r.state.status == PROVEN]
         ok, detail = True, f"{main} -> {outcome.sha[:12]}" + (f"; proven {' '.join(proven)}" if proven else "")
     except LandFail as e:

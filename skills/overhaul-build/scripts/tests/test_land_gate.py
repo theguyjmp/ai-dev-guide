@@ -18,6 +18,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import index_api  # noqa: E402
 import land  # noqa: E402
 from tests.test_land import ACCEPTANCE, LAND, PY, PYTEST_LITE, _force_remove, git, toy, write  # noqa: E402
 
@@ -172,6 +173,25 @@ class GateTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "polish P2: regenerate INDEX; proven F2")
         self.assertEqual((self.status(repo, "F2"), self.record(repo, "F2")["status"]), ("proven", "proven"))
+
+    def test_the_index_writer_judges_an_index_path_derived_or_hand_edited(self):  # N38: judge_report's writer
+        arch = "# Architecture\n\n## Module toy\n\nPaths: toy.py\n"
+        repo = self.make_repo({"spec/ARCHITECTURE.md": arch})
+        git(repo, "checkout", "-q", "fn/F2")
+        index_api.write(repo, {"toy": ["toy.py"]})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "build F2: regenerate INDEX")
+        git(repo, "checkout", "-q", "main")
+        bar = land.judge_gate(repo, git(repo, "rev-parse", "main"), git(repo, "rev-parse", "fn/F2"), "fn/F2",
+                              "spec/FUNCTIONS.md", land.parse_functions(FUNCTIONS), [], "F2")
+        self.assertEqual(bar, frozenset())  # every index path equals the writer's generation: DERIVED_INDEX
+        git(repo, "checkout", "-q", "fn/F2")
+        write(repo, {"spec/INDEX.md": "# INDEX\nhand edited\n"})
+        git(repo, "commit", "-q", "-am", "build F2: edit INDEX by hand")
+        git(repo, "checkout", "-q", "main")
+        bar = land.judge_gate(repo, git(repo, "rev-parse", "main"), git(repo, "rev-parse", "fn/F2"), "fn/F2",
+                              "spec/FUNCTIONS.md", land.parse_functions(FUNCTIONS), [], "F2")
+        self.assertIn("spec/INDEX.md", bar)  # one hand-edited line: every index path is OTHER
 
     def test_a_helper_beside_the_acceptance_lands_held_not_refused(self):
         repo = self.make_repo({"tests/acceptance/helper.py": "X = 1\n"})

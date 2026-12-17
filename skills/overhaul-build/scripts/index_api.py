@@ -546,10 +546,16 @@ def cat_files(repo, rev, paths):
     return out
 
 
+def generated(repo, mods, rev=None):
+    """{relative path: text} of the INDEX files as generated from the tree at rev (the working tree for None): the one
+    generation write, --check and the landing judge's index writer (anchors.judge_report's `index`) compare with."""
+    files, read = tree_reader(repo, rev)
+    return render(build(read, files, mods, tests=True), mods)
+
+
 def write(repo, mods, rev=None):
     """Regenerate the INDEX files in repo's working tree; return the relative paths written (stale ones removed)."""
-    files, read = tree_reader(repo, rev)
-    out = render(build(read, files, mods, tests=True), mods)
+    out = generated(repo, mods, rev)
     d = os.path.join(repo, INDEX_DIR)
     if os.path.isdir(d):
         for name in os.listdir(d):
@@ -835,8 +841,7 @@ def main(argv=None):
             print(f"{s:.3f}  {a['path']}:{a['line']} {label(a)}  ~  {b['path']}:{b['line']} {label(b)}")
         return 0
     if "--check" in argv:
-        files, read = tree_reader(repo)
-        out = render(build(read, files, mods, tests=True), mods)
+        out = generated(repo, mods)
         stale = [p for p, t in out.items() if not os.path.isfile(os.path.join(repo, p))
                  or open(os.path.join(repo, p), encoding="utf-8").read() != t]
         print("INDEX OK" if not stale else f"INDEX stale: {', '.join(stale)} (run index_api.py; never edit by hand)")
