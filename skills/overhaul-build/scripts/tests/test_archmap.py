@@ -14,12 +14,10 @@ from types import SimpleNamespace
 SCRIPTS = Path(__file__).resolve().parent.parent
 SKILLS = SCRIPTS.parents[1]
 sys.path.insert(0, str(SCRIPTS))
-sys.path.insert(0, str(SKILLS / "fleet-train" / "scripts"))
 import archmap  # noqa: E402
 import check_cycles  # noqa: E402
 import drive  # noqa: E402
 import land  # noqa: E402
-import rules_gate  # noqa: E402
 import skill_lint  # noqa: E402
 
 ARCH = """# Architecture
@@ -27,7 +25,7 @@ ARCH = """# Architecture
 ## Module alpha
 Paths: `src/alpha/`, src/alpha_extra.py
 Depends on: -
-Shared: src/alpha/__init__.py (the export list)
+Shared: src/alpha/__init__.py
 Public: alpha.add
 Forbidden types: AlphaCache
 Capability: adds numbers
@@ -72,14 +70,13 @@ class TestRecord(unittest.TestCase):
         self.assertEqual((b.depends_on, b.dep_modules(), b.why), (("alpha", "beta"), ("alpha",), "alpha cannot double"))
         self.assertEqual(dict(b.key_lines), {"paths": 14, "depends on": 15})
 
-    def test_fenced_example_is_no_module(self):
-        self.assertEqual(list(self.am.modules), ["alpha", "beta", "gamma"])
+    def test_fenced_heading_is_a_module_as_plan_validate_read_it(self):
+        self.assertEqual(list(self.am.modules), ["alpha", "beta", "gamma", "ghost"])
 
     def test_no_paths_derived_only_through_paths(self):
         g = self.am.modules["gamma"]
         self.assertEqual((g.paths, g.declared), (("src/gamma/",), False))
         self.assertEqual(self.am.declared_paths()["gamma"], [])  # land's callers keep declared-only
-        self.assertEqual(rules_gate.read_arch(ARCH).paths["gamma"], [])
         self.assertEqual(self.am.module("pkg.sub").paths, ("src/pkg/sub/",))
         self.assertEqual(self.am.module("tools/x.py").paths, ("tools/x.py",))
         self.assertFalse(self.am.module("pkg.sub").declared)
@@ -107,7 +104,7 @@ class TestReadersOnOneFixture(unittest.TestCase):
     """Each reader's view of ARCH, as the deleted parsers gave it."""
 
     def test_drive_claims_and_dep_paths(self):
-        fake = SimpleNamespace(arch_map=archmap.read(ARCH), extra=lambda fid: [])
+        fake = SimpleNamespace(arch=ARCH, extra=lambda fid: [])
         fake.dep_paths = lambda mods: drive.Driver.dep_paths(fake, mods)
         fn = SimpleNamespace(id="F1", module="alpha", files=[])
         self.assertEqual(drive.Driver.claims(fake, fn), ["src/alpha/", "src/alpha_extra.py"])
@@ -123,9 +120,10 @@ class TestReadersOnOneFixture(unittest.TestCase):
     def test_check_cycles_problems_and_graph(self):
         am = archmap.read(ARCH)
         self.assertEqual(check_cycles.arch_problems(am), [(15, "module beta depends on itself"),
-                                                          (18, "module gamma has no 'Paths:' line")])
+                                                          (18, "module gamma has no 'Paths:' line"),
+                                                          (22, "module ghost has no 'Depends on:' line")])
         allowed = {m: {d for d in v.dep_modules() if d in am.modules} for m, v in am.modules.items()}
-        self.assertEqual(allowed, {"alpha": set(), "beta": {"alpha"}, "gamma": {"beta"}})
+        self.assertEqual(allowed, {"alpha": set(), "beta": {"alpha"}, "gamma": {"beta"}, "ghost": set()})
         self.assertEqual(check_cycles.owner(am.modules, "src/alpha/x.py"), "alpha")
         self.assertIsNone(check_cycles.owner(am.modules, "src/gamma/x.py"))  # derived paths own nothing here
 
@@ -134,15 +132,8 @@ class TestReadersOnOneFixture(unittest.TestCase):
         self.assertTrue(am.section("alpha").startswith("## Module alpha"))
         self.assertEqual(list(am.module("alpha").paths), ["src/alpha/", "src/alpha_extra.py"])
 
-    def test_rules_gate_arch(self):
-        arch = rules_gate.read_arch(ARCH)
-        self.assertEqual(arch.paths, {"alpha": ["src/alpha/", "src/alpha_extra.py"], "beta": ["src/beta/"],
-                                      "gamma": []})
-        self.assertEqual(arch.stems, {"alpha": ["AlphaCache"], "beta": [], "gamma": []})
-        self.assertEqual(arch.overlaps, {"src/alpha/cache.py::AlphaCache"})
-
     def test_fresh_check_module_set(self):
-        self.assertEqual(set(archmap.read(ARCH).modules), {"alpha", "beta", "gamma"})
+        self.assertEqual(set(archmap.read(ARCH).modules), {"alpha", "beta", "gamma", "ghost"})
 
 
 class TestOneParser(unittest.TestCase):

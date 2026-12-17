@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import anchors  # noqa: E402
+import archmap  # noqa: E402
 import drive  # noqa: E402
 import plan_validate as pv  # noqa: E402
 from test_drive import Toy  # noqa: E402
@@ -89,7 +90,7 @@ class DriveDeferred(Toy):
         self.assertIn("Concurrency: alpha - one writer at a time", text)
         self.assertIn("Trimmed", text)
         self.assertIn("Boundaries: F1", drv.policies(drv.fns["F1"]))
-        self.assertEqual(drv.policies(), drive.module_section(POLICY_ARCH, "Policies"))  # polish: the whole section
+        self.assertEqual(drv.policies(), archmap.read(POLICY_ARCH).section("Policies"))  # polish: the whole section
 
 
 class VerdictDeferred(unittest.TestCase):
