@@ -250,11 +250,6 @@ def _median(xs):
     return (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2) if xs else None
 
 
-def _deps(cell, own):
-    """The dep ids of a deps cell, the row's own id left out."""
-    return [d for d in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]*", cell or "") if d not in ("-", own)]
-
-
 def ready_slots(view, mode, width):
     """How many unproven functions can build at once now: drive's width record (its startable rows) when there is
     one; else the rows not parked whose deps stack.buildable admits in this mode, claims disjoint (the files cell, else
@@ -270,7 +265,7 @@ def ready_slots(view, mode, width):
     for f in view:
         if f["status"] not in ("planned", "building", "review") or f.get("blocked_on"):
             continue
-        if not stack.buildable(stack.states(_deps(f.get("deps"), f["id"]), state_of), mode):
+        if not stack.buildable(stack.states(stack.parse_deps(f.get("deps"), f["id"]), state_of), mode):
             continue
         files = [x.strip("` ") for x in re.split(r"[,\s]+", f.get("files") or "") if x.strip("` -")]
         claim = set(files) or {"module:" + f.get("module", "")}
@@ -523,7 +518,7 @@ def _pct(xs, q):
 
 def proof_depth(rows) -> int:
     """Levels of the longest `deps` chain over every edge (a chain of 11 rows is 11 levels); a cycle counts once."""
-    deps = {r["id"]: _deps(r.get("deps"), r["id"]) for r in rows}
+    deps = {r["id"]: stack.parse_deps(r.get("deps"), r["id"]) for r in rows}
     memo = {}
 
     def depth(fid, seen):

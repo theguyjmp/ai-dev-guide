@@ -21,6 +21,7 @@ status set_cell outside `mark`.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -71,6 +72,12 @@ class StackBase:
     def __post_init__(self):
         if self.kind not in STACKABLE:
             raise ValueError(f"stacked_on {self.dep}: kind {self.kind!r} is no state a row builds on")
+
+
+def parse_deps(cell: str | None, own: str) -> list[str]:
+    """The dep ids a deps cell names, in order, `-` and the row's own id left out: the one deps-cell parser of
+    the dep-state owner (verdict and `table` read through it)."""
+    return [d for d in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]*", cell or "") if d not in ("-", own)]
 
 
 def dep_state(status: str | None, reviewed: bool) -> DepState:
