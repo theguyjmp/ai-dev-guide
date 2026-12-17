@@ -5,11 +5,13 @@ comma-separated search tags and at most MAX_TAGS (what it does, the domain, the 
 common synonyms), so `index_api.py --find` reaches it by any of those words. The line is search data this check owns:
 brevity's comment caps skip it (ruling N79), so the maximum is what keeps it from being padded. The parsing is index_api's (one doc reader: item["tags"]).
 
-`faults(repo, base)` judges the working tree against `base`: each public item (index_api's `vis`; const, static, test
+`faults(repo, base, head=None)` judges the working tree (or the commit `head`) against `base`: each public item (index_api's `vis`; const, static, test
 items and test folders out) that is new, or whose own text changed, with fewer than MIN_TAGS or more than MAX_TAGS tags is
 one Fault naming it. An item's own text runs from its doc comment and attributes to the next item's, so tagging one item never makes
 its neighbour changed. `new_terms` lists tag words outside the vocabulary (vocab.py): allowed, reported so the
-vocabulary grows from them. Every push door calls this module; none holds a copy of the rule.
+vocabulary grows from them. Every push door calls this module; none holds a copy of the rule. `aao_check(run)` is
+the all-at-once driver's "tags" item (harness aao.CHECKS): each wave task branch, or combined after the wave, against
+the contracts branch.
 
     py -3 tags.py --check-diff <base> [repo]   exit 1 naming each item out of range; last line TAGS OK or TAGS REFUSED <n>
 """
@@ -59,12 +61,13 @@ def _test_path(path):
     return any(p in index_api.TEST_DIRS for p in parts[:-1]) or parts[-1].startswith("test_")
 
 
-def changed_files(repo, base):
-    """Source files of an indexed language the working tree changes against base, test files out.
+def changed_files(repo, base, head=None):
+    """Source files of an indexed language the working tree (or commit head) changes against base, test files out.
 
     tags: git, diff, changed, files, source, base, filter, push check, test files
     """
-    names = _git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AMR", base).split("\n")
+    names = _git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AMR", base, *([head] if head else [])
+                 ).split("\n")
     return [p for p in names if os.path.splitext(p)[1] in index_api.EXTS and not _test_path(p)]
 
 
@@ -130,17 +133,25 @@ def regions(path, text):
     return out
 
 
-def touched(repo, base):
-    """The public items of the working tree that are new or whose own text changed against base.
+def _worktree_text(repo, paths):
+    out = {}
+    for p in paths:
+        with open(os.path.join(repo, p), encoding="utf-8", errors="replace") as fh:
+            out[p] = fh.read()
+    return out
+
+
+def touched(repo, base, head=None):
+    """The public items of the working tree (or commit head) that are new or whose own text changed against base.
 
     tags: git, diff, changed, new, public, items, compare, base, push check, tags
     """
-    paths = changed_files(repo, base)
+    paths = changed_files(repo, base, head)
     old = index_api.cat_files(repo, base, paths)
+    texts = index_api.cat_files(repo, head, paths) if head else _worktree_text(repo, paths)
     out = []
     for p in paths:
-        with open(os.path.join(repo, p), encoding="utf-8", errors="replace") as fh:
-            now = regions(p, fh.read())
+        now = regions(p, texts.get(p, ""))
         was = regions(p, old.get(p, ""))
         for key, (it, own) in now.items():
             if it["vis"] and it.get("kind") not in UNTAGGED_KINDS and (key not in was or was[key][1] != own):
@@ -148,13 +159,38 @@ def touched(repo, base):
     return out
 
 
-def faults(repo, base, min_tags=MIN_TAGS, max_tags=MAX_TAGS):
+def faults(repo, base, min_tags=MIN_TAGS, max_tags=MAX_TAGS, head=None):
     """One Fault per touched public item with fewer than min_tags or more than max_tags tags, in path and line order.
 
     tags: tags, gate, check, refuse, count, minimum, maximum, public, items, push check, validation
     """
     return [Fault(it["path"], it["line"], index_api.label(it), len(it["tags"]), min_tags, max_tags)
-            for it in touched(repo, base) if not min_tags <= len(it["tags"]) <= max_tags]
+            for it in touched(repo, base, head) if not min_tags <= len(it["tags"]) <= max_tags]
+
+
+def _sha(repo, ref):
+    r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"], cwd=repo, capture_output=True,
+                       text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def aao_check(run):
+    """The all-at-once driver's tags item: "<who>: <fault>" per item out of range on each wave task branch (or on
+    combined after the wave) against the contracts branch; a missing branch is a problem (fails closed). `run` is the
+    driver's Run: repo, step, branch(kind), wave_tasks() of tasks with a row.
+
+    tags: all at once, aao, driver, check, tags, branches, wave, combined, contracts, gate
+    """
+    pairs = ([("t/" + t.row, t.row) for t in run.wave_tasks()] if run.step == "wave" else [("combined", "combined")])
+    base = _sha(run.repo, run.branch("contracts"))
+    if not base:
+        return [f"contracts: no branch {run.branch('contracts')}"]
+    out = []
+    for kind, who in pairs:
+        head = _sha(run.repo, run.branch(kind))
+        out += [f"{who}: {f}" for f in faults(run.repo, base, head=head)] if head else [
+            f"{who}: no branch {run.branch(kind)}"]
+    return out
 
 
 def new_terms(repo, base):
