@@ -4,7 +4,6 @@ Run from the scripts dir: py -3 -m unittest tests.test_land
 """
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -504,7 +503,7 @@ class FunctionsTableTest(unittest.TestCase):
         out = land.set_status(FUNCTIONS, rows["F2"])
         self.assertIn("| F2 | 1 | toy | F1 | toy.py | `tests/acceptance/test_mul.py::test_mul` | proven  |\n", out)
         self.assertEqual(out.replace("proven  |", "planned |"), FUNCTIONS)
-        self.assertTrue(re.search(r"\| F1 \|.*\| proven \|", out))
+        self.assertEqual(land.parse_functions(out)["F1"]["status"], "proven")
 
 
 if __name__ == "__main__":

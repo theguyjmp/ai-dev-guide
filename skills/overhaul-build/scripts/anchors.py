@@ -70,6 +70,8 @@ def plan_commit(repo, base, functions="spec/FUNCTIONS.md"):
     return added[0] if added else ""
 
 
+# Test paths FUNCTIONS names anywhere in its text, outside fntable on purpose: a superset of the acceptance cells
+# (prose and other tables included), so an anchor is never missed; J1 reads rows through acceptance_items instead.
 NAMED = re.compile(r"(tests/[\w./-]+\.(?:py|rs))::")
 
 

@@ -16,7 +16,6 @@ PLAN = """# Plan
 |---|---|---|---|
 | C01 | core | planned | P01, P02, `P03` |
 | C02 | core | proven | - |
-| C02 | core | planned | - |
 | C03 | ui | planned | |
 """
 ROADMAP = """# Roadmap
@@ -45,17 +44,22 @@ def snap(**kw):
 
 
 def test_total_counts_whole_platform_once():
-    plan = se.plan_index(se.table_rows(PLAN))
+    plan = se.plan_index(PLAN)
     assert sorted(plan) == ["C01", "C02", "C03"], plan
     assert plan["C02"]["status"] == "proven"
-    assert se.plan_index(se.table_rows("﻿" + PLAN.split("\n", 2)[2])) == plan, "a BOM must not hide the table"
+    try:  # decided divergence (the one FUNCTIONS reader): a repeated id is a table problem, never its first row
+        se.plan_index(PLAN + "| C02 | core | planned | - |\n")
+        raise AssertionError("a repeated id must be a ReadError")
+    except se.ReadError:
+        pass
+    assert se.plan_index("﻿" + PLAN.split("\n", 2)[2]) == plan, "a BOM must not hide the table"
     total = se.platform_total(plan, se.table_rows(ROADMAP), se.moved_marker("spec/FUNCTIONS.md"))
     assert total == se.Total(planned=3, roadmap_open=2, track=2), total
     assert total.whole == 7
 
 
 def test_roadmap_row_planned_as_lettered_parts_is_closed():
-    plan = se.plan_index(se.table_rows(PLAN + "| R01a | core | planned | - |\n| R01b | core | planned | - |\n"))
+    plan = se.plan_index(PLAN + "| R01a | core | planned | - |\n| R01b | core | planned | - |\n")
     total = se.platform_total(plan, se.table_rows(ROADMAP), se.moved_marker("spec/FUNCTIONS.md"))
     assert total == se.Total(planned=5, roadmap_open=1, track=2), "R01 is planned as R01a/R01b; R03 is still open"
     assert "R0" not in se.lettered_parents(plan), "R0 is a prefix of R01a, not its parent"
@@ -64,7 +68,7 @@ def test_roadmap_row_planned_as_lettered_parts_is_closed():
 
 
 def test_replan_keeps_landed_work():
-    plan = se.plan_index(se.table_rows(PLAN))
+    plan = se.plan_index(PLAN)
     units = se.work_units(plan)
     assert sorted(units) == ["C01", "C02", "C03", "P01", "P02", "P03"], units
     tagged, pushes = se.landings("%d [P01] old packet\n%d [P02] old packet\n%d docs only\n"

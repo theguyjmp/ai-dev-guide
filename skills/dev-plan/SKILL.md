@@ -7,6 +7,7 @@ description: Plan the build of a new project from the feature map dev-prep wrote
 # dev-plan
 
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); details: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
+Requires: the overhaul-build skill installed beside this one; scripts/fresh_check.py and plan_validate import its `fntable.py` (the one FUNCTIONS reader).
 
 Read `~/.claude/skills/overhaul-plan/SKILL.md` in full and follow it, with the differences below.
 Where this file says nothing, overhaul-plan holds.

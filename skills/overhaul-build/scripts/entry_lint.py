@@ -23,6 +23,7 @@ import sys
 import tomllib
 
 import anchors  # beside this script: the one split of a test item
+import fntable  # beside this script: the one FUNCTIONS reader
 import rust_src  # beside this script
 import rust_tests  # beside this script: the derived group root layout
 
@@ -155,27 +156,18 @@ def crate_names(repo):
 
 
 def lib_crates(repo):
-    """{acceptance file: {crate}} for the `lib: <crate>::..` rows of spec/FUNCTIONS.md."""
+    """{acceptance file: {crate}} for the `lib: <crate>::..` rows of spec/FUNCTIONS.md, through the one reader; a
+    table problem raises FnTableError (the lint never runs on a table it cannot read)."""
     try:
         with open(os.path.join(repo, FUNCTIONS), encoding="utf-8-sig", errors="replace") as fh:
-            lines = fh.read().splitlines()
+            text = fh.read()
     except OSError:
         return {}
-    out, cols = {}, None
-    for line in lines:
-        if not line.lstrip().startswith("|"):
-            cols = None
-            continue
-        cells = [c.strip().strip("`").strip() for c in re.split(r"(?<!\\)\|",line.strip().strip("|"))]
-        if cols is None:
-            low = [c.lower().strip("*") for c in cells]
-            cols = (low.index("entry"), low.index("acceptance")) if {"entry", "acceptance"} <= set(low) else None
-            continue
-        if len(cells) <= max(cols):
-            continue
-        m = re.match(r"lib\s*:\s*`?\s*([\w-]+)", cells[cols[0]], re.I)
-        for item in cells[cols[1]].split(";") if m else ():
-            path = anchors.test_file(item.strip().strip("`")).strip()
+    out = {}
+    for r in fntable.read(text).require().rows:
+        m = re.match(r"lib\s*:\s*`?\s*([\w-]+)", fntable.bare(r.cell("entry")), re.I)
+        for item in r.cell("acceptance").split(";") if m else ():
+            path = anchors.test_file(fntable.bare(item)).strip()
             if path:
                 out.setdefault(posixpath.normpath(path), set()).add(m.group(1).replace("-", "_"))
     return out

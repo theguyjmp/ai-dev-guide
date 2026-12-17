@@ -9,6 +9,7 @@ description: Compare a rebuilt project (NEW) with the original (OLD) from measur
 
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`).
 Its line is explained in `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
+Requires: the overhaul-build skill installed beside this one; scripts/compare.py import its `fntable.py` (the one FUNCTIONS reader).
 
 You compare NEW (the rebuild overhaul-plan wrote and overhaul-build is building) with OLD (the project it replaces). You give the owner one dashboard page. Every number on it is measured or read from a file. Anything missing says "not measured" and why, never a guess. You are read-only on OLD and NEW: no edits, commits, pushes or deploys. You write only FLEET/difference/ and FLEET/DIFFERENCE.md. Do not ask the owner questions; take the recommended option and note it in one line.
 
