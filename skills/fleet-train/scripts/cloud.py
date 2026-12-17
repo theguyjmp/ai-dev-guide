@@ -290,7 +290,10 @@ def collect():
             if name.startswith("claim-"):
                 row = name[6:]
                 if row in owned:
-                    st["rows"].setdefault(row, {}).setdefault("claim_seen", h.now())
+                    seen = st["rows"].setdefault(row, {})
+                    if "claim_seen" not in seen:  # a session took the row: once, when its claim ref first shows
+                        seen["claim_seen"] = h.now()
+                        h.event("cloud_claim", kind="claim", row=row, host="cloud", inputs=[f"cloud/{name}@{sha}"])
                 else:
                     gone.append(name)  # stale claim of a row no cloud slot holds
             elif name.startswith("release-"):
@@ -575,6 +578,10 @@ def collect_lane(lane: Lane, hd: dict, st: dict) -> dict:
             if silent and task in todo and task not in freed:  # the session ended with nothing pushed: lost work
                 out["silent"].append(task)
     live = {p for p in claims if p not in out["released"]}
+    before = set(st.get(f"{lane.kind}_status", {}).get("claimed", []))
+    for task in lane.order(live - before):  # a session took the task since the last collect: once per claim
+        h.event(f"cloud_{lane.kind}_claim", kind="claim", row=task, lane=lane.kind, host="cloud",
+                inputs=[f"cloud/{lane.claim}{task}@{claims[task]}"])
     tasks = lane.order(p for p in todo if p not in queued)
     lane_publish(lane, tasks)
     st[f"{lane.kind}_status"] = {"claimable": [p for p in tasks if p not in live], "claimed": lane.order(live),
