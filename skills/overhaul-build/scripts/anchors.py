@@ -433,6 +433,13 @@ def property_file(fid, kind: Kind | str = BUILTIN[PYTHON]):
     return f"{kind.property_dir}/{kind.property_name.format(id=slug)}{kind.suffix}"
 
 
+def row_property(fid, acceptance, kinds: Mapping[str, Kind] = BUILTIN) -> str:
+    """A row's property file under the kind its first acceptance item names ("" for none): land's and the
+    selector's one rule."""
+    kind = kind_of_item(test_file(acceptance[0]), kinds) if acceptance else None
+    return property_file(fid, kind) if kind else ""
+
+
 def _no_suffix(fid, suffix):
     raise KindError(str(fid), f"no built-in kind has the suffix {suffix!r}")
 
@@ -1254,13 +1261,19 @@ class Tree:
 
     def names(self, word: str, pathspecs) -> bool:
         """Whether any file under `pathspecs` holds `word` (git grep -F; exit 1 is none, any other failure raises)."""
-        if not pathspecs:
-            return False
-        p = subprocess.run(["git", "-C", str(self.repo), "grep", "-l", "-F", "-e", word, self.rev, "--", *pathspecs],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        return bool(self.holders((word,), pathspecs))
+
+    def holders(self, words, pathspecs) -> frozenset[str]:
+        """The files under `pathspecs` holding any of `words` (git grep -F, the words on stdin: any count fits)."""
+        words = tuple(words)
+        if not pathspecs or not words:
+            return frozenset()
+        p = subprocess.run(["git", "-C", str(self.repo), "grep", "-l", "-F", "-f", "-", self.rev, "--", *pathspecs],
+                           input="\n".join(words) + "\n", capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", check=False)
         if p.returncode not in (0, 1):
-            raise AnchorsGitError(("grep", word, self.rev), p.stderr)
-        return p.returncode == 0
+            raise AnchorsGitError(("grep", *words[:3], self.rev), p.stderr)
+        return frozenset(line.removeprefix(f"{self.rev}:") for line in p.stdout.splitlines() if line)
 
 
 def _cargo_deps(manifest: dict, table: str) -> dict:
