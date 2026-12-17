@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## stack.mark, the one status writer, settles the table it writes, 2026-12-17
+stack.py gains the pure row-state rule (parallel-build PB18, first commit): `mark` writes status cells through
+fntable.set_cell, proving only the ids whose deps are proven or proven with them (a chain proves together), and
+settles the whole table in the same text; `settle` demotes a proven row with a keyed stub to planned and one with a
+dep not proven, `needs: stub` deps included (N2), to held DEPS, its dependants following; `ready_held` is which held
+rows a gate runs, transitively. anchors.HeldWhy gains DEPS. skill_lint.status_writes refuses a status set_cell
+outside `mark`; land's `set_status` and fleet-train's `mark_proven` are allow-listed until their steps move them.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new
