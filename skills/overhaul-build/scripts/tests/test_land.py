@@ -2,6 +2,7 @@
 
 Run from the scripts dir: py -3 -m unittest tests.test_land
 """
+import dataclasses
 import json
 import os
 import shutil
@@ -411,6 +412,70 @@ class TiersAndExtraTest(LandTest):
         before = git(repo, "rev-parse", "main")
         code, out, _ = self.land(repo)
         self.assert_failed(repo, before, code, out, "regression: proven F1 tests/acceptance/test_add.py::test_add")
+
+
+@dataclasses.dataclass(frozen=True)
+class Pin:
+    """write_guard's Pin fields the pin check reads."""
+    repo: str
+    commit: str
+
+
+@dataclasses.dataclass(frozen=True)
+class FakeLaunch:
+    """A gate launch event as search_guard.GateLaunch reads it."""
+    brief: str
+    pins: tuple
+    record: str = ""
+    record_sha256: str = ""
+
+
+class FakeOwners:
+    def __init__(self, *launches):
+        self.trace = launches
+
+    def launches(self):
+        return self.trace
+
+
+class PinGateTest(unittest.TestCase):
+    """8a pins (TG16): a land whose repo's launch pin commit is no ancestor of the trunk refuses before any gate runs."""
+    CONF = {"index": {"repo": "product"}}
+    make_repo = LandTest.make_repo
+
+    def shas(self, repo):
+        main = git(repo, "rev-parse", "main").strip()
+        return main, git(repo, "rev-parse", "main~1").strip(), git(repo, "rev-parse", "fn/F2").strip()
+
+    def test_a_pin_off_the_trunk_refuses_and_one_on_it_passes(self):
+        repo = self.make_repo()
+        main, on, off = self.shas(repo)
+        pin = Pin("product", off)
+        with self.assertRaises(land.LandFail) as e:
+            land.pin_gate(repo, main, "F2", self.CONF, FakeOwners(FakeLaunch("F2", (pin,))))
+        self.assertIn("land.pin", str(e.exception))
+        land.pin_gate(repo, main, "F2", self.CONF, FakeOwners(FakeLaunch("F2", (Pin("product", on),))))
+        land.pin_gate(repo, main, "F2", self.CONF, FakeOwners(FakeLaunch("F1", (pin,))))  # another row's launch
+        land.pin_gate(repo, main, "F2", self.CONF, FakeOwners(FakeLaunch("F2", (Pin("skill", off),))))
+
+    def test_launch_pins_with_no_index_repo_key_refuse(self):
+        repo = self.make_repo()
+        main, on, _ = self.shas(repo)
+        with self.assertRaises(land.LandFail):
+            land.pin_gate(repo, main, "F2", {}, FakeOwners(FakeLaunch("F2", (Pin("product", on),))))
+
+    def test_the_land_refuses_through_the_pin_gate(self):
+        repo = self.make_repo()
+        _, _, off = self.shas(repo)
+        owners, land_owners = FakeOwners(FakeLaunch("F2", (Pin("product", off),))), land.search_guard.OWNERS
+        land.search_guard.OWNERS = owners
+        self.addCleanup(setattr, land.search_guard, "OWNERS", land_owners)
+        with open(os.path.join(repo, "overhaul.toml"), "a", encoding="utf-8") as f:
+            f.write('[index]\nrepo = "product"\n')
+        git(repo, "commit", "-qam", "index key")
+        with self.assertRaises(land.LandFail) as e:
+            land.gate_branch(repo, "F2", "main", 60)
+        self.assertIn("is no ancestor of the fetched trunk", str(e.exception))
 
 
 class LockTest(unittest.TestCase):

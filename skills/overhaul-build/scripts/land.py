@@ -73,6 +73,7 @@ import index_api  # beside this script: the capability INDEX files and the seman
 import memcap  # beside this script: [limits] proc_mem_gb
 import priority  # beside this script: Windows process priority classes
 import rust_tests  # beside this script: the lister's stub markers (stub_rows), keyed by row id
+import search_guard  # beside this script: the fence checks (8g), the launch pins' rule
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 os.environ.setdefault("OVERHAUL_HARNESS", "land")  # the main guard lets only the harness move main's code
@@ -1151,6 +1152,21 @@ def advance(repo, branch, new, old):
         git(repo, "update-ref", f"refs/heads/{branch}", new, old, env=env)
 
 
+def pin_gate(repo, main_sha, fid, conf, owners=None):
+    """8a pins (TG16): refuse a land whose repo's launch pin commit is no ancestor of the trunk it lands on. The pins
+    come from the gate's launch events for this row in the trace, never the session's own files."""
+    launches = search_guard.launches_for(fid, owners or search_guard.OWNERS)
+    if not launches:
+        return
+    key = conf.get("index", {}).get("repo")
+    if not key:
+        raise LandFail(f"{fid} has launch pins but overhaul.toml has no [index] repo to match them")
+    bad = [d for ev in launches for d in search_guard.pin_drifts(
+        ev.pins, key, lambda c: git(repo, "merge-base", "--is-ancestor", c, main_sha, check=False).returncode == 0)]
+    if bad:
+        raise LandFail("; ".join(d.text() for d in bad))
+
+
 def land(repo, fid, main, timeout):
     """The whole land under the caller's lock: gate, then commit and fast-forward."""
     return commit_land(repo, gate_branch(repo, fid, main, timeout), main, timeout)
@@ -1180,6 +1196,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
         conf = tomllib.loads(toml_src.stdout)
     except tomllib.TOMLDecodeError as e:
         raise LandFail(f"overhaul.toml unreadable: {e}")
+    pin_gate(repo, main_sha, fid, conf)
     commands = load_commands(conf)
     fpath = conf.get("paths", {}).get("functions", "spec/FUNCTIONS.md")
     if not commands.get("acceptance"):
@@ -1566,6 +1583,7 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     if fn.returncode != 0:
         raise LandFail(f"no branch {branch}")
     conf = tomllib.loads(git(repo, "show", f"{main_sha}:overhaul.toml").stdout)
+    pin_gate(repo, main_sha, fid, conf)
     commands = load_commands(conf)
     fpath = conf.get("paths", {}).get("functions", "spec/FUNCTIONS.md")
     if not commands.get("acceptance"):
