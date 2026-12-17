@@ -381,8 +381,7 @@ def copy_assets(dst: Path, src: Path = None, globs=None) -> int:
 
 
 def ensure_wt(slot: int, branch: str, base: str):
-    """The writer's worktree for slot; its push.sh rebase needs the merge drivers."""
-    ensure_merge_drivers()
+    ensure_merge_drivers()  # push.sh's rebase needs them
     p = slot_wt(slot)
     if not (p / ".git").exists():
         git("worktree", "add", "-f", "--detach", str(p), "main")
@@ -1120,8 +1119,7 @@ MERGE_DRIVERS = {  # name -> (description, command) of each .gitattributes drive
 
 
 def ensure_merge_drivers() -> None:
-    """Register every MERGE_DRIVERS driver in the repo config, shared by every local merge and merge-tree. Another
-    clone runs the same `git config` lines once (SKILL.md)."""
+    """Register each MERGE_DRIVERS driver in the repo config, which every worktree shares (SKILL.md)."""
     for name, (description, command) in MERGE_DRIVERS.items():
         if git("config", "--get", f"merge.{name}.driver", check=False).stdout.strip() != command:
             git("config", f"merge.{name}.name", description)

@@ -73,8 +73,7 @@ def main_baseline(h, tests) -> tuple:
 
 
 def heal(h, rows: dict, fails, cause: str, ids=()) -> frozenset:
-    """Quarantine the unowned failing tests (`ids`: landing rows) red alone on BASE_REF; the tests quarantined.
-    MainBroken past CAP. Unbuilt there: no verdict, left failing. `cause`: what was gated (the reason text)."""
+    """Quarantine and return the failing tests no `ids` row owns that are red alone on BASE_REF; MainBroken past CAP."""
     cand = [t for t in unowned(fails, rows, ids) if on_main(h, t)]
     known = h.known_red()
     red, _ = main_baseline(h, [t for t in cand if t not in known])
