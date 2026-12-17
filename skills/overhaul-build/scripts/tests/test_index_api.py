@@ -436,5 +436,34 @@ class TestBriefs(Toy):
         self.assertLess(build.index("add_numbers"), build.index("## Duplication check"))
 
 
+
+class Words(unittest.TestCase):
+    """index_api.words, the one tokenizer: a plural `s` is cut, a singular that ends in s is kept (manager ruling,
+    TG3: no mangled search words)."""
+
+    def test_plurals_still_cut(self):
+        for w, want in {"refusals": "refusal", "classes": "class", "menus": "menu", "apis": "api", "items": "item",
+                        "aliases": "alias", "statuses": "status", "buses": "bus", "rules": "rule", "cases": "case",
+                        "axes": "axis", "vertices": "vertex", "analyses": "analysis"}.items():
+            self.assertEqual(index_api.words(w), [want], w)
+
+    def test_ies_plural_meets_its_y(self):
+        for w, want in {"dependencies": "dependency", "queries": "query", "entries": "entry", "cookies": "cookie",
+                        "ties": "tie", "series": "series"}.items():
+            self.assertEqual(index_api.words(w), [want], w)
+
+    def test_singulars_ending_in_s_kept(self):
+        for w in ("calculus", "analysis", "axis", "status", "canvas", "alias", "radius", "torus", "basis", "focus",
+                  "process", "series", "bias", "atlas"):
+            self.assertEqual(index_api.words(w), [w], w)
+
+    def test_plural_never_cut_to_a_stop_word(self):
+        self.assertEqual(index_api.words("refs uses"), ["refs", "uses"])
+
+    def test_words_is_stable(self):
+        for w in index_api.words("refs calculus analyses aliases menus vertices StatusCodes parsedItems"):
+            self.assertEqual(index_api.words(w), [w], w)
+
+
 if __name__ == "__main__":
     unittest.main()
