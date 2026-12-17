@@ -2,7 +2,7 @@
 
 > **RULE ZERO:** one owner per capability: never a second engine, store, authority or copy of anything.
 
-The batch land train (`harness.py train --loop`) is retired. Each check runs at write time (affected, scoped) or behind on the trunk (full), never neither.
+The batch land train (`harness.py train --loop`) is deleted. Each check runs at write time (affected, scoped) or behind on the trunk (full), never neither.
 
 ## Fix by problem class, never by instance
 Each recurring defect type gets ONE gate first: a lint, structural test, shrink-only ratchet or shared owner.
