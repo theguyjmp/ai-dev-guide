@@ -28,6 +28,10 @@ DOC = "skills/overhaul-build/references/tags.md"
 
 @dataclass(frozen=True)
 class Fault:
+    """One public item short of tags; str() is the refusal line naming it.
+
+    tags: tags, fault, finding, refusal, item, push check, gate, report, missing
+    """
     path: str
     line: int
     label: str
@@ -52,7 +56,10 @@ def _test_path(path):
 
 
 def changed_files(repo, base):
-    """Source files of an indexed language the working tree changes against base, test files out."""
+    """Source files of an indexed language the working tree changes against base, test files out.
+
+    tags: git, diff, changed, files, source, base, filter, push check, test files
+    """
     names = _git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AMR", base).split("\n")
     return [p for p in names if os.path.splitext(p)[1] in index_api.EXTS and not _test_path(p)]
 
@@ -60,7 +67,10 @@ def changed_files(repo, base):
 def regions(path, text):
     """{(label, ordinal): (item, own text)} of one file's items, ordinal counting a repeated label in source order.
     Own text runs from the item's head (doc comment, attributes, decorators) to the next item's head; trailing blank
-    lines and line-end spaces are out."""
+    lines and line-end spaces are out.
+
+    tags: item, span, region, text, doc comment, compare, change detection, ordinal, label, source
+    """
     lines = text.splitlines()
     items = sorted(index_api.items_of(path, text), key=lambda it: it["line"])
     starts = []
@@ -82,7 +92,10 @@ def regions(path, text):
 
 
 def touched(repo, base):
-    """The public items of the working tree that are new or whose own text changed against base."""
+    """The public items of the working tree that are new or whose own text changed against base.
+
+    tags: git, diff, changed, new, public, items, compare, base, push check, tags
+    """
     paths = changed_files(repo, base)
     old = index_api.cat_files(repo, base, paths)
     out = []
@@ -97,19 +110,29 @@ def touched(repo, base):
 
 
 def faults(repo, base, min_tags=MIN_TAGS):
-    """One Fault per touched public item with fewer than min_tags tags, in path and line order."""
+    """One Fault per touched public item with fewer than min_tags tags, in path and line order.
+
+    tags: tags, gate, check, refuse, count, minimum, public, items, push check, validation
+    """
     return [Fault(it["path"], it["line"], index_api.label(it), len(it["tags"]), min_tags)
             for it in touched(repo, base) if len(it["tags"]) < min_tags]
 
 
 def new_terms(repo, base):
-    """Sorted tag words of the touched items that no vocabulary concept holds (reported, never refused)."""
+    """Sorted tag words of the touched items that no vocabulary concept holds (reported, never refused).
+
+    tags: tags, vocabulary, terms, unknown, gap, synonyms, report, search, grow
+    """
     import vocab  # lazy: vocab imports index_api
     v = vocab.load(repo)
     return sorted({w for it in touched(repo, base) for t in it["tags"] for w in t.split() if w not in v.by_term})
 
 
 def main(argv):
+    """The CLI: --check-diff <base> [repo]; exit 1 naming each short item.
+
+    tags: cli, command line, entry point, push check, tags, gate, exit code, report
+    """
     if len(argv) < 2 or argv[0] != "--check-diff":
         print(__doc__.strip().splitlines()[-1].strip())
         return 2

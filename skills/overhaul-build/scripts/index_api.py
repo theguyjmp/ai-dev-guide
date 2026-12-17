@@ -206,12 +206,18 @@ TAGS_LINE = re.compile(r"^tags:(.*)$", re.I)  # the builder's search tags in a d
 
 
 def tag_list(text):
-    """The distinct tags of a `tags:` line's value: comma-separated, each normalized through words(), order kept."""
+    """The distinct tags of a `tags:` line's value: comma-separated, each normalized through words(), order kept.
+
+    tags: tags, parse, split, comma, normalize, distinct, search, keyword, label
+    """
     return tuple(dict.fromkeys(t for t in (" ".join(words(x)) for x in text.split(",")) if t))
 
 
 def split_tags(doc_lines):
-    """(doc lines without the `tags:` line, its tags): the tags line is search data, never the item's purpose prose."""
+    """(doc lines without the `tags:` line, its tags): the tags line is search data, never the item's purpose prose.
+
+    tags: tags, doc comment, docstring, parse, extract, separate, search, keyword, metadata
+    """
     rest, tags = [], ()
     for d in doc_lines:
         m = TAGS_LINE.match(d.strip())
@@ -296,6 +302,10 @@ def _inside(spans, i):
 
 
 def rust_items(text, path):
+    """The item dicts of a Rust file, read with rust_src's lexer.
+
+    tags: rust, parse, items, index, functions, structs, doc comment, signature, lexer, extract
+    """
     toks = rust_src.tokens(text)
     lines = text.splitlines()
     fns = rust_src.functions(toks)
@@ -368,6 +378,10 @@ def rust_items(text, path):
 
 # ---- Python ----
 def python_items(text, path):
+    """The item dicts of a Python file (module defs, classes and their methods), read with ast.
+
+    tags: python, parse, items, index, ast, functions, classes, docstring, signature, extract
+    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -428,6 +442,10 @@ JS_ITEM = re.compile(
 
 
 def js_items(text, path):
+    """The item dicts of a JS or TS file, read with JS_ITEM.
+
+    tags: javascript, typescript, parse, items, index, regex, functions, classes, doc comment, extract
+    """
     out, lines = [], text.splitlines()
     for m in JS_ITEM.finditer(text):
         ln = text.count("\n", 0, m.start()) + 1
