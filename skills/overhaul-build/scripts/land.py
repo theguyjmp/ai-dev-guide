@@ -1742,6 +1742,7 @@ def proc_mem_gb(repo):
 # ---- the test tool (AT2): `land.py test` and `land.py gate <name>`, a builder's runner of test ids and of one gate ----
 
 TEST_BUDGET_SECS = 540  # [test] budget_secs default: a `test` call past it stops at a unit boundary with PARTIAL
+TEST_MIN_SECS = 30.0  # a started batch gets at least this long, so a call ends within budget + 30 s (MCP: budget + 60)
 RUN_ID = re.compile(r"[0-9a-f]{12}")  # a RunId (function-tags.md 8h): the run record `--resume` continues
 
 
@@ -1763,6 +1764,7 @@ class TestWhy(StrEnum):
     NO_RUNNER = "no_runner"
     NO_UNITS = "no_units"
     NO_REPORT = "no_report"
+    OVER_BUDGET = "over_budget"  # a unit the call's clock killed in a call that finished nothing else
     UNKNOWN_RUN = "unknown_run"
     NOT_A_GATE = "not_a_gate"
     RUN_ERROR = "run_error"
@@ -1865,17 +1867,27 @@ def save_run(repo, run: TestRun) -> None:
         json.dump(run.to_json(), f)
 
 
-def run_tests(repo, template, run: TestRun, budget: float, timeout: float) -> TestRun:
+def run_tests(repo, template, run: TestRun, budget: float) -> TestRun:
     """Run `run`'s units not yet done through run_ids, one batch (batch_cmds) at a time, until all are done or
-    `budget` seconds of this call have passed: a call always finishes at least one batch, so a resume makes progress.
+    `budget` seconds of this call have passed. Each batch is killed at the budget left (at least TEST_MIN_SECS); a
+    unit so cut is never RED: it stays undone (PARTIAL, resumed later) when the call finished another unit, else it
+    is NONE over_budget. The first batch always starts, so a resume makes progress.
     Tags: run-tests, budget, partial, batch, run-ids, resume, time-bound, test-units, runner, slice."""
     t0, done = time.monotonic(), dict(run.done)
     out_path = os.path.join(runs_dir(repo), "test.out")
     for nodes, _ in batch_cmds(template, [u for u in run.units if u not in done]):
-        if len(done) > len(run.done) and time.monotonic() - t0 >= budget:
+        left = budget - (time.monotonic() - t0)
+        if len(done) > len(run.done) and left <= 0:
             break
-        for node, res in run_ids(template, nodes, repo, out_path, timeout).items():
-            done[node] = [res.outcome.value, res.why.value if res.why else ""]
+        got = run_ids(template, nodes, repo, out_path, max(left, TEST_MIN_SECS))
+        cut = {n for n, r in got.items() if r.run and r.run.code in anchors.TIMEOUT_CODES}
+        if cut and len(done) > len(run.done):
+            break
+        for node, res in got.items():
+            done[node] = [anchors.IdOutcome.NONE.value, TestWhy.OVER_BUDGET.value] if node in cut else \
+                [res.outcome.value, res.why.value if res.why else ""]
+        if cut:
+            break
     return replace(run, done=done, secs=run.secs + time.monotonic() - t0)
 
 
@@ -1937,7 +1949,7 @@ def test_main(argv) -> int:
             print(f"TEST PLAN {len(run.units)} units")
             return 0
         budget = float(conf.get("test", {}).get("budget_secs", TEST_BUDGET_SECS))
-        run = run_tests(repo, template, run, budget, max(budget, 1.0))
+        run = run_tests(repo, template, run, budget)
         save_run(repo, run)
         verdict, line = test_verdict(run)
     except TEST_ERRORS as e:

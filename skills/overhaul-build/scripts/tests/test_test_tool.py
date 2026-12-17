@@ -193,6 +193,21 @@ class TestCliTest(unittest.TestCase):
                          ["--json", "--resume", "0123456789ab", "--", "tests/test_x.py"])
 
 
+class BudgetCutTest(unittest.TestCase):
+    """A unit the call's clock kills is never RED: undone (PARTIAL) when another unit finished in the call, else
+    NO-VERDICT over_budget."""
+    def test_a_cut_unit_is_partial_or_over_budget(self):
+        wt = repo({"tests/test_fast.py": GREEN, "tests/test_slow.py": "import time\ntime.sleep(20)\nprint('OK')\n"})
+        land.load_commands({"commands": {"test_runner": "script"}})
+        with mock.patch.object(land, "TEST_MIN_SECS", 2):
+            run = land.run_tests(str(wt), "py -3 {file}", land.TestRun("0" * 12, ("tests/test_fast.py",
+                                 "tests/test_slow.py"), {}, 0.0), 0.0)
+            self.assertEqual(land.test_verdict(run)[1], "PARTIAL 1 of 2 000000000000")
+            run = land.run_tests(str(wt), "py -3 {file}", run, 0.0)
+        self.assertEqual(land.test_verdict(run), (land.TestVerdict.NO_VERDICT,
+                         "TEST NO-VERDICT no_report (over_budget): tests/test_slow.py"))
+
+
 class GateCliTest(unittest.TestCase):
     def test_gate_runs_the_pins_string_and_test_is_refused(self):
         wt = repo({})
