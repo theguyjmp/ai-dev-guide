@@ -144,5 +144,45 @@ class Cli(unittest.TestCase):
             self.assertIn(word, out)
 
 
+class SearchAndTags(unittest.TestCase):  # TG6: function-tags plan sections 3, 7 and 8f over tags.jsonl
+    def setUp(self):
+        self.rep = run("tags", since=at("10:00"))
+
+    def test_searches_per_row(self):  # a search with no row is "-"; one before `since` is outside the window
+        self.assertEqual(self.rep.searches, (tr.Count("S1", 2), tr.Count("-", 1), tr.Count("S2", 1)))
+
+    def test_refusals_by_rule(self):
+        self.assertEqual(self.rep.refusal_rules, (tr.Count("8b fence", 2), tr.Count("8h policy", 1)))
+
+    def test_top_gap_words(self):
+        self.assertEqual(self.rep.gaps, (tr.Count("spin", 2), tr.Count("gyroid", 1)))
+
+    def test_tag_cost_per_run(self):
+        self.assertEqual(self.rep.tag_cost, (
+            tr.TagCost("t1", calls=3, items=75, input=2700, output=1200, cache_write=9900, cache_read=5100, ms=24000),
+            tr.TagCost("t2", calls=1, items=25, input=900, output=400, cache_write=5000, cache_read=0, ms=8000)))
+
+    def test_reads_under_the_prefix_not_first_of_its_hour(self):
+        self.assertEqual(self.rep.under_prefix, (tr.UnderPrefix("t1", at("10:14"), cache_read=100, prefix=5000),))
+
+    def test_text_and_json_name_each(self):
+        text = "\n".join(self.rep.lines())
+        for word in ("searches per row S1 2, - 1, S2 1", "refusals by rule 8b fence 2, 8h policy 1",
+                     "top gap words spin 2, gyroid 1", "tag cost t1: 3 calls", "reads under the prefix t1 100/5000"):
+            self.assertIn(word, text)
+        out = self.rep.to_json()
+        self.assertEqual((out["gaps"][0], out["under_prefix"][0]["cache_read"]), ({"key": "spin", "n": 2}, 100))
+
+    def test_a_trace_dir_is_read_folded(self):  # the CLI's --trace takes a per-process trace dir too
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "s1-4.jsonl").write_bytes((FIX / "tags.jsonl").read_bytes())
+            fns = Path(d) / "FUNCTIONS.md"
+            fns.write_text(HEAD, encoding="utf-8")
+            r = subprocess.run([sys.executable, CLI, "report", "--trace", d, "--functions", str(fns), "--json"],
+                               capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["gaps"][0], {"key": "spin", "n": 2})
+
+
 if __name__ == "__main__":
     unittest.main()
