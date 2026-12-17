@@ -636,6 +636,7 @@ class Report:
     hours: float | None  # the window, at least MIN_HOURS; None with no events
     proven: tuple[str, ...]  # rows whose change has a land and a verified event, by verification time (N57)
     red: tuple[StepRed, ...]  # per check step, worst share first
+    pushes: StepRed  # every checked change (step "*"): red when any of its checks is red
     round_median: float | None  # verifier round seconds, from verified events with an end
     round_p90: float | None
     slowest: tuple[Slow, ...]  # the SLOWEST longest events with an end
@@ -650,19 +651,22 @@ class Report:
 
     @property
     def red_share(self) -> float | None:
-        """Red check runs over all check runs, every step; None with no check."""
-        runs = sum(s.runs for s in self.red)
-        return sum(s.red for s in self.red) / runs if runs else None
+        """The push red share: red checked changes over all of them; None with no check."""
+        return self.pushes.share if self.pushes.runs else None
 
     def to_json(self) -> dict:
-        return json.loads(json.dumps(asdict(self)))
+        """The fields, and the shares and rate derived from them, so no reader derives them again."""
+        out = json.loads(json.dumps(asdict(self)))
+        for step, red in zip(out["red"], self.red):
+            step["share"] = red.share
+        return out | {"proven_per_h": self.proven_per_h, "red_share": self.red_share}
 
     def lines(self) -> list[str]:
         def sec(s: float | None) -> str:
             return "-" if s is None else f"{s / 60:.1f}m"
         out = [f"proven/h {self.proven_per_h:.2f} ({len(self.proven)} rows in {self.hours or 0:.2f} h)",
-               "red share " + (f"{self.red_share:.0%}; " + ", ".join(f"{s.step} {s.red}/{s.runs}" for s in self.red)
-                               if self.red else "none"),
+               "red share " + (f"{self.red_share:.0%} of {self.pushes.runs} pushes; " +
+                               ", ".join(f"{s.step} {s.red}/{s.runs}" for s in self.red) if self.red else "none"),
                f"verifier round median {sec(self.round_median)} p90 {sec(self.round_p90)}",
                "slowest " + (", ".join(f"{s.kind or '-'}:{s.step} {s.row or '-'} {sec(s.seconds)}"
                                        for s in self.slowest) or "none")]
@@ -713,6 +717,16 @@ def _red(win: list[TraceEvent]) -> tuple[StepRed, ...]:
     return tuple(sorted((StepRed(s, sum(r), len(r)) for s, r in runs.items()), key=lambda s: (-s.share, s.step)))
 
 
+def _pushes(win: list[TraceEvent]) -> StepRed:
+    """The checked changes, joined on patch_id (a check with none is a change of its own), and the red ones."""
+    red: dict[object, bool] = {}
+    for e in win:
+        if e.kind is Kind.CHECK:
+            key = e.patch_id or id(e)
+            red[key] = red.get(key, False) or e.outcome != Outcome.PASS
+    return StepRed("*", sum(red.values()), len(red))
+
+
 def _rounds(win: list[TraceEvent]) -> tuple[float | None, float | None]:
     secs = sorted(s for e in win if e.kind is Kind.VERIFIED and (s := _seconds(e)) is not None)
     if not secs:
@@ -756,10 +770,12 @@ def _held(evs: list[TraceEvent], changes: _Changes, cells: Mapping[str, fntable.
 
 
 def _excuse(refused: TraceEvent, between: Iterable[TraceEvent]) -> Kind | None:
-    """The first event of the refused change in `between` that lets it through unchanged."""
+    """The first event of the refused change in `between` that lets it through unchanged: a rerun counts only on the
+    same tree (the refused sha), so the change passing on another base is no excuse."""
     for e in between:
         if e.kind is Kind.OVERRULE or (e.kind is Kind.DEFER and e.outcome == Outcome.ADMIT) or (
-                e.kind is Kind.CHECK and e.step == refused.step and e.outcome == Outcome.PASS):
+                e.kind is Kind.CHECK and e.step == refused.step and e.outcome == Outcome.PASS
+                and refused.sha is not None and e.sha == refused.sha):
             return e.kind
     return None
 
@@ -790,11 +806,13 @@ def report(events: Iterable[TraceEvent], cells: Mapping[str, fntable.FnRow], sin
     changes = _Changes(evs)
     win = [e for e in evs if since is None or e.start >= since]  # the rates' window; held and landings read all
     if not win:
-        return Report(since, until, None, (), (), None, None, (), _held(evs, changes, cells), 0, (), 0)
+        return Report(since, until, None, (), (), StepRed("*", 0, 0), None, None, (), _held(evs, changes, cells), 0,
+                      (), 0)
     until = until or max(_ended(e) for e in win)
     hours = max((until - (win[0].start if since is None else since)) / 3600, MIN_HOURS)
     median, p90 = _rounds(win)
-    return Report(since, until, hours, _proven(win, changes), _red(win), median, p90, _slowest(win, changes),
+    return Report(since, until, hours, _proven(win, changes), _red(win), _pushes(win), median, p90,
+                  _slowest(win, changes),
                   _held(evs, changes, cells), sum(e.kind is Kind.REFUSE for e in win),
                   _false_refusals(evs, changes, since), sum(e.kind is Kind.DEFECT for e in win))
 

@@ -2,7 +2,7 @@
 
 ## The run report, 2026-12-17
 RELEASE-harness-next section 3, T5 (N65). `tracelog.report(events, cells, since)` over `read`'s typed events: rows
-proven per hour (a change with a land and a verified event, counted at its verification, N57), push red share overall
+proven per hour (a change with a land and a verified event, counted at its verification, N57), push red share (per change)
 and per check step, verifier round median and p90 (verified events with an end), the ten slowest steps, why each held
 change waits (HeldWhy from its held event; FUNCTIONS' proven cell clears it), false refusals and defects. Every join
 is on patch_id, never row: a row is only a label and the FUNCTIONS key, so a trunk push with no row still joins.
