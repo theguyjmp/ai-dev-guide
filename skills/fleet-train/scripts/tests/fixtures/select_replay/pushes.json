@@ -1,0 +1,125 @@
+{
+ "why": "M5c: today's fleet-train selection (finish.pinned_tests, finish.scope_pkgs, harness.owner_tests) on replay-shaped pushes; golden.json is what that code selected, recorded before it was deleted.",
+ "trees": {
+  "arch": {
+   "Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\n",
+   "spec/FUNCTIONS.md": "| id | phase | module | deps | entry | acceptance | status | files |\n|---|---|---|---|---|---|---|---|\n| G1 | 1 | geo | - | lib:g1 | tests/acceptance/g1.rs::g1 | proven | crates/geo/src/lib.rs |\n| U1 | 1 | ui | - | lib:u1 | tests/acceptance/u1.rs::u1 | proven | crates/ui/src/lib.rs |\n| A1 | 1 | app | - | lib:a1 | tests/acceptance/a1.rs::a1 | proven | src/main.rs |\n| X1 | 1 | app | - | lib:x1 | tests/acceptance/x1.rs::x1 | proven | src/main.rs; crates/geo/src/shared.rs |\n| P1 | 1 | geo | - | lib:p1 | tests/acceptance/p1.rs::p1 | planned | crates/geo/src/lib.rs |\n",
+   "spec/NOTES.md": "notes\n",
+   "crates/geo/src/lib.rs": "pub fn g() {}\n",
+   "crates/geo/src/shared.rs": "pub fn s() {}\n",
+   "crates/geo/src/old.rs": "pub fn o() {}\n",
+   "crates/ui/src/lib.rs": "pub fn u() {}\n",
+   "src/main.rs": "fn main() {}\n",
+   "docs/readme.md": "docs\n",
+   "tests/acceptance/pin_geo.rs": "const P: &str = \"crates/geo/src/lib.rs\";\n",
+   "tests/acceptance/pin_old.rs": "const P: &str = \"crates/geo/src/old.rs\";\n",
+   "tests/acceptance/scan_dir.rs": "const D: &str = \"crates/geo/src\";\n",
+   "tests/acceptance/scan_crate.rs": "const D: &str = \"crates/geo/\";\n",
+   "tests/acceptance/root_only.rs": "const D: &str = \"crates\";\n",
+   "tests/acceptance/pin_main.rs": "const P: &str = \"src/main.rs\";\n",
+   "tests/acceptance/g1.rs": "#[test]\nfn g1() {}\n",
+   "tests/acceptance/u1.rs": "#[test]\nfn u1() {}\n",
+   "tests/acceptance/a1.rs": "#[test]\nfn a1() {}\n",
+   "tests/acceptance/x1.rs": "#[test]\nfn x1() {}\n",
+   "tests/acceptance/p1.rs": "#[test]\nfn p1() {}\n",
+   "spec/ARCHITECTURE.md": "# Architecture\n\n## Module geo\nPaths: crates/geo/\nDepends on: -\n\n## Module ui\nPaths: crates/ui/\nDepends on: geo\n\n## Module app\nPaths: src/\nDepends on: -\n"
+  },
+  "flat": {
+   "Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\n",
+   "spec/FUNCTIONS.md": "| id | phase | module | deps | entry | acceptance | status | files |\n|---|---|---|---|---|---|---|---|\n| G1 | 1 | geo | - | lib:g1 | tests/acceptance/g1.rs::g1 | proven | crates/geo/src/lib.rs |\n| U1 | 1 | ui | - | lib:u1 | tests/acceptance/u1.rs::u1 | proven | crates/ui/src/lib.rs |\n| A1 | 1 | app | - | lib:a1 | tests/acceptance/a1.rs::a1 | proven | src/main.rs |\n| X1 | 1 | app | - | lib:x1 | tests/acceptance/x1.rs::x1 | proven | src/main.rs; crates/geo/src/shared.rs |\n| P1 | 1 | geo | - | lib:p1 | tests/acceptance/p1.rs::p1 | planned | crates/geo/src/lib.rs |\n",
+   "spec/NOTES.md": "notes\n",
+   "crates/geo/src/lib.rs": "pub fn g() {}\n",
+   "crates/geo/src/shared.rs": "pub fn s() {}\n",
+   "crates/geo/src/old.rs": "pub fn o() {}\n",
+   "crates/ui/src/lib.rs": "pub fn u() {}\n",
+   "src/main.rs": "fn main() {}\n",
+   "docs/readme.md": "docs\n",
+   "tests/acceptance/pin_geo.rs": "const P: &str = \"crates/geo/src/lib.rs\";\n",
+   "tests/acceptance/pin_old.rs": "const P: &str = \"crates/geo/src/old.rs\";\n",
+   "tests/acceptance/scan_dir.rs": "const D: &str = \"crates/geo/src\";\n",
+   "tests/acceptance/scan_crate.rs": "const D: &str = \"crates/geo/\";\n",
+   "tests/acceptance/root_only.rs": "const D: &str = \"crates\";\n",
+   "tests/acceptance/pin_main.rs": "const P: &str = \"src/main.rs\";\n",
+   "tests/acceptance/g1.rs": "#[test]\nfn g1() {}\n",
+   "tests/acceptance/u1.rs": "#[test]\nfn u1() {}\n",
+   "tests/acceptance/a1.rs": "#[test]\nfn a1() {}\n",
+   "tests/acceptance/x1.rs": "#[test]\nfn x1() {}\n",
+   "tests/acceptance/p1.rs": "#[test]\nfn p1() {}\n"
+  }
+ },
+ "pushes": [
+  {
+   "id": "geo-lib",
+   "tree": "arch",
+   "write": {
+    "crates/geo/src/lib.rs": "pub fn g() { }\n"
+   }
+  },
+  {
+   "id": "geo-shared",
+   "tree": "arch",
+   "write": {
+    "crates/geo/src/shared.rs": "pub fn s() { }\n"
+   }
+  },
+  {
+   "id": "ui-lib",
+   "tree": "arch",
+   "write": {
+    "crates/ui/src/lib.rs": "pub fn u() { }\n"
+   }
+  },
+  {
+   "id": "geo-move",
+   "tree": "arch",
+   "move": [
+    [
+     "crates/geo/src/old.rs",
+     "crates/geo/src/new.rs"
+    ]
+   ]
+  },
+  {
+   "id": "test-edit",
+   "tree": "arch",
+   "write": {
+    "tests/acceptance/u1.rs": "#[test]\nfn u1() { }\n"
+   }
+  },
+  {
+   "id": "spec-only",
+   "tree": "arch",
+   "write": {
+    "spec/NOTES.md": "notes 2\n"
+   }
+  },
+  {
+   "id": "docs",
+   "tree": "arch",
+   "write": {
+    "docs/readme.md": "docs 2\n"
+   }
+  },
+  {
+   "id": "app-main",
+   "tree": "arch",
+   "write": {
+    "src/main.rs": "fn main() { }\n"
+   }
+  },
+  {
+   "id": "flat-geo",
+   "tree": "flat",
+   "write": {
+    "crates/geo/src/lib.rs": "pub fn g() { }\n"
+   }
+  },
+  {
+   "id": "flat-main",
+   "tree": "flat",
+   "write": {
+    "src/main.rs": "fn main() { }\n"
+   }
+  }
+ ]
+}

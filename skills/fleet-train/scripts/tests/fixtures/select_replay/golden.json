@@ -1,0 +1,87 @@
+{
+ "app-main": {
+  "owner": [
+   "tests/acceptance/a1.rs::a1",
+   "tests/acceptance/x1.rs::x1"
+  ],
+  "pins": [
+   "tests/acceptance/pin_main.rs"
+  ],
+  "pkgs": "-p app"
+ },
+ "docs": {
+  "owner": [],
+  "pins": [],
+  "pkgs": ""
+ },
+ "flat-geo": {
+  "owner": [
+   "tests/acceptance/g1.rs::g1"
+  ],
+  "pins": [
+   "tests/acceptance/pin_geo.rs",
+   "tests/acceptance/scan_crate.rs",
+   "tests/acceptance/scan_dir.rs"
+  ],
+  "pkgs": "-p app-geo"
+ },
+ "flat-main": {
+  "owner": [
+   "tests/acceptance/a1.rs::a1",
+   "tests/acceptance/x1.rs::x1"
+  ],
+  "pins": [
+   "tests/acceptance/pin_main.rs"
+  ],
+  "pkgs": "-p app"
+ },
+ "geo-lib": {
+  "owner": [
+   "tests/acceptance/g1.rs::g1"
+  ],
+  "pins": [
+   "tests/acceptance/pin_geo.rs",
+   "tests/acceptance/scan_crate.rs",
+   "tests/acceptance/scan_dir.rs"
+  ],
+  "pkgs": "-p app-geo"
+ },
+ "geo-move": {
+  "owner": [],
+  "pins": [
+   "tests/acceptance/pin_old.rs",
+   "tests/acceptance/scan_crate.rs",
+   "tests/acceptance/scan_dir.rs"
+  ],
+  "pkgs": "-p app-geo"
+ },
+ "geo-shared": {
+  "owner": [
+   "tests/acceptance/x1.rs::x1"
+  ],
+  "pins": [
+   "tests/acceptance/scan_crate.rs",
+   "tests/acceptance/scan_dir.rs"
+  ],
+  "pkgs": "-p app-geo"
+ },
+ "spec-only": {
+  "owner": [],
+  "pins": [],
+  "pkgs": ""
+ },
+ "test-edit": {
+  "owner": [
+   "tests/acceptance/u1.rs::u1"
+  ],
+  "pins": [],
+  "pkgs": "-p app"
+ },
+ "ui-lib": {
+  "owner": [
+   "tests/acceptance/u1.rs::u1"
+  ],
+  "pins": [],
+  "pkgs": "-p app-ui"
+ }
+}
