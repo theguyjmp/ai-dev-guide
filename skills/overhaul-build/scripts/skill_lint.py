@@ -28,10 +28,12 @@ that matches nothing fails.
 
 The dep-walk check (`dep_walks`, parallel-build-core section 3, PB4) refuses, outside stack.py (the one dep-state
 owner), any `for` statement, comprehension, generator or `any`/`all` whose iterable is a row's dep list: an attribute,
-key or call named `deps`, `blocking`, `needs`, `_deps` or `row_deps`, that inside list/sorted/set and the like, or a
+key or call named `deps`, `blocking`, `needs`, `_deps`, `row_deps` or `parse_deps` (also `.get("deps")`), that inside list/sorted/set and the like, or a
 local bound (`=`, `:=`) to one in the same or an enclosing function, whatever its test. DEP_ALLOW lists each walk that
 reads no dep state, keyed by (file, exact walk) with its reason; it only shrinks. The harness runs it over its own tree.
-Not seen: a dep list passed in as a parameter, kept in an attribute or container, or reached through another call.
+A value derived from such a list through any call chain (split, strip, a helper, a comprehension) counts, as does a
+local bound to one; len/any/sum and the like end the chain. Not seen: a dep list passed in as a parameter or kept in an
+attribute or container.
   py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (both checks)
 """
 from __future__ import annotations
@@ -303,7 +305,7 @@ def keep_check(root: Path) -> list[Finding]:
     return kept + [Finding(p, 0, "stale-allow", f"ALLOW entry ({p}, {e}) matches nothing: delete it") for p, e in sorted(unused)]
 
 
-DEP_NAMES = frozenset({"deps", "blocking", "needs", "_deps", "row_deps"})  # a row's dep list: attribute, key or call
+DEP_NAMES = frozenset({"deps", "blocking", "needs", "_deps", "row_deps", "parse_deps"})  # a row's dep list: attribute, key or call
 DEP_WRAPS = frozenset({"list", "tuple", "set", "frozenset", "sorted", "reversed", "iter", "enumerate", "fromkeys"})
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 DEP_OWNER = f"{SHARED}/scripts/stack.py"  # the one dep-state owner (PB4): it alone walks a dep list for its state
@@ -323,6 +325,10 @@ DEP_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
     (f"{_OB}/check_cycles.py", "for (dep, n) in mod['deps']"): "a module's Depends on: list, not a row's deps",
     (f"{_OB}/check_cycles.py", "{d for d, _ in v['deps'] if d in mods and d != m}"):
         "a module's Depends on: list, not a row's deps",
+    (f"{_OB}/check_cycles.py", "for cyc in cycles(allowed)"):
+        "the cycles of a module graph built from Depends on: lists, not a row's deps",
+    (f"{_OB}/plan_validate.py", "for cyc in find_cycles({k: v['deps'] or [] for k, v in mods.items()})"):
+        "the cycles of a module graph built from Depends on: lists, not a row's deps",
     (f"{_OB}/drive.py", "for d in f.blocking"):
         "waiters: the reverse index of the rows a dep unblocks (its proven read is RS1's)",
     (f"{_OB}/drive.py", "[d for d in f.deps if d in self.deferred]"):
@@ -336,21 +342,32 @@ DEP_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
 })
 
 
-def _dep_list(node: ast.AST, local: frozenset[str] | set[str] = frozenset()) -> bool:
-    """Is node a row's dep list: a dep-named attribute, key or call, a wrapper over one, or a local bound to one."""
+DEP_CUTS = frozenset({"len", "any", "all", "sum", "min", "max", "bool", "int", "float", "str", "repr", "isinstance",
+                       "dep_faults", "well_formed", "chain_depth"})  # + the owner's answers that are no dep list
+
+
+def _dep_list(node: ast.AST | None, local: frozenset[str] | set[str] = frozenset()) -> bool:
+    """Is node derived from a row's dep list: a dep-named attribute, key or call anywhere in it, or a local bound to
+    such a value, through any call chain (split, strip, a helper, a comprehension). A reducer (len, any, sum...) ends it."""
+    if node is None or isinstance(node, ast.Lambda):
+        return False
     if isinstance(node, ast.Name):
         return node.id in local
-    if isinstance(node, ast.Attribute):
-        name = node.attr
-    elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
-        name = node.slice.value
-    elif isinstance(node, ast.Call):
+    if isinstance(node, ast.Attribute) and node.attr in DEP_NAMES:
+        return True
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value in DEP_NAMES:
+        return True
+    if isinstance(node, ast.Call):
         name = _call_name(node)
-        if name in DEP_WRAPS:
-            return bool(node.args) and _dep_list(node.args[0], local)
-    else:
-        return False
-    return name in DEP_NAMES
+        if name in DEP_NAMES or name == "get" and node.args and isinstance(node.args[0], ast.Constant) \
+                and node.args[0].value == "deps":
+            return True
+        if name in DEP_CUTS:
+            return False
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):  # a filter adds no value
+        parts = [g.iter for g in node.generators] + ([node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt])
+        return any(_dep_list(c, local) for c in parts)
+    return any(_dep_list(c, local) for c in ast.iter_child_nodes(node))
 
 
 def _own_nodes(scope: ast.AST):
@@ -389,7 +406,8 @@ def _walks(scope: ast.AST, outer: frozenset[str] = frozenset()):
         elif isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) \
                 and any(_dep_list(g.iter, local) for g in n.generators):
             yield n.lineno, ast.unparse(n)
-        elif isinstance(n, ast.Call) and _call_name(n) in WALK_CALLS and n.args and (
+        elif isinstance(n, ast.Call) and _call_name(n) in WALK_CALLS and n.args and not isinstance(
+                n.args[0], (ast.ListComp, ast.SetComp, ast.GeneratorExp)) and (  # a comprehension is walked once, above
                 _dep_list(n.args[0], local) or isinstance(n.args[0], ast.Call)
                 and _call_name(n.args[0]) in ("map", "filter") and any(_dep_list(a, local) for a in n.args[0].args)):
             yield n.lineno, ast.unparse(n)

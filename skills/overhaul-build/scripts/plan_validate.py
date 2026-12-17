@@ -91,6 +91,7 @@ from pathlib import Path
 import anchors  # beside this script
 import fntable  # beside this script: the one FUNCTIONS reader and table-row splitter
 import drive  # beside this script: parse_needs, the one reading of the needs cell
+import stack  # beside this script: the one dep-state owner (the deps cell reader, the plan's dep faults)
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
 import entry_match  # beside this script
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
@@ -377,22 +378,20 @@ def check_rows(rows, mods, repo, problems, flabel):
                 problems.append(f"{where}: {e.reason}")
                 r["entry_refused"] = True
         deps_cell = bare(r["deps"])
-        if deps_cell == "-":
-            deps = []
-        else:
-            deps = [bare(d) for d in deps_cell.split(",")]
-            if not deps_cell or not all(ID.match(d) for d in deps):
-                problems.append(f"{where}: malformed deps {r['deps']!r} (want comma-separated ids or -)")
-                deps = []
-        for d in deps:
-            if d not in phases:
+        deps = stack.parse_deps(deps_cell) if stack.well_formed(deps_cell) else []
+        if not stack.well_formed(deps_cell):
+            problems.append(f"{where}: malformed deps {r['deps']!r} (want comma-separated ids or -)")
+        for fault in stack.dep_faults(deps, phases, r["ph"], lambda d: bare(by_id[d]["status"]) == DEFERRED,
+                                      status == DEFERRED):
+            d = fault.dep
+            if fault.kind == "unknown":
                 problems.append(f"{where}: dep {d} is unknown")
-            elif r["ph"] is not None and phases[d] is not None and phases[d] > r["ph"]:
+            elif fault.kind == "later_phase":
                 problems.append(f"{where}: dep {d} is in phase {phases[d]}, a later phase than {r['ph']}")
-            elif status != DEFERRED and bare(by_id[d]["status"]) == DEFERRED:
+            else:
                 problems.append(f"{where}: dep {d} is deferred; defer {rid} too, or plan {d} now")
         if rid in by_id and by_id[rid] is r:
-            graph[rid] = [d for d in deps if d in phases]
+            graph[rid] = stack.known_deps(deps, phases)
         if status == DEFERRED:  # planned later: no files, stubs or tests yet
             continue
         items = anchors.acceptance_items(r["acceptance"])
@@ -426,8 +425,7 @@ def check_rows(rows, mods, repo, problems, flabel):
 
 
 def row_deps(r):
-    cell = bare(r["deps"])
-    return [d for d in (bare(x) for x in cell.split(",")) if cell != "-" and d]
+    return stack.parse_deps(bare(r["deps"]))
 
 
 def waits_on_fn(rows):
