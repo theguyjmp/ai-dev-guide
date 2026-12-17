@@ -9,7 +9,7 @@ retest f, plan fixes p and g_p) from overhaul.toml [model]. The proof chain is o
 verdict.json `wall`; the VERDICT line is unchanged. Every tick a row count puts each FUNCTIONS id in one bucket
 (claimable, held, built, proven, deferred, needs-plan); a dropped or extra row is a red. `remote.probe(host) ->
 HostFacts` (stdlib only) is the one body of host facts: free bytes per drive, desktops, slots left under each named
-cap, lanes; drive's and watchdog's free-disk readings call its `free_bytes`. Tests: test_wall_model (13), a synthetic
+cap, lanes; drive's and watchdog's free-disk readings call its `free_bytes`. Tests: test_wall_model (15), a synthetic
 replay of section 4's table, and the expected-rate output byte-equal to before.
 
 ## One held-reason type: anchors.HeldWhy, 2026-12-16
