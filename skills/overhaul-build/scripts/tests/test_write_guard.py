@@ -2,7 +2,6 @@
 store (Policy, load, save, the session pointer), one write judge (judge, PROTECTED, default deny), one read judge
 (Policy.may_read), one map from a path to a repo (repo_path) and the launch registry (worker.LAUNCHES, spawn_env).
 A fence-off launch keeps today's standalone hook and three-key limits file unchanged."""
-import hashlib
 import json
 import os
 import shutil
@@ -91,11 +90,11 @@ class Fixture(unittest.TestCase):
         os.environ.pop("CLAUDE_CONFIG_DIR", None)
 
     def policy(self, **kw) -> "wg.Policy":
-        d = dict(role=Role.build, repos=("skill", "harness"), roots=(C(self.root),),
-                 allowed=(RP("skill:src/x.py"), RP("skill:src/new/")), visibility=(RP("harness:docs/"),),
-                 read=(RP("skill:src/y.py"),), lane_ref="wip/build-X-1", scratch=C(self.scratch),
-                 trace=C(self.base / "trace.jsonl"), brief=C(self.root / "harness/notes/briefs/build-X-1.md"),
-                 packet="abc", pins=self.pins, guard=C(self.guard))
+        d = {"role": Role.build, "repos": ("skill", "harness"), "roots": (C(self.root),),
+             "allowed": (RP("skill:src/x.py"), RP("skill:src/new/")), "visibility": (RP("harness:docs/"),),
+             "read": (RP("skill:src/y.py"),), "lane_ref": "wip/build-X-1", "scratch": C(self.scratch),
+             "trace": C(self.base / "trace.jsonl"), "brief": C(self.root / "harness/notes/briefs/build-X-1.md"),
+             "packet": "abc", "pins": self.pins, "guard": C(self.guard)}
         d.update(kw)
         return wg.Policy(**d)
 
@@ -234,8 +233,8 @@ class TestCanon(Fixture):
 
     @unittest.skipUnless(NT, "8.3 names and junctions are Windows forms")
     def test_short_name_and_junction(self):
-        import ctypes
         import _winapi
+        import ctypes
         longdir = self.root / "skill" / "src" / "longfoldername_abcdef"
         f = put(longdir / "x.py")
         buf = ctypes.create_unicode_buffer(1024)
@@ -304,7 +303,7 @@ class TestStore(Fixture):
             (wt / ".claude").mkdir(parents=True)
             recs.append(C(wt / ".claude" / "write-limits.json"))
         sess = wg.HookSession.from_event({"session_id": "s-1"})
-        cloud = dict(roots=(C(self.base),), repos=("skill",), pins=self.pins[:1], visibility=(), brief=None)
+        cloud = {"roots": (C(self.base),), "repos": ("skill",), "pins": self.pins[:1], "visibility": (), "brief": None}
         with self.assertRaises(wg.PolicyError):
             wg.save(self.policy(worktree=C(wts[0]), **cloud), recs[0], session="s-1")
         wg.save(self.policy(worktree=C(wts[0]), **cloud), recs[0], session=sess)
@@ -382,7 +381,7 @@ class TestLaunches(unittest.TestCase):
         self.assertEqual("builder", h.agent_type)
         self.assertEqual(worker.RoleSource.agent_type, h.role_source)
         self.assertEqual(("build-", "fix-", "conflict-"), h.brief_prefixes)
-        for row in ("lane", "worker2-lane", "plan-fix", "feasibility", "alarm", "ft-conflict", "review", "ft-remote",
+        for row in ("lane", "host-lane", "plan-fix", "feasibility", "alarm", "ft-conflict", "review", "ft-remote",
                     "manager", "owner", "desk-slot", "tagger"):
             self.assertFalse(worker.launch_row(row).fence, row)
 
