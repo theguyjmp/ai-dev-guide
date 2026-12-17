@@ -7,6 +7,7 @@ every marker of the tree by row in one pass: a keyed one for its row wherever it
 owning its file. `rust_stubbed` moved there from plan_validate (one scanner, `file_markers`).
 check_stubs refuses an unkeyed marker in a row of its new `added` (the rows a plan adds; no caller passes it
 yet), keyed by `ids` (default: the checked rows' ids).
+
 ## One bootstrap, no path-finders; pinned checks as a skills folder, 2026-12-17
 Every skill reaches the shared code by testcheck.py's two-line bootstrap (`Path(__file__).resolve()` up to the skills
 folder, then `overhaul-build/scripts`), inline or through a module-level name. `skill_lint.py --code <skills>`
