@@ -1663,8 +1663,17 @@ possibly different name/wording): search spec/index/*.md and grep @GREP@, and re
 Owners to prefer: @OWNERS@
 spec/ARCHITECTURE.md. Report ONLY verified duplicates. Thin wrappers that call the owner are fine. Be fast: at most 40 tool calls.
 Final answer: ONLY a JSON object {{"duplicates": [{{"file": "<path of the NEW copy>", "fn": "<name>", "existing": "<file:line>", "why": "<short>"}}]}}"""
-REVIEW_PROMPT = (REVIEW_PROMPT.replace("@LANG@", P["lang"]).replace("@OWNERS@", P["owners"])
-                 .replace("@GREP@", " ".join(d.rstrip("/") + "/" for d in P["src_dirs"])))
+
+
+def render_review_template(template: str, profile: dict) -> str:
+    """`template` with the stack profile's language, owners and source dirs filled in (the one rendering; the cloud kit's
+    cloud/review_prompt.md is checked against it by tests/test_review_prompt.py)."""
+    return (template.replace("@LANG@", profile["lang"]).replace("@OWNERS@", profile["owners"])
+            .replace("@GREP@", " ".join(d.rstrip("/") + "/" for d in profile["src_dirs"])))
+
+
+REVIEW_TEMPLATE = REVIEW_PROMPT
+REVIEW_PROMPT = render_review_template(REVIEW_TEMPLATE, P)
 
 
 CLAUDE_BIN = (shutil.which("claude.exe") or shutil.which("claude")
