@@ -1,0 +1,185 @@
+# Recall queries (function-tags plan section 6, step TG9q), written blind. The writer saw only
+# the harness plan step lines (notes/plans) and the SKILL.md descriptions; never code, INDEX or tags.
+# `expect` is filled by the mapper (a second agent, from the row's files cell and
+# codesearch `show`, never `find`) and is empty until then; the mapper never edits `text` or `synonym_only`.
+# `row` names the source line: <plan file stem>:<step id>, or skill:<skill name>.
+
+[[query]]
+text = "start or resume the overhaul build"
+expect = []
+synonym_only = false
+row = "skill:overhaul-build"
+
+[[query]]
+text = "plan check reports zero misses"
+expect = []
+synonym_only = false
+row = "skill:dev-plan"
+
+[[query]]
+text = "score architecture duplication and security for an overhaul verdict"
+expect = []
+synonym_only = false
+row = "skill:overhaul-check"
+
+[[query]]
+text = "compare the rebuild with the original"
+expect = []
+synonym_only = false
+row = "skill:overhaul-difference"
+
+[[query]]
+text = "discord dashboard card per project"
+expect = []
+synonym_only = false
+row = "skill:devping"
+
+[[query]]
+text = "run many builder agents on rows"
+expect = []
+synonym_only = false
+row = "skill:fleet-train"
+
+[[query]]
+text = "read module paths and deps from architecture"
+expect = []
+synonym_only = false
+row = "parallel-build-core:PB1"
+
+[[query]]
+text = "can this row build now"
+expect = []
+synonym_only = false
+row = "parallel-build-core:PB4"
+
+[[query]]
+text = "list rust test functions with their attributes"
+expect = []
+synonym_only = false
+row = "proof-integrity-core:A2b"
+
+[[query]]
+text = "stub markers keyed by row"
+expect = []
+synonym_only = false
+row = "parallel-build-core:PB12"
+
+[[query]]
+text = "proven state of a row"
+expect = []
+synonym_only = false
+row = "parallel-build-core:RS1"
+
+[[query]]
+text = "lane slot markers for the cargo target dir"
+expect = []
+synonym_only = false
+row = "parallel-build-hosts:PB13"
+
+[[query]]
+text = "tests affected by a diff"
+expect = []
+synonym_only = false
+row = "parallel-build-core:M5a"
+
+[[query]]
+text = "synonym expansion of search words"
+expect = []
+synonym_only = false
+row = "function-tags:TG3"
+
+[[query]]
+text = "search the index by words"
+expect = []
+synonym_only = false
+row = "function-tags:TG7"
+
+[[query]]
+text = "stable id for an indexed item"
+expect = []
+synonym_only = false
+row = "function-tags:TG1"
+
+[[query]]
+text = "tag records gate"
+expect = []
+synonym_only = false
+row = "function-tags:TG4"
+
+[[query]]
+text = "trace events for searches"
+expect = []
+synonym_only = false
+row = "function-tags:TG6"
+
+[[query]]
+text = "write policy for builder paths"
+expect = []
+synonym_only = false
+row = "function-tags:TG13p"
+
+[[query]]
+text = "row read and write limits"
+expect = []
+synonym_only = false
+row = "function-tags:TG15b"
+
+[[query]]
+text = "relaunch"
+expect = []
+synonym_only = true
+row = "skill:overhaul-build"
+
+[[query]]
+text = "redundancy"
+expect = []
+synonym_only = true
+row = "skill:overhaul-check"
+
+[[query]]
+text = "thesaurus"
+expect = []
+synonym_only = true
+row = "function-tags:TG3"
+
+[[query]]
+text = "fingerprint"
+expect = []
+synonym_only = true
+row = "function-tags:TG1"
+
+[[query]]
+text = "prerequisites"
+expect = []
+synonym_only = true
+row = "parallel-build-core:PB4"
+
+[[query]]
+text = "impacted"
+expect = []
+synonym_only = true
+row = "parallel-build-core:M5a"
+
+[[query]]
+text = "authorize"
+expect = []
+synonym_only = true
+row = "function-tags:TG13p"
+
+[[query]]
+text = "quota"
+expect = []
+synonym_only = true
+row = "function-tags:TG15b"
+
+[[query]]
+text = "telemetry"
+expect = []
+synonym_only = true
+row = "function-tags:TG6"
+
+[[query]]
+text = "keywords"
+expect = []
+synonym_only = true
+row = "function-tags:TG4"
