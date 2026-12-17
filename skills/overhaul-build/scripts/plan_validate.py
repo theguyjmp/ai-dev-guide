@@ -1452,7 +1452,8 @@ def stub_index(rows, repo):
     """index_api.items_by_row over the files of the unproven rows (their stubs), each row owning its files cell."""
     owners = {r["rid"]: row_files(r) for r in rows if r.get("st") != "proven"}
     files = sorted({f for fs in owners.values() for f in fs if (repo / f).is_file()})
-    return index_api.items_by_row(((f, (repo / f).read_text(encoding="utf-8", errors="replace")) for f in files), owners)
+    texts = ((f, (repo / f).read_text(encoding="utf-8", errors="replace")) for f in files)
+    return index_api.items_by_row(texts, owners)
 
 
 def call_names(text):
@@ -1460,8 +1461,9 @@ def call_names(text):
     Free text (`-`, `->`, `nothing new`) and bare names name no module, so they yield nothing."""
     out = []
     for m in CALLS.finditer(text):
-        field = re.sub(r"([\w:.]*)\{([^{}]*)\}", lambda b: ", ".join(b.group(1) + x.strip() for x in b.group(2).split(",")
-                                                                     if x.strip()), m.group(1))
+        field = re.sub(r"([\w:.]*)\{([^{}]*)\}",
+                       lambda b: ", ".join(b.group(1) + x.strip() for x in b.group(2).split(",") if x.strip()),
+                       m.group(1))
         out += [x for x in (p.strip().strip("`").strip().removesuffix("()") for p in field.split(","))
                 if CALL_NAME.fullmatch(x)]
     return out

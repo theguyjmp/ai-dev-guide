@@ -37,7 +37,8 @@ class ItemsByRow(unittest.TestCase):
 
     def test_keyed_markers_give_each_item_its_row(self):
         idx = self.index({"F2": ["src/lib.rs"]})
-        self.assertEqual([(it.name, it.rows) for it in idx.items], [("Doc::open", ("F2",)), ("save", ("F2",)), ("both", ("F2",))])
+        self.assertEqual([(it.name, it.rows) for it in idx.items],
+                         [("Doc::open", ("F2",)), ("save", ("F2",)), ("both", ("F2",))])
         self.assertEqual(idx.of("F2")[0].id, "src/lib.rs:4 Doc::open")
         self.assertEqual((idx.of("F2")[0].line, idx.of("F2")[0].end), (4, 6))
         self.assertEqual(idx.shared, ())
@@ -58,7 +59,8 @@ class ItemsByRow(unittest.TestCase):
 
     def test_index_lines_unchanged_by_the_span(self):
         it = index_api.items_of("src/lib.rs", LIB)[1]
-        self.assertEqual((it["end"], index_api.line_of(it)), (6, "src/lib.rs:4  pub method Doc::open(path: &str) -> Doc"))
+        self.assertEqual((it["end"], index_api.line_of(it)),
+                         (6, "src/lib.rs:4  pub method Doc::open(path: &str) -> Doc"))
 
 
 SHARED_RS = "pub fn both() {\n    todo!()\n}\n"
@@ -80,7 +82,8 @@ class PlanChecks(Base):
         arch = CALC_ARCH.replace("calls calc.add, calc.sub", "calls calc.sub")
         root = self.make(calc_rows(), arch=arch, cycles=OK, entry_lint=OK)
         (root / "src/calc.rs").write_text(SHARED_RS, encoding="utf-8")
-        self.assertTrue(self.has(self.problems(root), "stub item src/calc.rs:1 both", "rows F001, F002", "one row owns"))
+        self.assertTrue(self.has(self.problems(root), "stub item src/calc.rs:1 both", "rows F001, F002",
+                                 "one row owns"))
         self.assertEqual([p for p in self.problems(root) if "stub item" in p or "calls" in p], [
             "spec/FUNCTIONS.md: stub item src/calc.rs:1 both is claimed by rows F001, F002: one row owns a stub item "
             "(key its marker with that row's id, or split the item)"])
