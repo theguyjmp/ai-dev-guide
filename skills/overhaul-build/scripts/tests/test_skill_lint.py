@@ -195,6 +195,16 @@ READERS = {  # file: (text, reader refused, log refused)
                             '    return log.read_text(encoding="utf-8").splitlines()\n', True, False),
     "x/scripts/r_bytes.py": ('from pathlib import Path\nPath("state/events.jsonl").read_bytes()\n', True, False),
     "x/scripts/r_seek.py": ('def f(ov):\n    with (ov / "log.jsonl").open("rb") as fh:\n        fh.seek(9)\n', True, False),
+    "x/scripts/r_param.py": ('import os\ndef jl(p):\n    return [line for line in open(p, encoding="utf-8")]\n'
+                             'ev = jl(os.path.join("H", "state", "events.jsonl"))\n', True, False),
+    "x/scripts/r_param_kw.py": ('class D:\n    def lines(self, f):\n        return (self.st / f).read_text().splitlines()\n'
+                                '    def run(self):\n        name = "events.jsonl"\n        return self.lines(f=name)\n',
+                                True, False),
+    "x/scripts/r_param_on.py": ('def raw(q):\n    return open(q).read()\ndef via(p):\n    return raw(p)\n'
+                                'via("log.jsonl")\n', True, False),
+    "x/scripts/r_unpack.py": ('import os\ndef f(repo, clock):\n    end, log = clock() + 9, os.path.join(repo, "log.jsonl")\n'
+                              '    with open(log, "rb") as fh:\n        return fh.read()\n', True, False),
+    "x/scripts/ok_param_other.py": ('def jl(p):\n    return open(p).read()\njl("queue.json")\n', False, False),
     "x/scripts/l_new.py": ('import json\ndef f(st):\n    with open(st / "new-log.jsonl", "a", encoding="utf-8") as fh:\n'
                            '        fh.write(json.dumps({"event": "x"}) + "\\n")\n', False, True),
     "x/scripts/ok_ledger.py": ('import json\nfrom dataclasses import asdict\ndef f(st, r):\n'
@@ -213,7 +223,8 @@ with tempfile.TemporaryDirectory() as d:
     got = {f.path for f in skill_lint.trace_readers(root)}
     want = {n for n, (_, bad, _) in READERS.items() if bad}
     check("a planted raw reader of log.jsonl or events.jsonl is refused (open, Path.open, read_text, read_bytes, json "
-          "parse)", got == want, {"wrong": got ^ want})
+          "parse), through a parameter a caller passes it (by position, keyword or on through another function) or an "
+          "unpacked local", got == want, {"wrong": got ^ want})
     got = {f.path for f in skill_lint.jsonl_logs(root)}
     want = {n for n, (_, _, bad) in READERS.items() if bad}
     check("a planted new .jsonl log is refused; a typed ledger's json.dumps(asdict(record)) append is not",
