@@ -255,7 +255,7 @@ class Job:
     attempt: int
     head: str = ""
     timed_out: bool = False
-    log_at: int = 0  # size of log.jsonl when a land job started
+    log_at: tracelog.Cursor = tracelog.Cursor()  # log.jsonl's end when a land job started
     base: str = ""  # a conflict pass: the sha of main when it started (the branch must contain it)
     model: str = ""  # the --model a claude worker got; "custom" for a worker_cmd without one
     slot: int = -1  # a land: k of its CARGO_TARGET_DIR .overhaul/target/land-<k>
@@ -2643,7 +2643,7 @@ class Driver(mainred.MainRed):
         k = next(i for i in range(len(used) + 1) if i not in used)
         cmd += ["--target-dir", str(self.ov / "target" / f"land-{k}")]  # one per concurrent land, reused
         log = self.ov / "log.jsonl"
-        log_at = log.stat().st_size if log.exists() else 0
+        log_at = tracelog.end(log)
         start = time.monotonic()
         # land.py stops itself at land_timeout_min (lock waits excluded); this is the backstop for a hung land
         limit = max(2 * self.timeout_s, 2 * self.land_timeout_s + 600)
@@ -2721,23 +2721,10 @@ class Driver(mainred.MainRed):
             self.land_queue.append(fid)
         return True
 
-    def land_logged(self, fid: str, since: int) -> bool:
-        """Whether land.py itself appended a land_ok or land_fail line for `fid` after byte offset `since`."""
-        try:
-            with (self.ov / "log.jsonl").open("rb") as fh:
-                fh.seek(since)
-                tail = fh.read().decode("utf-8", errors="replace")
-        except OSError:
-            return False
-        for line in tail.splitlines():
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and rec.get("fn") == fid and rec.get("event") in ("land_ok", "land_fail",
-                                                                                       "land_timeout"):
-                return True
-        return False
+    def land_logged(self, fid: str, since: tracelog.Cursor) -> bool:
+        """Whether land.py itself appended a land_ok or land_fail line for `fid` after cursor `since`."""
+        return any(e.extra.get("fn") == fid and e.name in ("land_ok", "land_fail", "land_timeout")
+                   for e in tracelog.read(self.ov / "log.jsonl", cursor=since, archived=True).events)
 
     # ---- polish: once every function is proven, a blind audit, fix passes per module, then a re-audit ----
     # Per phase (item 8): with the phase barrier on, when every function of phase N (not the last) is proven, the
