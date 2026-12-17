@@ -1,16 +1,17 @@
 """tags.py: the tags-at-write push check (references/tags.md), the one owner of the tag gate.
 
 A builder writes a `tags:` line in the doc comment of every public item it adds or changes: at least MIN_TAGS distinct,
-comma-separated search tags (what it does, the domain, the math or algorithm, inputs and outputs, common synonyms), so
-`index_api.py --find` reaches it by any of those words. The parsing is index_api's (one doc reader: item["tags"]).
+comma-separated search tags and at most MAX_TAGS (what it does, the domain, the math or algorithm, inputs and outputs,
+common synonyms), so `index_api.py --find` reaches it by any of those words. The line is search data this check owns:
+brevity's comment caps skip it (ruling N79), so the maximum is what keeps it from being padded. The parsing is index_api's (one doc reader: item["tags"]).
 
 `faults(repo, base)` judges the working tree against `base`: each public item (index_api's `vis`; const, static, test
-items and test folders out) that is new, or whose own text changed, with fewer than MIN_TAGS tags is one Fault naming
-it. An item's own text runs from its doc comment and attributes to the next item's, so tagging one item never makes
+items and test folders out) that is new, or whose own text changed, with fewer than MIN_TAGS or more than MAX_TAGS tags is
+one Fault naming it. An item's own text runs from its doc comment and attributes to the next item's, so tagging one item never makes
 its neighbour changed. `new_terms` lists tag words outside the vocabulary (vocab.py): allowed, reported so the
 vocabulary grows from them. Every push door calls this module; none holds a copy of the rule.
 
-    py -3 tags.py --check-diff <base> [repo]   exit 1 naming each short item; last line TAGS OK or TAGS REFUSED <n>
+    py -3 tags.py --check-diff <base> [repo]   exit 1 naming each item out of range; last line TAGS OK or TAGS REFUSED <n>
 """
 import os
 import subprocess
@@ -22,6 +23,7 @@ import index_api  # noqa: E402
 import rust_src  # noqa: E402
 
 MIN_TAGS = 8  # owner 12-17: "no gaps"; the plan's provisional N (function-tags section 5) until its recall curve fixes it
+MAX_TAGS = 20  # ruling N79: the tags line is outside brevity's comment caps, so this check bounds it
 UNTAGGED_KINDS = frozenset({"const", "static"})  # their name is their purpose (the plan's taggable kinds)
 HEAD_PREFIXES = ("///", "//", "#", "@", "/*", "*")  # doc comments, attributes and decorators above an item
 DOC = "skills/overhaul-build/references/tags.md"
@@ -29,19 +31,20 @@ DOC = "skills/overhaul-build/references/tags.md"
 
 @dataclass(frozen=True)
 class Fault:
-    """One public item short of tags; str() is the refusal line naming it.
+    """One public item with too few or too many tags; str() is the refusal line naming it.
 
-    tags: tags, fault, finding, refusal, item, push check, gate, report, missing
+    tags: tags, fault, finding, refusal, item, push check, gate, report, missing, padded
     """
     path: str
     line: int
     label: str
     count: int
-    need: int
+    low: int
+    high: int
 
     def __str__(self):
-        return (f"{self.path}:{self.line} {self.label}: {self.count} tags, need {self.need} "
-                f"(add a `tags:` line to its doc comment: {DOC})")
+        return (f"{self.path}:{self.line} {self.label}: {self.count} tags, need {self.low} to {self.high} "
+                f"(its doc comment's `tags:` line: {DOC})")
 
 
 def _git(repo, *args):
@@ -145,13 +148,13 @@ def touched(repo, base):
     return out
 
 
-def faults(repo, base, min_tags=MIN_TAGS):
-    """One Fault per touched public item with fewer than min_tags tags, in path and line order.
+def faults(repo, base, min_tags=MIN_TAGS, max_tags=MAX_TAGS):
+    """One Fault per touched public item with fewer than min_tags or more than max_tags tags, in path and line order.
 
-    tags: tags, gate, check, refuse, count, minimum, public, items, push check, validation
+    tags: tags, gate, check, refuse, count, minimum, maximum, public, items, push check, validation
     """
-    return [Fault(it["path"], it["line"], index_api.label(it), len(it["tags"]), min_tags)
-            for it in touched(repo, base) if len(it["tags"]) < min_tags]
+    return [Fault(it["path"], it["line"], index_api.label(it), len(it["tags"]), min_tags, max_tags)
+            for it in touched(repo, base) if not min_tags <= len(it["tags"]) <= max_tags]
 
 
 def new_terms(repo, base):
@@ -165,7 +168,7 @@ def new_terms(repo, base):
 
 
 def main(argv):
-    """The CLI: --check-diff <base> [repo]; exit 1 naming each short item.
+    """The CLI: --check-diff <base> [repo]; exit 1 naming each item short of tags or over the maximum.
 
     tags: cli, command line, entry point, push check, tags, gate, exit code, report
     """
