@@ -60,6 +60,10 @@ Problems (each is one line):
     inside `proptest!`; [probe] property_tests = false turns this off. With --run and a [commands].property template
     ({file} = the property file, {stem} its stem), a non-proven function's property file must FAIL and a proven one
     must PASS. Planned tests are anchors: land.py rejects a branch that modifies one (anchors.py).
+  - stub items (PB3): a stub item (index_api.items_by_row: the item a stub marker sits in) that two or more unproven
+    rows claim (item ownership: one row per item); a name a row's packet `calls` on a dep's module
+    (`<module>.<item>`, `<module>::<Type>::<item>`, `<module>::{a, b}`) that no item of that dep's files defines
+    (interface completeness: the plan commit lands every called stub signature). Free-text calls are not judged;
   - row size and work packet (owner 2026-11-10): a row's files cell names more than 3 files, or its ARCHITECTURE API
     bullet (`- <signature> [F04]`) has no `Packet: edit <file> after <symbol>; calls <helpers or ->; test <command>` line
     (edits only inside its files cell). A packet may sit in ARCHITECTURE or in a per-phase file under [paths] packets
@@ -87,8 +91,10 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import anchors  # beside this script
+import index_api  # beside this script: the item index and its stub items (items_by_row)
 import fntable  # beside this script: the one FUNCTIONS reader and table-row splitter
 import drive  # beside this script: parse_needs, the one reading of the needs cell
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
@@ -134,6 +140,8 @@ MAX_ROW_FILES = 3  # owner 2026-11-10: a row is one function or one verb behavio
 API_TAG = re.compile(r"\[([^\]]*)\]")
 PACKET = re.compile(r"\bpacket(?:\s+([A-Za-z0-9][\w.-]*))?\s*:\s*(.*)$", re.I)
 PACKET_EDIT = re.compile(r"\bedit\s+`?([^\s`;]+)`?\s+after\s+\S", re.I)
+CALLS = re.compile(r"(?:^|;)\s*calls\s+([^;]*)", re.I)  # a packet's calls field: the items the row calls
+CALL_NAME = re.compile(r"[A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)+")  # a qualified name: `calc.add`, `m::Type::f`
 PACKET_FIELDS = (("calls", re.compile(r"(?:^|;)\s*calls\s+\S", re.I)),
                  ("test", re.compile(r"(?:^|;)\s*test\s+\S", re.I)))
 
@@ -1393,11 +1401,16 @@ def api_packets(text):
     return out
 
 
+def row_packets(fid, bullets):
+    """The packet texts of row `fid` on its API bullets (a `Packet:` line, or a `Packet <fid>:` one)."""
+    return [t for b in bullets for who, t in b["packets"] if who in (None, fid)]
+
+
 def packet_gaps(fid, bullets, files):
     """What the row's work packet lacks ('' = complete)."""
     if not bullets:
         return f"no ARCHITECTURE API bullet tagged [{fid}] (a `- ` bullet with its backticked signature and [{fid}])"
-    texts = [t for b in bullets for who, t in b["packets"] if who in (None, fid)]
+    texts = row_packets(fid, bullets)
     if not texts:
         return (f"its ARCHITECTURE bullet (line {bullets[0]['line']}) has no work packet: add `Packet: edit <file> after "
                 "<symbol>; calls <helpers from spec/index/<module>.md, or ->; test <command>`")
@@ -1411,6 +1424,87 @@ def packet_gaps(fid, bullets, files):
     if not any("(" in b["sig"] for b in bullets):
         lacks.append("an exact signature on the bullet")
     return f"its work packet lacks {'; '.join(lacks)}" if lacks else ""
+
+
+class SharedItem(NamedTuple):
+    """A stub item two or more rows claim (item ownership)."""
+    item: index_api.StubItem
+
+    def line(self, flabel):
+        return (f"{flabel}: stub item {self.item.id} is claimed by rows {', '.join(self.item.rows)}: one row owns a "
+                "stub item (key its marker with that row's id, or split the item)")
+
+
+class MissingItem(NamedTuple):
+    """A name a row calls on a dep's module that no item of the dep's files defines (interface completeness)."""
+    row: str
+    where: str  # `<FUNCTIONS file>:<line> <row id>`
+    call: str
+    deps: tuple[str, ...]  # the row's deps in the called module
+    files: tuple[str, ...]  # their files, searched
+
+    def line(self, flabel):
+        return (f"{self.where}: calls {self.call} on {', '.join(self.deps)}, but no item of {', '.join(self.files)} "
+                "defines it: the plan commit lands the stub signature of every item a row calls on a dep")
+
+
+def stub_index(rows, repo):
+    """index_api.items_by_row over the files of the unproven rows (their stubs), each row owning its files cell."""
+    owners = {r["rid"]: row_files(r) for r in rows if r.get("st") != "proven"}
+    files = sorted({f for fs in owners.values() for f in fs if (repo / f).is_file()})
+    return index_api.items_by_row(((f, (repo / f).read_text(encoding="utf-8", errors="replace")) for f in files), owners)
+
+
+def call_names(text):
+    """The qualified names of a packet's calls field(s): `a.b`, `a::b::C`; `m::{a, b}` expands to `m::a`, `m::b`.
+    Free text (`-`, `->`, `nothing new`) and bare names name no module, so they yield nothing."""
+    out = []
+    for m in CALLS.finditer(text):
+        field = re.sub(r"([\w:.]*)\{([^{}]*)\}", lambda b: ", ".join(b.group(1) + x.strip() for x in b.group(2).split(",")
+                                                                     if x.strip()), m.group(1))
+        out += [x for x in (p.strip().strip("`").strip().removesuffix("()") for p in field.split(","))
+                if CALL_NAME.fullmatch(x)]
+    return out
+
+
+def defines(items, call):
+    """Does one of `items` (index_api items) define the qualified name `call` (module first, item last; a capitalized
+    second-to-last segment is the item's owner type)?"""
+    seg = re.split(r"::|\.", call)
+    owner = seg[-2] if len(seg) > 2 and seg[-2][:1].isupper() else ""
+    return any(it["name"] == seg[-1] and (not owner or it["owner"] == owner) for it in items)
+
+
+def missing_items(rows, packets, repo, flabel):
+    """Interface completeness: each name an unproven row's packet calls on the module of its deps is an item of
+    those deps' files on this tree (their stub signatures). A call names a module, not a row, so a module where one
+    of the row's deps is proven (landed code, the land gate's to judge) is not judged."""
+    by_module, out, texts = {}, [], {}
+    for r in rows:
+        by_module.setdefault(bare(r["module"]), []).append(r)
+    bullets = api_packets(packets)
+    for r in rows:
+        if r.get("st") == "proven":
+            continue
+        deps = set(row_deps(r))
+        for call in call_names(" ; ".join(row_packets(r["rid"], bullets.get(r["rid"], [])))):
+            owners = [d for d in by_module.get(re.split(r"::|\.", call)[0], []) if d["rid"] in deps]
+            if not owners or any(d.get("st") == "proven" for d in owners):
+                continue
+            files = sorted({f for d in owners for f in row_files(d) if (repo / f).is_file()})
+            for f in files:
+                if f not in texts:
+                    texts[f] = index_api.items_of(f, (repo / f).read_text(encoding="utf-8", errors="replace"))
+            if not defines([it for f in files for it in texts[f]], call):
+                out.append(MissingItem(r["rid"], f"{flabel}:{r['line']} {r['rid']}", call,
+                                       tuple(sorted(d["rid"] for d in owners)), tuple(files)))
+    return out
+
+
+def check_items(rows, packets, repo, problems, flabel):
+    """PB3: item ownership (one row per stub item) and interface completeness (every called dep item exists)."""
+    problems += [p.line(flabel) for p in (*map(SharedItem, stub_index(rows, repo).shared),
+                                          *missing_items(rows, packets, repo, flabel))]
 
 
 def baseline_rows(repo, ref, flabel):
@@ -1554,9 +1648,10 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
             was = None
         check_stubs(rows, repo, problems, paths["functions"], added=added_ids(rows, was) if was is not None else (),
                     ids={bare(r["id"]) for r in every})
+        packets = packet_text(repo, arch_file, paths["packets"])
+        check_items(rows, packets, repo, problems, paths["functions"])
         check_property(rows, cfg, repo, problems, paths["functions"])
-        check_packets(rows, packet_text(repo, arch_file, paths["packets"]), cfg, repo, problems,
-                      notes if notes is not None else [], paths["functions"])
+        check_packets(rows, packets, cfg, repo, problems, notes if notes is not None else [], paths["functions"])
         if "ui_verb" in checks:
             check_ui_verb(rows, problems, paths["functions"])
         depth, width, _ = check_depth(rows, cfg, problems, paths["functions"])
