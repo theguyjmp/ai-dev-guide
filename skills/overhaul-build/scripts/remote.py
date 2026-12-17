@@ -42,6 +42,8 @@ import sys
 import threading
 import time
 import zipfile
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 HOST_JOB = None  # the job, in the program host_program sends to the host
@@ -302,6 +304,67 @@ def host_main(job):
             print(f"no host log {job['log']}: {e}")
         return 0
     return host_build(job)
+
+
+# ---- host facts: stdlib only, so the probe runs from any host's kit (and inside the host program) -------------------
+
+LANE_GB = 7.5  # free disk one lane (worktree, target dir, test temp) needs; [model] lane_gb overrides it
+
+
+@dataclass(frozen=True)
+class HostFacts:
+    """One host's facts at probe time, the one body of them: free bytes per drive, desktops for foreground tests and
+    the slots left under each named cap (a compile cap, a push semaphore; the caller reads each from its owner).
+    `platform` is sys.platform: anchors.host_os names its target_os on the hub, where the lister lives."""
+    host: str
+    platform: str
+    work: str  # the drive anchor lanes live on
+    disks: Mapping[str, int]  # {drive anchor: free bytes}; a drive that cannot be read is left out
+    desktops: int
+    caps_left: Mapping[str, int]  # {cap name: slots left under it}
+    lane_gb: float = LANE_GB
+
+    def free_gb(self, drive: str, unit: float = 1e9) -> float | None:
+        b = self.disks.get(drive)
+        return None if b is None else b / unit
+
+    @property
+    def lanes(self) -> int:
+        """Lanes this host can run now: its work drive's free disk / lane_gb, never more than any cap's slots left."""
+        gb = self.free_gb(self.work)
+        by_disk = int(gb // self.lane_gb) if gb is not None and self.lane_gb > 0 else 0
+        return max(0, min([by_disk, *self.caps_left.values()]))
+
+
+def free_bytes(path, usage=shutil.disk_usage) -> int | None:
+    """Free bytes on path's drive, None when it cannot be read: the one free-disk reading (drive, watchdog, probe)."""
+    try:
+        return int(usage(str(path)).free)
+    except OSError:
+        return None
+
+
+def desktops(platform: str, environ: Mapping[str, str]) -> int:
+    """Interactive desktops a foreground test can take: Windows and macOS have the logged-in one; Linux has one only
+    under a display server."""
+    if platform == "win32" or platform == "darwin":
+        return 1
+    return 1 if environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY") else 0
+
+
+def probe(host: str, work=".", drives=(), caps: Mapping[str, Callable[[], int]] | None = None, lane_gb=LANE_GB,
+          platform=sys.platform, environ: Mapping[str, str] = os.environ, usage=shutil.disk_usage) -> HostFacts:
+    """This machine's facts as `host`: free disk of the work drive and each of `drives`, desktops, and each cap's
+    slots left (`caps`: {name: reader}, each reader its owner's, so no second reader of a cap's state is written
+    here). Run on the host itself (its kit, or the host program); tests pass fakes for usage and environ."""
+    anchor = lambda p: Path(p).resolve().anchor or str(Path(p).resolve())  # noqa: E731  "C:\\" or "/"
+    work_drive = anchor(work)
+    disks = {}
+    for d in dict.fromkeys([work_drive, *(anchor(x) for x in drives)]):
+        if (b := free_bytes(d, usage)) is not None:
+            disks[d] = b
+    left = {name: max(0, int(read())) for name, read in (caps or {}).items()}
+    return HostFacts(host, platform, work_drive, disks, desktops(platform, environ), left, float(lane_gb))
 
 
 # ---- laptop side ----------------------------------------------------------------------------------------------------

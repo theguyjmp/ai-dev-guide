@@ -158,10 +158,8 @@ class Watchdog:
     def free_gb(self) -> float:
         if self._free_gb:
             return self._free_gb()
-        try:
-            return shutil.disk_usage(self.repo).free / 1e9
-        except OSError:
-            return float("inf")
+        b = remote.free_bytes(self.repo)
+        return float("inf") if b is None else b / 1e9
 
     def load_conf(self) -> dict:
         try:

@@ -1058,10 +1058,8 @@ class Driver(mainred.MainRed):
 
     # ---- disk guard ----
     def free_gb(self) -> float:
-        try:
-            return shutil.disk_usage(self.repo).free / 1e9
-        except OSError:
-            return float("inf")
+        b = remote.free_bytes(self.repo)
+        return float("inf") if b is None else b / 1e9
 
     def incremental_dirs(self) -> list[Path]:
         """Cargo's incremental caches under .overhaul/target, oldest first; a running job's or land's dir is kept."""
