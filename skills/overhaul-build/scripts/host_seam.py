@@ -103,6 +103,7 @@ class HostRefusal(str, Enum):
     ENTRY = "host_entry"
     DUPLICATE = "host_duplicate"
     ONE_BUILD_HOST = "one_build_host"  # N60, until PB17c
+    TRANSPORT = "host_transport"  # T7: a send the host did not acknowledge
 
 
 class HostError(ValueError):

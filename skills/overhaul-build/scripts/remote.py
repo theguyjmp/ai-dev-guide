@@ -54,6 +54,9 @@ NO_ACCOUNT = re.compile(r"hit your (?:\w+ )?limit|usage limit|Invalid API key|Pl
                         r"expired|authentication_error|Not logged in|Credit balance is too low", re.I)
 SHIP_SKIP = ("tests", "__pycache__")
 SHIPPED = ("host_seam",)  # the stdlib-only modules beside this file it imports: the host program loads them first
+EMIT_SHIPPED = (*SHIPPED, "drivelock", "tracelog")  # an emit job runs tracelog.emit on the host (T7)
+EMIT_ACK = "remote: emitted"  # the host's last stdout line once the event is in its trace file
+EMIT_S = 60  # an emit job's deadline
 HB_S = 30.0  # host heartbeat interval
 IDLE_MIN = 5.0  # no line from the host for this long: the host hung
 TIMEOUT_MIN = 45.0  # [harness.remote] timeout_min: a remote build's deadline (remote-hang-report: rows ran 23-30 min)
@@ -289,6 +292,11 @@ def host_run(job, work, wt, pidfile, env, stats):
 
 
 def host_main(job):
+    if job["action"] == "emit":  # T7: the event into this host's trace file through its one writer, then the ack
+        import tracelog
+        tracelog.emit(job["trace"], tracelog.parse(json.dumps(job["record"])))
+        print(EMIT_ACK, flush=True)
+        return 0
     if job["action"] == "kill":
         kill_slot(job["pidfile"])
         return 0
@@ -302,6 +310,12 @@ def host_main(job):
 
 
 # ---- laptop side ----------------------------------------------------------------------------------------------------
+
+def reach(spec: host_seam.Host) -> tuple[list[str], list[str]]:
+    """The ssh client and the host's python command of an ssh Host (its `ssh` and `python` keys, else the defaults).
+    Tags: host, ssh, transport, command, python, remote, reach, config."""
+    return as_list(spec.conf.get("ssh"), SSH), as_list(spec.conf.get("python"), ["py", "-3"])
+
 
 def as_list(v, default):
     if v is None or v == "" or v == []:
@@ -321,9 +335,8 @@ class Pool:
         self.git = str(conf.get("git") or self.name)
         self.work = str(conf.get("work") or f"{self.repo}.work").replace("\\", "/").rstrip("/")
         self.target = (self.spec.target.replace("\\", "/").rstrip("/") or f"{self.work}/target")  # slot dirs' root
-        self.python = as_list(conf.get("python"), ["py", "-3"])
+        self.ssh, self.python = reach(self.spec)
         self.claude = str(conf.get("claude") or "claude")
-        self.ssh = as_list(conf.get("ssh"), SSH)
         self.env = {str(k): str(v) for k, v in (conf.get("env") or {}).items()}
         self.path_prefix = [str(p) for p in as_list(conf.get("path_prefix"), [])]
         self.path_map = {str(k).replace("\\", "/"): str(v).replace("\\", "/")
@@ -501,10 +514,10 @@ def last_line(path):
     return (tagged or lines or [""])[-1]
 
 
-def host_program(job):
-    """What `python -` runs on the host: each SHIPPED module loaded under its name, then this file, job set, as main."""
+def host_program(job, ship=SHIPPED):
+    """What `python -` runs on the host: each `ship` module loaded under its name, then this file, job set, as main."""
     here, src = Path(__file__).resolve().parent, Path(__file__).read_text(encoding="utf-8")
-    mods = {m: (here / f"{m}.py").read_text(encoding="utf-8") for m in SHIPPED}
+    mods = {m: (here / f"{m}.py").read_text(encoding="utf-8") for m in ship}
     return ("import sys, types\nfor _n, _s in %r.items():\n    _m = sys.modules[_n] = types.ModuleType(_n)\n"
             "    exec(compile(_s, _n + '.py', 'exec'), _m.__dict__)\nexec(compile(%r, 'remote.py', 'exec'))\n"
             % (mods, src.replace(HOST_LINE, f"HOST_JOB = {json.dumps(job)!r}", 1))).encode("utf-8")
@@ -573,6 +586,26 @@ def relay(cmd, program, idle_s, poll_s=1.0):
     for t in readers:
         t.join(timeout=5)
     return proc.returncode, b"".join(err).decode("utf-8", errors="replace"), hung
+
+
+def emit_on(host: host_seam.Host, trace: str, ev, run=subprocess.run) -> None:
+    """Append the trace event `ev` once to the trace file at `trace` on the ssh `host`, by tracelog.emit there (the one
+    writer; tracelog and drivelock ship in the program). No retry: a send the host did not acknowledge (ssh down or
+    dropped, a timeout, a failed emit, exit 0 without EMIT_ACK) raises HostError TRANSPORT naming the host and file.
+    Tags: trace, event, emit, send, host, ssh, transport, note."""
+    ssh, python = reach(host)
+    job = {"action": "emit", "trace": trace, "record": ev.record()}
+    refused = lambda why: host_seam.HostError(host_seam.HostRefusal.TRANSPORT,  # noqa: E731
+                                              f"{ev.name} not sent to {host.id}:{trace}: {why}", (host.id, trace))
+    try:
+        p = run([*ssh, host.address, *python, "-"], input=host_program(job, EMIT_SHIPPED), capture_output=True,
+                timeout=EMIT_S)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise refused(f"{type(e).__name__}: {e}") from e
+    out = p.stdout.decode("utf-8", errors="replace").strip().splitlines()
+    if p.returncode or out[-1:] != [EMIT_ACK]:
+        err = p.stderr.decode("utf-8", errors="replace").strip()[-300:]
+        raise refused(f"ssh exit {p.returncode}: {err}" if p.returncode else f"exit 0 with no ack: {err}")
 
 
 def fetch_log(loc, job, dest):
