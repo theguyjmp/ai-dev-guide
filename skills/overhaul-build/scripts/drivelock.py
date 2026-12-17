@@ -187,7 +187,7 @@ TREE_PASSES = 50  # a hang guard on kill_pid's walk; a process tree deeper than 
 
 def kill_pid(pid: int, tree: bool = True) -> bool:
     """Kill pid and (tree) every process under it, by pid, never by name: the one process-tree killer. True when pid
-    was running. Windows: `taskkill /T` walked the tree once, so a child the process started during the walk outlived
+    ran and has ended. Windows: `taskkill /T` walked the tree once, so a child the process started during the walk outlived
     it (test_drive TestBudgets: a worker killed inside its child's Popen left the child running). Here each pass
     kills, parents first, and waits until each kill has ended before one snapshot finds the next generation; the walk
     ends when a pass finds no live process under the killed ones (a dead process starts nothing). A process counts
@@ -206,7 +206,7 @@ def kill_pid(pid: int, tree: bool = True) -> bool:
         if not killed and not found:
             break
         family.update(found)
-    return True
+    return proc_start(pid) != start  # the root ended
 
 
 def kill_tree(proc) -> None:
