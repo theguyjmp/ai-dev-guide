@@ -1090,9 +1090,10 @@ def selector_name(item: str) -> str:
 
 
 def libtest_failure(output: str, name: str) -> str:
-    """The `---- <name> stdout ----` block of a libtest run, up to the next block or the `failures:` list."""
-    m = re.search(rf"^---- {re.escape(name)} stdout ----\r?\n(.*?)(?=^---- |^failures:|\Z)", output, re.M | re.S)
-    return m.group(1) if m else ""
+    """Every `---- <name> stdout ----` block of a libtest run (two targets may report one name, as fold_fact folds),
+    each up to the next block or the `failures:` list, joined."""
+    return "".join(re.findall(rf"^---- {re.escape(name)} stdout ----\r?\n(.*?)(?=^---- |^failures:|\Z)", output,
+                              re.M | re.S))
 
 
 LIBTEST = Reporter("libtest", re.compile(r"\bcargo\s+(?:\+\S+\s+)?test\b"), libtest_report, libtest_read,
@@ -1138,8 +1139,8 @@ class PanicSite(NamedTuple):
 
 # Rust 1.73+ prints `panicked at <file>:<line>:<col>:`, older ones `panicked at '<msg>', <file>:<line>:<col>`.
 PANIC_AT = re.compile(r"panicked at (?:'(?:[^'\\]|\\.)*', )?([^\s'][^\r\n]*?\.rs):(\d+):\d+")
-# The stacked deps' stub items: (path, line) -> the dep whose stub item holds that line, None outside every one. The
-# caller builds it from index_api.items_by_row (PB3) over the deps the row stacked on as stubs (stack.bases).
+# The stacked deps' stub items: (path, line) -> the dep whose stub item holds that line, None outside every one. Its one
+# builder is anchors' own, over index_api.items_by_row (PB3); callers pass only the deps stacked as stubs (stack.bases).
 StubOf = Callable[[str, int], str | None]
 
 
