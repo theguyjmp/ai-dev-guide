@@ -1546,11 +1546,13 @@ class JudgeInput:
     cls: InputClass
 
 
+# the keys the per-id selector reads (land.py's loader takes them from here: a key it starts reading joins this tuple)
 TEMPLATE_KEYS = ("commands.acceptance", "commands.acceptance_by", "harness.heavy_tests", "harness.heavy_runner")
 RUN_KEYS = TEMPLATE_KEYS + ("commands.property", "commands.test")
 
 
-def _dotted(conf: dict, key: str):
+def conf_value(conf: dict, key: str):
+    """The value of a dotted key (`commands.test`) in a TOML table, None when absent."""
     for part in key.split("."):
         conf = conf.get(part) if isinstance(conf, dict) else None
     return conf
@@ -1589,7 +1591,7 @@ def protected_inputs(old: Tree, new: Tree, ws_old: Workspace, ws_new: Workspace)
     """The owner-protected inputs whose value differs between base and head (the union of both sides' inputs)."""
     co, cn = old.toml("overhaul.toml"), new.toml("overhaul.toml")
     ko, kn = old.toml("Cargo.toml"), new.toml("Cargo.toml")
-    out = [JudgeInput(f"toml:{k}", InputClass.TOML_KEY) for k in RUN_KEYS if _dotted(co, k) != _dotted(cn, k)]
+    out = [JudgeInput(f"toml:{k}", InputClass.TOML_KEY) for k in RUN_KEYS if conf_value(co, k) != conf_value(cn, k)]
     if _kinds_value(co) != _kinds_value(cn):
         out.append(JudgeInput("toml:kinds", InputClass.TOML_KEY))
     root_build = {str((c.get("package") or {}).get("build") or "build.rs") for c in (ko, kn)}

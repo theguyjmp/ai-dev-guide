@@ -612,13 +612,16 @@ def run(cmd, cwd, out_path, timeout, level=priority.NORMAL, label=""):
     return code, (memcap.note(text, tail[:200]) if code else tail[:200])
 
 
+ACCEPTANCE, ACCEPTANCE_BY, HEAVY_TESTS, HEAVY_RUNNER = anchors.TEMPLATE_KEYS  # the selector's keys: one tuple
+
+
 def acceptance_template(commands):
     """The acceptance template of a [commands] table: the plain string, or with [commands.acceptance_by] or a
     heavy runner (load_commands) a dict {"default": str, "by": [(glob, str)], "heavy": {...} or None} that
     tmpl_for resolves per test file."""
-    by = commands.get("acceptance_by")
+    by = anchors.conf_value({"commands": commands}, ACCEPTANCE_BY)
     by = [(str(g), str(t)) for g, t in by.items() if str(t).strip()] if isinstance(by, dict) else []
-    default = str(commands.get("acceptance") or "")
+    default = str(anchors.conf_value({"commands": commands}, ACCEPTANCE) or "")
     heavy = commands.get(HEAVY_KEY)
     return {"default": default, "by": by, "heavy": heavy} if by or heavy else default
 
@@ -636,10 +639,9 @@ def load_commands(conf):
     """[commands] of overhaul.toml, plus the heavy runner from [harness] heavy_tests (globs on test files) and
     heavy_runner (a command template) when both are set."""
     commands = dict(conf.get("commands", {}))
-    har = conf.get("harness") or {}
-    globs = har.get("heavy_tests") or []
+    globs = anchors.conf_value(conf, HEAVY_TESTS) or []
     globs = [str(g) for g in ([globs] if isinstance(globs, str) else globs) if str(g).strip()]
-    runner = str(har.get("heavy_runner") or "").strip()
+    runner = str(anchors.conf_value(conf, HEAVY_RUNNER) or "").strip()
     if globs and runner:
         commands[HEAVY_KEY] = {"globs": globs, "runner": runner}
     return commands
