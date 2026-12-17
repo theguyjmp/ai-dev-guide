@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from brevity_limits import (  # noqa: F401 (the limits model; its names are this module's API too)
-    BUDGET, CASE, Ctx, Guard, Project, RULE_MIN_WORDS, Root, cap_of, caps_for, glob_re, judge, load_budget,
+    BUDGET, CASE, COPY_GLOBS, Ctx, Guard, Project, RULE_MIN_WORDS, Root, cap_of, caps_for, glob_re, judge, load_budget,
     loosened, matches, measure, norm, raised, read, register_measure, resolve, rule_parts, rule_words, rules_of,
     section_words, strict_json)
 
