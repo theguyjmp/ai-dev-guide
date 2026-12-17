@@ -14,7 +14,8 @@ R/.overhaul/plan-land/ that merges main and is removed afterwards):
 3. green with --wt (B checked out there): regenerate the capability INDEX (land.commit_index, the helper land.py
    uses) and commit it on B, so main fast-forwards to a plan commit whose spec/index matches its tree. Without
    --wt the merged tree is thrown away, so the next land regenerates it.
-Last line `PLAN LAND OK: ...` (exit 0) or `PLAN LAND RED: ...` (exit 1). With --ff it then moves main to B through
+Last line `PLAN LAND OK: ...` (exit 0) or `PLAN LAND RED: ...` (exit 1), or `NOT NOW: ...` (exit drivelock.NOT_NOW)
+when started under a drive that loaded other code (codewatch.not_now). With --ff it then moves main to B through
 fast_forward() (also supervise.py's one way to move main): the main guard judges the ref update before any file of
 the checkout changes, so a refusal leaves main and the checkout exactly as they were (never `git merge --ff-only`,
 which writes the files first: the pilot project 2026-11-10 07:35-08:10, a refused fast-forward left the live repo dirty and
@@ -38,6 +39,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 CALLER_HARNESS = bool(os.environ.get("OVERHAUL_HARNESS"))  # before land.py sets it: the guard judges the caller
 import anchors  # noqa: E402  beside this script: the one split of a test item
+import codewatch  # noqa: E402  refuse while the drive that started us runs other code
+import drivelock  # noqa: E402  NOT_NOW
 import land  # noqa: E402
 import memcap  # noqa: E402
 
@@ -297,6 +300,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ff", action="store_true", help="after PLAN LAND OK, fast-forward main to the branch (safely)")
     a = ap.parse_args(argv)
     repo = Path(os.path.abspath(a.repo))
+    if why := codewatch.not_now(repo, [HERE]):  # an old drive must not land a plan with new code
+        print(why, flush=True)
+        return drivelock.NOT_NOW
     os.environ["CARGO_TARGET_DIR"] = str(repo / ".overhaul" / "target" / "plan")
     if not os.environ.get(memcap.ENV):  # run by a planner by hand: the same [limits] proc_mem_gb cap as a land
         memcap.cap_self(land.proc_mem_gb(str(repo)))

@@ -103,7 +103,7 @@ Phase barrier: no phase N+1 function starts while a phase <=N one is unproven. A
 Once every function is proven, polish runs the checklist plus a dedup role over the whole tree. Polish makes at most 2 fix rounds; a round that raises the verified count is reverted.
 VERDICT GOOD needs every function proven, the gates green and 0 verified P0 or P1. When probes ran, each module must also be at its mutation floor. Nits and the open-audit trend never gate. A red periodic gate bisects to its culprit land. An unavailable gate or a `gate_config` line is an owner item.
 On `process memory cap N GB hit`, shrink the fixture; never raise the cap. Disk under `min_free_gb` stops new builds (`disk_low`).
-A restart keeps work: builders run detached and the next drive re-adopts them. To restart for a code or config fix, run `--stop --keep-builders`, then start supervise again.
+A restart keeps work: builders run detached and the next drive re-adopts them. Under supervise a skill install restarts drive by itself (scripts/codewatch.py), and a land under the old drive exits NOT_NOW, uncharged. For a config fix, run `--stop --keep-builders`, then start supervise again.
 
 ## Exit 3: needs-plan functions
 drive.py exits 3 when nothing is READY and some function is needs-plan. A function is needs-plan when its retries are used up, its brief is over budget or it cannot land.

@@ -74,8 +74,12 @@ starts (`disk_low`, a verdict red with the number). A restart keeps work: a loca
 (`[harness] detach_builders`, default true; pid file `.overhaul/jobs/<id>.json`), so a drive crash or restart leaves
 it running and the next drive re-adopts it (`build_adopted`); a function left building with a dead builder, in review
 or landing whose `fn/<id>` has commits ahead of main resumes there (event `resume`); only a branch with no commits
-starts over. Owner's stop: `drive.py --repo R --stop` (supervise/drive and every builder); restart for a code or config
-fix: `--stop --keep-builders`, then start supervise again.
+starts over. Owner's stop: `drive.py --repo R --stop` (supervise/drive and every builder); restart for a config
+fix: `--stop --keep-builders`, then start supervise again. A skill install needs no restart by hand: drive
+records the modules it loaded in `.overhaul/drive.lock` (`code`, content ids, scripts/codewatch.py); land.py and
+plan_land.py started under it exit 3 (drivelock.NOT_NOW) when theirs differ, and drive requeues the row
+uncharged and holds lands; supervise stops drive by pid when those modules' installed bytes move and all parse, and
+starts it again on the new code (no round used).
 Rolling plans: a `deferred` row is never started and counts apart (`proven N/T deferred D`); polish waits until
 no row is deferred. Tests a later `plan:` commit adds, or FUNCTIONS names on main, are anchors too. `drive.py --repolish`
 reruns the polish audit (at most polish_rounds times, default 3; each fix gets `[limits] fix_retries`, default 2);

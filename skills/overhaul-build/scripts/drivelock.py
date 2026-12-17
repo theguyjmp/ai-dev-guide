@@ -20,6 +20,9 @@ was alive). They overwrote each other's .overhaul/state.json (manager resets "di
   .overhaul/jobs/<id>.json (pid, start, kind, out, rc, started, slot, attempt, model). A new drive re-adopts a live one
   as a running job (Adopted: a Popen-like handle on a pid it did not start) instead of killing it; kill_orphans keeps
   every adopted tree. Only the owner's stop (`drive.py --stop`, Ctrl-C) kills them.
+- Code: the holder's record also carries `code`, {module path: content id} of what the running drive loaded
+  (record_code, re-taken each cycle). land.py and plan_land.py started under it exit NOT_NOW when a module both
+  loaded differs (codewatch.not_now); supervise.py restarts drive when those modules' installed bytes moved.
 The process table and kill are module functions (proc_start, processes, parents, kill_pid) so tests swap in a fake
 table.
 """
@@ -36,6 +39,7 @@ from pathlib import Path
 ENV = "OVERHAUL_DRIVE_LOCK"
 LOCK = "drive.lock"
 MARKER = ".overhaul-slot"
+NOT_NOW = 3  # exit code: not now, the caller retries later (a stale-code land, a busy desk lease)
 REQUESTS = "requests"  # live re-plan's .overhaul/requests/reset-<id> (branch live-replan), when drive.py has it
 
 
@@ -307,6 +311,30 @@ def release(repo: Path) -> None:
     """Remove the lock if this process holds it."""
     if drop(lock_path(repo)):
         os.environ.pop(ENV, None)
+
+
+def record_code(repo: Path, code: dict) -> bool:
+    """Write `code` ({path: content id}) into the live holder's record, held by this process or the one that started
+    it; False when there is no holder or the write lost a race (the next cycle writes again)."""
+    path = lock_path(repo)
+    rec = holder(repo)
+    if not rec or (rec["pid"] != os.getpid() and not inherited(repo)):
+        return False
+    rec = {**rec, "code": {Path(p).as_posix(): cid for p, cid in code.items()}}
+    tmp = path.with_name(f"{path.name}.code-{os.getpid()}")
+    tmp.write_text(json.dumps(rec), encoding="utf-8")
+    try:
+        os.replace(tmp, path)
+        return True
+    except OSError:  # Windows: a reader has the lock file open
+        tmp.unlink(missing_ok=True)
+        return False
+
+
+def holder_code(rec: dict | None) -> dict[Path, str]:
+    """The `code` a holder's record carries, {path: content id}; {} when it has none."""
+    code = (rec or {}).get("code")
+    return {Path(p): str(cid) for p, cid in code.items()} if isinstance(code, dict) else {}
 
 
 def refuse_admin(repo: Path, flag: str, live_replan: bool) -> str:
