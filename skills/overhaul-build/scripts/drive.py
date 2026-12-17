@@ -40,7 +40,6 @@ import re
 import shlex
 from concurrent.futures import Future, ThreadPoolExecutor
 import shutil
-import signal
 import stat
 import subprocess
 import sys
