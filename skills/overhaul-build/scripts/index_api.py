@@ -216,7 +216,7 @@ def _split_params(toks):
     return out
 
 
-TAG_LINE = re.compile(r"tags:\s*(.*)\Z")  # the tags format: `tags: a, b, c`, concept ids or free words
+TAG_LINE = re.compile(r"tags:\s*(.*)\Z", re.I)  # the tags format (references/tags.md): `tags: a, b, c`
 
 
 def split_tags(text):
@@ -224,10 +224,15 @@ def split_tags(text):
     return [t.strip() for t in (text or "").split(",") if t.strip()]
 
 
+def tag_key(tag):
+    """A tag as the tags check compares it: its words() joined (case and plurals do not matter)."""
+    return " ".join(words(tag)) or tag.lower()
+
+
 def doc_parts(doc):
     """(first doc line, doc paragraph, tags) of a doc comment's lines, comment markers stripped: the one reader of a
     doc comment. The paragraph runs to the first blank or `#` line; a `tags: a, b` line anywhere in the comment holds
-    the item's tags (each once, in order) and is never doc text."""
+    the item's tags (each once by tag_key, as first written, in order) and is never doc text."""
     text, tags = [], []
     for d in (d.strip() for d in doc):
         if m := TAG_LINE.match(d):
@@ -239,7 +244,10 @@ def doc_parts(doc):
         if not d or d.startswith("#"):
             break
         para.append(d)
-    return (para[0] if para else ""), " ".join(para), tuple(dict.fromkeys(tags))
+    first_of = {}
+    for t in tags:
+        first_of.setdefault(tag_key(t), t)
+    return (para[0] if para else ""), " ".join(para), tuple(first_of.values())
 
 
 def _doc(lines, line):

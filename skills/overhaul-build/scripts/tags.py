@@ -1,0 +1,128 @@
+"""tags.py: the tags-at-write push check (references/tags.md), the one owner of the tag gate.
+
+A builder writes a `tags:` line in the doc comment of every public item it adds or changes: at least MIN_TAGS distinct,
+comma-separated search tags (what it does, the domain, the math or algorithm, inputs and outputs, common synonyms), so
+`index_api.py --find` reaches it by any of those words. The parsing is index_api's (one doc reader: item["tags"]).
+
+`faults(repo, base)` judges the working tree against `base`: each public item (index_api's `vis`; const, static, test
+items and test folders out) that is new, or whose own text changed, with fewer than MIN_TAGS tags is one Fault naming
+it. An item's own text runs from its doc comment and attributes to the next item's, so tagging one item never makes
+its neighbour changed. `new_terms` lists tag words outside the vocabulary (vocab.py): allowed, reported so the
+vocabulary grows from them. Every push door calls this module; none holds a copy of the rule.
+
+    py -3 tags.py --check-diff <base> [repo]   exit 1 naming each short item; last line TAGS OK or TAGS REFUSED <n>
+"""
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import index_api  # noqa: E402
+
+MIN_TAGS = 8  # owner 12-17: "no gaps"; the plan's provisional N (function-tags section 5) until its recall curve fixes it
+UNTAGGED_KINDS = frozenset({"const", "static"})  # their name is their purpose (the plan's taggable kinds)
+HEAD_PREFIXES = ("///", "//", "#", "@", "/*", "*")  # doc comments, attributes and decorators above an item
+DOC = "skills/overhaul-build/references/tags.md"
+
+
+@dataclass(frozen=True)
+class Fault:
+    path: str
+    line: int
+    label: str
+    count: int
+    need: int
+
+    def __str__(self):
+        return (f"{self.path}:{self.line} {self.label}: {self.count} tags, need {self.need} "
+                f"(add a `tags:` line to its doc comment: {DOC})")
+
+
+def _git(repo, *args):
+    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode:
+        raise RuntimeError(f"git {' '.join(args)} failed in {repo}: {r.stderr.strip()[:200]}")
+    return r.stdout
+
+
+def _test_path(path):
+    parts = path.split("/")
+    return any(p in index_api.TEST_DIRS for p in parts[:-1]) or parts[-1].startswith("test_")
+
+
+def changed_files(repo, base):
+    """Source files of an indexed language the working tree changes against base, test files out."""
+    names = _git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AMR", base).split("\n")
+    return [p for p in names if os.path.splitext(p)[1] in index_api.EXTS and not _test_path(p)]
+
+
+def regions(path, text):
+    """{(label, ordinal): (item, own text)} of one file's items, ordinal counting a repeated label in source order.
+    Own text runs from the item's head (doc comment, attributes, decorators) to the next item's head; trailing blank
+    lines and line-end spaces are out."""
+    lines = text.splitlines()
+    items = sorted(index_api.items_of(path, text), key=lambda it: it["line"])
+    starts = []
+    for it in items:
+        i = it["line"] - 1
+        while i > 0 and lines[i - 1].strip().startswith(HEAD_PREFIXES):
+            i -= 1
+        starts.append(i)
+    out, seen = {}, {}
+    for k, it in enumerate(items):
+        end = starts[k + 1] if k + 1 < len(items) and starts[k + 1] > starts[k] else len(lines)
+        own = [ln.rstrip() for ln in lines[starts[k]:max(end, it["line"])]]
+        while own and not own[-1]:
+            own.pop()
+        lab = index_api.label(it)
+        seen[lab] = seen.get(lab, 0) + 1
+        out[(lab, seen[lab])] = (it, "\n".join(own))
+    return out
+
+
+def touched(repo, base):
+    """The public items of the working tree that are new or whose own text changed against base."""
+    paths = changed_files(repo, base)
+    old = index_api.cat_files(repo, base, paths)
+    out = []
+    for p in paths:
+        with open(os.path.join(repo, p), encoding="utf-8", errors="replace") as fh:
+            now = regions(p, fh.read())
+        was = regions(p, old.get(p, ""))
+        for key, (it, own) in now.items():
+            if it["vis"] and it.get("kind") not in UNTAGGED_KINDS and (key not in was or was[key][1] != own):
+                out.append(it)
+    return out
+
+
+def faults(repo, base, min_tags=MIN_TAGS):
+    """One Fault per touched public item with fewer than min_tags tags, in path and line order."""
+    return [Fault(it["path"], it["line"], index_api.label(it), len(it["tags"]), min_tags)
+            for it in touched(repo, base) if len(it["tags"]) < min_tags]
+
+
+def new_terms(repo, base):
+    """Sorted tag words of the touched items that no vocabulary concept holds (reported, never refused)."""
+    import vocab  # lazy: vocab imports index_api
+    v = vocab.load(repo)
+    return sorted({w for it in touched(repo, base) for t in it["tags"] for w in index_api.tag_key(t).split() if w not in v.by_term})
+
+
+def main(argv):
+    if len(argv) < 2 or argv[0] != "--check-diff":
+        print(__doc__.strip().splitlines()[-1].strip())
+        return 2
+    base, repo = argv[1], argv[2] if len(argv) > 2 else "."
+    found = faults(repo, base)
+    for f in found:
+        print(f)
+    terms = new_terms(repo, base)
+    if terms:
+        print("new tag terms (allowed; add recurring ones to vocabulary.toml): " + ", ".join(terms))
+    print(f"TAGS REFUSED {len(found)}" if found else "TAGS OK")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
