@@ -14,6 +14,7 @@ from pathlib import Path
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
+import affected  # noqa: E402
 import anchors  # noqa: E402
 import archmap  # noqa: E402
 import drive  # noqa: E402
@@ -121,15 +122,16 @@ class ParallelLandTest(LandTest):
         write(repo, {"spec/NOTES.md": "notes\n"})
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "docs")
-        rows = land.parse_functions(git(repo, "show", "main:spec/FUNCTIONS.md"))
         mid = git(repo, "rev-parse", "main")
-        self.assertEqual(land.regate_rows(repo, old, mid, "spec/FUNCTIONS.md", "spec/ARCHITECTURE.md", rows, "F3"),
-                         (set(), set(), set()))  # spec prose touches no test
+        settings = affected.Settings()  # M5e: regate selects through affected (land.regate_rows is gone)
+        got = affected.affected(repo, old, mid, (), settings)
+        self.assertEqual((got.full, set(got.rows), set(got.touched)), (False, set(), set()))  # spec prose touches no test
         write(repo, {"Cargo.lock": "lock\n"})
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "lock")
         new = git(repo, "rev-parse", "main")
-        self.assertIsNone(land.regate_rows(repo, old, new, "spec/FUNCTIONS.md", "spec/ARCHITECTURE.md", rows, "F3"))
+        got = affected.affected(repo, old, new, (), settings)
+        self.assertEqual((got.full, set(got.rows)), (True, {"F0", "F1"}))  # every proven row
 
 
 def land_toy_reading_extra():

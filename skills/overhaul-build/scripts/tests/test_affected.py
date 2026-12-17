@@ -1,7 +1,7 @@
 """affected.py, the one affected-test selector (parallel-build-core section 4, M5a): one synthetic tree per rule (the
 full trigger, the Depends-on closure and unlisted modules, `newly`, `direct`, [tiers], held rows, the own and changed
-test files, renames) and per setting (full_on_files, full_on_public_api, pin_dirs); land's regate_rows and plan_land's
-plan_rows, untouched, select a subset of it on the same trees; the module is a leaf.
+test files, renames) and per setting (full_on_files, full_on_public_api, pin_dirs); plan_land's plan_rows, untouched,
+selects a subset of it on the same trees (land's regate_rows: test_land_selection's golden file); the module is a leaf.
 Usage: py -3 -m pytest tests/test_affected.py"""
 from __future__ import annotations
 
@@ -257,17 +257,14 @@ class OldSelectorsAreSubsets(Tree):
         head = commit(self.repo, files, "head")
         got = affected.affected(self.repo, self.base, head, (), TIERS)
         rows = land.parse_functions(git(self.repo, "show", f"{head}:spec/FUNCTIONS.md"))
-        sel = land.regate_rows(self.repo, self.base, head, "spec/FUNCTIONS.md", "spec/ARCHITECTURE.md", rows, "")
-        regate = {r for r, row in rows.items() if row["status"] == "proven"} if sel is None else sel[0]
         changed = git(self.repo, "diff", "--name-only", self.base, head).splitlines()
         plan = plan_land.plan_rows(ARCH, rows, changed, "spec/FUNCTIONS.md")[0]
-        return got, regate, plan
+        return got, plan
 
     def test_subsets(self):
         for files in ({"src/alpha/a.py": "A = 3\n"}, {"Makefile": "x:\n"},
                       {"tests/acceptance/test_g1.py": "def test_g1():\n    assert 2\n"}):
-            got, regate, plan = self.old_and_new(files)
-            self.assertLessEqual(regate, set(got.rows), files)
+            got, plan = self.old_and_new(files)
             self.assertLessEqual(plan, set(got.rows), files)
 
 

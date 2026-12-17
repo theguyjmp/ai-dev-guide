@@ -16,6 +16,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # land.py's CLI with the pytest_lite.py stand-in registered as a project reporter (N39: never a built-in entry)
 LAND = os.path.join(SCRIPTS, "tests", "lite_reporter.py")
 sys.path.insert(0, SCRIPTS)
+import archmap  # noqa: E402
 import land  # noqa: E402
 from tests import lite_reporter  # noqa: E402,F401  (registers the stand-in's reporter in this process too)
 
@@ -452,9 +453,12 @@ class TierHelpersTest(unittest.TestCase):
                          [("lint", "l"), ("extra.css", "stylelint"), ("extra.i18n", "py i18n.py")])
         self.assertEqual(land.tier_globs({"tiers": {"scale": ["a*", "b*"], "gpu": ["g*"]}}), ["a*", "b*", "g*"])
         arch = "## Module doc\n- **Paths:** `crates/doc/`, `crates/x/*.rs`\n## Module ui\nPaths: crates/ui\n"
-        self.assertEqual(land.touched_modules(arch, ["crates/ui/src/a.rs"]), {"ui"})
-        self.assertEqual(land.touched_modules(arch, ["crates/x/y.rs", "README.md"]), {"doc"})
-        self.assertEqual(land.touched_modules(arch, ["crates/uix/a.rs"]), set())
+        def touched_modules(arch, paths):  # M5e: land's touched_modules is affected's rule, over archmap.modules_of
+            return set().union(*(archmap.read(arch).modules_of(p) for p in paths))
+
+        self.assertEqual(touched_modules(arch, ["crates/ui/src/a.rs"]), {"ui"})
+        self.assertEqual(touched_modules(arch, ["crates/x/y.rs", "README.md"]), {"doc"})
+        self.assertEqual(touched_modules(arch, ["crates/uix/a.rs"]), set())
 
 
 LIBTEST_OUT = """

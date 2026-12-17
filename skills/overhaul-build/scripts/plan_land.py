@@ -114,15 +114,15 @@ def proven_check(tree: Path, main: str, conf: dict, timeout: float, out: Path) -
     fpath = str(paths.get("functions") or "spec/FUNCTIONS.md")
     apath = arch_of(conf)
     rows = land.parse_functions(_read(tree / fpath))
-    ids, mods, direct = plan_rows(_read(tree / apath), rows, touched(tree, main), fpath)
+    ids = plan_rows(_read(tree / apath), rows, touched(tree, main), fpath)[0]
     commands = land.load_commands(conf)
     if not ids:
         return True, "no proven row in the commit's footprint"
     if not str(commands.get("acceptance") or "").strip():
         return True, f"{len(ids)} proven rows in the footprint, no [commands] acceptance to run"
     out.parent.mkdir(parents=True, exist_ok=True)
-    hit = land.regression(rows, sorted(ids), commands, str(tree), str(out), timeout, tiers=land.tier_globs(conf),
-                          near=mods, extra=direct)
+    # every footprint row's acceptance, [tiers] included, until M5f selects through affected (regression has no skip)
+    hit = land.regression(rows, sorted(ids), commands, str(tree), str(out), timeout, tiers=land.tier_globs(conf))
     if hit:
         return False, f"{hit[2]} (output {out.as_posix()})"
     return True, f"{len(ids)} proven rows green: {' '.join(sorted(ids)[:12])}{' ...' if len(ids) > 12 else ''}"

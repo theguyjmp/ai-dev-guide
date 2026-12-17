@@ -7,8 +7,8 @@ write state.json and can import acquire_lock/release_lock from here). All work h
 R/.overhaul/wt/land, never in R's own working tree. --parallel (what drive.py runs) gates steps 1-5 on main outside
 the lock in R/.overhaul/wt/land-<ID> and takes the lock only for step 6; if main moved meanwhile it re-merges main
 and reruns the whole-tree commands, its own acceptance and only the proven rows the newly landed work can affect
-(regate_rows: newly proven rows, rows of touched modules and their `Depends on:` dependents; every row when a newly
-landed file lies outside every module's Paths). [harness] heavy_tests (globs) run through [harness] heavy_runner
+(affected.affected over the old main..the new: newly proven rows, rows of touched modules and their `Depends on:`
+dependents; every row when a newly landed file lies outside every module's Paths). [harness] heavy_tests (globs) run through [harness] heavy_runner
 (placeholders {sha} {stem} {test} {file} {node} {slot}; exit 0 = pass; an unreachable host retries once, then runs
 locally). [harness] land_timeout_min (default 20, 0 = off) stops the land: event land_timeout names the slowest test.
 
@@ -25,9 +25,10 @@ locally). [harness] land_timeout_min (default 20, 0 = off) stops the land: event
      failures mapped back to test ids; the first failing id then reruns alone so land.out holds its own output.
      A whole-tree `test` failure or a regression outside the branch's footprint reruns alone on clean main up to 3
      times; if it fails there too the reason starts `main flake: test=.. path=.. module=..` and drive.py sends it
-     to a fix in the owning module instead of failing the function. A proven test whose file matches a [tiers]
-     glob (`scale = ["tests/acceptance/scale_*.rs"]`) reruns only when its row's module is the function's own or a
-     module whose ARCHITECTURE.md Paths the branch changes (or a stacked row's); the function's own always run.
+     to a fix in the owning module instead of failing the function. The proven tests run are affected.affected's
+     (every proven row; a test whose file matches a [tiers] glob, `scale = ["tests/acceptance/scale_*.rs"]`, only
+     when its row's module is the function's own, a stacked row's or one whose ARCHITECTURE.md Paths the change
+     touches); the function's own always run.
      A tier test that fails reruns alone, serially after the batch, up to 2 more times before it is a regression
      (a timing bench starved by builders); a pass prints `tier rerun passed`. Acceptance runs at ABOVE_NORMAL.
   6. One commit sets the row's status cell to `proven` in FUNCTIONS.md; main fast-forwards to it (and fn/<ID> too).
@@ -825,41 +826,15 @@ tier_globs = affected.tier_globs  # the one [tiers] reader (drive reads it as la
 under = archmap.under  # the one path-pattern match (drive and plan_land read it as land.under)
 
 
-def touched_modules(arch, touched):
-    """The modules whose Paths hold at least one touched file."""
-    return {m for m, pats in archmap.read(arch).declared_paths().items() if any(under(t, pats) for t in touched)}
-
-
 def dependents(arch, mods):
     """mods plus every module that depends on one of them, directly or through others."""
     return set(archmap.read(arch).dependents(mods))
 
 
-def regate_rows(repo, old, new, fpath, apath, rows_now, fid):
-    """What a land whose base moved from `old` to `new` must rerun on the re-merged tree: (row ids, newly proven
-    row ids, modules) or None for every proven row. The rows are those newly proven between old and new, every
-    proven row of a module the newly landed changes touch or of a module depending on one (ARCHITECTURE.md
-    `Depends on:`), and every row whose module ARCHITECTURE.md does not list. A newly landed file outside every
-    module's Paths (a lock file, a test, overhaul.toml), other than spec/*.md, means every row."""
-    files = [f for f in git(repo, "diff", "--name-only", old, new).stdout.splitlines() if f and f != fpath]
-    old_rows = parse_functions(git(repo, "show", f"{old}:{fpath}", check=False).stdout)
-    proven = {r for r, row in rows_now.items() if row["status"] == "proven" and r != fid}
-    newly = {r for r in proven if old_rows.get(r, {}).get("status") != "proven"}
-    arch = git(repo, "show", f"{new}:{apath}", check=False).stdout
-    paths = archmap.read(arch).declared_paths()
-    hit = set()
-    for f in files:
-        mods = {m for m, pats in paths.items() if under(f, pats)}
-        if not mods and not (f.startswith("spec/") and f.endswith(".md")):
-            return None
-        hit |= mods
-    return newly | footprint_rows(arch, rows_now, hit, fid), newly, hit
-
-
 def footprint_rows(arch, rows, mods, fid=""):
     """The proven rows (fid aside) a change to modules `mods` can break: rows of those modules or of a module
-    depending on one (ARCHITECTURE.md `Depends on:`), and every row whose module it does not list. regate_rows and
-    drive.py pick a footprint this way."""
+    depending on one (ARCHITECTURE.md `Depends on:`), and every row whose module it does not list. plan_land.py and
+    drive.py pick a footprint this way (until M5f and M5g move them onto affected)."""
     listed, affected = archmap.read(arch).modules, dependents(arch, mods)
     return {r for r, row in rows.items() if row["status"] == "proven" and r != fid
             and (row.get("module", "") in affected or row.get("module", "") not in listed)}
@@ -1172,17 +1147,29 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
             break
     ctx = dict(repo=repo, fid=fid, wt=wt, out_path=out_path, branch=branch, main_sha=main_sha, fn_sha=fn_sha,
                commands=commands, fpath=fpath, apath=arch_path(conf), rows=rows, mine=mine, stacked=stacked,
-               touched=touched, bar=bar, held=held,
-               tiers=tier_globs(conf), near=footprint_modules(repo, main_sha, conf, touched))
-    gate_tree(ctx, rows, stacked, timeout)
+               touched=touched, bar=bar, held=held, tiers=tier_globs(conf))
+    head = git(wt, "rev-parse", "HEAD").stdout.strip()
+    gate_tree(ctx, rows, select_affected(repo, main_sha, head, [fid, *stacked], conf, full=EVERY_PROVEN), timeout)
     ctx["gated"] = git(wt, "rev-parse", "HEAD").stdout.strip()
     return ctx
 
 
-def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
+EVERY_PROVEN = "land gate: every proven row stays green (step 5)"
+
+
+def select_affected(repo, base, head, own, conf, full=""):
+    """affected.affected over base..head for this land's `own` rows, settings from overhaul.toml `conf`; a selection
+    that cannot be read refuses the land (fail closed, never a smaller set)."""
+    try:
+        return affected.affected(repo, base, head, own, affected.Settings.from_conf(conf), full=full)
+    except (affected.AffectedError, anchors.ListerError, anchors.AnchorsGitError, fntable.FnTableError) as e:
+        raise LandFail(f"selection unreadable: {e}") from e
+
+
+def gate_tree(ctx, rows, sel, timeout):
     """Steps 4 and 5 on the tree checked out in ctx's worktree: whole-tree commands, this function's acceptance,
-    then every proven row (and every stacked row in `extra`) still passes. With `only` (a re-gate after main
-    moved) just those proven rows rerun, with `near_add` modules added to the [tiers] footprint."""
+    then the acceptance ids of the rows the selection `sel` (an affected.Affected) picked, its own row aside, still
+    pass: on the first gate every proven row and the stacked ones, on a regate what the newly landed work can affect."""
     wt, out_path, commands, fid = ctx["wt"], ctx["out_path"], ctx["commands"], ctx["fid"]
     base = ctx.get("main_now") or ctx["main_sha"]  # main_now: the main a regate merged
     stub_gate(ctx["repo"], wt, base, rows, [fid], ctx["touched"])
@@ -1202,12 +1189,9 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
     proof, results = run_proofs(ctx["repo"], wt, rows, [fid, *sorted(ctx["held"] & rows.keys())], commands, out_path,
                                 timeout)
     refuse_red(proof, results, fid)
-    ctx["proof"], ctx["results"] = proof, results
-    keep = [rid for rid, row in rows.items() if (row["status"] == "proven" or rid in extra) and rid != fid
-            and (only is None or rid in only or rid in extra)]
-    near = (set(ctx.get("near", ())) | {rows[fid].get("module", "")} | {rows[r].get("module", "") for r in extra}
-            | set(near_add))
-    hit = regression(rows, keep, commands, wt, out_path, timeout, ctx.get("tiers", ()), near, extra)
+    ctx["proof"], ctx["results"], ctx["affected"] = proof, results, sel
+    hit = regression(rows, [r for r in sel.rows if r != fid and r in rows], commands, wt, out_path, timeout,
+                     ctx.get("tiers", ()), sel.nodes)
     if hit:
         rid, node, reason = hit
         row = rows[rid]
@@ -1217,15 +1201,6 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
             if flake:
                 raise LandFail(f"{flake}; on the merged tree: {reason}")
         raise LandFail(reason)
-
-
-def footprint_modules(repo, main_sha, conf, touched):
-    """The modules whose ARCHITECTURE.md Paths hold a file the branch changes (empty without [tiers])."""
-    if not tier_globs(conf):
-        return set()
-    apath = conf.get("paths", {}).get("architecture", "spec/ARCHITECTURE.md")
-    arch = git(repo, "show", f"{main_sha}:{apath}", check=False).stdout
-    return touched_modules(arch, touched)
 
 
 def arch_path(conf):
@@ -1263,16 +1238,15 @@ def commit_index(wt, apath, msg):
     return True
 
 
-def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, extra=()):
-    """(row id, node, reason) of the first of `ids` whose acceptance fails in wt, or None; tests run batched by target. With `near` (a module set), a test whose file matches a
-    [tiers] glob runs only when its row is in `extra` or its module is in `near`."""
+def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), nodes=None):
+    """(row id, node, reason) of the first of `ids` whose acceptance fails in wt, or None; tests run batched by
+    target. It runs exactly the ids' acceptance ids (those in `nodes` when given: an Affected's, whose [tiers] rule
+    chose them); `tiers` only gives a failed tier test its reruns (tier_recovered)."""
     owner = {}
     for rid in ids:
         for node in rows[rid]["acceptance"]:
-            if (near is not None and rid not in extra and rows[rid].get("module", "") not in near
-                    and under(anchors.test_file(node), tiers)):
-                continue
-            owner.setdefault(node, rid)
+            if nodes is None or node in nodes:
+                owner.setdefault(node, rid)
     if not owner:
         return None
     template = acceptance_template(commands)
@@ -1458,26 +1432,22 @@ def landed_held(repo, main_sha, rows, fpath) -> frozenset[str]:
 
 def regate(repo, ctx, cur, now, timeout):
     """The re-merged tree's gate after main moved to `cur`: the whole-tree commands and this function's acceptance,
-    then only the proven rows the newly landed footprints can affect (regate_rows), else every one; ctx["regate"] says which."""
-    gated_base = ctx["main_sha"]
-    conf_src = git(repo, "show", f"{cur}:overhaul.toml", check=False).stdout
+    then only the proven rows the newly landed work can affect (affected.affected over the gated main..cur), every
+    one when it is full; ctx["regate"] says which."""
+    fid = ctx["fid"]
     try:
-        conf = tomllib.loads(conf_src)
+        conf = tomllib.loads(git(repo, "show", f"{cur}:overhaul.toml", check=False).stdout)
     except tomllib.TOMLDecodeError:
         conf = {}
     if conf.get("commands", {}).get("acceptance"):
         ctx["commands"] = load_commands(conf)
-    apath = conf.get("paths", {}).get("architecture", "spec/ARCHITECTURE.md")
-    sel = regate_rows(repo, gated_base, cur, ctx["fpath"], apath, now, ctx["fid"])
-    total = sum(1 for r, row in now.items() if row["status"] == "proven" and r != ctx["fid"])
-    if sel is None:
-        ctx["regate"] = f"full regate: {total} proven rows"
-        gate_tree(ctx, now, (), timeout)
-        return
-    keep, newly, mods = sel
-    ctx["regate"] = (f"partial regate: {len(keep)} of {total} proven rows (landed modules: "
-                     f"{', '.join(sorted(mods)) or 'none'})")
-    gate_tree(ctx, now, sorted(newly), timeout, only=keep, near_add=mods)
+    sel = select_affected(repo, ctx["main_sha"], cur, [fid], conf)
+    total = sum(1 for r, row in now.items() if row["status"] == "proven" and r != fid)
+    picked = sum(1 for r in sel.rows if r != fid and now.get(r, {}).get("status") == "proven")
+    ctx["regate"] = (f"full regate: {total} proven rows" if sel.full else
+                     f"partial regate: {picked} of {total} proven rows (landed modules: "
+                     f"{', '.join(sorted(sel.touched)) or 'none'})")
+    gate_tree(ctx, now, sel, timeout)
 
 
 def gate_merged(repo, wt, rows, held, commands, out_path, timeout):

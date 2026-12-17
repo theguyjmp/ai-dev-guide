@@ -118,12 +118,14 @@ class Changed:
 @dataclass(frozen=True)
 class Affected:
     """The selection: `full` with its `reason`; the modules the change can break (every module when full); the rows
-    and nodes in plan order, each with the rule that picked it."""
+    and nodes in plan order, each with the rule that picked it; `touched`, the modules holding a changed path (the
+    own rows' modules not added)."""
     full: bool
     reason: str
     modules: frozenset[str]
     rows: Mapping[str, Pick]
     nodes: Mapping[str, Pick]
+    touched: frozenset[str] = frozenset()
 
 
 def rows_of(text: str | None) -> dict[str, Row]:
@@ -179,6 +181,7 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
             full.append(f"full_on_files: {c.path}")
         if c.present and anchors.is_test(c.path, settings.kinds):
             tests.append(c.path)
+    changed_mods = frozenset(touched)
     touched |= {now[r].module for r in own} - {""}
     proven = [r for r in now.values() if r.status == PROVEN]
     newly = [r.id for r in proven if before.get(r.id, Row(r.id, "", "", ())).status != PROVEN]
@@ -211,7 +214,7 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     mods = frozenset(arch.modules) | closure if full else closure
     reason = ("full: " + "; ".join(full[:3]) + (f" (+{len(full) - 3} more)" if len(full) > 3 else "") if full
               else f"modules: {', '.join(sorted(closure)) or 'none'}")
-    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes))
+    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes), changed_mods)
 
 
 def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:
@@ -221,14 +224,15 @@ def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:
 
 
 def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings,
-             held: Iterable[str] = ()) -> Affected:
+             held: Iterable[str] = (), full: str = "") -> Affected:
     """What base..head in the repo `tree` can break, read at head (rows, ARCHITECTURE, test files) with base's
     FUNCTIONS for `newly`. `rows`: the subject's own rows (a landing's members); `held`: the held rows the caller
-    found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError."""
+    found ready; `full`: the caller's reason to select every proven row (land's first gate keeps each one green),
+    [tiers] still applying. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError."""
     at, was = anchors.Tree(tree, head), anchors.Tree(tree, base)
     changes = changed(tree, base, head, at)
     paths = [c.path for c in changes]
-    full_why = []
+    full_why = [full] if full else []
     if settings.full_on_public_api and paths:
         diff = anchors.git_checked(tree, "diff", "-U0", "--no-renames", base, head, "--",
                                    *settings.full_on_public_api)
