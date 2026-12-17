@@ -413,27 +413,64 @@ def read(path: Path | str, since: float | None = None, tail_bytes: int | None = 
     if tail_bytes is not None and (cursor is not None or archived or tail_bytes < 0):
         raise TraceRefused("tail_bytes reads the live file's end: never with a cursor or the archives, never negative")
     path = Path(path)
-    try:
-        data = path.read_bytes()
-    except FileNotFoundError:
-        data = b""
+    data, base = _load(path, tail_bytes, cursor)
     begin, lost = 0, False
-    if tail_bytes is not None and len(data) > tail_bytes:
-        cut = len(data) - tail_bytes
-        begin = cut if data[cut - 1:cut] == b"\n" else data.find(b"\n", cut) + 1 or len(data)
+    if tail_bytes is not None:
+        begin = 0 if base == 0 else data.find(b"\n") + 1 or len(data)
     elif cursor is not None:
-        found = _resume(data, cursor)
+        found = cursor.mark_len if base and _digest(data[:cursor.mark_len]) == cursor.mark else None
+        if found is None and base:
+            data, base = _load(path, None, None)
+        found = _resume(data, cursor) if found is None else found
         begin, lost = (0, True) if found is None else (found, False)
-    end = data.rfind(b"\n") + 1
-    lines = data[begin:end].splitlines(keepends=True)
+    stop = data.rfind(b"\n") + 1
+    lines = data[begin:stop].splitlines(keepends=True)
     events = [e for e in map(parse, lines) if e is not None]
     if archived and (cursor is None or lost):
         first = events[0].start if events else None
         events = _archived(path, since, first, cursor if lost else None) + events
     if since is not None:
         events = [e for e in events if e.start >= since]
-    last = data[data.rfind(b"\n", 0, end - 1) + 1:end] if end else b""
-    return Trace(tuple(events), Cursor(end, _digest(last), len(last)) if end else Cursor())
+    last = data[data.rfind(b"\n", 0, stop - 1) + 1:stop] if stop else b""
+    return Trace(tuple(events), Cursor(base + stop, _digest(last), len(last)) if stop else cursor or Cursor())
+
+
+def _load(path: Path, tail_bytes: int | None, cursor: Cursor | None) -> tuple[bytes, int]:
+    """The bytes a read needs and the file offset they start at: the tail (one byte early, to see a line start), from
+    the cursor's line on while it can still be there, else the whole file."""
+    try:
+        with path.open("rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            base = 0
+            if tail_bytes is not None:
+                base = max(0, size - tail_bytes - 1)
+            elif cursor is not None and cursor.mark and cursor.mark_len <= cursor.offset <= size:
+                base = cursor.offset - cursor.mark_len
+            fh.seek(base)
+            return fh.read(), base
+    except FileNotFoundError:
+        return b"", 0
+
+
+def end(path: Path | str) -> Cursor:
+    """A cursor at the file's last whole line, read from the end: where a reader of only what follows starts."""
+    try:
+        fh = Path(path).open("rb")
+    except FileNotFoundError:
+        return Cursor()
+    with fh:
+        size, chunk = fh.seek(0, os.SEEK_END), 4096
+        while True:
+            base = max(0, size - chunk)
+            fh.seek(base)
+            data = fh.read()
+            stop = data.rfind(b"\n") + 1
+            start = data.rfind(b"\n", 0, max(stop - 1, 0)) + 1
+            if stop and (start or not base):
+                return Cursor(base + stop, _digest(data[start:stop]), stop - start)
+            if not base:
+                return Cursor()
+            chunk *= 2
 
 
 def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:

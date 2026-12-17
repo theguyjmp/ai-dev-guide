@@ -188,7 +188,7 @@ class DriveCodeTest(test_drive.Toy):
         out = repo / ".overhaul" / "nn.out"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text("NOT NOW: installed code changed since the drive started (land.py); it restarts\n")
-        job = SimpleNamespace(fn=fid, started=time.monotonic(), out=out, timed_out=False, log_at=0,
+        job = SimpleNamespace(fn=fid, started=time.monotonic(), out=out, timed_out=False, log_at=drive.tracelog.Cursor(),
                               proc=SimpleNamespace(returncode=drivelock.NOT_NOW))
         drv.after_land(job)
         rec = drv.st["functions"][fid]
