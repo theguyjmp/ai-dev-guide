@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
@@ -572,6 +573,7 @@ def backfill_lands(trace: Path | str, repo: Path | str, ref: str, lane: str, bef
 # in `lines`; readers (verdict.py's rate, the harness's throughput and devping card) read Report, never a trace file.
 MIN_HOURS = 0.25  # a window shorter than this would swing the rate (verdict.py's floor)
 SLOWEST = 10
+HOOK_RULE = "search-guard:"  # the rule prefix of a hook refusal (function-tags.md 8b): read by rule, not by change
 
 
 class Outcome(StrEnum):
@@ -616,11 +618,12 @@ class Held:
 @dataclass(frozen=True)
 class FalseRefusal:
     """A refusal whose change (the same patch_id: no code change) later landed after `because`: an OVERRULE, a DEFER
-    admit or a CHECK, the refused step passing on the same change."""
+    admit or a CHECK, the refused step passing on the same change. A hook refusal (HOOK_RULE) has no change, so no
+    patch_id: it is false when a later OVERRULE names its rule in its inputs (agent-tools.md section 2)."""
     row: str | None
     step: str | None
     rule: str | None
-    patch_id: str
+    patch_id: str | None
     at: float
     because: Kind
 
@@ -646,6 +649,12 @@ class Report:
         return len(self.proven) / self.hours if self.hours else 0.0
 
     @property
+    def false_by_rule(self) -> tuple[tuple[str, int], ...]:
+        """The false refusals counted per rule, most first: the rule whose refusals are overruled most is the one to fix."""
+        counts = Counter(f.rule or "-" for f in self.false_refusals)
+        return tuple(sorted(counts.items(), key=lambda rc: (-rc[1], rc[0])))
+
+    @property
     def red_share(self) -> float | None:
         """The push red share: red checked changes over all of them; None with no check."""
         return self.pushes.share if self.pushes.runs else None
@@ -655,7 +664,8 @@ class Report:
         out = json.loads(json.dumps(asdict(self)))
         for step, red in zip(out["red"], self.red):
             step["share"] = red.share
-        return out | {"proven_per_h": self.proven_per_h, "red_share": self.red_share}
+        return out | {"proven_per_h": self.proven_per_h, "red_share": self.red_share,
+                      "false_by_rule": [list(rc) for rc in self.false_by_rule]}
 
     def lines(self) -> list[str]:
         def sec(s: float | None) -> str:
@@ -670,6 +680,8 @@ class Report:
                 f"({', '.join(h.inputs)})" for h in self.held]
         out.append(f"false refusals {len(self.false_refusals)} of {self.refusals}" +
                    "".join(f"; {f.row or '-'} {f.step} {f.rule} after {f.because}" for f in self.false_refusals))
+        if self.false_by_rule:
+            out.append("false by rule " + ", ".join(f"{r} {n}" for r, n in self.false_by_rule))
         out.append(f"defects {self.defects}")
         return out
 
@@ -776,12 +788,25 @@ def _excuse(refused: TraceEvent, between: Iterable[TraceEvent]) -> Kind | None:
     return None
 
 
+def _hook_overruled(r: TraceEvent, evs: list[TraceEvent], at: int) -> bool:
+    """A hook refusal is overruled by a later OVERRULE naming its rule in its inputs (the overrule's own rule is the
+    ruling that allows it, as for a change's overrule)."""
+    return any(e.kind is Kind.OVERRULE and r.rule in e.inputs for e in evs[at + 1:])
+
+
 def _false_refusals(evs: list[TraceEvent], changes: _Changes, since: float | None) -> tuple[FalseRefusal, ...]:
     """The refusals from `since` on whose change later landed after an excuse; what followed each is read from every
-    later event of the same patch_id. A refusal with no patch_id has no change to follow: never counted false."""
+    later event of the same patch_id. A hook refusal is read by its rule instead (`_hook_overruled`); any other
+    refusal with no patch_id has no change to follow: never counted false."""
     out = []
-    for r in evs:
-        if r.kind is not Kind.REFUSE or not r.patch_id or (since is not None and r.start < since):
+    for at, r in enumerate(evs):
+        if r.kind is not Kind.REFUSE or (since is not None and r.start < since):
+            continue
+        if (r.rule or "").startswith(HOOK_RULE):
+            if _hook_overruled(r, evs, at):
+                out.append(FalseRefusal(changes.row(r), r.step, r.rule, r.patch_id, r.start, Kind.OVERRULE))
+            continue
+        if not r.patch_id:
             continue
         change = changes.of[r.patch_id]
         later = change[next(i for i, e in enumerate(change) if e is r) + 1:]

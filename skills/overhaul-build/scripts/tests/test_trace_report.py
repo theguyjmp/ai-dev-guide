@@ -99,6 +99,19 @@ class Numbers(unittest.TestCase):
         evs = [tr.TraceEvent(tr.Kind.DEFECT, rule="KeyError", inputs=("drive.py:1",)), tr.typed("note", "n")]
         self.assertEqual(tr.report(evs, {}).defects, 1)
 
+    def test_an_overruled_hook_refusal_is_false(self):  # AT5: a hook refusal has no change; an overrule naming its rule
+        rep = run("hook_refusal")  # excuses it; glob's overrule came before its refusal, grep's never came
+        self.assertEqual((rep.refusals, [(f.rule, f.because, f.patch_id) for f in rep.false_refusals]),
+                         (5, [("search-guard:bash", tr.Kind.OVERRULE, None)] * 2))
+
+    def test_false_refusals_per_rule(self):  # AT5: the count each rule's refusals were overruled, most first
+        self.assertEqual(run("hook_refusal").false_by_rule, (("search-guard:bash", 2),))
+        self.assertEqual(run("false_refusal").false_by_rule, (("RULES.md 41", 2), ("StubLeft", 1)))
+        self.assertEqual(run("true_refusal").false_by_rule, ())
+
+    def test_a_patch_refusal_is_never_excused_by_a_hook_overrule(self):  # the gate refusal names no hook rule
+        self.assertNotIn("RULES.md 41", dict(run("hook_refusal").false_by_rule))
+
     def test_every_fixture_key_is_typed(self):  # a malformed patch_id or unkeyed verified would load quietly as extra
         for f in sorted(FIX.glob("*.jsonl")):
             for e in tr.read(f).events:
@@ -137,6 +150,11 @@ class Cli(unittest.TestCase):
     def test_reads_every_trace_named(self):  # a project may keep two: fleet-train's events.jsonl and drive's log.jsonl
         out = json.loads(self.cli("--json", traces=("held", "proven_rate")))
         self.assertEqual(out["proven"], ["R4", "R1", "H2", "R2"])
+
+    def test_json_and_text_carry_the_per_rule_count(self):  # AT5
+        out = json.loads(self.cli("--json", traces=("hook_refusal",)))
+        self.assertEqual(out["false_by_rule"], [["search-guard:bash", 2]])
+        self.assertIn("false by rule search-guard:bash 2", self.cli(traces=("hook_refusal",)))
 
     def test_text_names_each_number(self):
         out = self.cli()
