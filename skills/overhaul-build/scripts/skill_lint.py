@@ -433,14 +433,21 @@ STATUS_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
 
 
 def _set_cells(tree: ast.AST):
-    """(line, enclosing function, call text) of each fntable.set_cell call whose column is `status` or not a literal
-    (it may be `status`), in source order; a call outside any function has the function ''."""
+    """(line, enclosing function, text) of each fntable.set_cell use that may write a status cell, in source order: a
+    call whose column is `status` or not a literal, and any other reference (an alias import, a value taken) since its
+    calls are out of sight; a use outside any function has the function ''."""
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+
     def visit(node, fn):
         for n in ast.iter_child_nodes(node):
             if isinstance(n, ast.Call) and _call_name(n) == "set_cell":
                 col = n.args[2] if len(n.args) > 2 else next((k.value for k in n.keywords if k.arg == "name"), None)
                 if not (isinstance(col, ast.Constant) and col.value != "status"):
                     yield n.lineno, fn, ast.unparse(n)
+            elif id(n) not in called and (getattr(n, "attr", None) == "set_cell" or isinstance(n, ast.Name)
+                                          and n.id == "set_cell") or isinstance(n, ast.alias) and n.name == "set_cell" \
+                    and n.asname not in (None, "set_cell"):
+                yield getattr(n, "lineno", getattr(node, "lineno", 0)), fn, ast.unparse(n)
             yield from visit(n, n.name if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn)
     yield from visit(tree, "")
 
