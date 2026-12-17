@@ -6,7 +6,7 @@ from pathlib import Path
 import json, os, subprocess, sys, time
 import harness as h
 import beat_alarms
-import tracelog  # noqa: E402  the one trace reader (overhaul-build/scripts, on the path through harness)
+import tracelog
 
 TIMEOUTS = []
 
@@ -37,7 +37,6 @@ if base:
 alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
 landed1 = h.landed_pushes(ev, 3600, now)
-# read an hour wider than scaling's 6 h window: a round that started before it may end in it (scaling filters on ts)
 marks = beat_alarms.trunk_marks(tracelog.read(h.ST / "events.jsonl", since=now - 7 * 3600).events)
 alarms += beat_alarms.scaling(marks, int(cs.get("claimed", 0) or 0), now)
 try:  # open fix requests

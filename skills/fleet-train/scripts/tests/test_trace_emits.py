@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as d:
     check("the trace is the project's events.jsonl beside the trunk state folder", t.trace == trace, t.trace)
 
     def last() -> tracelog.TraceEvent:
-        return tracelog.read(trace)[-1]
+        return tracelog.read(trace).events[-1]
 
     a = commit(repo, "a.txt", "a\n", root)
     pid_a = t.patch_id(root, a)
@@ -94,14 +94,14 @@ with tempfile.TemporaryDirectory() as d:
     check("a round that moves `verified` is one timed verdict event with the pushes it verified",
           e.kind is Kind.VERDICT and e.name == "verified" and e.sha == a and e.extra.get("pushes") == 1
           and e.end is not None and e.end >= e.start and e.outcome == "verified", e)
-    n = len(tracelog.read(trace))
+    n = len(tracelog.read(trace).events)
     t.verify(lambda sha: 1 / 0)
     check("a round with nothing to gate writes nothing (the round median counts only rounds that gated)",
-          len(tracelog.read(trace)) == n)
+          len(tracelog.read(trace).events) == n)
     bad = commit(repo, "bad.txt", "bad\n", a)
     t.push(bad, a, ok_log(t, a, bad))
     t.verify(lambda sha: False)
-    evs = tracelog.read(trace)
+    evs = tracelog.read(trace).events
     rev = [x for x in evs if x.kind is Kind.REVERT]
     check("the verifier's revert of a red push is a revert event: the revert's sha and patch-id, the range undone",
           len(rev) == 1 and rev[0].sha == t.rev("integ") and rev[0].patch_id and rev[0].inputs == (f"{a}..{bad}",),
@@ -111,12 +111,12 @@ with tempfile.TemporaryDirectory() as d:
     check("trunk-events.jsonl is retired: nothing writes it",
           not list(Path(d).rglob("trunk-events.jsonl")) and "trunk-events" not in Path(tk.__file__).read_text("utf-8"))
 
-    marks = beat_alarms.trunk_marks(tracelog.read(trace))
+    marks = beat_alarms.trunk_marks(tracelog.read(trace).events)
     check("the scaling alarm reads the trace: the two landed pushes and the `verified` move with its pushes; refused, "
           "held and deferred pushes are not counted",
           sorted(m["event"] for m in marks) == ["push", "push", "verified"]
           and [m["pushes"] for m in marks if m["event"] == "verified"] == [1], marks)
-    got = beat_alarms.scaling(marks, 39, tracelog.read(trace)[-1].start + 5 * 3600)
+    got = beat_alarms.scaling(marks, 39, tracelog.read(trace).events[-1].start + 5 * 3600)
     check("scaling still fires over the trace's marks", len(got) == 1 and got[0].startswith("SCALING 1 of 2"), got)
 
 import gate_sha as g  # noqa: E402  after HARNESS_HOME: its harness writes the temp state
@@ -124,7 +124,7 @@ import gate_sha as g  # noqa: E402  after HARNESS_HOME: its harness writes the t
 g.judge = lambda sha, base: (g.RED, ["tests/a.rs::x"])
 g.h.git = lambda *a, **k: type("R", (), {"stdout": "abc"})()
 g.main(["abc"])
-e = tracelog.read(g.h.ST / "events.jsonl")[-1]
+e = tracelog.read(g.h.ST / "events.jsonl").events[-1]
 check("the verifier's gate on one sha is one timed check event: step, sha, outcome",
       e.kind is Kind.CHECK and e.step == "verifier_gate" and e.sha == "abc" and e.outcome == "red"
       and e.end is not None and e.end >= e.start, e)
@@ -133,16 +133,16 @@ try:
     check("harness.event refuses a typed refusal without its rule and inputs", False)
 except tracelog.TraceRefused:
     check("harness.event refuses a typed refusal without its rule and inputs", True)
-check("... and writes nothing for it", tracelog.read(g.h.ST / "events.jsonl")[-1].name != "silent")
+check("... and writes nothing for it", tracelog.read(g.h.ST / "events.jsonl").events[-1].name != "silent")
 g.h.event("claimed", kind="claim", row="R1", started=123.0, end=124.0)
-e = tracelog.read(g.h.ST / "events.jsonl")[-1]
+e = tracelog.read(g.h.ST / "events.jsonl").events[-1]
 check("harness.event types a kind and takes its start", e.kind is Kind.CLAIM and e.start == 123.0 and e.end == 124.0
       and e.row == "R1", e)
 g.h.event("desk_replay", kind="unit", row="R1")
-e = tracelog.read(g.h.ST / "events.jsonl")[-1]
+e = tracelog.read(g.h.ST / "events.jsonl").events[-1]
 check("a `kind` key that names no trace kind is read as before (untyped, kept)", e.kind is None
       and e.extra.get("kind") == "unit", e)
 long = tracelog.TraceEvent(Kind.VERDICT, name="verified", start=1000.0, end=4000.0, extra={"pushes": 2})
 check("a long round's `verified` mark is when it moved (its end), not when the round started",
-      beat_alarms.trunk_marks([long]) == [{"event": "verified", "t": 4000.0, "pushes": 2}], beat_alarms.trunk_marks([long]))
+      beat_alarms.trunk_marks([long]) == [{"event": "verified", "ts": 4000.0, "pushes": 2}], beat_alarms.trunk_marks([long]))
 done()

@@ -613,10 +613,10 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
         skipped = desk.why
         if skipped:
             h.event("desk_skip", kind="defer", rule="desk.Desk.why", inputs=[f"desk {HOST}"], sha=sha, run=gid,
-                    reason=skipped[-300:])  # the desk's units run here: the desk is deferred, the gate goes on
+                    reason=skipped[-300:])
             desk = None
 
-    def take(k, f, log, machine, secs):  # first verdict of a unit wins: one check event per gate unit (shard)
+    def take(k, f, log, machine, secs):  # first verdict of a unit wins
         if k not in fails:
             h.event("gate_unit", started=time.time() - secs, kind="check", step="gate_unit", sha=sha, run=gid,
                     host=machine, end=time.time(), outcome="red" if f else "pass", unit=k, n=len(us[k]["tests"]))
