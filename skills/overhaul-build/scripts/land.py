@@ -800,14 +800,14 @@ def heavy_of(template, node):
 def heavy_run(template, node, wt, out_path, timeout, rep):
     """Run one heavy test through the heavy runner: {sha} (wt's HEAD, the tree under test), {test}, {file},
     {stem}, {node} and {slot} (this land's target dir name, so concurrent lands use separate remote checkouts),
-    passed through `rep.report`, the reporter of the test's own command, which reads its output (run_ids). A runner
-    that cannot reach its host retries once, then the test runs locally. Returns (the command run, code, tail)."""
+    passed through `rep.report`, the reporter of the test's own command, which reads its output (run_ids); argv split
+    before filling, as every test command (command). A runner that cannot reach its host retries once, then the test runs locally. Returns (the command run, code, tail)."""
     heavy = heavy_of(template, node)
     file, name = anchors.split_item(node)
     sha = git(wt, "rev-parse", "HEAD").stdout.strip()
     slot = os.path.basename(os.environ.get("CARGO_TARGET_DIR", "") or "land") or "land"
-    cmd = fill(heavy["runner"], sha=sha, test=name or file, file=file, stem=PurePosixPath(file).stem, node=node,
-               slot=slot)
+    values = {"sha": sha, "test": name or file, "file": file, "stem": PurePosixPath(file).stem, "node": node, "slot": slot}
+    cmd = anchors.Command([fill(x, quote=False, **values) for x in anchors.split_once(heavy["runner"])])  # argv (AT2)
     cmd = rep.report(cmd) if rep else cmd
     for k in (1, 2):
         code, tail = run(cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=node)
