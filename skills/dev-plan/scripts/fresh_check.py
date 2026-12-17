@@ -19,6 +19,7 @@ from pathlib import Path
 
 QS = Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"  # the one bootstrap: skills' shared code
 sys.path.append(str(QS))
+import archmap  # noqa: E402  overhaul-build's one ARCHITECTURE reader
 import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader and table-row splitter
 
 misses = []
@@ -98,8 +99,8 @@ def check_features(repo):
             miss(f"\"now\" feature `{key[1]}` has no row in spec/FEATURE-MAP.md")
     for i in sorted(ids - named):
         miss(f"{i} in spec/FUNCTIONS.md has no feature behind it in spec/FEATURE-MAP.md")
-    modules = set(re.findall(r"^## Module (\S+)", (repo / "spec" / "ARCHITECTURE.md").read_text(
-        encoding="utf-8", errors="replace"), re.M)) if (repo / "spec" / "ARCHITECTURE.md").is_file() else set()
+    modules = set(archmap.read((repo / "spec" / "ARCHITECTURE.md").read_text(encoding="utf-8", errors="replace"))
+                  .modules) if (repo / "spec" / "ARCHITECTURE.md").is_file() else set()
     seen = set()
     for r in rows(repo / "spec" / "LATER.md"):  # | Id | System | Function | When | Seam |
         if len(r) < 5:

@@ -89,6 +89,7 @@ import sys
 from pathlib import Path
 
 import anchors  # beside this script
+import archmap  # beside this script: the one ARCHITECTURE reader
 import fntable  # beside this script: the one FUNCTIONS reader and table-row splitter
 import drive  # beside this script: parse_needs, the one reading of the needs cell
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
@@ -116,8 +117,7 @@ SERIAL = re.compile(r"single[- ]threaded|serial", re.I)
 RUFF_STRICT = ("E", "W", "F", "I", "B", "UP", "SIM", "RUF", "ARG", "A", "ANN201", "PLR0915")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ACCEPT = re.compile(r"^tests/acceptance/[\w./-]+\.(py|rs)(::[A-Za-z_]\w*)+$")
-OWNER_LINE = re.compile(r"^[\s>*-]*\**\s*(forbidden[ _-]types|why[ _-]new|capability)\s*\**\s*:\s*(.*)$", re.I)
-NO_ENTRY = {"", "-", "--", "none", "n/a", "na", "tbd", "todo", "?"}
+NO_ENTRY = archmap.NO_ENTRY
 STUB_COLUMNS = ("files", "needs")  # required beside COLUMNS, in any order after them
 OPTIONAL_COLUMNS = ("rules",)  # allowed beside them: the project rule ids (P07, S18) a row must hold
 STUB_CHECK = """import importlib, sys
@@ -228,45 +228,6 @@ def parse_functions(text, problems, label):
     return rows
 
 
-def parse_architecture(text):
-    """{module: {"paths", "deps", "public": [...] or None, "line": n, "api": [(line, bullet)]}} from the
-    `## Module <name>` sections."""
-    mods, cur = {}, None
-    for n, line in enumerate(text.splitlines(), 1):
-        m = re.match(r"^##\s+Module\s*:?\s+(\S+)", line, re.I)
-        if m:
-            cur = mods.setdefault(m.group(1).strip("`:*"), {"paths": None, "deps": None, "line": n,
-                                                          "public": None, "api": [], "stems": [], "why": None,
-                                                          "capability": ""})
-            continue
-        if re.match(r"^#{1,2}\s", line):
-            cur = None
-        if cur is None:
-            continue
-        if re.match(r"^\s*[-*]\s+`", line):
-            cur["api"].append((n, line.strip()))
-        m = OWNER_LINE.match(line)
-        if m:  # X16: the type stems only this owner may define, why no existing owner fits, what it does
-            key, rest = m.group(1).lower(), re.sub(r"^\*\*\s*", "", m.group(2).strip())  # `**X:** a`: drop the bold close
-            if key.startswith("forbidden"):
-                cur["stems"] += [x.strip("`\"' ") for x in re.split(r"[,;\s]+", rest.strip("[]")) if x.strip("`\"' ")]
-            elif key.startswith("why"):
-                cur["why"] = "" if rest.lower() in NO_ENTRY else rest
-            else:
-                cur["capability"] = rest
-            continue
-        m = re.match(r"^[\s>*-]*\**\s*(Paths|Depends on|Public)\s*:\s*\**\s*(.*)$", line, re.I)
-        if m:
-            items = [x.strip().strip("`").strip() for x in re.split(r"[,;]", m.group(2).strip().strip("*")) if x.strip().strip("`").strip()]
-            if m.group(1).lower() == "paths":
-                cur["paths"] = items
-            elif m.group(1).lower() == "public":
-                cur["public"] = items
-            elif items:
-                cur["deps"] = [] if [x.lower() for x in items] in (["-"], ["none"]) else items
-    return mods
-
-
 def find_cycles(graph):
     """Cycles of {node: [deps]} as node paths (one per back edge); iterative so a long chain cannot hit the recursion limit."""
     cycles, state = [], {}
@@ -363,10 +324,10 @@ def check_rows(rows, mods, repo, problems, flabel):
             problems.append(f"{where}: malformed module (empty)")
         elif mods is not None and module not in mods:
             problems.append(f"{where}: module {module!r} is not in ARCHITECTURE (has: {', '.join(sorted(mods)) or 'none'})")
-        elif mods is not None and mods[module]["paths"] and "files" in r and status != DEFERRED:
+        elif mods is not None and mods[module].declared and "files" in r and status != DEFERRED:
             for f in (bare(x) for x in re.split(r"[,;]", r["files"])):
                 if f not in ("", "-") and not any(f == p or (p.endswith("/") and f.startswith(p))
-                                                  for p in mods[module]["paths"]):
+                                                  for p in mods[module].paths):
                     problems.append(f"{where}: file {f!r} is outside module {module!r} Paths")
         if r["entry"].strip().strip("`").strip().lower() in NO_ENTRY:
             problems.append(f"{where}: no entry (the public CLI command, HTTP route or UI action)")
@@ -721,16 +682,16 @@ def check_depth(rows, cfg, problems, flabel):
 
 def check_architecture(mods, problems, alabel):
     for name, m in mods.items():
-        where = f"{alabel}:{m['line']} module {name}"
-        if not m["paths"]:
+        where = f"{alabel}:{m.line} module {name}"
+        if not m.declared:
             problems.append(f"{where}: no Paths:")
-        if m["deps"] is None:
+        if m.depends_on is None:
             problems.append(f"{where}: no Depends on: (write - for none)")
             continue
-        for d in m["deps"]:
+        for d in m.depends_on:
             if d not in mods:
                 problems.append(f"{where}: Depends on unknown module {d}")
-    for cyc in find_cycles({k: v["deps"] or [] for k, v in mods.items()}):
+    for cyc in find_cycles({k: list(v.depends_on or ()) for k, v in mods.items()}):
         problems.append(f"{alabel}: module cycle {' -> '.join(cyc)}")
 
 
@@ -870,21 +831,21 @@ def check_reuse(mods, rules, problems, alabel):
     owner, and the reviewer fails the copy it writes instead: a pass lost per attempt."""
     if not mods:
         return
-    users = {m: [u for u, v in mods.items() if u != m and m in (v["deps"] or [])] for m in mods}
+    users = {m: [u for u, v in mods.items() if u != m and m in (v.depends_on or ())] for m in mods}
     for entry in (rules[1] if rules else []):
         m = RULE_HOME.match(entry)
         home = m and m.group(2) in mods and mods[m.group(2)]
-        if home and home["public"] is not None and users[m.group(2)] and not exported(home["public"], m.group(3)):
+        if home and home.public is not None and users[m.group(2)] and not exported(home.public, m.group(3)):
             problems.append(f"{alabel}:{rules[0]} domain rule {m.group(1)!r}: {m.group(2)}.{m.group(3)} is not on "
                             f"module {m.group(2)}'s Public line, so {', '.join(users[m.group(2)])} cannot call it")
     for name, mod in mods.items():
-        if mod["public"] is None:
+        if mod.public is None:
             continue
-        for n, bullet in mod["api"]:
+        for n, bullet in mod.api:
             call = re.match(r"^[-*]\s+`([A-Za-z_][\w.]*)", bullet)
             rest = bullet[call.end():] if call else ""
             named = [u for u in users[name] if re.search(rf"(?<![\w.`]){re.escape(u)}(?![\w`(])", rest)]
-            if named and not exported(mod["public"], call.group(1)):
+            if named and not exported(mod.public, call.group(1)):
                 problems.append(f"{alabel}:{n} module {name}: {call.group(1)} is for {', '.join(named)} to call but "
                                 f"is not on the Public line; add it there")
 
@@ -937,15 +898,15 @@ def check_stems(mods, problems, alabel):
         return
     first = {}
     for name, m in mods.items():
-        for stem in m.get("stems", []):
+        for stem in m.stems:
             key = stem.lower()
             if key in first and first[key] != name:
-                problems.append(f"{alabel}:{m['line']} module {name}: forbidden type {stem} is also module "
+                problems.append(f"{alabel}:{m.line} module {name}: forbidden type {stem} is also module "
                                 f"{first[key]}'s; give each stem one owner")
             first.setdefault(key, name)
-    owners = {k: v.get("stems", []) for k, v in mods.items()}
+    owners = {k: list(v.stems) for k, v in mods.items()}
     for name, m in mods.items():
-        problems += stem_problems(owners, name, [m.get("capability", "")], f"{alabel}:{m['line']} module {name}")
+        problems += stem_problems(owners, name, [m.capability], f"{alabel}:{m.line} module {name}")
 
 
 def baseline_modules(repo, ref, apath, problems):
@@ -960,7 +921,7 @@ def baseline_modules(repo, ref, apath, problems):
         problems.append(f"overhaul.toml: [plan] owners_since {ref!r}: cannot read {apath} there "
                         f"({(p.stderr or '').strip()[:100]})")
         return None
-    return parse_architecture(p.stdout)
+    return archmap.read(p.stdout).modules
 
 
 def check_new_owners(repo, cfg, mods, problems, alabel):
@@ -971,9 +932,9 @@ def check_new_owners(repo, cfg, mods, problems, alabel):
     ref = (cfg.get("plan") or {}).get("owners_since")
     old = baseline_modules(repo, str(ref), alabel, problems) if ref else None
     for name, m in mods.items():
-        new = m.get("why") is not None or (old is not None and name not in old)
-        if new and not m.get("why"):
-            problems.append(f"{alabel}:{m['line']} module {name}: a new owner needs a `Why new: <one line>` reason no "
+        new = m.why is not None or (old is not None and name not in old)
+        if new and not m.why:
+            problems.append(f"{alabel}:{m.line} module {name}: a new owner needs a `Why new: <one line>` reason no "
                             "existing owner fits (X16)")
 
 
@@ -1025,7 +986,7 @@ def check_roadmap(repo, cfg, paths, mods, problems):
         problems.append(f"{rel}: no table with the header | {' | '.join(ROADMAP_COLUMNS)} |")
         return
     mods = mods or {}
-    owners = {k: v.get("stems", []) for k, v in mods.items()}
+    owners = {k: list(v.stems) for k, v in mods.items()}
     new, sizes = {}, {}
     for n, r in rows:
         ph, owner = bare(r["phase"]), owner_name(r["owner"])
@@ -1521,7 +1482,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
     if not arch_file.is_file():
         problems.append(f"{paths['architecture']}: missing (ARCHITECTURE)")
     else:
-        mods = parse_architecture(arch_file.read_text(encoding="utf-8", errors="replace"))
+        mods = archmap.read(arch_file.read_text(encoding="utf-8", errors="replace")).modules
         if not mods:
             problems.append(f"{paths['architecture']}: no `## Module <name>` sections")
         check_architecture(mods, problems, paths["architecture"])
@@ -1684,11 +1645,11 @@ def feasibility_rows(repo, ids=None):
     for f in fns:
         if (ids and f.id not in ids) or (not ids and f.status != "planned"):
             continue
-        section = drive.module_section(arch, f.module)
-        own = drive.module_paths(section, f.module)
-        cell = list(dict.fromkeys(f.files + drive.module_shared(section) if f.files else own))
-        deps = dict.fromkeys(d for d in drive.module_deps(arch, f.module) if d != f.module)
-        dep_paths = list(dict.fromkeys(p for d in deps for p in drive.module_paths(drive.module_section(arch, d), d)))
+        am = archmap.read(arch)
+        section, mod = am.section(f.module), am.module(f.module)
+        own = list(mod.paths)
+        cell = list(dict.fromkeys(f.files + list(mod.shared) if f.files else own))
+        dep_paths = list(dict.fromkeys(p for d in mod.dep_modules() for p in am.module(d).paths))
         files = list(dict.fromkeys(anchors.test_file(a) for a in f.acceptance))
         accept = "\n\n".join(f"`{x}`\n" + ((repo / x).read_text(encoding="utf-8", errors="replace")
                                             if (repo / x).is_file() else "(missing)") for x in files)

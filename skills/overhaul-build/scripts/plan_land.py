@@ -39,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 CALLER_HARNESS = bool(os.environ.get("OVERHAUL_HARNESS"))  # before land.py sets it: the guard judges the caller
 import anchors  # noqa: E402  beside this script: the one split of a test item
+import archmap  # noqa: E402  beside this script: the one ARCHITECTURE reader
 import codewatch  # noqa: E402  refuse while the drive that started us runs other code
 import drivelock  # noqa: E402  NOT_NOW
 import fntable  # noqa: E402
@@ -88,7 +89,7 @@ def plan_rows(arch: str, rows: dict, files: list[str], fpath: str) -> tuple[set[
     for r, row in rows.items():
         for node in row["acceptance"]:
             owned[anchors.test_file(node)].add(r)
-    paths = land.module_paths(arch)
+    paths = archmap.read(arch).declared_paths()
     direct, mods, every = set(), set(), False
     for f in files:
         if f in owned:
