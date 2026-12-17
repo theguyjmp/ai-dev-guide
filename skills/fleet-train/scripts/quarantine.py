@@ -1,5 +1,5 @@
-"""Main-red acceptance tests: an unowned failing test red alone on main is quarantined with a fix request (Healed);
-past CAP, MainBroken pauses the train. Functions take the harness module `h` (tests pass a fake).
+"""Main-red acceptance tests: an unowned failing test red alone on main is quarantined with a fix request (heal,
+from the verifier's gate); past CAP, MainBroken: no verdict. Functions take the harness module `h` (tests pass a fake).
 """
 from __future__ import annotations
 
@@ -11,8 +11,11 @@ RECHECK_SECS = 2 * 3600  # a red test can cost 900 s a run
 KNOWN = "accept-known-red.json"  # {test: reason str | entry dict}
 BASELINE = "accept-main-baseline.json"  # {"sha", "red": {test: tail}, "green": [test]}
 CHECKS = "quarantine-checks.json"  # {test: ts}
-BROKEN = "main-broken.json"
 TAIL = 1500
+
+
+class MainBroken(Exception):
+    """More than CAP tests red on main: a human fix of main is needed (the verifier gives no verdict)."""
 
 
 def stem(test: str) -> str:
@@ -37,6 +40,17 @@ def open_requests(h, now: float, min_age: float = REQUEST_MIN_AGE) -> list:
     return out
 
 
+def unowned(fails, rows: dict, ids) -> list:
+    """Failing tests no batch row owns."""
+    own = {t for i in ids for t in rows.get(i, {}).get("tests", [])}
+    return sorted({t for t in fails if "::" in t and t not in own})
+
+
+def on_main(h, test: str) -> bool:
+    """A test file only the batch adds is its own test, never quarantined."""
+    return h.git("cat-file", "-e", f"{h.BASE_REF}:{test.split('::')[0]}", check=False).returncode == 0
+
+
 def main_baseline(h, tests) -> tuple:
     """({test: tail} red alone on main, {test: tail} unbuilt there: no verdict, never cached)."""
     sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
@@ -56,6 +70,32 @@ def main_baseline(h, tests) -> tuple:
     else:
         unbuilt = {}
     return {t: cache["red"][t] for t in tests if t in cache["red"]}, unbuilt
+
+
+def heal(h, rows: dict, fails, cause: str, ids=()) -> frozenset:
+    """Quarantine the unowned failing tests (`ids`: landing rows) red alone on BASE_REF; the tests quarantined.
+    MainBroken past CAP. Unbuilt there: no verdict, left failing. `cause`: what was gated (the reason text)."""
+    cand = [t for t in unowned(fails, rows, ids) if on_main(h, t)]
+    known = h.known_red()
+    red, _ = main_baseline(h, [t for t in cand if t not in known])
+    if not red:
+        return frozenset()
+    if len(known) + len(red) > CAP:
+        sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
+        h.event("quarantine_cap", sha=sha, quarantined=sorted(known), red=sorted(red)[:10])
+        raise MainBroken(f"{len(known)} quarantined + {len(red)} more red on main {sha[:10]}: a human fix of main is needed")
+    sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
+    with h.lock("state"):
+        kr = h.load(KNOWN, {})
+        for t, tail in red.items():
+            req = request_path(h, t)
+            kr[t] = {"by": "verifier", "since": h.iso(), "main": sha, "request": req.relative_to(h.HOME).as_posix(),
+                     "reason": f"red alone on main {sha[:10]} ({cause})", "evidence": tail}
+        h.save(KNOWN, kr)
+    for t, tail in red.items():
+        write_request(h, t, tail, sha)
+        h.event("quarantine", test=t, sha=sha, request=request_path(h, t).name)
+    return frozenset(red)
 
 
 def slow(h, tests: dict, sha: str) -> None:
