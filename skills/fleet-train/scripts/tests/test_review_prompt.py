@@ -84,4 +84,25 @@ with tempfile.TemporaryDirectory() as d:
           and h.review_prompt(["a: b"]).splitlines()[2] == "a: b")
     check("no stored copy of the prompt in the skill", not (HERE.parent / "cloud" / "review_prompt.md").exists())
 
+    dr = h.dup_review
+    D = __import__("collections").namedtuple("D", "id capability owner second packet")
+    spec = dr.ReviewSpec("Rust", "x::math, and the owners in", ("crates",), project="P", cwd="the tree", unit="diff",
+                         numbered=True, kinds=(dr.Kind("test: a test helper.", existing="the kit"),
+                                               dr.Kind("plan: a row.", fn="the row id", cost="3 per row")),
+                         doubles=(D("D1", "ids", "store", "len", "PK1"),), turns=9)
+    text = dr.render_review_template(spec)
+    check("a project's reviewer: numbered kinds after fn, its doubles, the answer fields of every kind, checked asked back",
+          "2. test: a test helper.\n3. plan: a row.\n" in text and "- D1: ids. Owner: store. Second side: len. Packet: PK1." in text
+          and '"kind": "fn|test|plan"' in text and '"fn": "<function name or the row id>"' in text
+          and '"existing": "<file:line of the owner or the kit>"' in text and '"checked"' in text
+          and "9 turns; a review normally needs under 40, plus 3 per row." in text and dr.ADDED not in text, text)
+    train = dr.render_review_template(h.review_spec(h.P))
+    fixed = [x for x in train.splitlines() if x.startswith(("Work in", "on nothing", "Report ONLY"))]
+    check("one body: the train's prompt and a project's share their fixed lines; harness.py holds no prompt or parser",
+          len(fixed) == 3 and fixed[:2] == [x for x in text.splitlines() if x.startswith(("Work in", "on nothing"))]
+          and not any(t in Path(h.__file__).read_text(encoding="utf-8") for t in ("You are the duplicate", "JSONDecoder")))
+    check("the kit's prompt is the project reviewer's, for a session's branch: its owners, fn only, no doubles",
+          dr.cloud_review_prompt(spec).count("x::math") == 1 and "- D1:" not in dr.cloud_review_prompt(spec)
+          and '"kind": "fn"' in dr.cloud_review_prompt(spec) and dr.ADDED in dr.cloud_review_prompt(spec))
+
 done()
