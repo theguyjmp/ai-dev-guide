@@ -1,0 +1,6 @@
+{"t": "2026-12-17T10:10:00+00:00", "ts": 1797502200.0, "event": "land", "kind": "land", "row": "R1", "sha": "s1", "host": "h1", "step": "land", "end": 1797502320.0, "outcome": "proven", "run": "r1", "lane": "build"}
+{"t": "2026-12-17T10:40:00+00:00", "ts": 1797504000.0, "event": "verdict", "kind": "verdict", "row": "R2", "sha": "s2", "host": "h1", "step": "verify", "end": 1797504300.0, "outcome": "proven", "run": "r1", "lane": "build"}
+{"t": "2026-12-17T11:00:00+00:00", "ts": 1797505200.0, "event": "land", "kind": "land", "row": "R1", "sha": "s3", "host": "h1", "step": "land", "end": 1797505260.0, "outcome": "proven", "run": "r1", "lane": "build"}
+{"t": "2026-12-17T11:30:00+00:00", "ts": 1797507000.0, "event": "land", "kind": "land", "row": "R3", "sha": "s4", "host": "h1", "step": "land", "end": 1797507060.0, "outcome": "held", "run": "r1", "lane": "build"}
+{"t": "2026-12-17T09:30:00+00:00", "ts": 1797499800.0, "event": "land", "kind": "land", "row": "R4", "sha": "s5", "host": "h1", "step": "land", "end": 1797499860.0, "outcome": "proven", "run": "r1", "lane": "build"}
+{"t": "2026-12-17T11:55:00+00:00", "ts": 1797508500.0, "event": "check", "kind": "check", "row": "R5", "sha": "s6", "host": "h1", "step": "test", "end": 1797508800.0, "outcome": "pass", "run": "r1", "lane": "build"}
