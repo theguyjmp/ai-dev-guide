@@ -184,9 +184,10 @@ def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> Tra
 _TYPED = frozenset(f.name for f in fields(TraceEvent)) - {"kind", "start", "name", "extra"}
 
 
-def typed(kind: Kind | str, name: str, at: float | None = None, **kw: object) -> TraceEvent:
+def typed(kind: Kind | str, name: str, at: float | None = None, /, **kw: object) -> TraceEvent:
     """A new emit site's event, strict where `legacy` is lenient: a key named like a typed field fills it (a bad value
-    is refused at construction), every other key goes to `extra`; `at` defaults to now. The harness's `event` builds
+    is refused at construction), every other key goes to `extra`; `at` defaults to now. kind, name and at are positional-only, so a data key
+    named name or at stays data (kind is a typed field). The harness's `event` builds
     with it when a caller names the kind."""
     own = {k: (tuple(v) if k == "inputs" and isinstance(v, list) else v) for k, v in kw.items() if k in _TYPED}
     rest = {k: v for k, v in kw.items() if k not in _TYPED}

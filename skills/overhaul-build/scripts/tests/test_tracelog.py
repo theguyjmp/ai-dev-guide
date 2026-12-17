@@ -193,6 +193,10 @@ check("typed fills the typed fields from its keys and keeps the rest in extra", 
       ev)
 check("typed refuses a refuse event without its rule, where legacy would keep it untyped",
       "names its rule" in refused(lambda: tl.typed("refuse", "integ_refusal", inputs=["integ"])))
+ev = tl.typed("note", "said", 3.0, name="x", at="y")
+check("typed takes kind, name and time positionally: data keys name and at stay data",
+      ev.name == "said" and ev.start == 3.0 and ev.kind is K.NOTE and dict(ev.extra) == {"name": "x", "at": "y"},
+      ev)
 check("typed refuses a kind outside Kind", "not a trace Kind" in refused(lambda: tl.typed("released", "x")))
 check("a loop's uncaught exception is a typed defect, with its rule and inputs",
       tl.typed(K.DEFECT, "cloud_error", rule="KeyError", inputs=["cloud"], error="boom").kind is K.DEFECT)
