@@ -11,291 +11,55 @@ folder). A doc's "read X" is also looked up in each --also folder. Limits only t
 """
 from __future__ import annotations
 
-import argparse, ast, io, json, re, subprocess, sys, tokenize
-from dataclasses import dataclass, field
+import argparse, json, os, subprocess, sys
+from dataclasses import replace
 from pathlib import Path
 
-BUDGET = "brevity_budget.json"
-DATED = re.compile(r"\b20\d\d-\d\d-\d\d\b")
-DATED_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:20\d\d-\d\d-\d\d|\d\d:\d\d(?::\d\d)?Z)")
-READ_WHOLE = re.compile(r"\b[Rr]ead(?: first:| whole)? ([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)\b")
-RULE_LINE = re.compile(r"^\s*\d+\.\s+(.+)$", re.M)
-TAG = re.compile(r"\(enforced:[^)]*\)")
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n")
-CODE_SPAN = re.compile(r"`[^`\n]*`")
-LIST_ITEM = re.compile(r"^\s*(?:\d+\.|[-*])\s+(.*)$")
-NOT_RULE = re.compile(r"(?ms)\A---\n.*?\n---\n|^\s*```.*?^\s*```|^#.*?$|^\s*\|.*?$")
-COPY_GLOBS = ("*-next.py", "*.bak*", "state/*.py", "state/*.bak*")
-RULE_MIN_WORDS = 4  # a shorter rule is a phrase, too common to call a restatement
-NO_ALLOWANCE = ("rule_words", "restated", "read_whole_lines", "read_whole_words", "parse_errors")  # today's rules, files, parse
-TOTALS = {"events_max_bytes": 5_000_000, "live_notes_words": 60000}
-EVENTS = "state/events.jsonl"
-CODE = {"comment_share": 0.2, "dated_comments": 0, "parse_errors": 0}
-DEFAULT_CAPS = [
-    {"glob": "STATE.md", "words": 800, "lines": 60, "line_chars": 200, "dated_lines": 0},
-    {"glob": "notes/briefs/*.md", "words": 700, "restated": 0, "read_whole_lines": 300, "read_whole_words": 3000},
-    {"glob": "notes/handbacks/*.md", "words": 400, "first_line_words": 30},
-    {"glob": "notes/rulings/*.md", "words": 400},
-    {"glob": "notes/RUNBOOK.md", "section_words": 400},
-    {"glob": "**/*.py", **CODE},
-]
-LEGACY = {"brief_words": ("notes/briefs/*.md", "words"), "handback_words": ("notes/handbacks/*.md", "words"),
-          "handback_first_line_words": ("notes/handbacks/*.md", "first_line_words"),
-          "ruling_words": ("notes/rulings/*.md", "words"), "runbook_heading_words": ("notes/RUNBOOK.md", "section_words"),
-          "read_whole_max_lines": ("notes/briefs/*.md", "read_whole_lines"),
-          "read_whole_max_words": ("notes/briefs/*.md", "read_whole_words"), "comment_share_max": ("**/*.py", "comment_share")}
+from brevity_limits import (  # noqa: F401 (the limits model; its names are this module's API too)
+    BUDGET, CASE, Ctx, Guard, Project, RULE_MIN_WORDS, Root, cap_of, caps_for, glob_re, judge, load_budget,
+    loosened, matches, measure, norm, raised, read, register_measure, resolve, rule_parts, rule_words, rules_of,
+    section_words, strict_json)
 
 
-@dataclass
-class Ctx:
-    """The rules a doc may not restate, the folders a file it names may be in, the rules file's name."""
-    rules: list[str] = field(default_factory=list)
-    refs: tuple = ()
-    rules_file: str = "RULES.md"
-
-
-def read(p: Path) -> str:
-    return p.read_text(encoding="utf-8", errors="replace")
-
-
-def strict_json(text: str) -> dict:
-    """JSON with no NaN or Infinity, which no comparison can judge."""
-    def refuse(name: str) -> None:
-        raise ValueError(f"{name} in a limits file")
-    return json.loads(text, parse_constant=refuse)
-
-
-def legacy_caps(own: dict) -> list[dict]:
-    """The caps of an old flat file (no `caps`): the defaults edited by its folder keys."""
-    caps = [dict(c) for c in DEFAULT_CAPS]
-    st = own.get("state", {})
-    edits = [LEGACY[k] + (v,) for k, v in own.items() if k in LEGACY]
-    edits += [(st.get("file", "STATE.md"), m, st[k]) for k, m in
-              (("max_words", "words"), ("max_lines", "lines"), ("max_line_chars", "line_chars")) if k in st]
-    for glob, m, v in edits:
-        entry = next((c for c in caps if c["glob"] == glob), None)
-        if entry is None:
-            caps.append(entry := {"glob": glob})
-        entry[m] = v
-    return caps
-
-
-def resolve(own: dict) -> dict:
-    """A limits file's content over the defaults; an old flat file's `code_ratchet` becomes `ratchet`."""
-    ratchet = {k: dict(v) for k, v in own.get("ratchet", {}).items()}
-    for name, rec in own.get("code_ratchet", {}).items():
-        ratchet[name] = {"comment_share": rec.get("share", 0), "dated_comments": rec.get("dated", 0)}
-    return {"rules_file": own.get("rules_file", "RULES.md"), "events_file": own.get("events_file", EVENTS), "exclude": own.get("exclude", []),
-            "no_hand_writes": own.get("no_hand_writes", []), "closed": own.get("closed", []),
-            "caps": own["caps"] if "caps" in own else legacy_caps(own), "ratchet": ratchet,
-            **{k: own.get(k, d) for k, d in TOTALS.items()}}
-
-
-def load_budget(root: Path) -> dict:
-    p = root / BUDGET
-    return resolve(strict_json(read(p)) if p.is_file() else {})
-
-
-def norm(text: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
-
-
-def rules_of(text: str) -> list[str]:
-    """The numbered rules long enough to recognise elsewhere, normalized."""
-    return [r for r in (norm(TAG.sub("", m)) for m in RULE_LINE.findall(text)) if len(r.split()) >= RULE_MIN_WORDS]
-
-
-def rule_parts(text: str) -> tuple[list[str], list[str]]:
-    """(list items with their indented lines, prose sentences); tags, headings, tables, code and front matter dropped."""
-    items, prose, open_ = [], [], False
-    for line in NOT_RULE.sub("", TAG.sub("", text.replace("\r\n", "\n"))).splitlines():
-        m = LIST_ITEM.match(line)
-        cont = open_ and line.startswith("  ") and bool(line.strip())
-        if m:
-            items.append(m.group(1))
-        elif cont:
-            items[-1] += " " + line.strip()
-        else:
-            prose.append(line)
-        open_ = bool(m) or cont
-    return items, [x for x in SENTENCE_END.split("\n".join(prose)) if x.strip()]
-
-
-def rule_words(text: str) -> int:
-    """The most words in one rule (a list item or a prose sentence; inline code is one word)."""
-    items, sentences = rule_parts(text)
-    return max((len(CODE_SPAN.sub("code", x).split()) for x in items + sentences), default=0)
-
-
-def glob_re(glob: str) -> re.Pattern:
-    """`**/` spans folders, `*` and `?` stay within one; case is ignored (Windows paths)."""
-    parts = re.split(r"(\*\*/|\*|\?)", glob)
-    tr = {"**/": "(?:.*/)?", "*": "[^/]*", "?": "[^/]"}
-    return re.compile("".join(tr.get(p, re.escape(p)) for p in parts) + r"\Z", re.IGNORECASE)
-
-
-def matches(b: dict, kind: str, rel: str) -> bool:
-    return any(glob_re(x).match(rel) for x in b[kind])
-
-
-def caps_for(b: dict, rel: str) -> dict:
-    """The lowest cap per measure over the entries matching a file; {} when not covered. The rules file states
-    the rules, so it has no `restated` cap."""
-    if matches(b, "exclude", rel):
-        return {}
-    out: dict = {}
-    for c in b["caps"]:
-        if glob_re(c["glob"]).match(rel):
-            for m, v in c.items():
-                if m != "glob" and not (m == "restated" and rel == b["rules_file"]):
-                    out[m] = min(v, out.get(m, v))
-    return out
-
-
-def fn_lines(tree: ast.AST) -> dict:
-    """{`fn:<qualified name>`: lines}; a name defined twice keeps its longest."""
-    out: dict = {}
-
-    def walk(node: ast.AST, prefix: str) -> None:
-        for ch in ast.iter_child_nodes(node):
-            named = isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                k = f"fn:{prefix}{ch.name}"
-                out[k] = max(out.get(k, 0), ch.end_lineno - ch.lineno + 1)
-            walk(ch, f"{prefix}{ch.name}." if named else prefix)
-
-    walk(tree, "")
-    return out
-
-
-def comment_stats(src: str, tree: ast.AST) -> tuple[float, int]:
-    """(comment and docstring share of words, their dated lines)."""
-    comment_words, dated = 0, 0
-    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
-        if tok.type == tokenize.COMMENT:
-            comment_words += len(tok.string.lstrip("#").split())
-            dated += bool(DATED.search(tok.string))
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            doc = ast.get_docstring(node, clean=False) or ""
-            comment_words += len(doc.split())
-            dated += sum(bool(DATED.search(x)) for x in doc.splitlines())
-    total = len(src.split())
-    return (round(comment_words / total, 3) if total else 0.0), dated
-
-
-def restated(text: str, ctx: Ctx) -> int:
-    """Rules this doc states verbatim (a pointer names the rule's number, never its words)."""
-    body = f" {norm(text)} "
-    return sum(f" {r} " in body for r in ctx.rules)
-
-
-def read_whole(text: str, ctx: Ctx) -> list[str]:
-    found = (next((d / r for d in ctx.refs if (d / r).is_file()), None) for r in READ_WHOLE.findall(text))
-    return [read(p) for p in found if p]
-
-
-SIMPLE = {
-    "words": lambda t, c: len(t.split()),
-    "lines": lambda t, c: len(t.splitlines()),
-    "line_chars": lambda t, c: max((len(x) for x in t.splitlines()), default=0),
-    "dated_lines": lambda t, c: sum(bool(DATED_LINE.match(x)) for x in t.splitlines()),
-    "first_line_words": lambda t, c: len(t.splitlines()[0].split()) if t.strip() else 0,
-    "section_words": lambda t, c: max((len(s.split()) for s in re.split(r"^## ", t, flags=re.M)[1:]), default=0),
-    "rules": lambda t, c: len(RULE_LINE.findall(t)),
-    "rule_words": lambda t, c: rule_words(t),
-    "restated": restated,
-    "read_whole_lines": lambda t, c: max((len(x.splitlines()) for x in read_whole(t, c)), default=0),
-    "read_whole_words": lambda t, c: max((len(x.split()) for x in read_whole(t, c)), default=0),
-    "missing_rules_pointer": lambda t, c: int(c.rules_file not in t),
-}
-
-
-def measure(text: str, caps: dict, ctx: Ctx) -> dict:
-    """The measures `caps` names; Python that does not parse counts a parse error, its code measures unknown."""
-    out = {m: SIMPLE[m](text, ctx) for m in caps if m in SIMPLE}
-    if not caps.keys() & {"function_lines", "comment_share", "dated_comments", "parse_errors"}:
-        return out
-    try:
-        tree = ast.parse(text)
-        if "function_lines" in caps:
-            out.update(fn_lines(tree))
-        if "comment_share" in caps or "dated_comments" in caps:
-            out["comment_share"], out["dated_comments"] = comment_stats(text, tree)
-        out["parse_errors"] = 0
-    except (SyntaxError, tokenize.TokenError, ValueError):
-        out["parse_errors"] = 1
-    return out
-
-
-def cap_of(caps: dict, m: str) -> float | None:
-    return caps.get("function_lines" if m.startswith("fn:") else m)
-
-
-def judge(key: str, now: dict, caps: dict, listed: dict, before: dict | None) -> list[str]:
-    """Over the cap, unlisted and not shrinking; or past its listed size (or, held above it, past its size before)."""
-    out = []
-    for m, v in now.items():
-        cap = cap_of(caps, m)
-        if cap is None or v <= cap:
-            continue
-        if m not in listed and m not in NO_ALLOWANCE and before is not None and m in before and v <= before[m]:
-            continue
-        if m not in listed:
-            out.append(f"BREVITY {key} {m} {v:g} > {cap:g} (cap; a new offender)")
-            continue
-        was = before.get(m) if before else None
-        allowed = listed[m] if was is None else was if was > listed[m] else min(listed[m], max(was, cap))
-        if v > allowed:
-            out.append(f"BREVITY {key} {m} {v:g} > {allowed:g} (a listed offender may only shrink)")
-    return out
-
-
-def raised(old: dict, new: dict) -> list[str]:
-    """The caps of `old` that `new` raises or drops."""
-    return [m for m, v in old.items() if m not in new or new[m] > v]
-
-
-def loosened(old: dict, new: dict) -> list[str]:
-    """How the resolved limits `new` loosen `old`."""
-    out, by_glob = [], {c["glob"]: c for c in new["caps"]}
-    for c in old["caps"]:
-        out += [f"BREVITY limits {c['glob']} {m} raised or removed"
-                for m in raised({m: v for m, v in c.items() if m != "glob"}, by_glob.get(c["glob"], {}))]
-    out += [f"BREVITY limits exclude {x} added" for x in sorted(set(new["exclude"]) - set(old["exclude"]))]
-    out += [f"BREVITY limits {k} {x} removed" for k in ("no_hand_writes", "closed")
-            for x in sorted(set(old[k]) - set(new[k]))]
-    for key, ms in new["ratchet"].items():
-        was = old["ratchet"].get(key, {})
-        out += [f"BREVITY limits ratchet {key} {m} added or raised" for m, v in ms.items() if v > was.get(m, -1)]
-    out += [f"BREVITY limits {k} raised" for k in TOTALS if new[k] > old[k]]
-    return out + [f"BREVITY limits {k} changed" for k in ("rules_file", "events_file") if new[k] != old[k]]
-
-
-def locate(path: Path) -> tuple[Path, str] | None:
-    """(project folder, path in it): the nearest folder above the file holding the limits file."""
+def nearest(path: Path) -> tuple[Root, str] | None:
+    """(Root, path): the nearest folder above holding the limits file."""
     p = path.resolve()
-    return next(((d, p.relative_to(d).as_posix()) for d in p.parents if (d / BUDGET).is_file()), None)
+    return next(((Root("", d), p.relative_to(d).as_posix()) for d in p.parents if (d / BUDGET).is_file()), None)
+
+
+def locate(path: Path, project: Project | None = None) -> tuple[Project, Root, str] | None:
+    """(project, root, path in it) of a file; None outside every covered folder."""
+    loc = (project.finder or nearest)(path) if project else nearest(path)
+    if loc is None:
+        return None
+    return (project or Project(loc[0].folder), *loc)
 
 
 def ctx_for(b: dict, root: Path, rules_texts: list[str], also: tuple = ()) -> Ctx:
-    return Ctx(sorted({r for t in rules_texts for r in rules_of(t)}), (root, *also), b["rules_file"])
+    refs = tuple(dict.fromkeys((root, *also)))
+    return Ctx(root, sorted({r for t in rules_texts for r in rules_of(t)}), refs, b["rules_file"])
 
 
-def root_ctx(b: dict, root: Path, also: tuple = ()) -> Ctx:
-    rules = root / b["rules_file"]
-    return ctx_for(b, root, [read(rules)] if rules.is_file() else [], also)
+def root_ctx(b: dict, root: Path, project: Project) -> Ctx:
+    """The rules of the root's and the home's rules file."""
+    files = dict.fromkeys(d / b["rules_file"] for d in (root, project.home))
+    return ctx_for(b, root, [read(f) for f in files if f.is_file()], (project.home, *project.also))
 
 
-def check_text(b: dict, rel: str, new: str, old: str | None, ctx: Ctx) -> list[str]:
+def check_text(b: dict, rel: str, new: str, old: str | None, ctx: Ctx, root: Root | None = None,
+               project: Project | None = None) -> list[str]:
     """Breaches of a file whose next text is `new` (`old`: None for a new file)."""
-    if rel == BUDGET:
-        return loosened(resolve(strict_json(old)), resolve(strict_json(new))) if old else []
-    caps = caps_for(b, rel)
+    root, kept = root or Root("", ctx.root), project.kept_cases if project else ()
+    defaults = project.defaults if project else None
+    if rel == BUDGET and root.limits:
+        return loosened(resolve(strict_json(old), defaults), resolve(strict_json(new), defaults)) if old else []
+    lost = sorted(set(CASE.findall(old)) - set(CASE.findall(new))) if root.key(rel) in kept and old else []
+    out = [f"BREVITY {rel} drops a case: {c}" for c in lost]
+    caps = caps_for(b, rel, root.name)
     if not caps:
-        return []
+        return out
     before = measure(old, caps, ctx) if old is not None else None
-    return judge(rel, measure(new, caps, ctx), caps, b["ratchet"].get(rel, {}), before)
+    return out + judge(root.key(rel), measure(new, caps, ctx), caps, b["ratchet"].get(root.key(rel), {}), before)
 
 
 def next_text(tool: str, inp: dict, path: Path) -> tuple[str, str | None]:
@@ -319,26 +83,27 @@ def deny(reason: str) -> int:
     return 2
 
 
-def hook_breaches(event: dict) -> list[str]:
+def hook_breaches(event: dict, project: Project | None = None) -> list[str]:
     inp = event.get("tool_input") or {}
     if event.get("tool_name") not in ("Write", "Edit") or not inp.get("file_path"):
         return []
     path = Path(inp["file_path"])
-    loc = locate(path)
-    if loc is None:
+    if (loc := locate(path, project)) is None:
         return []
-    root, rel = loc
-    b = load_budget(root)
-    if matches(b, "no_hand_writes", rel):
-        return [f"BREVITY {rel}: made by a script, never written by hand"]
+    project, root, rel = loc
+    if path.resolve() in {Path(f).resolve() for f in project.frozen}:
+        return [f"BREVITY {path}: the hook's own checker and limits change only by a land"]
+    b = load_budget(project.home, project.defaults)
+    if matches(b, "no_hand_writes", root.key(rel)):
+        return [f"BREVITY {root.key(rel)}: made by a script, never written by hand"]
     new, old = next_text(event["tool_name"], inp, path)
-    return check_text(b, rel, new, old, root_ctx(b, root))
+    return check_text(b, rel, new, old, root_ctx(b, root.folder, project), root, project)
 
 
-def hook(stdin) -> int:
+def hook(stdin, project: Project | None = None) -> int:
     """Silent outside covered files; a breach, or any failure to judge, refuses."""
     try:
-        found = hook_breaches(json.load(stdin))
+        found = hook_breaches(json.load(stdin), project)
     except Exception as e:  # fail closed
         return deny(f"BREVITY brevity_check.py could not judge this write ({type(e).__name__}: {e})")
     if not found:
@@ -347,11 +112,11 @@ def hook(stdin) -> int:
                 "never raise a limit.")
 
 
-def session_start(stdin) -> int:
+def session_start(stdin, project: Project | None = None) -> int:
     """In a project with limits, print its rules file into the context."""
     raw = stdin.read()
-    loc = locate(Path((json.loads(raw) if raw.strip() else {}).get("cwd") or ".") / "_")
-    if loc and (rules := loc[0] / load_budget(loc[0])["rules_file"]).is_file():
+    loc = locate(Path((json.loads(raw) if raw.strip() else {}).get("cwd") or ".") / "_", project)
+    if loc and loc[1].session and (rules := loc[0].home / load_budget(loc[0].home)["rules_file"]).is_file():
         print(read(rules))
     return 0
 
@@ -362,7 +127,7 @@ def git(folder: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def changes(name_status_z: str) -> list[tuple[str, str | None, str]]:
-    """(status, path at base or None, path now) per file of `git diff --name-status -z`."""
+    """(status, path at base or None, path now) per file of `git diff --name-status -z`, every path whole."""
     f, out = name_status_z.split("\0"), []
     while len(f) > 1:
         st = f[0][:1]
@@ -375,9 +140,13 @@ def changes(name_status_z: str) -> list[tuple[str, str | None, str]]:
     return out
 
 
-def covered(b: dict, folder: Path) -> list[Path]:
-    found = {p for c in b["caps"] for p in folder.glob(c["glob"]) if p.is_file() and ".git" not in p.parts}
-    return sorted(p for p in found if caps_for(b, p.relative_to(folder).as_posix()))
+def covered(b: dict, root: Root) -> list[Path]:
+    """Every file of `root` a cap covers."""
+    folder = root.folder
+    ls = set(git(folder, "ls-files", "-z").stdout.split("\0")) if root.tracked else set()
+    found = {p for c in b["caps"] if c.get("root", "") == root.name for p in folder.glob(c["glob"])
+             if p.is_file() and ".git" not in p.parts and (len(ls) < 2 or p.relative_to(folder).as_posix() in ls)}
+    return sorted(p for p in found if caps_for(b, p.relative_to(folder).as_posix(), root.name))
 
 
 def base_text(top: Path, base: str, rel: str) -> str | None:
@@ -385,78 +154,133 @@ def base_text(top: Path, base: str, rel: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
-def tree_breaches(folder: Path, base: str, also: tuple = ()) -> list[str]:
-    """The push step: covered files changed since `base`, each against its text there, judged by `base`'s own
-    limits and rules (a push never loosens the limits it is judged by); every doc when the rules file changes."""
-    top = Path(git(folder, "rev-parse", "--show-toplevel").stdout.strip() or folder)
-    was_text = base_text(top, base, BUDGET)
+def guard(top: Path, base: str, changed: list[str], g: Guard | None) -> list[str]:
+    """A push changing a guarded file: the base's guard test passes on this tree."""
+    if g is None or not {g.test, *g.files} & set(changed):
+        return []
+    if (test := base_text(top, base, g.test)) is None:
+        return [f"BREVITY {base} has no {g.test} to judge this change"]
+    r = subprocess.run([sys.executable, "-"], input=test, capture_output=True, encoding="utf-8", timeout=600,
+                       env={**os.environ, "BREVITY_TREE": str(top), "PYTHONIOENCODING": "utf-8"})
+    fails = [x for x in r.stdout.splitlines() if x.startswith("FAIL")] or [r.stderr.strip()[-300:]]
+    return [] if r.returncode == 0 else [f"BREVITY {base}'s {g.test} fails on this tree: {x}" for x in fails]
+
+
+def tree_limits(top: Path, base: str, root: Root, project: Project) -> dict | str:
+    """A push's judge: its base's own limits, else the project's."""
+    if not root.limits:
+        return load_budget(project.home, project.defaults)
+    was = base_text(top, base, BUDGET)
     if not (top / BUDGET).is_file():
-        return [f"BREVITY {BUDGET} deleted or renamed: the limits' own files stay"] if was_text else []
+        return f"BREVITY {BUDGET} deleted or renamed: the limits' own files stay" if was else ""
+    return resolve(strict_json(was), project.defaults) if was else load_budget(top, project.defaults)
+
+
+def tree_breaches(folder: Path, base: str, also: tuple = (), project: Project | None = None) -> list[str]:
+    """The push step: changed covered files against `base` (every doc when the rules file changes)."""
+    top = Path(git(folder, "rev-parse", "--show-toplevel").stdout.strip() or folder)
+    project = project or Project(top, also=also)
+    if (root := (project.finder(top / "_") or (None,))[0] if project.finder else Root("", top)) is None:
+        return [f"BREVITY {folder}: no limits cover this tree"]
+    b = tree_limits(top, base, replace(root, folder=top), project)
+    if isinstance(b, str):
+        return [b] if b else []
     diff = git(top, "diff", "--name-status", "-z", "-M", f"{base}...HEAD")
     if diff.returncode:
         return [f"BREVITY git diff {base}: {diff.stderr.strip()[-200:]}"]
-    now = load_budget(top)
-    b = resolve(strict_json(was_text)) if was_text else now  # no limits on main yet: this push introduces them
-    moved, locked = changes(diff.stdout), (BUDGET, b["rules_file"])
+    moved, g = changes(diff.stdout), project.guard if root.limits else None
+    locked = (BUDGET, b["rules_file"], *((g.test, *g.files) if g else ())) if root.limits else ()
     out = [f"BREVITY {was} deleted or renamed: the limits' own files stay" for st, was, _ in moved
            if st in "DR" and was in locked]
     pairs = {to: was if was == to else None for st, was, to in moved if st != "D"}  # a moved file is new
     out += [f"BREVITY {to} added to a closed folder (git history is the archive)" for to, was in pairs.items()
-            if was is None and matches(b, "closed", to)]
+            if was is None and matches(b, "closed", root.key(to))]
     if b["rules_file"] in pairs:
-        pairs.update({p.relative_to(top).as_posix(): p.relative_to(top).as_posix() for p in covered(b, top)
-                      if p.suffix == ".md"})
-    mine = top / now["rules_file"]
-    ctx = ctx_for(b, top, [t for t in (base_text(top, base, b["rules_file"]), read(mine) if mine.is_file() else None)
-                           if t is not None], also)
+        pairs.update({p.relative_to(top).as_posix(): p.relative_to(top).as_posix()
+                      for p in covered(b, replace(root, folder=top)) if p.suffix == ".md"})
+    out += guard(top, base, [x for _, was, to in moved for x in (was, to)], g)
+    texts = [base_text(top, base, b["rules_file"]), *(read(f) for f in dict.fromkeys(
+        (top / b["rules_file"], project.home / b["rules_file"])) if f.is_file())]
+    ctx = ctx_for(b, top, [t for t in texts if t is not None], (project.home, *project.also))
     for rel, was in sorted(pairs.items()):
         if (top / rel).is_file():
-            out += check_text(b, rel, read(top / rel), base_text(top, base, was) if was else None, ctx)
+            out += check_text(b, rel, read(top / rel), base_text(top, base, was) if was else None, ctx, root, project)
     return out
 
 
-def scan(b: dict, root: Path, also: tuple = ()) -> dict:
-    """{path: (caps, measures)} of every covered file."""
-    ctx = root_ctx(b, root, also)
-    rels = {p.relative_to(root).as_posix(): p for p in covered(b, root)}
-    return {rel: (caps_for(b, rel), measure(read(p), caps_for(b, rel), ctx)) for rel, p in rels.items()}
+def scan(b: dict, root: Path | None = None, also: tuple = (), project: Project | None = None) -> dict:
+    """{key: (caps, measures)} of every covered file."""
+    project, out = project or Project(root, also=also), {}
+    for r in project.covered():
+        ctx = root_ctx(b, r.folder, project)
+        for p in covered(b, r):
+            rel = p.relative_to(r.folder).as_posix()
+            out[r.key(rel)] = (caps_for(b, rel, r.name), measure(read(p), caps_for(b, rel, r.name), ctx))
+    return out
 
 
-def totals_breaches(b: dict, root: Path) -> list[str]:
-    """The stray copies, the events log's size, the words of the live notes."""
-    copies = sorted({p.relative_to(root).as_posix() for g in COPY_GLOBS for p in root.glob(g)})
+def session_breaches(b: dict, project: Project) -> list[str]:
+    """The rules every session loads against `session_rules`."""
+    if "session_rules" not in b:
+        return []
+    docs = [project.home / b["rules_file"]] + [r.folder / rel for r, rel in map(project.split, b.get(
+        "session_docs", [])) if r]
+    n = sum(len(rule_parts(read(d))[0]) for d in docs if d.is_file())
+    if n <= b["session_rules"]:
+        return []
+    return [f"BREVITY session rules {n} > {b['session_rules']} ({b['rules_file']}, {', '.join(b['session_docs'])}): "
+            "merge rules, never raise the cap"]
+
+
+def totals_breaches(b: dict, project: Project) -> list[str]:
+    """Stray copies, log sizes (`<name>_max_bytes`), live notes words, session rules."""
+    home = project.home
+    copies = sorted({p.relative_to(home).as_posix() for g in project.copy_globs for p in home.glob(g)})
     out = [f"BREVITY copies {len(copies)} > 0 ({', '.join(copies[:3])}): delete them, git history keeps them"] \
         if copies else []
-    events = root / b["events_file"]
-    if events.exists() and events.stat().st_size > b["events_max_bytes"]:
-        out.append(f"BREVITY {b['events_file']} bytes {events.stat().st_size} > {b['events_max_bytes']}")
-    notes = root / "notes"
+    for k in (k for k in b if k.endswith("_max_bytes")):
+        name = k.removesuffix("_max_bytes")
+        f = b.get(f"{name}_file") or f"state/{name.replace('_', '-')}.jsonl"
+        if (home / f).exists() and (home / f).stat().st_size > b[k]:
+            out.append(f"BREVITY {f} bytes {(home / f).stat().st_size} > {b[k]}")
+    notes = home / "notes"
     live = sum(len(read(p).split()) for p in notes.rglob("*.md") if "archive" not in p.relative_to(notes).parts) \
-        if notes.is_dir() else 0
-    return out + ([f"BREVITY notes/ live-words {live} > {b['live_notes_words']}"] if live > b["live_notes_words"] else [])
+        if "live_notes_words" in b and notes.is_dir() else 0
+    out += [f"BREVITY notes/ live-words {live} > {b['live_notes_words']}"] if live > b.get("live_notes_words", live) else []
+    return out + session_breaches(b, project)
 
 
-def breaches(root: Path, also: tuple = ()) -> list[str]:
-    b = load_budget(root)
-    out = [x for rel, (caps, now) in scan(b, root, also).items() for x in judge(rel, now, caps, b["ratchet"].get(rel, {}), None)]
-    return out + totals_breaches(b, root)
+def breaches(root: Path | None = None, also: tuple = (), project: Project | None = None) -> list[str]:
+    project = project or Project(root, also=also)
+    b = load_budget(project.home, project.defaults)
+    out = [x for key, (caps, now) in scan(b, project=project).items()
+           for x in judge(key, now, caps, b["ratchet"].get(key, {}), None)]
+    return out + totals_breaches(b, project)
 
 
-def tighten(root: Path) -> int:
+def gone(b: dict, project: Project, key: str) -> bool:
+    """Uncovered now, or in none of its root's checkouts; a root not present here keeps its entries."""
+    root, rel = project.split(key)
+    if root is None:
+        return False
+    return not caps_for(b, rel, root.name) or not any((d / rel).is_file() for d in (root.folder, *root.elsewhere))
+
+
+def tighten(root: Path | None = None, project: Project | None = None) -> int:
     """Lower each ratchet value to today's; drop values within their cap and the files that are gone. An old flat
     file is rewritten in the caps format."""
-    p = root / BUDGET
-    if not p.is_file():
+    project = project or Project(root)
+    if not (p := project.home / BUDGET).is_file():
         return 0
-    b = load_budget(root)
-    now, changed = scan(b, root), 0
-    for rel, listed in list(b["ratchet"].items()):
-        if rel not in now:
-            if not caps_for(b, rel) or not (root / rel).is_file():
+    b = load_budget(project.home, project.defaults)
+    now, changed = scan(b, project=project), 0
+    for key, listed in list(b["ratchet"].items()):
+        if key not in now:
+            if gone(b, project, key):
                 changed += len(listed)
-                del b["ratchet"][rel]
+                del b["ratchet"][key]
             continue
-        caps, m = now[rel]
+        caps, m = now[key]
         for k in list(listed):
             cap, v = cap_of(caps, k), m.get(k, 0)
             if cap is None or v <= cap or v < listed[k]:
@@ -465,17 +289,16 @@ def tighten(root: Path) -> int:
                 if cap is None or v <= cap:
                     del listed[k]
         if not listed:
-            del b["ratchet"][rel]
+            del b["ratchet"][key]
     p.write_text(json.dumps(b, indent=1) + "\n", encoding="utf-8")
     return changed
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], project: Project | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--hook", action="store_true")
-    mode.add_argument("--session-start", action="store_true")
-    mode.add_argument("--tighten", action="store_true")
+    for flag in ("--hook", "--session-start", "--tighten"):
+        mode.add_argument(flag, action="store_true")
     mode.add_argument("--tree", type=Path)
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--root", type=Path, default=Path("."))
@@ -483,12 +306,12 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     if a.hook or a.session_start:
         sys.stdin.reconfigure(encoding="utf-8")
-        return hook(sys.stdin) if a.hook else session_start(sys.stdin)
+        return hook(sys.stdin, project) if a.hook else session_start(sys.stdin, project)
+    whole = project or Project(a.root.resolve(), also=tuple(a.also))
     if a.tighten:
-        print(f"tightened {tighten(a.root)} ratchet values")
+        print(f"tightened {tighten(project=whole)} ratchet values")
         return 0
-    also = tuple(a.also)
-    found = tree_breaches(a.tree, a.base, also) if a.tree else breaches(a.root, also)
+    found = tree_breaches(a.tree, a.base, tuple(a.also), project) if a.tree else breaches(project=whole)
     print("\n".join(found) if found else "BREVITY OK")
     return 1 if found else 0
 
