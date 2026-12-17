@@ -517,8 +517,8 @@ class TestItemIds(unittest.TestCase):
         self.assertEqual(sorted(map(str, from_lines)), sorted(str(index_api.ItemId.of("skill", it)) for it in items))
         self.assertEqual(len(set(from_lines)), len(items))  # every line carries a distinct id
         core = files["spec/index/core.md"]
-        self.assertIn(":15  pub method Bindings<Serialize>::serialize(&self, out: &mut Vec<u8>)", core)
-        self.assertIn(":23  pub method Bindings<Serialize>::serialize#2(&self, out: &mut Vec<u8>)", core)
+        self.assertIn(":14  pub method Bindings<Serialize>::serialize(&self, out: &mut Vec<u8>)", core)
+        self.assertIn(":22  pub method Bindings<Serialize>::serialize#2(&self, out: &mut Vec<u8>)", core)
         self.assertIn("pub method Other<From>::from(pair: (u8, u8)) -> Self", core)
         self.assertIn("pub trait fn Encode::size(&self) -> usize", core)  # a trait's own items keep `Trait::name`
 
@@ -572,7 +572,7 @@ class TestItemIds(unittest.TestCase):
         self.assertNotEqual(index_api.content_hash(after[lab], edited), index_api.content_hash(before[lab], SER_RS))
         for other in ("Bindings<Serialize>::serialize", "Encode::size", "Encode"):  # nothing else re-tags
             self.assertEqual(hash_of(self.RS, edited, other), hash_of(self.RS, SER_RS, other))
-        spaced = SER_RS.replace("out.extend(&self.keys);", "out.extend(  &self.keys\n  );")
+        spaced = SER_RS.replace("        out.extend(&self.keys);", "\t\t  out.extend(&self.keys);   ")
         self.assertEqual(hash_of(self.RS, spaced, lab), hash_of(self.RS, SER_RS, lab))  # whitespace runs collapse
         renamed = REPORT_PY.replace("def helper(", "def aide(").replace("calling helper's", "calling aide's")
         old, new = by_label("tools/report.py", REPORT_PY)["helper"], by_label("tools/report.py", renamed)["aide"]
