@@ -4,6 +4,8 @@ Run from the scripts dir:  py -3 -m unittest
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -281,14 +283,23 @@ TOY_FREE_GB = 500.0  # every toy repo's drive: above min_free_gb and prune_at_gb
 class Toy(unittest.TestCase):
     """A fresh toy repo per test: F1 (phase 1) and F2 (phase 2, deps F1)."""
 
+    tmp_root: Path | None = None  # this test's one temp root (tmpdir), None until first used
+
+    def tmpdir(self) -> Path:
+        """A new empty dir under this test's one temp root, removed with the root after the test. The one source of
+        temp dirs in test_drive and test_stacked: each toy repo (make_repo, twice in some tests) gets its own."""
+        if self.tmp_root is None:
+            self.tmp_root = Path(tempfile.mkdtemp(prefix="drive-test-")).resolve()
+            self.addCleanup(self.cleanup_root)
+        return Path(tempfile.mkdtemp(dir=self.tmp_root))
+
     def make_repo(self, scenario: dict | None = None, retries: int = 1, timeout_min: float = 30,
                   brief_max: int = 40000, functions: str = FUNCTIONS, max_parallel: int = 2,
                   conflict_retries: int | None = None, worker_args: str = "", harness_extra: str = "",
                   commands_extra: str = "", pre_review: str = '["cycles"]',
                   pre_review_acceptance: str = "false", phase_polish: bool = False,
                   phase_audit: bool = False) -> Path:
-        self.root = Path(tempfile.mkdtemp(prefix="drive-test-")).resolve()
-        self.addCleanup(self.cleanup_root)
+        self.root = self.tmpdir()
         self.enterContext(mock.patch.dict(os.environ, {remote.FREE_GB_ENV: str(TOY_FREE_GB)}))  # never this disk
         repo, scripts = self.root / "repo", self.root / "scripts"
         put(self.root / "fake_worker.py", FAKE_WORKER)
@@ -337,8 +348,9 @@ phase_audit = {str(phase_audit).lower()}
         return repo
 
     def cleanup_root(self) -> None:
+        root, self.tmp_root = self.tmp_root, None
         try:
-            shutil.rmtree(self.root, onexc=drive.force_remove)
+            shutil.rmtree(root, onexc=drive.force_remove)
         except OSError:
             pass
 
@@ -346,6 +358,19 @@ phase_audit = {str(phase_audit).lower()}
         p = subprocess.run([sys.executable, str(DRIVE), "--repo", str(repo), *args], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=int(os.environ.get("DRIVE_CLI_TIMEOUT", "180")))
         return p.returncode, p.stdout + p.stderr
+
+    @staticmethod
+    def drive_run(repo: Path, clock) -> tuple[int, str]:
+        """drive's run in this process with clock as its time base (Driver.clock), as drive_cli runs it but for the
+        drive lock, the commit guard and the memory-cap job (that job would take in this test process)."""
+        drv = drive.Driver(repo, drive.load_config(repo))
+        drv.clock = clock
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            drv.load()
+            drv.single_start()
+            rc = drv.run()
+        return rc, out.getvalue()
 
     @staticmethod
     def state(repo: Path) -> dict:
@@ -692,13 +717,15 @@ class TestBudgets(Toy):
         self.assertFalse((self.root / "seen").exists())  # no worker was ever started
 
     def test_timeout_kills_the_worker_tree_and_nothing_else(self):
-        # 18 s, not 6: under a loaded full suite the fake worker's start and its child's Popen took longer than 6 s,
-        # so the kill came before the pid files existed. The checks stay the same; only the margins grew.
-        repo = self.make_repo({"F1": {"build": ["hang"]}}, retries=0, timeout_min=0.3)
+        # The timeout fires from drive's clock once the worker has written its child's pid, never from wall time:
+        # under a loaded suite the worker's start alone outran a wall-time timeout (6 s, then 18 s).
+        repo = self.make_repo({"F1": {"build": ["hang"]}}, retries=0)
         bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
         self.addCleanup(bystander.wait)
         self.addCleanup(bystander.kill)
-        rc, out = self.drive_cli(repo)
+        child_pid = self.root / "pids" / "F1.child"
+        late = 30 * 24 * 3600.0  # past any deadline drive sets
+        rc, out = self.drive_run(repo, lambda: time.monotonic() + (late if drive.read_text(child_pid).strip() else 0.0))
         self.assertEqual(rc, 3, out)
         self.assertIn("timed out", self.state(repo)["functions"]["F1"]["last_reason"])
         pids = self.root / "pids"
@@ -1441,7 +1468,7 @@ class TestFixRetry(Toy):
         self.assertEqual(self.state(repo)["probe"]["alpha"]["status"], "below_floor")
 
     def test_a_lone_backslash_in_an_agent_result_is_read_not_lost(self):  # trial 11 polish verifier
-        f = Path(tempfile.mkdtemp()) / "v.json"
+        f = self.tmpdir() / "v.json"
         f.write_text('[{"n": 1, "how": "git grep ' + chr(39) + chr(92) + '.file' + chr(92) + 'b' + chr(39) + '"}]',
                      encoding="utf-8")
         self.assertEqual(drive.read_json(f)[0]["n"], 1)

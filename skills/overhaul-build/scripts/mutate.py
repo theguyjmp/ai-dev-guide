@@ -40,12 +40,14 @@ import random
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+import drivelock  # beside this script: kill_pid, the one process-tree killer
+
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 
@@ -151,10 +153,7 @@ def run_tests(cmd: str, cwd: Path, timeout: float | None) -> tuple[str, str]:
     try:
         out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
+        drivelock.kill_pid(proc.pid)
         proc.communicate()
         return "timeout", ""
     text = out.decode("utf-8", "replace")

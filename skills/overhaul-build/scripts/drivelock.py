@@ -182,16 +182,91 @@ def descendants(roots: set[int], table: dict[int, int] | None = None) -> set[int
     return seen
 
 
+TREE_PASSES = 50  # a hang guard on kill_pid's walk; a process tree deeper than this is not one drive starts
+
+
 def kill_pid(pid: int, tree: bool = True) -> bool:
-    """Kill pid and (tree) its children, by pid, never by name."""
-    if os.name == "nt":
-        return subprocess.run(["taskkill", "/PID", str(pid), *(["/T"] if tree else []), "/F"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
+    """Kill pid and (tree) every process under it, by pid, never by name: the one process-tree killer. True when pid
+    was running. Windows: `taskkill /T` walked the tree once, so a child the process started during the walk outlived
+    it (test_drive TestBudgets: a worker killed inside its child's Popen left the child running). Here each pass
+    kills, parents first, and waits until each kill has ended before one snapshot finds the next generation; the walk
+    ends when a pass finds no live process under the killed ones (a dead process starts nothing). A process counts
+    as a child only while its start time is not before its parent's, so a reused pid is never taken for one.
+    POSIX: a pid that leads its own process group (spawn's start_new_session) takes its whole group."""
+    if os.name != "nt":
+        return _kill_posix(pid, tree)
+    start = proc_start(pid)
+    if start is None:
+        return False
+    family, dead = {pid: start}, set()
+    for _ in range(TREE_PASSES):
+        killed = [p for p, s in family.items() if p not in dead and _terminate_nt(p, s)]
+        dead.update(family)
+        found = _children_nt(family, _ppids_nt() or {}) if tree else {}
+        if not killed and not found:
+            break
+        family.update(found)
+    return True
+
+
+def kill_tree(proc) -> None:
+    """Kill a process this drive started (a Popen, or an Adopted job) and its whole tree (kill_pid), then reap it."""
+    if proc.poll() is None:
+        kill_pid(proc.pid)
     try:
-        os.kill(pid, 9)
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=15)
+
+
+def _kill_posix(pid: int, tree: bool) -> bool:
+    import signal
+    try:
+        if tree and os.getpgid(pid) == pid:
+            os.killpg(pid, signal.SIGKILL)
+        else:
+            os.kill(pid, signal.SIGKILL)
         return True
     except OSError:
         return False
+
+
+def _children_nt(family: dict[int, str], table: dict[int, int]) -> dict[int, str]:
+    """{pid: start} of the live processes table names under a family member and not in it yet."""
+    out = {}
+    for pid, ppid in table.items():
+        if ppid in family and pid not in family and pid != ppid:
+            start, parent = proc_start(pid), family[ppid]
+            if start is not None and not (start and parent and int(start) < int(parent)):
+                out[pid] = start
+    return out
+
+
+def _terminate_nt(pid: int, start: str) -> bool:
+    """Terminate pid if it still runs with that start time and wait (at most 10 s) until it has ended; True when it
+    was killed. Access denied: taskkill, as before."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.OpenProcess(0x1 | 0x1000 | 0x100000, False, pid)  # TERMINATE, QUERY_LIMITED_INFORMATION, SYNCHRONIZE
+    if not h:
+        if ctypes.get_last_error() != 5:
+            return False  # gone
+        return subprocess.run(["taskkill", "/PID", str(pid), "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, check=False).returncode == 0
+    try:
+        if proc_start(pid) != start or not k32.TerminateProcess(h, 1):  # the handle pins pid: no reuse past here
+            return False
+        k32.WaitForSingleObject(h, 10_000)
+        return True
+    finally:
+        k32.CloseHandle(h)
 
 
 def me() -> str:
