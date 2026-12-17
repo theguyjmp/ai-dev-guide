@@ -103,7 +103,8 @@ if base:
     alarms.append(f"MAIN-RED {len(base)} unit tests red on main (unit-baseline.json): brief a fix agent (clean-start/clean-submit)")
 alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
-alarms += beat_alarms.scaling(beat_alarms.trunk_marks(tracelog.read(h.ST / "events.jsonl", since=now - 6 * 3600)),
+# read an hour wider than scaling's 6 h window: a round that started before it may end in it (scaling filters on t)
+alarms += beat_alarms.scaling(beat_alarms.trunk_marks(tracelog.read(h.ST / "events.jsonl", since=now - 7 * 3600)),
                               int(cs.get("claimed", 0) or 0), now)
 try:  # open fix requests nobody works on
     import alarm_handlers

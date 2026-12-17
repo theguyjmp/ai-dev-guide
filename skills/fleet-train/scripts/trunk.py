@@ -191,8 +191,8 @@ class Trunk:
         code, msg, rule, inputs, pid = self._push(sha, base, log, kind, name, rows, reverts, selection)
         if pid is None:  # decided before the patch-id was needed: computed for the trace's join (T5's false refusals)
             pid = self.patch_id(base, sha) if self.rev(base) and self.rev(sha) else None
-        self._event("push", PUSH_KINDS[code], start, end=time.time(), sha=sha, patch_id=pid, lane=kind,
-                    rule=rule, inputs=inputs, outcome=PUSH_CODES[code])
+        self._event("push", PUSH_KINDS[code], start, end=time.time(), sha=sha, patch_id=pid, rule=rule, inputs=inputs,
+                    outcome=PUSH_CODES[code])
         return code, msg
 
     def _push(self, sha: str, base: str, log: str, kind: str, name: str, rows: tuple, reverts: tuple,

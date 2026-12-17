@@ -59,8 +59,9 @@ SCALE_STALL_H = 1.0
 
 def trunk_marks(events: list) -> list:
     """scaling's input from the trace (tracelog.read's events): trunk.py's landed pushes and `verified` moves as
-    {event, t, pushes}. A refused, held or deferred push is a `push` event too, of another kind: not counted."""
-    return [{"event": e.name, "t": e.start, **e.extra} for e in events
+    {event, t, pushes}, `t` when it ended (a round's `verified` move is at its end). A refused, held or deferred push
+    is a `push` event too, of another kind: not counted."""
+    return [{"event": e.name, "t": e.end or e.start, **e.extra} for e in events
             if (e.name, e.kind) in (("push", "land"), ("verified", "verdict"))]
 
 
