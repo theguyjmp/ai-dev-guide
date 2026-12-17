@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import re, sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as h  # noqa: E402
+import seams  # noqa: E402
 
 GREEN, RED, NO_VERDICT = 0, 1, 2
 VERIFIED = "verified"
@@ -35,8 +37,23 @@ def verdict(ok: bool, fails: list, log: str, capped: set = frozenset(), slow_at_
     return GREEN if ok or fails else NO_VERDICT
 
 
+def deps_clause(own: Mapping[str, Sequence[str]], rows: Mapping[str, dict], log: str) -> tuple:
+    """(holds {row: unproven deps}, charged ids): clause 2 over failed own ids; a StubRed is no verdict."""
+    import stack
+    holds, charged = {}, []
+    for row, ids in own.items():
+        deps = stack.unproven_deps(stack.states(rows[row]["deps"], lambda d: stack.dep_state(
+            rows.get(d, {}).get("status"), False)))
+        reds = [i for i in ids if seams.stub_red(i, log, row) is None]
+        if deps and ids:
+            holds[row] = tuple(deps)
+        elif not deps:
+            charged += reds
+    return holds, charged
+
+
 def judge(sha: str, base: str) -> tuple:
-    """(code, fails): the duplicate review, then harness.gate."""
+    """(code, fails): the duplicate review, then harness.gate and deps_clause."""
     if h.desk.offload(h) and (why := h.desk.lease_refusal(h)):  # cargo falls back to local units instead
         return NO_VERDICT, [why]
     checkout(sha)
@@ -50,15 +67,20 @@ def judge(sha: str, base: str) -> tuple:
     rows = h.parse_spec(spec.read_text(encoding="utf-8", errors="replace")) if spec.is_file() else {}
     h.save(h.CAPPED, {})
     ok, fails, log = h.gate([], rows)
+    holds, charged = deps_clause(seams.own_fails(sha), rows, log)
     capped = {t: tail for t, tail in h.load(h.CAPPED, {}).items() if t in fails}
     if not ok:  # main-red tests are quarantined, not the candidate's
         h.quarantine.heal(h, rows, [t for t in fails if t not in capped], f"gating {sha[:12]}")
+    fails = [*fails, *charged]
     slow = {}
     if capped:
         checkout(base)
         slow = {t: capped[t] for t, tail in h.run_alone(sorted(capped)).items() if tail.startswith(h.TIME_CAP)}
         h.quarantine.slow(h, slow, base)
-    return verdict(ok, fails, log, set(capped), set(slow)), fails
+    code = verdict(ok, fails, log, set(capped), set(slow))
+    if code == GREEN and holds:
+        seams.land_held(holds)
+    return code, fails
 
 
 def main(argv: list) -> int:

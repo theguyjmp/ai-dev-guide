@@ -20,6 +20,7 @@ SKILLS = QS.parents[1]
 
 import batch, cargo_failures as cf, desk, quarantine, rules_gate
 import fntable
+import seams
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -299,10 +300,16 @@ def held_rows() -> set:
 SETTLED = ("proven", "deferred")  # statuses a row never leaves: nothing left to build
 
 
-def startable(row, source, queued) -> bool:
+def stack_mode():
+    """harness.toml `stacked_starts` as drive reads it; absent is reviewed."""
+    return seams.load_mode(harness_toml().get("stacked_starts", True))
+
+
+def startable(row, source, queued, mode=None) -> bool:
     import stack
+    mode = stack_mode() if mode is None else mode
     deps = stack.states(row["deps"], lambda d: stack.dep_state(source.get(d, {}).get("status"), d in queued))
-    return stack.buildable(deps, stack.StackMode.REVIEWED)
+    return seams.buildable(deps, mode, seams.stubbed(row["id"], deps) if mode == seams.STUBS else {})
 
 
 def ready_rows(rows, claims, queue, attempts, pri, held) -> list:
@@ -310,9 +317,9 @@ def ready_rows(rows, claims, queue, attempts, pri, held) -> list:
     import stack
     busy = {c["row"] for c in claims.values()} | landing_ids(queue) | held
     queued = {q["row"] for q in queue}
-    b = blockers(rows)
+    b, mode = blockers(rows), stack_mode()
     out = [r["id"] for r in rows.values() if stack.open_row(r["status"]) and r["id"] not in busy
-           and startable(r, rows, queued)]
+           and startable(r, rows, queued, mode)]
     stacked = lambda i: sum(1 for d in rows[i]["deps"] if d in queued)
     out.sort(key=lambda i: (i not in pri, attempts.get(i, 0) >= 3, stacked(i) > 0, -b[i], attempts.get(i, 0), i))
     return out
@@ -338,12 +345,17 @@ def batch_cut(rows, ready, claims, queue, held, teams, claimable=None, admit=Tru
     return [r for r in ranked if r in allowed]
 
 
+def overlaps(rows, a: str, b: str) -> bool:
+    """Same item by the index; same file where the index has neither row."""
+    shared = seams.items_overlap(a, b)
+    return bool(set(rows[a]["file_list"]) & set(rows[b]["file_list"])) if shared is None else shared
+
+
 def frontier(rows, claims, queue, attempts, claimable=None, admit=True, teams=None):
     """Claimable ready rows in the open batches, within the module cap and clear of files in flight."""
-    inflight, busy_files = {}, set()
-    for i in {c["row"] for c in claims.values()} & rows.keys():  # only claims count against the cap and overlap
+    inflight, claimed = {}, sorted({c["row"] for c in claims.values()} & rows.keys())
+    for i in claimed:  # only claims count against the cap and overlap
         inflight[rows[i]["module"]] = inflight.get(rows[i]["module"], 0) + 1
-        busy_files |= set(rows[i]["file_list"])
     b, pri, held = blockers(rows), load("priority.json", []), held_rows()
     teams = load(batch.FILE, {}).get("teams", {}) if teams is None else teams
     out = []
@@ -352,7 +364,7 @@ def frontier(rows, claims, queue, attempts, claimable=None, admit=True, teams=No
         if i in pri:
             out.append(i)
         elif not (b[i] < 8 and inflight.get(rows[i]["module"], 0) >= MODULE_CAP.get(rows[i]["module"], DEFAULT_CAP)
-                  or set(rows[i]["file_list"]) & busy_files):
+                  or any(overlaps(rows, i, j) for j in claimed)):
             out.append(i)
     return out
 

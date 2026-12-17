@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import seams
 from keepalive import alive
 
 TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
@@ -156,6 +157,10 @@ class Trunk:
         pid = self.patch_id(base, sha)
         if head[1] != sha and head[2] != pid:
             return RECHECK, "the patch changed since its checks ran: run the checks again"
+        if foreign := [f for row in rows for f in seams.foreign_items(self.repo, base, sha, row)]:
+            return REFUSED, ("edits items another row owns: " + ", ".join(f"ForeignItem {f.item} (owner {f.owner})"
+                                                                          for f in foreign)
+                             + "; a builder writes only its own items, and needs another's through a plan gap")
         r = Receipt(f"{kind}@{sha[:12]}", base, sha, kind, name, tuple(rows), pid, selection, tuple(reverts),
                     time.time(), head[1] if head[1] != sha else "")
         self._record(r)  # before the swap: a trunk commit without a receipt is reverted as unrecorded
