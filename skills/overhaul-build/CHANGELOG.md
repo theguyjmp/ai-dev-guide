@@ -9,7 +9,8 @@ MissingTarget and NoVerdict and never reruns one. drive's pre-review gate and ac
 the row goes to review uncharged with `required_red` {test: dep}; a BLOCKED-BY inside a stub item starts no depfix and
 no plan fix. plan_validate --run counts STUB_RED as the required red (its messages unchanged). router.STUB's marker half
 is the lister's grammar; stack.brief_note names stub deps; skill_lint.red_owner refuses a second body and an anchors
-load cycle. Seams: stack.stub_owners (PB4s) and index_api.items_by_row (PB3) are empty until they land.
+load cycle. The stub deps are the record's `stub` bases (PB4s, stack.stub_owners); index_api.items_by_row is
+SEAM(PB3) in anchors.stub_index: no index, so every red stays a Fail, until PB3 lands.
 
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
