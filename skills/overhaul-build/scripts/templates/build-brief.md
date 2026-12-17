@@ -123,7 +123,7 @@ your files by importing the existing copy:
 
 ## Tags
 
-Tag every public function you write with at least 8 search tags (what it does, domain, algorithm, inputs and outputs, synonyms) from the shared vocabulary; the format is in the project's tag-format doc, notes/tags-format.md (the rule: notes/plans/ALL-AT-ONCE.md).
+Tag every public function you write with at least 8 search tags (what it does, domain, algorithm, inputs and outputs, synonyms) from the shared vocabulary; the format is the overhaul-build skill's references/tags.md (the one doc; the push check runs its tags.py).
 
 ## Budget
 
