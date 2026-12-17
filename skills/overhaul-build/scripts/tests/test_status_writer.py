@@ -26,8 +26,8 @@ TODAY = frozenset({("overhaul-build/scripts/land.py", "set_status"), ("fleet-tra
 
 def spec(*rows: tuple[str, str, str], needs: dict[str, str] | None = None) -> str:
     """A FUNCTIONS text of (id, deps, status) rows; `needs` adds the needs column."""
-    head = "| id | deps | status |" + (" needs |" if needs is not None else "")
-    lines = [head, "|" + "---|" * head.count(" |")]
+    cols = ["id", "deps", "status"] + (["needs"] if needs is not None else [])
+    lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for fid, deps, status in rows:
         lines.append(f"| {fid} | {deps} | {status} |" + (f" {needs.get(fid, '-')} |" if needs is not None else ""))
     return "# Functions\n\n" + "\n".join(lines) + "\n"
