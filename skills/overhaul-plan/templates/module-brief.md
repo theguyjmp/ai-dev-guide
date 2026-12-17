@@ -7,7 +7,8 @@ the old project, other modules' files or other rows. Your rows of spec/FUNCTIONS
 Write, for each row:
 1. Stub: every file in its `files` cell, inside the module's Paths: the signatures, types and docstrings of what the
    row's entry needs, every body `raise NotImplementedError`. It must import (`py -3 -c "import {package}"`), so no
-   import of a module that does not exist yet; a dep's API comes from ARCHITECTURE's Public line.
+   import of a module that does not exist yet; a dep's API comes from ARCHITECTURE's Public line. One stub per API item
+   a dependant calls, each item in exactly one row's files: write only the items of your own rows.
 2. Acceptance: its `acceptance` test(s) in tests/acceptance/, named exactly as in the row, through `_entry.py` only:
    no product imports, mocks, fakes or monkeypatching. Own `tmp_path` data dir; assert what the user sees (output,
    exit code, HTTP body) plus at least one error case; read results back only through this entry or a dep's entry.
