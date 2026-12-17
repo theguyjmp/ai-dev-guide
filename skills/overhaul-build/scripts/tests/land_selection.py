@@ -15,17 +15,20 @@ import unittest
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 GOLDEN = os.path.join(SCRIPTS, "tests", "fixtures", "land_selection.json")
-SUITES = ("tests.test_land", "tests.test_land_throughput", "tests.test_land_gate", "tests.test_stub_gate",
-          "tests.test_plan_land")
 STEPS = ("regate", "gate_branch", "gate_merged", "proven_check")  # the land steps that select, innermost first
 RECORD, TEST = "LAND_SELECTION_RECORD", "LAND_SELECTION_TEST"
+# Tests whose two lands race: which one regates is timing, and the test accepts either (a regate set may be absent).
+RACES = frozenset({"tests.test_land_throughput.ParallelLandTest.test_two_parallel_lands_from_the_cli_both_land"})
 
 
 def _step():
+    """'<land step>:<fid>' of the innermost selecting step on the stack (a parallel test's lands keep apart)."""
     f = sys._getframe(2)
     while f is not None:
         if f.f_code.co_name in STEPS:
-            return f.f_code.co_name
+            ctx = f.f_locals.get("ctx")
+            fid = f.f_locals.get("fid") or (ctx.get("fid") if isinstance(ctx, dict) else "") or ""
+            return f"{f.f_code.co_name}:{fid}"
         f = f.f_back
     return "other"
 
@@ -53,7 +56,7 @@ def install(land):
         def recorded_regate_rows(repo, old, new, fpath, apath, rows_now, fid):
             sel = regate_rows(repo, old, new, fpath, apath, rows_now, fid)
             every = {r for r, row in rows_now.items() if row["status"] == "proven" and r != fid}
-            _write("rows@regate", every if sel is None else sel[0])
+            _write(f"rows@regate:{fid}", every if sel is None else sel[0])
             return sel
 
         land.regate_rows = recorded_regate_rows
@@ -77,12 +80,12 @@ class _Named(unittest.TextTestResult):
 
 
 def run_suites(record_path):
-    """Run SUITES in process with every land (in process or CLI) recording to record_path; the unittest result."""
-    import importlib
+    """Run the land suites in process with every land (in process or CLI) recording to record_path; the result."""
     import land
+    from tests import test_land, test_land_gate, test_land_throughput, test_plan_land, test_stub_gate
     os.environ[RECORD] = record_path
     install(land)
-    mods = [importlib.import_module(m) for m in SUITES]
+    mods = [test_land, test_land_throughput, test_land_gate, test_stub_gate, test_plan_land]
     for m in mods:
         if hasattr(m, "LAND"):
             m.LAND = os.path.abspath(__file__)
