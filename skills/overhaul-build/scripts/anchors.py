@@ -852,6 +852,259 @@ def helper_problem(file, text, read: Reader, by_path=False, seen=frozenset()):
     return CLASSES[cls], toks[j][2], shape
 
 
+# ---- the judge: which proof a landing may count (judge-files J1; ownership 10, 13, 14, 16, 17) ----------------------
+
+class AnchorsGitError(RuntimeError):
+    """A git call the judge reads failed: nothing is judged on a guess (fail closed)."""
+    def __init__(self, args, stderr: str):
+        super().__init__(f"git {' '.join(map(str, args))}: {stderr.strip() or 'failed'}")
+        self.git_args, self.stderr = tuple(args), stderr
+
+
+class JudgeConfigError(ValueError):
+    """A config the judge reads (overhaul.toml, Cargo.toml, Cargo.lock, a kind) does not parse at a rev."""
+
+
+def git_checked(repo, *args) -> str:
+    """git's stdout, or AnchorsGitError on a non-zero exit (the judge's one git call; `git` above stays for the
+    anchors' callers that read an absence as empty)."""
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", check=False)
+    if p.returncode != 0:
+        raise AnchorsGitError(args, p.stderr)
+    return p.stdout
+
+
+def shrink_entry(line: str) -> tuple[str, int] | None:
+    """(key, count) of a shrink-only list's `key count` line (no line ending), None for a comment or any other line:
+    the one parser of the grammar (harness.list_entry delegates here)."""
+    key, _, n = line.rpartition(" ")
+    return (key, int(n)) if key and not line.startswith("#") and n.isdigit() else None
+
+
+def proof_tests(ids, prop: str, read: Reader, kinds: Mapping[str, Kind] = BUILTIN) -> frozenset[str]:
+    """A row's proof tests (ownership 14): its test-list ids taken whole, plus every test fn the lister finds in its
+    property file `prop` in the tree `read` reads (none when the file is absent). The one builder of the set; a
+    property file the lister refuses raises ListerError (never a smaller set)."""
+    text = read(prop) if prop else None
+    found = [] if text is None else test_fns(prop, text, read, kinds)
+    return frozenset(ids) | {f.id for f in found}
+
+
+@dataclass(frozen=True)
+class BarPush:
+    """One push of a gate's candidate: its judge-input change (`input_change`), and whether it is a record push (a
+    commit the gate's own bookkeeping wrote, its paths pinned by its writer's guard)."""
+    inputs: frozenset[str]
+    record: bool = False
+
+
+def gate_bar(pushes) -> frozenset[str]:
+    """The judge inputs a candidate changes: the union of `inputs` over its pushes but the record ones."""
+    return frozenset().union(*(p.inputs for p in pushes if not p.record))
+
+
+class Judge(StrEnum):
+    """The verdict on a row's judge at a gate, checked in this order; UNCHANGED is the one verdict a passing row may
+    be proven under. A verdict, not a held reason: RowLanding.state maps it onto HeldWhy in one place (N1a)."""
+    NO_PROOF_TEST = "no_proof_test"
+    UNKNOWN = "unknown"  # no bar recorded (a record from before the bar): fail closed
+    INPUTS = "inputs"
+    UNCHANGED = "unchanged"
+
+
+@dataclass(frozen=True)
+class JudgeCall:
+    row: str
+    verdict: Judge
+    inputs: frozenset[str] = frozenset()  # the bar entries judging the row (INPUTS only)
+
+
+def judge_call(row: str, proof: frozenset[str], bar: frozenset[str] | None,
+               reads: Callable[[str, str], bool] | None = None) -> JudgeCall:
+    """The one judge decision (ownership 16). `proof`: the row's proof tests after the caller's kind filter; `bar`:
+    `gate_bar` of the candidate, None when unrecorded; `reads(input, row)`: the lister's reach fact, None until it
+    exists (every bar entry then judges every row: fail closed)."""
+    if not proof:
+        return JudgeCall(row, Judge.NO_PROOF_TEST)
+    if bar is None:
+        return JudgeCall(row, Judge.UNKNOWN)
+    hit = frozenset(i for i in bar if reads is None or reads(i, row))
+    return JudgeCall(row, Judge.INPUTS, hit) if hit else JudgeCall(row, Judge.UNCHANGED)
+
+
+class IdFact(StrEnum):
+    """What a runner's report says of one test name, read by exact name only."""
+    OK = "ok"
+    FAILED = "failed"
+    IGNORED = "ignored"  # a skip, an xfail or xpass, a TAP SKIP or TODO: no verdict, never OK
+
+
+class IdOutcome(StrEnum):
+    PASS = "pass"
+    FAIL = "fail"
+    NONE = "none"  # no verdict
+
+
+class IdWhy(StrEnum):
+    """Why an id has no verdict (verdict A1's names)."""
+    NO_REPORT = "no_report"  # no reporter for the runner, or no summary line with exit 0
+    ABSENT = "absent"  # the report holds no line for the id
+    IGNORED = "ignored"
+
+
+@dataclass(frozen=True)
+class IdResult:
+    outcome: IdOutcome
+    why: IdWhy | None = None
+
+
+def _fold(facts: dict[str, IdFact], name: str, fact: IdFact) -> None:
+    """One name reported more than once (two targets, a parametrized node's instances): FAILED wins, then IGNORED;
+    OK only when every report is OK."""
+    old = facts.get(name)
+    facts[name] = fact if old is None or fact is IdFact.FAILED or (fact is IdFact.IGNORED and old is IdFact.OK) \
+        else old
+
+
+LIBTEST_LINE = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\b", re.M)
+LIBTEST_STDOUT = re.compile(r"^---- (\S+) stdout ----", re.M)
+LIBTEST_FAILURES = re.compile(r"^failures:\r?\n((?:    \S+\r?\n?)+)", re.M)
+LIBTEST_FACT = {"ok": IdFact.OK, "FAILED": IdFact.FAILED, "ignored": IdFact.IGNORED}
+
+
+def libtest_read(output: str) -> dict[str, IdFact]:
+    facts: dict[str, IdFact] = {}
+    for name, word in LIBTEST_LINE.findall(output):
+        _fold(facts, name, LIBTEST_FACT[word])
+    names = set(LIBTEST_STDOUT.findall(output))
+    for block in LIBTEST_FAILURES.findall(output):
+        names.update(x.strip() for x in block.splitlines() if x.strip())
+    for name in names:
+        _fold(facts, name, IdFact.FAILED)
+    return facts
+
+
+def libtest_report(cmd: str) -> str:
+    """`--format pretty` after the command's `--` (one added when absent): names every test, overriding `-q`."""
+    head, sep, tail = cmd.partition(" -- ")
+    return f"{head} -- --format pretty {tail}".rstrip() if sep else f"{cmd} -- --format pretty"
+
+
+PYTEST_LINE = re.compile(r"^(PASSED|FAILED|ERROR|XFAIL|XPASS) (\S+)", re.M)
+PYTEST_FACT = {"PASSED": IdFact.OK, "FAILED": IdFact.FAILED, "ERROR": IdFact.FAILED, "XFAIL": IdFact.IGNORED,
+               "XPASS": IdFact.IGNORED}
+
+
+def pytest_read(output: str) -> dict[str, IdFact]:
+    """`-rA` summary lines by node id; a parametrized node's instances fold onto the node (OK only when every
+    instance is OK). A skipped node prints no node line: absent."""
+    facts: dict[str, IdFact] = {}
+    for word, node in PYTEST_LINE.findall(output):
+        fact = PYTEST_FACT[word]
+        _fold(facts, node, fact)
+        if node.endswith("]") and "[" in node:
+            _fold(facts, node[:node.index("[")], fact)
+    return facts
+
+
+TAP_LINE = re.compile(r"^\s*(not ok|ok)\b(?:\s+\d+)?(?:\s+-)?\s*([^#\r\n]*?)\s*(#\s*(\w+).*)?$", re.M)
+
+
+def tap_read(output: str) -> dict[str, IdFact]:
+    """TAP `ok N - name` / `not ok N - name`; a `# SKIP` or `# TODO` directive (any case) is IGNORED."""
+    facts: dict[str, IdFact] = {}
+    for status, name, _, directive in TAP_LINE.findall(output):
+        if name:
+            fact = IdFact.IGNORED if directive.lower() in ("skip", "todo") else \
+                IdFact.OK if status == "ok" else IdFact.FAILED
+            _fold(facts, name, fact)
+    return facts
+
+
+@dataclass(frozen=True)
+class Reporter:
+    """One test runner's per-id report: `used_by` finds its commands, `report` makes a command name every test,
+    `read` maps a run's output to {reported name: IdFact}, `summary` is the line a finished run prints, `name_of`
+    the reported name of a test id (the one derivation the command builder's selector shares). A runner is one
+    entry of REPORTERS (the extension seam)."""
+    name: str
+    used_by: re.Pattern
+    report: Callable[[str], str]
+    read: Callable[[str], dict[str, IdFact]]
+    summary: re.Pattern
+    name_of: Callable[[str], str]
+
+
+def selector_name(item: str) -> str:
+    """The name a selector passes for a test id and its runner reports: the id's part after the file."""
+    return split_item(item)[1] or item
+
+
+LIBTEST = Reporter("libtest", re.compile(r"\bcargo\s+(?:\+\S+\s+)?test\b"), libtest_report, libtest_read,
+                   re.compile(r"^test result: ", re.M), selector_name)
+PYTEST = Reporter("pytest", re.compile(r"(?:-m\s+pytest|\bpytest(?:\.exe)?)(?![\w.])"), lambda cmd: f"{cmd} -rA",
+                  pytest_read, re.compile(r"\b\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed)\b.* in [\d.]+s", re.M),
+                  lambda item: item)
+NODE_TEST = Reporter("node-test", re.compile(r"\bnode\b.*\s--test\b"),
+                     lambda cmd: re.sub(r"\s--test\b", " --test --test-reporter=tap", cmd, count=1), tap_read,
+                     re.compile(r"^\s*1\.\.\d+", re.M), selector_name)
+REPORTERS = (LIBTEST, PYTEST, NODE_TEST)
+TIMEOUT_CODES = (-1, 124)
+
+
+def reporter_for(cmd: str) -> Reporter | None:
+    """The reporter of the runner `cmd` starts, None for a runner no entry knows (its ids then have no verdict)."""
+    return next((r for r in REPORTERS if r.used_by.search(cmd)), None)
+
+
+def id_results(reporter: Reporter | None, output: str, code: int, ids) -> dict[str, IdResult]:
+    """{id: IdResult} for every id of one run, total, first rule deciding (verdict A1's facts table): a timeout
+    FAILs all; an id reported FAILED FAILs; with no summary line exit 0 is NONE NO_REPORT, else FAIL (a crash);
+    IGNORED is NONE IGNORED; no line is NONE ABSENT; OK passes with exit 0 or when some reported test FAILED (the
+    exit's cause), else FAILs. No reporter is NONE NO_REPORT for every id (never a count inference)."""
+    ids = list(dict.fromkeys(ids))
+    if reporter is None:
+        return {i: IdResult(IdOutcome.NONE, IdWhy.NO_REPORT) for i in ids}
+    if code in TIMEOUT_CODES:
+        return {i: IdResult(IdOutcome.FAIL) for i in ids}
+    facts, summary = reporter.read(output), bool(reporter.summary.search(output))
+    failed = IdFact.FAILED in facts.values()
+    out = {}
+    for i in ids:
+        fact = facts.get(reporter.name_of(i))
+        out[i] = IdResult(IdOutcome.FAIL) if fact is IdFact.FAILED else \
+            (IdResult(IdOutcome.NONE, IdWhy.NO_REPORT) if code == 0 else IdResult(IdOutcome.FAIL)) if not summary else \
+            IdResult(IdOutcome.NONE, IdWhy.IGNORED) if fact is IdFact.IGNORED else \
+            IdResult(IdOutcome.NONE, IdWhy.ABSENT) if fact is None else \
+            IdResult(IdOutcome.PASS) if code == 0 or failed else IdResult(IdOutcome.FAIL)
+    return out
+
+
+class Ran(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    NO_VERDICT = "no_verdict"
+
+
+@dataclass(frozen=True)
+class RanCall:
+    row: str
+    verdict: Ran
+    ids: tuple[tuple[str, IdWhy | None], ...] = ()  # the ids behind a verdict other than PASSED, with their whys
+
+
+def proof_ran(row: str, proof: frozenset[str], results: Mapping[str, IdResult]) -> RanCall:
+    """Whether a row's proof tests ran and passed, by id: FAILED when any is FAIL, else NO_VERDICT when any is NONE or
+    has no result (it never ran), else PASSED. A row proves only on judge_call UNCHANGED and this PASSED."""
+    failed = tuple((i, None) for i in sorted(proof) if i in results and results[i].outcome is IdOutcome.FAIL)
+    if failed:
+        return RanCall(row, Ran.FAILED, failed)
+    none = tuple((i, results[i].why if i in results else IdWhy.ABSENT) for i in sorted(proof)
+                 if i not in results or results[i].outcome is IdOutcome.NONE)
+    return RanCall(row, Ran.NO_VERDICT, none) if none else RanCall(row, Ran.PASSED)
+
+
 def _bangs(toks):
     """Token indexes of each `!` after an ident (a macro invocation, or `!=` when `=` follows)."""
     return [j for j in range(1, len(toks) - 1) if toks[j][:2] == ("punct", "!") and toks[j - 1][0] == "ident"]

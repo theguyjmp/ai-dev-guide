@@ -592,8 +592,8 @@ def acceptance_cmds(template, nodes):
 
 # ---- batched runs: one command per test target, failures mapped back to test ids -------------------------------------
 
-CARGO_TEST = re.compile(r"\bcargo\s+(?:\+\S+\s+)?test\b")
-PYTEST = re.compile(r"(?:-m\s+pytest|\bpytest(?:\.exe)?)(?![\w.])")
+CARGO_TEST = anchors.LIBTEST.used_by  # the runners' one home: anchors.REPORTERS
+PYTEST = anchors.PYTEST.used_by
 BATCH_MAX = 6000  # characters per batched command line (cmd.exe stops at 8191)
 LIBTEST_FAIL = re.compile(r"^(?:---- (\S+) stdout ----|test (\S+) \.\.\. FAILED)", re.M)
 LIBTEST_LIST = re.compile(r"^failures:\r?\n((?:    \S+\r?\n?)+)", re.M)
