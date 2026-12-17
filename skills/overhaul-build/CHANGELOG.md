@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## A red inside a stacked stub dep's stub item is the required red (PB16, part 1), 2026-12-17
+anchors.red_kind is the one rule of which red is the required red (parallel-build-hosts 2.2, ruling a): by panic-site
+span, a failure whose every panic lies in a stub item of a dep the row stacked on is a StubRed, anything else a Fail (a
+row's own `todo!("Fdep")` included). id_results reports a StubRed id NONE STUB_RED when its caller passes the stub
+lookup; with none, every result is as before. Reporter gains `failure` (libtest's per-test block). router.STUB's marker
+half is the lister's grammar (rust_tests.MARKER_TEXT); stack.brief_note names stub deps. The drive, plan_validate and
+land callers follow PB3's items_by_row and PB4s's stub base.
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the

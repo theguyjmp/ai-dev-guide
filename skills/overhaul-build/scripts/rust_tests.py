@@ -33,6 +33,9 @@ DERIVED = 'include!(concat!(env!("OUT_DIR"), "/test_groups/'  # a derived group 
 DERIVED_ROOT = re.compile(r"group_(\w+)")  # a derived root's file stem: `group_<area>`
 MEMBER_LEAD = "test_"  # what a derived member's stem may start with before its area (`test_r0530` in area r0)
 STUB_MACROS = ("todo", "unimplemented")  # a stub marker's macros
+STUB_PRINTED = MappingProxyType({"todo": "not yet implemented", "unimplemented": "not implemented"})  # their panics
+# A marker in text: a macro call, or the message its panic prints (router.STUB's marker half reads it).
+MARKER_TEXT = re.compile("|".join([*(rf"\b{m}!" for m in STUB_MACROS), *map(re.escape, STUB_PRINTED.values())]))
 KEYED = ":"  # what may follow the row id leading a marker's message
 
 

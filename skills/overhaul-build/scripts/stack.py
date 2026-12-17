@@ -276,12 +276,17 @@ def keep(rec: dict, on: list[StackBase]) -> None:
         rec["stacked_on"] = {b.dep: {"kind": b.kind.value, "sha": b.sha} for b in on}
 
 
-def brief_note(deps) -> str:
-    if not deps:
-        return ""
-    names = ", ".join(deps)
-    return (f"\nBuilt on unlanded deps: {names}. Their reviewed branches are merged into this worktree; "
-            f"do not edit them (their files are theirs: a bug there is BLOCKED-BY, not a fix here).")
+def brief_note(deps, stubs=()) -> str:
+    """The build brief's stack note: the reviewed deps merged in, and the stub deps built on (PB16, ruling a), whose
+    stub items may leave the row's acceptance red only at their markers (anchors.red_kind's StubRed)."""
+    note = ""
+    if deps:
+        note += (f"\nBuilt on unlanded deps: {', '.join(deps)}. Their reviewed branches are merged into this worktree; "
+                 f"do not edit them (their files are theirs: a bug there is BLOCKED-BY, not a fix here).")
+    if stubs:
+        note += (f"\nBuilt on stub deps: {', '.join(stubs)}. Your acceptance may stay red only at their markers (a "
+                 f"panic inside their stub items); do not fill their stubs, and leave no marker of your own.")
+    return note
 
 
 def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> list[StackBase] | None:
