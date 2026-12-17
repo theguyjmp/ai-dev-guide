@@ -6,6 +6,7 @@ from pathlib import Path
 import json, os, subprocess, sys, time
 import harness as h
 import beat_alarms
+import tracelog  # noqa: E402  the one trace reader (overhaul-build/scripts, on the path through harness)
 
 TIMEOUTS = []
 
@@ -36,8 +37,8 @@ if base:
 alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
 landed1 = h.landed_pushes(ev, 3600, now)
-# trunk.py's push and verified events (merge-first projects) are in the train's trace with every other event
-alarms += beat_alarms.scaling([e for e in ev if e.get("event") in ("push", "verified")], int(cs.get("claimed", 0) or 0), now)
+marks = beat_alarms.trunk_marks(tracelog.read(h.ST / "events.jsonl", since=now - 6 * 3600).events)
+alarms += beat_alarms.scaling(marks, int(cs.get("claimed", 0) or 0), now)
 try:  # open fix requests
     import alarm_handlers
     alarms += beat_alarms.open_requests(h, time.time(), lambda rel: alarm_handlers.request_lane(h, rel))

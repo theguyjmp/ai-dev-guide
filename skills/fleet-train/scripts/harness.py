@@ -226,8 +226,13 @@ def save(name, obj):
     os.replace(tmp, p)
 
 
-def event(kind, **kw):
-    tracelog.emit(ST / "events.jsonl", tracelog.legacy(kind, kw, now()))
+def event(name, /, *, started: float | None = None, **kw):
+    """One line in fleet-train's trace (state/events.jsonl), at `started` (epoch seconds; default now). A `kind` key
+    types it (tracelog.Kind; a refuse or held one names `rule` and `inputs`, or it is refused, never written untyped)."""
+    ev = tracelog.legacy(name, kw, now() if started is None else started)
+    if kw.get("kind") is not None and ev.kind is None:
+        raise tracelog.TraceRefused(f"{name}: a {kw['kind']} event names its rule and the inputs it read")
+    tracelog.emit(ST / "events.jsonl", ev)
 
 
 # ---------------------------------------------------------------- spec
