@@ -19,7 +19,8 @@ with tempfile.TemporaryDirectory() as d:
     (home / "state").mkdir(parents=True)
     (home / "state" / "train.off").touch()
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
-    env = {**os.environ, "HARNESS_HOME": str(home), "HARNESS_REPO": str(repo), "HARNESS_PROJECT": ""}
+    env = {**os.environ, "HARNESS_HOME": str(home), "HARNESS_REPO": str(repo), "HARNESS_PROJECT": "",
+           "HARNESS_MIN_FREE_GB": "0"}  # the host's free disk is not under test
     r = subprocess.run([sys.executable, str(HOME / "fleet_beat.py")], cwd=HOME, env=env, capture_output=True,
                        text=True, timeout=600)
     health = json.loads((home / "state" / "health.json").read_text(encoding="utf-8"))

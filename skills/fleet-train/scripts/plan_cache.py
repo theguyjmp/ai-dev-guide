@@ -8,20 +8,14 @@ PLAN_CACHE = "plan-validate-base.json"
 
 
 def tree_id(cwd) -> str | None:
-    """The cache key: the tree id with uncommitted files; None if git fails."""
-    fd, idx = tempfile.mkstemp(prefix="pv-idx-")
-    os.close(fd)
-    os.remove(idx)
-    try:
-        env = {**os.environ, "GIT_INDEX_FILE": idx}
+    """The cache key: tree id with uncommitted files; None if git fails."""
+    with tempfile.TemporaryDirectory(prefix="pv-idx-") as d:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
         run = lambda *a: subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8")
         if run("read-tree", "HEAD").returncode or run("add", "-A").returncode:
             return None
         r = run("write-tree")
         return r.stdout.strip() if r.returncode == 0 else None
-    finally:
-        if os.path.exists(idx):
-            os.remove(idx)
 
 
 _CACHE_LOCK = threading.Lock()

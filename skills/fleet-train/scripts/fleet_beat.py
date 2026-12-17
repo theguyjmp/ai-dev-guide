@@ -148,7 +148,7 @@ _desk = [e for e in ev if e.get("event") in ("desk_deferred", "desk_job")]
 if _desk and _desk[-1]["event"] == "desk_deferred" and now - _desk[-1]["ts"] < 3600:
     alarms.append("DESK-DOWN the train defers every batch: no desk verdict (events.jsonl desk_deferred, desk_error)")
 free = shutil.disk_usage(h.ST).free / 1e9
-if free < 60:
+if free < float(os.environ.get("HARNESS_MIN_FREE_GB", "60")):
     alarms.append(f"DISK {round(free)} GB free: clear old target dirs and stale worktrees")
 try:  # a deps prune left fingerprints claiming deleted rlibs fresh: every test fails to link on a green main
     if "extern location for" in lg.read_text(encoding="utf-8", errors="replace") and now - lg.stat().st_mtime < 3 * 3600 \
