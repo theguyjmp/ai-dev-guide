@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import index_api  # noqa: E402
+import rust_src  # noqa: E402
 
 MIN_TAGS = 8  # owner 12-17: "no gaps"; the plan's provisional N (function-tags section 5) until its recall curve fixes it
 UNTAGGED_KINDS = frozenset({"const", "static"})  # their name is their purpose (the plan's taggable kinds)
@@ -64,10 +65,44 @@ def changed_files(repo, base):
     return [p for p in names if os.path.splitext(p)[1] in index_api.EXTS and not _test_path(p)]
 
 
+def _ends(path, text):
+    """{item line: its last line} where the language says it (Rust: the closing brace or `;`; Python: ast end_lineno);
+    an item with no entry ends at the next item's head. Folds into index_api's span() when TG1 lands.
+
+    tags: span, end, line, rust, python, brace, ast, item, boundary, parse
+    """
+    lang, out = index_api.EXTS.get(os.path.splitext(path)[1]), {}
+    if lang == "python":
+        try:
+            nodes = index_api.ast.walk(index_api.ast.parse(text))
+        except (SyntaxError, ValueError):
+            return out
+        return {n.lineno: n.end_lineno for n in nodes if hasattr(n, "end_lineno") and
+                isinstance(n, (index_api.ast.FunctionDef, index_api.ast.AsyncFunctionDef, index_api.ast.ClassDef))}
+    if lang == "rust":
+        toks = rust_src.tokens(text)
+        for i, (k, t, ln) in enumerate(toks):
+            if k != "ident" or t not in index_api.ITEM_KW | {"fn", "macro_rules"} or ln in out:
+                continue
+            depth = 0
+            for j in range(i + 1, len(toks)):
+                c = toks[j][1]
+                if toks[j][0] == "ident":
+                    continue
+                if c in "([":
+                    depth += 1
+                elif c in ")]":
+                    depth -= 1
+                elif depth == 0 and c in "{;":
+                    out[ln] = toks[min(rust_src.match_close(toks, j) if c == "{" else j, len(toks) - 1)][2]
+                    break
+    return out
+
+
 def regions(path, text):
     """{(label, ordinal): (item, own text)} of one file's items, ordinal counting a repeated label in source order.
-    Own text runs from the item's head (doc comment, attributes, decorators) to the next item's head; trailing blank
-    lines and line-end spaces are out.
+    Own text runs from the item's head (doc comment, attributes, decorators) to its end (_ends) or the next item's
+    head, whichever is first; trailing blank lines and line-end spaces are out.
 
     tags: item, span, region, text, doc comment, compare, change detection, ordinal, label, source
     """
@@ -79,9 +114,10 @@ def regions(path, text):
         while i > 0 and lines[i - 1].strip().startswith(HEAD_PREFIXES):
             i -= 1
         starts.append(i)
-    out, seen = {}, {}
+    out, seen, ends = {}, {}, _ends(path, text)
     for k, it in enumerate(items):
         end = starts[k + 1] if k + 1 < len(items) and starts[k + 1] > starts[k] else len(lines)
+        end = min(end, ends.get(it["line"], end))
         own = [ln.rstrip() for ln in lines[starts[k]:max(end, it["line"])]]
         while own and not own[-1]:
             own.pop()
