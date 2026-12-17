@@ -9,8 +9,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
+import fntable  # noqa: E402  overhaul-build's one row splitter
+
 GATE, ONE_OFF = "gate", "one-off"
 _ID = re.compile(r"[A-Za-z][\w./-]*")
+
+
+def area_within(a: str, b: str) -> bool:
+    return a == b or a.startswith(b + "/")
 
 
 @dataclass(frozen=True)
@@ -18,12 +25,18 @@ class Footprint:
     task: str
     areas: frozenset = frozenset()
     deps: tuple = ()
+    source: str = ""  # where its areas were read
     klass: str = ""
     gate: str = ""
     absorbs: tuple = ()
+    manager: str = ""  # does it instead of a session
 
-    def overlap(self, other: "Footprint") -> frozenset:
-        return self.areas & other.areas
+    def overlap(self, other: "Footprint", groups: dict | None = None) -> frozenset:
+        """Shared areas (or groups): equal, or the inner key of a nested pair."""
+        g = groups or {}
+        mine, theirs = {g.get(a, a) for a in self.areas}, {g.get(a, a) for a in other.areas}
+        return frozenset(a if area_within(a, b) else b for a in mine for b in theirs
+                         if area_within(a, b) or area_within(b, a))
 
 
 @dataclass(frozen=True)
@@ -31,6 +44,9 @@ class ClassPlan:
     classes: dict = field(default_factory=dict)  # class id -> frozenset of gate names
     groups: dict = field(default_factory=dict)  # area -> group
     packets: tuple = ()  # Footprints in plan order
+    one_offs: frozenset | None = None  # None: no one-off table
+    counters: frozenset | None = None  # gates main must declare; None: all
+    exempt: frozenset = frozenset()  # classes the rule passes
 
     @property
     def gate_packets(self) -> tuple:
@@ -46,7 +62,7 @@ class Listing:
 
 
 def _cells(line: str) -> list:
-    return [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
+    return [c.strip("`") for c in fntable.cells(line.strip())]
 
 
 def tables(text: str) -> list:
@@ -77,8 +93,10 @@ def read_plan(text: str) -> ClassPlan:
             row = dict(zip(head, r + [""] * (len(head) - len(r))))
             if {"id", "areas", "class"} <= cols:
                 t = row["id"]
-                packets.append(Footprint(t, frozenset(_ids(row["areas"])), _ids(row.get("deps", ""), t),
-                                         row["class"], row.get("gate", "").strip(" -"), _ids(row.get("replaces", ""), t)))
+                areas = frozenset(_ids(row["areas"]))
+                packets.append(Footprint(t, areas, _ids(row.get("deps", ""), t), "areas" if areas else "", row["class"],
+                                         row.get("gate", "").strip(" -"), _ids(row.get("replaces", ""), t),
+                                         row.get("manager", "").strip(" -")))
             elif {"class", "gates"} <= cols:
                 classes[row["class"]] = frozenset(_ids(row["gates"]))
             elif {"area", "group"} <= cols:
@@ -88,41 +106,63 @@ def read_plan(text: str) -> ClassPlan:
 
 def class_refusal(fp: Footprint, plan: ClassPlan, on_main: Callable[[str], bool]) -> str:
     """Why the packet's own class and gate cells refuse it, or ""."""
+    gate = fp.gate.strip(" -")
+    if fp.klass in plan.exempt:
+        return ""
     if not fp.klass:
-        return "no class cell: fix by class (CYCLE.md); a per-instance packet is never published"
+        return ("no class cell: fix by class (CYCLE.md); listed only while a session holds it, and the class packet "
+                "whose `replaces` names it absorbs the rest")
     if fp.klass == ONE_OFF:
-        return "" if fp.gate else "a one-off must name its regression test or check in its gate cell"
+        if plan.one_offs is not None and fp.task not in plan.one_offs:
+            return "class one-off outside the plan's one-off table"
+        return "" if gate else "a one-off must name its regression test or check in its gate cell"
     if fp.klass == GATE:
         if plan.gate_packets[:1] != (fp.task,):
             return f"class gate belongs to the plan's one gate packet ({', '.join(plan.gate_packets[:1]) or 'none'})"
-        return "" if fp.gate else "the gate packet must name its mechanism in its gate cell"
+        return "" if gate else "the gate packet must name its mechanism in its gate cell"
     if fp.klass not in plan.classes:
         return f"class {fp.klass!r} is none of the plan's classes ({', '.join(sorted(plan.classes))}), gate, one-off"
-    named = plan.classes[fp.klass] & set(_ids(fp.gate))
-    if not named:
-        return f"its gate cell names none of class {fp.klass}'s gates ({', '.join(sorted(plan.classes[fp.klass]))})"
+    if not (named := plan.classes[fp.klass] & set(_ids(gate))):
+        gates = ", ".join(sorted(plan.classes[fp.klass])) or "none"
+        return f"its gate cell names none of class {fp.klass}'s gates ({gates})"
     delivered = any(d in plan.gate_packets for d in fp.deps)
-    missing = sorted(g for g in named if not delivered and not on_main(g))
-    return f"gate {', '.join(missing)} is not on main and no packet in its deps delivers it" if missing else ""
+    checked = named if plan.counters is None else named & plan.counters
+    missing = sorted(g for g in checked if not delivered and not on_main(g))
+    return f"gate counter {', '.join(missing)} is not on main and no packet in its deps delivers it" if missing else ""
 
 
-def class_problems(plan: ClassPlan, open_ids: list, on_main: Callable[[str], bool]) -> dict:
-    """{open packet: why refused}: its cells, or a later packet of one class on a shared group (unless deps link them)."""
-    fps = {p.task: p for p in plan.packets}
+def class_problems(plan: ClassPlan, open_ids: list, on_main: Callable[[str], bool], fps: dict | None = None) -> dict:
+    """{open packet: why refused}: its cells, or a later packet of one class on a shared group (unless deps link them).
+    `fps`: {id: Footprint} read elsewhere; default the plan's."""
+    fps = {p.task: p for p in plan.packets} if fps is None else fps
     out = {t: why for t in open_ids if t in fps and (why := class_refusal(fps[t], plan, on_main))}
-    groups = lambda fp: {plan.groups.get(a, a) for a in fp.areas}  # noqa: E731
     seen = []
     for t in open_ids:
         fp = fps.get(t)
         if fp is None or fp.klass not in plan.classes:
             continue
         for o in seen:
-            common = groups(fp) & groups(o) if o.klass == fp.klass else set()
+            common = fp.overlap(o, plan.groups) if o.klass == fp.klass else set()
             if common and t not in o.deps and o.task not in fp.deps:
                 out.setdefault(t, f"duplicate class {fp.klass} in {', '.join(sorted(common))} with {o.task}")
                 break
         seen.append(fp)
     return out
+
+
+def lease_order(tasks: list, fps: dict, previous: set, order: list) -> list:
+    """Gate packet, the last publish's packets (never displaced), then `order`."""
+    rank = {t: i for i, t in enumerate(order)}
+    return sorted(tasks, key=lambda t: (fps[t].klass != GATE, t not in previous, rank.get(t, len(rank)), t))
+
+
+def held_why(fp: Footprint, refused: dict, done: set, flying: set) -> str:
+    waits = [*(d for d in fp.deps if d not in done), *(a for a in fp.absorbs if a in flying)]
+    if fp.manager:
+        return f"manager-owned ({fp.manager}): the manager does it, never a fleet session"
+    if fp.task in refused:
+        return refused[fp.task]
+    return "waits for " + ", ".join(dict.fromkeys(waits)) if waits else ""
 
 
 def listing(plan: ClassPlan, claimed: set, unbased: set, done: set, previous: set,
@@ -137,16 +177,11 @@ def listing(plan: ClassPlan, claimed: set, unbased: set, done: set, previous: se
     refused = {t: w for t, w in class_problems(plan, open_ids, on_main).items() if t not in flying}
     leased = [fps[t] for t in order if t in flying]
     out.listed = [t for t in order if t in flying and t in claimed]
-    free = [t for t in open_ids if t not in flying]
-    free.sort(key=lambda t: (fps[t].klass != GATE, t not in previous, order.index(t)))
-    for t in free:
+    for t in lease_order([t for t in open_ids if t not in flying], fps, previous, order):
         fp = fps[t]
         hit = next(((o.task, s) for o in leased if (s := fp.overlap(o))), None)
-        waits = [*(d for d in fp.deps if d not in done), *(a for a in fp.absorbs if a in flying)]
-        if t in refused:
-            out.held[t] = refused[t]
-        elif waits:
-            out.held[t] = "waits for " + ", ".join(dict.fromkeys(waits))
+        if why := held_why(fp, refused, set(done), flying):
+            out.held[t] = why
         elif hit:
             out.held[t] = f"overlaps {hit[0]} ({', '.join(sorted(hit[1]))})"
         else:

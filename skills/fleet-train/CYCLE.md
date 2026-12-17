@@ -89,6 +89,7 @@ A worker needing a file outside its `owns` pushes a one-line need (`cloud/area-n
 Reads a plan file of Markdown tables (`class | problem | gates`, `area | group`, `id | areas | deps | class | gate | replaces`).
 The collector writes the state from its refs, publishes `listed` as `<kind>-tasks.txt` and deletes the claim refs in `release`.
 `claim_task.sh` takes the first unclaimed id; a one-off waits for the gate packet only if it touches its counter.
+A project with its own plan reader fills a `ClassPlan` (`one_offs` table, `counters` main must declare, `exempt` classes) and passes its `Footprint`s as `fps`; an optional `manager` column holds a packet for the manager. Area keys overlap when equal or one lies inside the other.
 
 | Command | Result |
 |---|---|
