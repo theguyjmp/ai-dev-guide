@@ -1,5 +1,6 @@
 """[harness] stacked_starts: a row builds on its dep's reviewed, unlanded branch, lands after it, is reset when that
 branch changes, and its review sees only its own diff (pilot rate proof 2026-11-09: 7.5/h -> 14.5-15.8/h)."""
+import dataclasses
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +38,12 @@ class StackedToy(td.Toy):
         def fake(fid, kind, attempt, brief, cwd, tag="", rslot=None, max_calls=None):
             drv.jobs[fid] = SimpleNamespace(host="", model="fake", head="", proc=None, fn=fid)
         return mock.patch.object(drv, "start_job", side_effect=fake)
+
+    @staticmethod
+    def cell(drv, fid: str, cell: str) -> None:
+        """fid landed: its FUNCTIONS cell is `cell`, its record back at stage planned, as after_land leaves them (RS1)."""
+        drv.fns[fid] = dataclasses.replace(drv.fns[fid], status=cell)
+        drv.set(fid, status="planned")
 
     def started(self, drv, fid: str) -> Path:
         with self.no_spawn(drv):
@@ -112,7 +119,7 @@ class TestStackedLand(StackedToy):
             self.assertFalse(drv.pump_land())  # F1 has not landed: F2 waits in the queue
             self.assertEqual((spawned, drv.land_queue), ([], ["F2"]))
             git(self.repo, "merge", "-q", "--no-ff", "--no-edit", "fn/F1")  # F1 lands (a merge commit, as land.py)
-            drv.st["functions"]["F1"]["status"] = "proven"
+            self.cell(drv, "F1", "proven")
             stack.landed(drv, "F1")
             log = git(self.repo, "log", "--oneline", "-1", "fn/F2")
             self.assertIn("merge main after F1 landed", log)  # the dependent took the new main, no rebuild
@@ -169,7 +176,8 @@ class TestStackedLand(StackedToy):
         self.started(drv, "F2")
         self.reviewed(drv, "F2")
         git(self.repo, "merge", "-q", "--no-ff", "-m", "land F1: held (inputs)", "fn/F1")
-        recs["F1"].update(status="held", held_why="inputs", held_names=["toml:commands.test"])
+        recs["F1"].update(held_why="inputs", held_names=["toml:commands.test"])  # evidence; the state is the cell
+        self.cell(drv, "F1", "held")
         self.assertFalse(stack.check(drv))
         self.assertEqual(recs["F2"]["status"], "landing")
         self.assertTrue(stack.landable(drv, "F2"))
@@ -177,7 +185,24 @@ class TestStackedLand(StackedToy):
         with self.no_spawn(drv):
             drv.launch()
         self.assertNotIn("F1", drv.jobs)
-        self.assertEqual(recs["F1"]["status"], "held")
+        self.assertEqual(drv.state("F1"), "held")
+
+    def test_stack_landed_dep(self):
+        """A landed dep's state is never planned (core round 3 P1-1): cell proven, cell held, or a NO_PROOF_TEST landing
+        at stage needs-plan. A row stacked on it is not reset by stack.check and lands after it."""
+        for cell, stage in (("proven", "planned"), ("held", "planned"), ("planned", "needs-plan")):
+            drv = self.driver()
+            self.branch("F1", "src/alpha/f1.py", "def run():\n    return 'F1'\n")
+            drv.st["functions"]["F1"]["status"] = "landing"
+            self.started(drv, "F2")
+            self.reviewed(drv, "F2")
+            git(self.repo, "merge", "-q", "--no-ff", "--no-edit", "fn/F1")  # F1 lands its branch
+            self.cell(drv, "F1", cell)
+            drv.set("F1", status=stage)
+            self.assertFalse(stack.check(drv), cell)
+            self.assertEqual(drv.st["functions"]["F2"]["status"], "landing", cell)
+            self.assertTrue(stack.landable(drv, "F2"), cell)
+            self.assertEqual(drv.state("F1"), cell if cell != "planned" else stage)
 
     def test_dep_landed_another_branch_resets_at_land(self):
         drv = self.driver()
@@ -188,7 +213,7 @@ class TestStackedLand(StackedToy):
         put(self.repo / "src" / "alpha" / "f1.py", "def run():\n    return 'F1 rebuilt'\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "F1 landed from a rebuilt branch")
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.cell(drv, "F1", "proven")
         with mock.patch.object(drive, "spawn") as sp:
             self.assertFalse(drv.pump_land())
             sp.assert_not_called()
