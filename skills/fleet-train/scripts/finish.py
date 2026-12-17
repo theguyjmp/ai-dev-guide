@@ -1,8 +1,8 @@
-"""Lane finisher: the train's own checks on a committed CLEAN branch, cheapest first, then clean-submit (SKILL.md Lanes).
+"""Lane finisher: the writer's checks on a committed CLEAN branch, cheapest first (push.sh runs it before a trunk push).
 
-  py -3 finish.py --slot N --name NAME [--front] [--tests ID_OR_FILE ...]
+  py -3 finish.py --slot N --name NAME [--tests ID_OR_FILE ...]
 
-Last line: SUBMIT <rc>, GATES OK (FINISH_NO_SUBMIT=1) or NOT SUBMITTED <reason>. Logs: state/finish/<name>-<step>.txt.
+Last line: GATES OK or NOT SUBMITTED <reason>. Logs: state/finish/<name>-<step>.txt.
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ import harness as h  # noqa: E402
 
 COMPILE_STAGES = ("clippy", "unit", "quality")  # the gate's train_stage marks
 TRAIN_WAIT = int(os.environ.get("FINISH_TRAIN_WAIT", "2700"))
-HOLD_WAIT = int(os.environ.get("FINISH_HOLD_WAIT", "7200"))
 POLL = 20
 
 
@@ -53,12 +52,6 @@ def run(cmd: str, cwd: Path, log: Path, slots, sleep=time.sleep, compiling=train
         return procs[0].wait()
 
 
-def train_holds(events: list, row: str) -> bool:
-    """True while the running train gates row and has not rejected it."""
-    marks = [i for i, e in enumerate(events) if e.get("event") in ("train_start", "train_end")]
-    if not marks or events[marks[-1]].get("event") != "train_start" or row not in events[marks[-1]].get("rows", []):
-        return False
-    return not any(e.get("event") == "reject" and e.get("row") == row for e in events[marks[-1]:])
 
 
 def changed(cwd: Path, base: str) -> list:
@@ -167,28 +160,16 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--slot", type=int, required=True)
     ap.add_argument("--name", required=True)
-    ap.add_argument("--front", action="store_true")
     ap.add_argument("--tests", nargs="*", default=[])
     a = ap.parse_args()
     slots = cargo_slots.CargoSlots(lambda pid, start: h.pid_alive(pid) and (not start or h.proc_start(pid) == start))
     try:
         finish(a.slot, a.name, a.tests, os.environ.get("FINISH_SCOPE", "crates"), slots)
-        if os.environ.get("FINISH_NO_SUBMIT") == "1":
-            print("GATES OK")
-            return 0
-        waited, row = 0, f"CLEAN-{a.name}"
-        while train_holds(h.read_events(), row):
-            if waited >= HOLD_WAIT:
-                raise NotSubmitted(f"row still in the running train after {waited}s")
-            time.sleep(120)
-            waited += 120
+        print("GATES OK")
+        return 0
     except NotSubmitted as e:
         print(f"NOT SUBMITTED {e}")
         return 1
-    r = subprocess.run([sys.executable, str(Path(h.__file__)), "clean-submit", "--slot", str(a.slot), "--name", a.name,
-                        *(["--front"] if a.front else [])])
-    print(f"SUBMIT {r.returncode}")
-    return r.returncode
 
 
 if __name__ == "__main__":

@@ -234,7 +234,7 @@ def request_lane(h, rel: str) -> str:
 
 # ---------------------------------------------------------------- the table
 LANDS = 90  # cooldown minutes for a fix landing through the train
-RED = ("REPEAT-TEST", "KNOWN-RED", "MAIN-RED", "TRAIN-DOWN", "TRAIN-ERROR", "TRAIN-ENV", "DESK-DOWN")
+RED = ("REPEAT-TEST", "KNOWN-RED", "MAIN-RED")
 HARNESS_FIX = Agent("harness-fix", cap_min=75, calls=80)
 TABLE = {
     "ORIGIN-BEHIND": Auto(push_origin, patience=3600),
@@ -242,31 +242,22 @@ TABLE = {
     "CACHE-BROKEN": Auto(fix_cache, patience=1800, budget_s=300),
     "STALE-CLAIMS": Auto(release_stale, patience=3600),
     "BREVITY-NOTES": Auto(archive_briefs, patience=6 * 3600),
-    "TRAIN-DOWN": Owned("fleet_beat.py (restarts the train detached)", patience=1800),
     "SUPPLY": Owned("the land train: builder supply returns as rows land", patience=6 * 3600),
     "OLD-QUEUE": Owned("the land train: the queue drains as rows land", patience=6 * 3600),
     "STACK-ORPHAN": Owned("the rebaser: rebases the held row onto main without the carried commits", patience=6 * 3600),
     "REPEAT-TEST": Agent("fix-test", slot=True, per_subject=True, cap_min=120, cooldown_min=LANDS),
     "KNOWN-RED": Agent("fix-test", slot=True, per_subject=True, cap_min=120, cooldown_min=LANDS),
     "MAIN-RED": Agent("main-red", slot=True, cap_min=120, cooldown_min=LANDS),
-    "STALL": Agent("train-red", covered_by=RED + ("LONG-BATCH", "REPEAT-RED")),
-    "LONG-BATCH": Agent("train-red", covered_by=RED + ("REPEAT-RED",)),
-    "REPEAT-RED": Agent("train-red", covered_by=RED),
     "REJECTS": Agent("rejects", calls=80),
     "REWORK": Agent("ruling", calls=60, cap_min=60),
     "REQUEST": Agent("request", slot=True, per_subject=True, cap_min=120, cooldown_min=LANDS),
-    "TRAIN-ENV": Agent("train-env", calls=80),
     "BREVITY": Agent("trim", model="sonnet", calls=60, cap_min=60),
-    "TRAIN-ERROR": HARNESS_FIX,
     "DISPATCH-ERROR": HARNESS_FIX,
     "BREVITY-ERROR": HARNESS_FIX,
     "REQUEST-ERROR": HARNESS_FIX,
     "BEAT-TIMEOUT": HARNESS_FIX,
-    "TRAIN-PID": Manager("stop this project's train once by its own pid; the next beat starts it with a pid file"),
-    "DESK-DOWN": Manager("the desk gives no verdict (desk_error reasons): bring back its ssh and toolchain; batches wait"),
     "LOST-WORK": Manager("sessions end with nothing landed and no reason: trace one task from claim to check to push to "
                          "landing (CYCLE.md Measure), find where its work is lost and fix that first"),
     "SCALING": Manager("the line is slower than its agents (CYCLE.md Measure): name the design cause and fix it or "
                        "bring the structural fix to the owner"),
-    "TRAIN-KILLABLE": Manager("restart the train with the quoted full path between batches (never mid-land)"),
 }

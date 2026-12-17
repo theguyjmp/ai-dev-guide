@@ -12,7 +12,7 @@ Replaces drive.py/supervise.py for the build phase. The builder OWNS its row (im
 exit.
 
 **Landing is the cycle in CYCLE.md, its one owner** (merge first, verify behind, release only from `verified`). The
-batch land train is retired: create `state/train.off` in every project.
+batch land train is deleted.
 
 ## Parts
 | Part | What it does |
