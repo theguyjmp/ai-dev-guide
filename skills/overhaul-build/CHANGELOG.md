@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## A trace event sent to another host: remote.emit_on, 2026-12-17
+RELEASE-harness-next step 86 (T7). `remote.emit_on(host, trace, ev)` appends a trace event to the trace file of an ssh
+`host_seam.Host` through its one writer: the host program ships tracelog and drivelock and runs `tracelog.emit` there,
+then prints one ack line. No retry; a send the host did not acknowledge (ssh down or dropped, a timeout, a failed emit,
+exit 0 without the ack) raises `HostError` with the new reason `HostRefusal.TRANSPORT`, naming the host and the file.
+`remote.ask` is the one synchronous host job runner (`fetch_log` uses it); `remote.reach` reads a host's ssh and python.
+
 ## Kind gains verified and note, 2026-12-17
 RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's
 verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old
