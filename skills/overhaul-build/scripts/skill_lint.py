@@ -469,10 +469,143 @@ def status_writes(root: Path, allow: Mapping[tuple[str, str], str] = STATUS_ALLO
                     for p, e in sorted(unused)]
 
 
+# The row-state checks (parallel-build-core section 2, RS1): the FUNCTIONS cell is the one store of a row's state.
+# A state.json `functions` record holds drive's stage only, read through stack.stage_of; a `proven` or `held` given
+# to a `status` key or keyword is written by stack.mark alone. Test and legacy trees are not product code.
+STATE_OWNERS = {f"{SHARED}/scripts/stack.py": frozenset({"stage_of", "mark"})}
+ROW_STATES = frozenset({"proven", "held"})
+_SKIP_DIRS = frozenset({"tests", "legacy", "__pycache__"})
+# (file, exact expression) -> why it is no row-state write; it only shrinks (RS1 or M5g, whichever lands second).
+STATE_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
+    (f"{SHARED}/scripts/drive.py", "{'status': 'proven' if r in proven else '', 'module': g.module}"):
+        "proven_footprint's local projection for land.footprint_rows; M5g deletes it",
+})
+
+
+def _is_fns_map(e: ast.AST, maps: set[str]) -> bool:
+    """A state.json `functions` map: x["functions"], x.get("functions"[, d]), (that or d), or a local bound to one."""
+    if isinstance(e, ast.Name):
+        return e.id in maps
+    if isinstance(e, ast.BoolOp):
+        return _is_fns_map(e.values[0], maps)
+    if isinstance(e, ast.Subscript):
+        return isinstance(e.slice, ast.Constant) and e.slice.value == "functions"
+    return isinstance(e, ast.Call) and isinstance(e.func, ast.Attribute) and e.func.attr == "get" and bool(e.args) \
+        and isinstance(e.args[0], ast.Constant) and e.args[0].value == "functions"
+
+
+def _is_record(e: ast.AST, maps: set[str], recs: set[str]) -> bool:
+    """One row's record: recs[k], recs.get(k[, d]), recs.setdefault(k, d), (that or d), or a local bound to one."""
+    if isinstance(e, ast.Name):
+        return e.id in recs
+    if isinstance(e, ast.BoolOp):
+        return _is_record(e.values[0], maps, recs)
+    if isinstance(e, ast.Subscript):
+        return _is_fns_map(e.value, maps)
+    return isinstance(e, ast.Call) and isinstance(e.func, ast.Attribute) and \
+        e.func.attr in ("get", "setdefault") and _is_fns_map(e.func.value, maps) and not _is_fns_map(e, maps)
+
+
+def _iter_binds(target: ast.AST, it: ast.AST, maps: set[str], recs: set[str]):
+    """(name, kind) a loop or comprehension target takes from a functions map: values() and items()' second."""
+    if not (isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) and _is_fns_map(it.func.value, maps)):
+        return
+    if it.func.attr == "values" and isinstance(target, ast.Name):
+        yield target.id, "rec"
+    elif it.func.attr == "items" and isinstance(target, ast.Tuple) and isinstance(target.elts[1], ast.Name):
+        yield target.elts[1].id, "rec"
+
+
+def _state_binds(nodes, maps: set[str], recs: set[str]):
+    for n in nodes:
+        for name, value in _binds(n):
+            yield name, "map" if _is_fns_map(value, maps) else "rec" if _is_record(value, maps, recs) else ""
+        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Tuple) and isinstance(n.value, ast.Tuple):
+            for t, v in zip(n.targets[0].elts, n.value.elts):
+                if isinstance(t, ast.Name):
+                    yield t.id, "map" if _is_fns_map(v, maps) else "rec" if _is_record(v, maps, recs) else ""
+        gens = n.generators if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) else \
+            [n] if isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)) else []
+        for g in gens:
+            yield from _iter_binds(g.target, g.iter, maps, recs)
+
+
+def _status_read(n: ast.AST, maps: set[str], recs: set[str]) -> bool:
+    if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load):
+        return isinstance(n.slice, ast.Constant) and n.slice.value == "status" and _is_record(n.value, maps, recs)
+    return isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and bool(n.args) \
+        and isinstance(n.args[0], ast.Constant) and n.args[0].value == "status" and _is_record(n.func.value, maps, recs)
+
+
+def _row_state(v: ast.AST | None) -> bool:
+    """A `proven` or `held` value: the literal, a PROVEN/HELD name (land.PROVEN, land_mod.HELD), or either arm."""
+    if isinstance(v, ast.IfExp):
+        return _row_state(v.body) or _row_state(v.orelse)
+    if isinstance(v, ast.Constant):
+        return v.value in ROW_STATES
+    name = v.attr if isinstance(v, ast.Attribute) else v.id if isinstance(v, ast.Name) else ""
+    return name in ("PROVEN", "HELD")
+
+
+def _status_writes(n: ast.AST):
+    if isinstance(n, ast.Dict):
+        yield from (v for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant) and k.value == "status")
+    elif isinstance(n, ast.Call):
+        yield from (k.value for k in n.keywords if k.arg == "status")
+    elif isinstance(n, ast.Assign):
+        yield from (n.value for t in n.targets if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
+                    and t.slice.value == "status")
+
+
+def _state_findings(scope: ast.AST, rel: str, owned: frozenset[str], outer=(frozenset(), frozenset())):
+    nodes = list(_own_nodes(scope))
+    maps, recs, grew = set(outer[0]), set(outer[1]), True
+    while grew:  # to a fixed point, as _walks: a local bound to a map or record, in any order
+        grew = False
+        for name, kind in _state_binds(nodes, maps, recs):
+            into = maps if kind == "map" else recs if kind == "rec" else None
+            if into is not None and name not in into:
+                into.add(name)
+                grew = True
+    mine = getattr(scope, "name", "") in owned
+    for n in sorted(nodes, key=lambda x: (getattr(x, "lineno", 0), getattr(x, "col_offset", 0))):
+        if not mine and _status_read(n, maps, recs):
+            yield Finding(rel, n.lineno, "record-read", f"{ast.unparse(n)}: a row's record is read through stack.stage_of")
+        for v in () if mine else _status_writes(n):
+            if _row_state(v):
+                yield Finding(rel, n.lineno, "state-write", f"{ast.unparse(n)}: a row's state is written by stack.mark")
+        if isinstance(n, _SCOPES):
+            yield from _state_findings(n, rel, owned, (frozenset(maps), frozenset(recs)))
+
+
+def row_state(root: Path, allow: Mapping[tuple[str, str], str] = STATE_ALLOW,
+              owners: Mapping[str, frozenset[str]] = STATE_OWNERS) -> list[Finding]:
+    """Every read of a state.json record's `status` outside stack.stage_of, and every `proven`/`held` given to a
+    `status` key or keyword outside stack.mark, in the .py files under root (test and legacy trees skipped); `allow`
+    by (file, exact expression), a stale entry itself a finding. Followed through locals (=, :=, tuple targets, for and
+    comprehension targets over values()/items()). Not seen: a map passed as a parameter or kept in an attribute."""
+    root, found, unused = Path(root), [], set(allow)
+    for f in sorted(p for p in root.rglob("*.py") if not _SKIP_DIRS & set(p.relative_to(root).parts[:-1])):
+        rel = f.relative_to(root).as_posix()
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as e:
+            found.append(Finding(rel, 0, "parse", str(e)))
+            continue
+        for x in _state_findings(tree, rel, owners.get(rel, frozenset())):
+            key = (rel, x.text.split(": a row's")[0])
+            if x.kind == "state-write" and key in unused:
+                unused.discard(key)
+            elif not (x.kind == "state-write" and key in allow):
+                found.append(x)
+    return found + [Finding(p, 0, "stale-allow", f"STATE_ALLOW entry ({p}, {e}) matches nothing: delete it")
+                    for p, e in sorted(unused)]
+
+
 def main():
     if sys.argv[1:2] == ["--code"]:
         root = Path(sys.argv[2])
-        bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root)]
+        bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root) + row_state(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")
