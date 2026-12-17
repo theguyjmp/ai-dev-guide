@@ -18,7 +18,8 @@ Every item has a stable id, `ItemId` (`repo:path:label`, `#n` added for the n-th
 label is `owner::name`, `Owner<Trait>::name` for a trait impl method, and INDEX lines show it, so each line carries
 its id with the repo key (`[index] repo` in overhaul.toml). Each item also has its span (`start` to `end`, a
 container's member bodies in `holes` left out) and `content_hash` over its owner and span, its own name masked:
-tags (spec/tags/) attach by id and re-attach by hash after a rename.
+tags (spec/tags/) attach by id and re-attach by hash after a rename. `show` returns one id's span and `callers` the
+items whose body names it (caller_map, one per tree): the logic behind codesearch.py's tools.
 
     py -3 index_api.py [repo]            write spec/index/*.md and spec/INDEX.md from the working tree
     py -3 index_api.py [repo] --check [--base REV]
@@ -639,13 +640,22 @@ def content_hash(item, text):
     return hashlib.sha256(f"{owner_label(item)}\n{' '.join(body.split())}".encode()).hexdigest()
 
 
-def line_of(item):
-    """`path:line  kind name(signature) -> ret  // first doc line`."""
+def signature(item):
+    """`pub kind label(params) -> ret`: the part of an INDEX line between its place and its doc, and what `show`
+    and `callers` print as an item's signature.
+
+    tags: signature, item, index, line, render, label, params, return, declaration, format
+    """
     vis = "pub " if item["vis"] else ""
     sig = item["sig"] if item["kind"] in ("fn", "method", "trait fn") else (item["sig"] or "")
     ret = f" -> {item['ret']}" if item["ret"] else ""
+    return f"{vis}{item['kind']} {label(item)}{sig}{ret}"
+
+
+def line_of(item):
+    """`path:line  kind name(signature) -> ret  // first doc line`."""
     doc = f"  // {item['doc']}" if item["doc"] else ""
-    return f"{item['path']}:{item['line']}  {vis}{item['kind']} {label(item)}{sig}{ret}{doc}"
+    return f"{item['path']}:{item['line']}  {signature(item)}{doc}"
 
 
 def items_of(path, text):
@@ -1047,6 +1057,85 @@ def find(repo, text, top=25):
     about 30 s on a large tree), so a line's tokens are those of its name, signature and first doc line."""
     entries = [(ln, set(words(m["rest"])), set(words(m["label"]))) for ln, m in index_lines(repo)]
     return rank(entries, text, top)
+
+
+# ---- show and callers: what codesearch serves for one id ----
+FIND_HINT = "search with `find` for the item's id"
+
+
+class UnknownItem(LookupError):
+    """An id that names no item of its repo's tree: the message names `find`, where ids come from."""
+
+
+class Unsupported(LookupError):
+    """A request this index cannot answer for the item's language (callers of a JS item: its body is not parsed)."""
+
+
+def _item(key, read, item_id):
+    """(item, text) of item_id in repo `key`, whose files read(path) returns ('' or KeyError: no such file)."""
+    if item_id.repo != key:
+        raise UnknownItem(f"{item_id} is not an id of repo {key!r}; {FIND_HINT}")
+    try:
+        text = read(item_id.path)
+    except (KeyError, FileNotFoundError):
+        text = ""
+    hit = next((it for it in items_of(item_id.path, text or "") if ItemId.of(key, it) == item_id), None)
+    if hit is None:
+        raise UnknownItem(f"unknown id {item_id}: no such item in {item_id.path}; {FIND_HINT}")
+    return hit, text
+
+
+def show(key, read, item_id):
+    """{id, path, line, kind, signature, doc, span} of item_id in repo `key`: its span only (a container's member
+    bodies left out), never the rest of its file. read(path) returns a file's text at the served ref.
+
+    tags: show, item, span, source, read, lookup, id, signature, doc, code
+    """
+    item, text = _item(key, read, item_id)
+    return {"id": str(item_id), "path": item["path"], "line": item["line"], "kind": item["kind"],
+            "signature": signature(item), "doc": item["doc"], "span": span(item, text)}
+
+
+def caller_map(key, index):
+    """{"items": {id: module}, "names": {identifier: [caller]}} of a repo's index ({module: [items]}): a caller is
+    {id, path, line, kind, signature, module}, an item whose body holds the identifier, in index order. JSON as is,
+    so codesearch keeps it per tree sha in .overhaul/callers.json.
+
+    tags: callers, references, usage, map, index, identifier, body, build, cache, graph
+    """
+    items, names = {}, {}
+    for module, its in index.items():
+        for it in its:
+            iid = str(ItemId.of(key, it))
+            items[iid] = module
+            row = {"id": iid, "path": it["path"], "line": it["line"], "kind": it["kind"],
+                   "signature": signature(it), "module": module}
+            for name in sorted(it["body"]):
+                names.setdefault(name, []).append(row)
+    return {"items": items, "names": names}
+
+
+def callers(item_id, maps):
+    """The items whose body names item_id's name, marked `via: "name"`: those of its module first, then the rest of
+    its repo, then each other repo of maps ([(key, caller_map)], in that order); the item itself left out. The
+    target's repo must be in maps. A JS item is Unsupported (its body is not parsed).
+
+    tags: callers, references, usage, who calls, call sites, search, name, module, repo, order
+    """
+    if EXTS.get(os.path.splitext(item_id.path)[1]) == "js":
+        raise Unsupported(f"callers of {item_id}: unsupported for JS items (their bodies are not parsed)")
+    own = dict(maps).get(item_id.repo)
+    module = (own or {}).get("items", {}).get(str(item_id))
+    if module is None:
+        raise UnknownItem(f"unknown id {item_id}: no such item in repo {item_id.repo!r}; {FIND_HINT}")
+    name = item_id.label.rsplit("::", 1)[-1]
+    groups = ([], [], [])
+    for key, cmap in maps:
+        for row in cmap["names"].get(name, []):
+            if row["id"] != str(item_id):
+                group = 2 if key != item_id.repo else 0 if row["module"] == module else 1
+                groups[group].append({**{k: v for k, v in row.items() if k != "module"}, "via": "name"})
+    return [row for g in groups for row in g]
 
 
 def base_key_problem(repo, base):
