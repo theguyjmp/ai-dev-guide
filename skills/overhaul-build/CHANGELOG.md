@@ -1,5 +1,14 @@
 # overhaul-build changelog
 
+## One trace writer and reader: tracelog.py, 2026-12-17
+tracelog.py owns a project's trace (RELEASE-harness-next section 3, T1): the frozen `TraceEvent`, its ten `Kind`s, `emit`
+(the one append to .overhaul/log.jsonl and fleet-train's state/events.jsonl) and `read` (old and new records as typed
+events). A refuse or held event without its rule and inputs is refused when it is built; `patch_id`
+(`diff_patch_id`, git's stable patch-id) ties a refusal to a later land of the same change. Driver.log, land.py's two
+lines, watchdog's event and verdict's line call `log_event`; fleet-train harness.event calls `emit`. Lines keep the
+keys their readers read, plus `ts` and the typed fields. skill_lint --code refuses any other append to either file
+(`trace_writers`). Not trace.py: the stdlib's `trace` wins that import where this folder is appended to sys.path.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new
