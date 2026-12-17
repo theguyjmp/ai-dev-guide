@@ -1,5 +1,5 @@
 """skill_lint.py's keep-check (skill-shared-code rulings 1-3, parallel-build-core M3a): over a skills folder it refuses
-every way to the shared code but the one bootstrap, a SKILL.md Requires: line that leaves out an imported shared
+every way to the shared code but the one bootstrap, any import the engine makes outside itself and the stdlib (M3b), a SKILL.md Requires: line that leaves out an imported shared
 module, and a partial install (the line printed); its allow-list only shrinks.
 
 Usage: py -3 tests/test_skill_lint.py"""
@@ -14,8 +14,8 @@ import skill_lint  # noqa: E402
 from testcheck import check, done  # noqa: E402
 
 SKILLS = SCRIPTS.parents[1]  # this checkout's skills folder, laid out as check_skills.py installs it
-CW_TEST = "overhaul-build/scripts/tests/test_codewatch.py"
-TODAY = frozenset({(CW_TEST, "sys.path.insert(0, str(self.dir))")})  # ALLOW when it landed, re-keyed by N40
+PLANTED = "x/scripts/planted.py"
+TODAY = frozenset()  # ALLOW when M3b landed: the last entry (test_codewatch.py's planted folder) is gone
 SHARED = skill_lint.SHARED  # the shared skill's folder name, from its one owner
 REQ = "Requires: the overhaul-build skill installed beside this one; scripts/ import its `fntable.py`."
 BOOT = 'sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))\n'
@@ -92,17 +92,63 @@ with tempfile.TemporaryDirectory() as d:
 with tempfile.TemporaryDirectory() as d:  # N40: ALLOW is keyed by (file, exact expression), never by file
     root = Path(d) / "skills"
     layout(root)
-    planted = root / CW_TEST
-    planted.parent.mkdir(parents=True)
-    allowed = (SKILLS / CW_TEST).read_text(encoding="utf-8")
-    planted.write_text(allowed + "sys.path.insert(0, str(Path.home()))\n", encoding="utf-8")
-    got = [f.text for f in skill_lint.keep_check(root) if f.path == CW_TEST]
-    check("a second path write in test_codewatch.py fails; its allowed one passes",
-          got == ["sys.path.insert(0, str(Path.home()))"], got)
-    planted.write_text(allowed + "sys.path.insert(0, str(self.dir))\n", encoding="utf-8")
-    got = [f.text for f in skill_lint.keep_check(root) if f.path == CW_TEST]
+    planted = root / PLANTED
+    planted.write_text(HEAD + "sys.path.insert(0, str(Path.home()))\n", encoding="utf-8")
+    real = skill_lint.ALLOW
+    skill_lint.ALLOW = real | {(PLANTED, "sys.path.insert(0, str(Path.home()))")}
+    got = [f.text for f in skill_lint.keep_check(root) if f.path == PLANTED]
+    check("an allowed (file, expression) passes", got == [], got)
+    planted.write_text(HEAD + "sys.path.insert(0, str(Path.home()))\nsys.path.insert(0, str(Path.cwd()))\n", encoding="utf-8")
+    got = [f.text for f in skill_lint.keep_check(root) if f.path == PLANTED]
+    check("a second path write in an allowed file fails", got == ["sys.path.insert(0, str(Path.cwd()))"], got)
+    planted.write_text(HEAD + "sys.path.insert(0, str(Path.home()))\nsys.path.insert(0, str(Path.home()))\n", encoding="utf-8")
+    got = [f.text for f in skill_lint.keep_check(root) if f.path == PLANTED]
     check("an allowed expression written a second time fails: an entry absorbs one write",
-          got == ["sys.path.insert(0, str(self.dir))"], got)
+          got == ["sys.path.insert(0, str(Path.home()))"], got)
+    skill_lint.ALLOW = real
+
+DIRECTION = {  # M3b: planted engine files -> whether the direction rule refuses them
+    "ok_stdlib.py": ("import os, json\nfrom pathlib import Path\nimport importlib\nimportlib.import_module('json')\n", False),
+    "ok_sibling.py": ("import fntable\nfrom land import x\nimport importlib\nimportlib.import_module('plan_validate')\n", False),
+    "ok_remote.py": ("import remote\n", False),  # fleet-train holds a remote.py too: the engine's own resolves
+    "ok_load_sibling.py": ("import importlib.util\nHERE = __import__('pathlib').Path(__file__).resolve().parent\n"
+                           "importlib.util.spec_from_file_location('m', HERE / 'fntable.py')\n", False),
+    "ok_third_party.py": ("try:\n    import psutil\nexcept ImportError:\n    psutil = None\n", False),
+    "bad_harness.py": ("import harness\n", True),
+    "bad_from_harness.py": ("from harness import run\n", True),
+    "bad_fleet.py": ("import desk_lease\n", True),
+    "bad_fleet_from.py": ("from rules_gate import read_arch\n", True),
+    "bad_importlib.py": ("import importlib\nimportlib.import_module('desk_lease')\n", True),
+    "bad_dunder.py": ("__import__('harness')\n", True),
+    "bad_dynamic.py": ("import importlib\ndef f(n):\n    return importlib.import_module(n)\n", True),
+    "bad_loader_path.py": ("import importlib.util\nP = __import__('pathlib').Path(__file__).resolve().parents[2] / 'fleet-train' / 'scripts' / 'desk_lease.py'\n"
+                           "importlib.util.spec_from_file_location('d', P)\n", True),
+    "bad_loader_var.py": ("import importlib.util\ndef f(p):\n    return importlib.util.spec_from_file_location('d', p)\n", True),
+    "tests/bad_in_tests.py": ("import harness\n", True),
+}
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d) / "skills"
+    layout(root)
+    (root / "fleet-train" / "scripts").mkdir(parents=True)
+    (root / "fleet-train" / "SKILL.md").write_text("# fleet-train\n", encoding="utf-8")
+    for name in ("desk_lease.py", "remote.py", "rules_gate.py"):
+        (root / "fleet-train" / "scripts" / name).write_text("", encoding="utf-8")
+    (root / SHARED / "scripts" / "remote.py").write_text("", encoding="utf-8")
+    (root / SHARED / "scripts" / "tests").mkdir()
+    for name, (text, _) in DIRECTION.items():
+        (root / SHARED / "scripts" / name).write_text(text, encoding="utf-8")
+    bad = {f.path.split("/", 2)[-1] for f in skill_lint.keep_check(root) if f.kind == "direction"}
+    want = {n for n, (_, refused) in DIRECTION.items() if refused}
+    check("an engine import of the harness, a fleet-train module (name, from or importlib) or an unresolvable load is refused",
+          bad == want, {"wrong": bad ^ want})
+    check("an engine import of the stdlib, a sibling (remote.py included), a sibling load or an installed package passes",
+          not bad & {n for n in DIRECTION if n.startswith("ok_")}, bad)
+    line = [f for f in skill_lint.keep_check(root) if f.path.endswith("bad_harness.py")]
+    check("the finding names the file, the line and the import", len(line) == 1 and line[0].line == 1
+          and "import harness" in str(line[0]), [str(f) for f in line])
+    (root / "fleet-train" / "scripts" / "uses_harness.py").write_text("import harness\n", encoding="utf-8")
+    check("a skill other than the engine may import what it needs: the rule binds overhaul-build only",
+          not [f for f in skill_lint.keep_check(root) if f.kind == "direction" and f.path.startswith("fleet-train")])
 
 check("the allow-list only shrinks: every entry was there when it landed", skill_lint.ALLOW <= TODAY, skill_lint.ALLOW - TODAY)
 req = skill_lint.requires(SKILLS / "devping")
