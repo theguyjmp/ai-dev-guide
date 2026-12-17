@@ -108,7 +108,7 @@ class TestOneBuildHost(RemoteToy):
     SECOND = "\n[[harness.hosts]]\nname = \"w2\"\nhost = \"w2.lan\"\nrepo = \"E:/r.git\"\n"
 
     def refusals(self, repo: Path) -> list:
-        return [e for e in tracelog.read(repo / ".overhaul" / "log.jsonl") if e.kind is tracelog.Kind.REFUSE]
+        return [e for e in tracelog.read(repo / ".overhaul" / "log.jsonl").events if e.kind is tracelog.Kind.REFUSE]
 
     def test_two_ssh_build_hosts_refuse_drive_start_with_a_typed_reason_and_a_trace_event(self):
         repo = self.make_remote()
@@ -497,6 +497,48 @@ class TestHosts(unittest.TestCase):
         self.assertEqual((h.probed(facts).lanes, h.probed(facts).desktops), (2, 1))
         roomy = host_seam.HostFacts("desk2", "win32", "C:\\", {"C:\\": int(100e9)}, 1, {})
         self.assertEqual(h.probed(roomy).lanes, 4)  # the probe's 13 lanes never lift the configured cap
+
+
+class TestEmitOn(unittest.TestCase):
+    """T7: a trace event sent to another host's trace file through the host transport (the fake ssh runs it here)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="remote-emit-")).resolve()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+        put(self.root / "fake_ssh.py", FAKE_SSH)
+        self.py = Path(sys.executable).as_posix()
+        self.trace = (self.root / "state-home" / "state" / "events.jsonl").as_posix()
+        self.ev = tracelog.typed(tracelog.Kind.NOTE, "note", 1765000000.0, text="laptop line", host="laptop")
+
+    def host(self, python=None) -> host_seam.Host:
+        return host_seam.host_of({"name": "state", "host": "state-host", "ssh": [self.py, str(self.root / "fake_ssh.py")],
+                                  "python": python or [self.py]})
+
+    def test_event_reaches_the_hosts_trace_once(self):
+        remote.emit_on(self.host(), self.trace, self.ev)
+        lines = Path(self.trace).read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(x) for x in lines], [self.ev.record()])
+        self.assertEqual([e.kind for e in tracelog.read(self.trace).events], [tracelog.Kind.NOTE])
+
+    def test_record_round_trips_through_parse(self):
+        back = tracelog.parse(json.dumps(self.ev.record()))
+        self.assertEqual((back.kind, back.record()), (tracelog.Kind.NOTE, self.ev.record()))
+
+    def test_dropped_transport_refuses_with_its_reason(self):
+        (self.root / "ssh_down").touch()
+        with self.assertRaises(host_seam.HostError) as c:
+            remote.emit_on(self.host(), self.trace, self.ev)
+        self.assertIs(c.exception.reason, host_seam.HostRefusal.TRANSPORT)
+        self.assertEqual(c.exception.inputs, ("state", self.trace))
+        self.assertIn("ssh exit 255", str(c.exception))
+        self.assertFalse(Path(self.trace).exists())
+
+    def test_exit_zero_without_the_ack_refuses(self):
+        with self.assertRaises(host_seam.HostError) as c:  # a host python that reads nothing and exits 0
+            remote.emit_on(self.host(python=[self.py, "-c", "pass"]), self.trace, self.ev)
+        self.assertIs(c.exception.reason, host_seam.HostRefusal.TRANSPORT)
+        self.assertIn("no ack", str(c.exception))
+        self.assertFalse(Path(self.trace).exists())
 
 
 if __name__ == "__main__":
