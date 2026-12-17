@@ -644,12 +644,7 @@ def fill(template, **values):
 
 def kill_tree(proc):
     """Kill a shell command and its children (cargo under cmd.exe), by PID."""
-    drivelock.kill_pid(proc.pid)  # the one process-tree killer
-    proc.kill()
-    try:
-        proc.wait(timeout=15)
-    except subprocess.TimeoutExpired:
-        pass
+    drivelock.kill_tree(proc)  # the one process-tree killer
 
 
 def run(cmd, cwd, out_path, timeout, level=priority.NORMAL, label=""):
