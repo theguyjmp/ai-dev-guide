@@ -124,6 +124,25 @@ WORKSPACE = {"Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "cra
              "crates/kit/src/lib.rs": "//! kit\n"}
 
 
+class GitSettings(Base):
+    """git's two settings (M6-rules_gate: the harness's git, folded in): `check` raises on a failed call; `env` is
+    the child's environment."""
+
+    def test_check_off_returns_the_failure(self):
+        r = self.repo({"a.txt": "a\n"})
+        self.assertNotEqual(g.git(r, "rev-parse", "--verify", "no-such-rev").returncode, 0)
+
+    def test_check_on_raises(self):
+        r = self.repo({"a.txt": "a\n"})
+        with self.assertRaises(subprocess.CalledProcessError):
+            g.git(r, "rev-parse", "--verify", "no-such-rev", check=True)
+
+    def test_env_reaches_git(self):
+        r = self.repo({"a.txt": "a\n"})
+        env = {**os.environ, "GIT_AUTHOR_NAME": "Env Setting", "GIT_AUTHOR_EMAIL": "e@x"}
+        self.assertTrue(g.git(r, "var", "GIT_AUTHOR_IDENT", env=env).stdout.startswith("Env Setting <e@x>"))
+
+
 class TestCode(Base):
     """Test code by the tree, never by a hand list: out-of-line #[cfg(test)] modules, crates only dev-dependencies use."""
 
@@ -133,6 +152,12 @@ class TestCode(Base):
                         "crates/a/src/fixture.rs": "mod deep;\n" + EXPECT, "crates/a/src/fixture/deep.rs": EXPECT,
                         "crates/a/benches/b.rs": EXPECT})
         self.assertEqual(self.problems(r), [])
+
+    def test_decls_are_rust_src_mod_items(self):
+        """`mod x;` declarations only, each marked under `#[cfg(test)]` (an inline `mod y {}` is no declaration)."""
+        r = self.repo({"crates/a/src/lib.rs": "#[cfg(test)]\nmod x;\n#[cfg(test)]\nmod y {\n}\n#[cfg(unix)]\nmod z;\n"
+                                              "pub(crate) mod w;\n"})
+        self.assertEqual(rl.RustModules(r).decls("crates/a/src/lib.rs"), {"x": [True], "z": [False], "w": [False]})
 
     def test_the_same_module_without_cfg_test_is_product(self):
         r = self.repo({"crates/a/src/lib.rs": CLEAN_RS})

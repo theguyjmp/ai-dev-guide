@@ -132,9 +132,10 @@ def toml_table(toml_text: str | None, name: str) -> dict:
         return {}
 
 
-def git(cwd, *args) -> subprocess.CompletedProcess:
+def git(cwd, *args, check=False, env=None) -> subprocess.CompletedProcess:
+    """One git call. `check`: raise CalledProcessError on a failure; `env`: the child's environment (default ours)."""
     return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
+                          errors="replace", check=check, env=env)
 
 
 def git_out(cwd, *args, ok=(0,)) -> str:

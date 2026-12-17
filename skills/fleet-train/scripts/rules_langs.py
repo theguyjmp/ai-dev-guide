@@ -159,14 +159,11 @@ class RustModules:
                 test = {k for a, b in rs.cfg_test_spans(toks) for k in range(a, b + 1)}
                 for i in range(len(toks) - 6):  # `#[cfg(test)] [pub(..)] mod x;`, rust_src's attribute match
                     if [t for _, t, _ in toks[i:i + 6]] == ["#", "[", "cfg", "(", "test", ")"]:
-                        j = i + 7
-                        while j < len(toks) and toks[j][1] not in ("{", ";"):
-                            j += 1
+                        j = next((k for k in range(i + 7, len(toks)) if toks[k][1] in ("{", ";")), len(toks))
                         if j < len(toks) and toks[j][1] == ";" and toks[j - 2][1] == "mod":
                             test.add(j - 2)
-                for i in range(len(toks) - 2):
-                    if toks[i][1] == "mod" and toks[i + 1][0] == "ident" and toks[i + 2][1] == ";":
-                        out.setdefault(toks[i + 1][1], []).append(i in test)
+                for i, name, _ in (m for m in rs.mod_items(toks) if m[2] == "decl"):  # rust_src's one `mod` reader
+                    out.setdefault(name, []).append(i in test)
             self._mods[rel] = out
         return self._mods[rel]
 
