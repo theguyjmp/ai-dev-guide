@@ -1,6 +1,7 @@
 """watchdog.py: the 5-minute invariants; each breach writes a `watchdog` event and acts or alerts."""
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -36,6 +37,19 @@ class Dog(unittest.TestCase):
                 f.write(json.dumps({"t": iso(ts), "fn": None, "event": event, "detail": detail}) + "\n")
 
     def state(self, **st) -> None:
+        """state.json as given, a record's proven or held moved to its row's FUNCTIONS cell (RS1: the cell is the
+        row's state, the record keeps drive's stage), the plan written from the records when there is none."""
+        recs = st.get("functions") or {}
+        cells = {i: r["status"] for i, r in recs.items() if r.get("status") in ("proven", "held")}
+        if cells:
+            fp = self.repo / "spec" / "FUNCTIONS.md"
+            if not fp.exists():
+                self.plan({1: list(recs)})
+            text = fp.read_text(encoding="utf-8")
+            for fid, cell in cells.items():
+                text = re.sub(rf"^(\| {re.escape(fid)} \|.*\| )planned( \|)$", rf"\g<1>{cell}\2", text, flags=re.M)
+            fp.write_text(text, encoding="utf-8")
+            st = {**st, "functions": {i: {**r, "status": "planned"} if i in cells else r for i, r in recs.items()}}
         (self.ov / "state.json").write_text(json.dumps(st), encoding="utf-8")
 
     def watchdog_events(self) -> list[str]:
