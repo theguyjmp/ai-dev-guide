@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## stack.mark, the one status writer, settles the table it writes, 2026-12-17
+stack.py gains the pure row-state rule (parallel-build PB18, first commit): `mark` writes status cells through
+fntable.set_cell, proving only the ids whose deps are proven or proven with them (a chain proves together), and
+settles the whole table in the same text; `settle` demotes a proven row with a keyed stub to planned and one with a
+dep not proven, `needs: stub` deps included (N2), to held DEPS, its dependants following; `ready_held` is which held
+rows a gate runs, transitively. anchors.HeldWhy gains DEPS. skill_lint.status_writes refuses a status set_cell
+outside `mark`; land's `set_status` and fleet-train's `mark_proven` are allow-listed until their steps move them.
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the
