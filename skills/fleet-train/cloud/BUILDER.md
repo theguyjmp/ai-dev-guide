@@ -23,7 +23,7 @@ Every Bash call: `cd <repo root> && source /opt/harness/env.sh && ...` (the shel
    type, enum, trait, const, static) find an existing owner with
    `python3 /tmp/harness-qa/index_api.py --find "<purpose words>"` (ranked index lines; never a raw grep). A public
    name another module already declares, or a function grown into a copy of a sibling, is refused at land.
-   Tag every public function you write with at least 8 search tags (what it does, domain, algorithm, inputs and outputs, synonyms) from the shared vocabulary; the format is in the project's tag-format doc, notes/tags-format.md (the rule: notes/plans/ALL-AT-ONCE.md).
+   Tag every public function you write with at least 8 search tags (what it does, domain, algorithm, inputs and outputs, synonyms) from the shared vocabulary; the format is the overhaul-build skill's references/tags.md (the one doc; the push check runs its tags.py).
 5. **Done** = the row's acceptance tests pass: `cargo test -q --test <stem> -- --exact <test_name>` for each test in
    `tests` (add `--release` if a debug run takes over 3 min). Then strict clippy for each crate you touched:
    `cargo clippy -q -p <crate> --all-targets -- -D warnings -D clippy::too_many_lines -D clippy::unwrap_used -D clippy::cognitive_complexity`.
