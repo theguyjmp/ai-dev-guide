@@ -102,14 +102,6 @@ class NoWindow(unittest.TestCase):
             h.sh(["git", "--version"])
         self.assertEqual(P.call_args.kwargs["creationflags"], h.NO_WINDOW)
 
-    def test_reexec_uses_the_project_wrapper_when_present(self):
-        wrap = Path(h.__file__).with_name("run_train.py")
-        self.assertFalse(wrap.exists())
-        self.assertEqual(h.reexec_argv()[-3:], [h.__file__, "train", "--loop"][-3:])
-        with mock.patch.object(Path, "exists", lambda self: self.name == "run_train.py"):
-            argv = h.reexec_argv()
-        self.assertTrue(argv[2].endswith("run_train.py") and argv[-2:] == ["train", "--loop"])
-
 
 if __name__ == "__main__":
     unittest.main()

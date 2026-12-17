@@ -54,10 +54,6 @@
   "cloud.py": {
    "comment_share": 0.301
   },
-  "fleet_beat.py": {
-   "comment_share": 0.234,
-   "dated_comments": 1
-  },
   "harness.py": {
    "comment_share": 0.248
   }

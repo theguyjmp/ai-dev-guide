@@ -1,7 +1,7 @@
-"""Desk offload (any runner but cargo): with [desk] host in harness.toml every test run of the train goes to the desk
-(the gate's unit, full and quick, the main unit baseline, unit_flaky reruns, acceptance, probe, run_alone) and none runs
-here; no desk verdict raises desk.Unavailable and the train defers; the desk side runs each op here, never over ssh;
-env beats harness.toml beats the defaults; pick_run never starts while the train holds the desk. No network.
+"""Desk offload (any runner but cargo): with [desk] host in harness.toml every test run of the gate goes to the desk
+(the gate's unit, full and quick, the main unit baseline, unit_flaky reruns, acceptance, run_alone) and none runs
+here; no desk verdict raises desk.Unavailable; the desk side runs each op here, never over ssh;
+env beats harness.toml beats the defaults. No network.
 
   py -3 tests/test_desk_offload.py
 """
@@ -95,13 +95,6 @@ def test_every_path_offloads():
     check("quick gate: a red unit stays red, from the desk", not ok and fails == ["unit"] and "other one" in log
           and [o for o, _ in OPS] == ["cmd", "cmd"] and not LOCAL, OPS)
     setup()
-    real_build, h.build_train = h.build_train, (lambda half, rows: (list(half), []))
-    REPLIES.extend([{"fails": [T[0]]}, {"fails": []}, {"fails": [T[0]]}])
-    qs = [{"row": f"R{i}", "sha": f"s{i}"} for i in range(4)]
-    bad = h.probe_culprit(qs, {}, [T[0]])
-    h.build_train = real_build
-    check("probe bisect runs on the desk", bad == qs[1] and {o for o, _ in OPS} == {"tests"} and not LOCAL, bad, OPS)
-    setup()
     REPLIES.append({"red": {T[2]: "tail"}})
     red, _ = quarantine.main_baseline(h, T[:3])
     check("run_alone (quarantine's main baseline) on the desk", red == {T[2]: "tail"} and OPS[0][0] == "alone"
@@ -122,11 +115,6 @@ def test_no_verdict_defers():
     check("desk down: Unavailable, never a pass or a local run", raised and not LOCAL)
     check("the HELD mark is gone and the error is an event", not (h.ST / desk.HELD).exists()
           and any(json.loads(x)["event"] == "desk_error" for x in (h.ST / "events.jsonl").read_text().splitlines()))
-    real, h.train_once = h.train_once, down
-    h.cmd_train(SimpleNamespace(loop=False))
-    h.train_once = real
-    last = json.loads((h.ST / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    check("the train defers the batch (desk_deferred, not train_error)", last["event"] == "desk_deferred", last)
 
 
 def test_transport():
@@ -161,15 +149,6 @@ def test_transport():
     except desk.Unavailable:
         raised = True
     check("late: stopped on the desk and no verdict", raised and any("stop.cmd r-late" in c for c in said), said)
-    h.proc_start = lambda pid: "start"
-    h.save(desk.HELD, {"pid": os.getpid(), "rid": "tests-x"})
-    try:
-        desk.pick_run(h, SHA, T)
-        raised = ""
-    except h.NoVerdict as e:
-        raised = str(e)
-    (h.ST / desk.HELD).unlink()
-    check("pick_run waits while the train holds the desk", "holds the desk" in raised, raised)
 
 
 def test_desk_side():

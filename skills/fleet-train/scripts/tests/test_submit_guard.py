@@ -1,13 +1,14 @@
-"""A submit never silently replaces another lane's queued packet. Pilot: slot 1 queued a fix row; slot 2 clean-submitted
+"""A queueing never silently replaces another lane's queued packet. Pilot: slot 1 queued a fix row; slot 2 queued
 an unrelated sha for the same row (a merge of main into its own branch), which replaced the queue entry and moved h/<row>,
-dropping a gated packet. The resubmit is refused, naming the queued sha and slot, unless it contains the queued sha (a
-restack's requeue-in-place merges it), the same slot queued it, or --replace. Temp repo and state only.
+dropping a gated packet. The requeue (queue_clean, queue_sha: cloud.py's calls) is refused, naming the queued sha and
+slot, unless it contains the queued sha (a restack's requeue-in-place merges it), the same slot queued it, or --replace.
+Temp repo and state only.
 
   py -3 tests/test_submit_guard.py
 """
 from __future__ import annotations
 
-import argparse, os, subprocess, sys, tempfile
+import os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
@@ -71,8 +72,7 @@ with tempfile.TemporaryDirectory() as d:
         g(repo, "branch", "-f", f"h/{r}", gated)
 
     def clean(slot, sha, replace=False):
-        g(wt, "checkout", "-q", "--detach", sha)
-        return run(h.cmd_clean_submit, argparse.Namespace(slot=slot, name="fix1", front=False, absorbs="", replace=replace))
+        return run(lambda ns: h.queue_clean("fix1", sha, slot, replace=replace), None)
 
     def queued(r=row):
         return [(q["sha"], q["slot"]) for q in h.load("queue.json", []) if q["row"] == r]
@@ -90,11 +90,6 @@ with tempfile.TemporaryDirectory() as d:
     setup()
     msg = clean(2, unrelated, replace=True)
     check("--replace drops the queued packet on purpose", msg is None and queued() == [(unrelated, 2)], msg)
-    setup(r="R1")  # the builder submit path shares the rule
-    h.save("claims.json", {"2": {"row": "R1", "ts": 1}})
-    g(wt, "checkout", "-q", "--detach", unrelated)
-    msg = run(h.cmd_submit, argparse.Namespace(slot=2, row="R1", replace=False))
-    check("builder submit: another slot's queued sha is refused too", bool(msg) and gated[:12] in msg and queued("R1") == [(gated, 1)], msg)
     setup()
     before = queued()
     msg = run(lambda ns: h.queue_clean(row[len("CLEAN-"):], unrelated, 0), None)
