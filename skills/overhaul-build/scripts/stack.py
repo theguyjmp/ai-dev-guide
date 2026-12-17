@@ -39,6 +39,25 @@ LANDED = (land.PROVEN, land.HELD)  # a landed row: `held` is landed (never rebui
 RESET = "stack_reset"
 
 
+class Stage(StrEnum):
+    """drive's workflow stage of a row: all a state.json `functions` record keeps of it (RS1). The row's state
+    (planned, held, proven) is its FUNCTIONS cell, read through fntable; a record never says proven or held."""
+    PLANNED = "planned"
+    BUILDING = "building"
+    REVIEW = "review"
+    LANDING = "landing"
+    NEEDS_PLAN = "needs-plan"
+
+
+def stage_of(rec: Mapping | None) -> Stage:
+    """The one reader of a record's stage (drive, and verdict, watchdog and supervise without a Drive). A record
+    older code wrote `proven` or `held`, or any other value, loads as planned: only the cell says proven or held."""
+    try:
+        return Stage((rec or {}).get("status") or Stage.PLANNED)
+    except ValueError:
+        return Stage.PLANNED
+
+
 class DepState(StrEnum):
     """What a row may make of one of its deps. `held` is landed but never proven (J1). A deferred dep is `planned`:
     `deferred` is a row's own cell, never a dep state (plan_validate refuses a live row with a deferred dep)."""
@@ -331,9 +350,9 @@ def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = Ma
 
 
 def drive_state(drv, dep: str) -> DepState:
-    """Drive's adapter for one dep: its state record's status, `landing` (reviewed, waiting to land) as reviewed."""
-    st = drv.st["functions"].get(dep, {}).get("status")
-    return dep_state(st, st == "landing")
+    """Drive's adapter for one dep: its state (the cell's proven or held, else its stage), stage `landing`
+    (reviewed, waiting to land) as reviewed."""
+    return dep_state(drv.state(dep), drv.stage(dep) is Stage.LANDING)
 
 
 def drive_deps(drv, f) -> dict[str, DepState]:
@@ -450,16 +469,22 @@ def reset(drv, fid: str, dep: str, why: str) -> None:
     drv.verify_meta.pop(fid, None)
     if fid in drv.land_queue:
         drv.land_queue.remove(fid)
-    was = rec.get("status")
+    was = drv.state(fid)
     rec.pop("stacked_on", None)
     drv.set(fid, status="planned", host=None)
     drv.log(fid, RESET, f"dep {dep} {why}; was {was}, back to planned, attempt not counted")
     drv.say(f"{fid} stack reset: dep {dep} {why}")
 
 
+def merged(drv, sha: str) -> bool:
+    """Is a stacked-on dep's merged sha on main: the dep landed the branch the row built on."""
+    return _git(drv.repo, "merge-base", "--is-ancestor", sha, drv.main).returncode == 0
+
+
 def check(drv) -> bool:
-    """Reset every in-flight row whose stacked-on dep left `landing` other than by landing (land failed, a conflict
-    pass, a rebuild, parked). Repeats so a reset reaches rows stacked on the reset row. True if any was reset."""
+    """Reset every in-flight row whose stacked-on dep left stage `landing` other than by landing the sha it merged
+    (land failed, a conflict pass, a rebuild, parked). A dep that landed (proven, held or NO_PROOF_TEST) never resets
+    it. Repeats so a reset reaches rows stacked on the reset row. True if any was reset."""
     if drv.stack_mode is StackMode.OFF:
         return False
     recs, any_reset = drv.st["functions"], False
@@ -467,12 +492,11 @@ def check(drv) -> bool:
         hit = None
         for fid, rec in recs.items():
             on = bases(rec)
-            if not on or rec.get("status") in ("planned", "needs-plan", *LANDED):
+            if not on or stage_of(rec) in (Stage.PLANNED, Stage.NEEDS_PLAN):
                 continue
             for b in on:
-                st = recs.get(b.dep, {}).get("status")
-                if st not in ("landing", *LANDED):
-                    hit = (fid, b.dep, f"is {st}" if st else "is gone")
+                if b.dep not in recs or stage_of(recs[b.dep]) is not Stage.LANDING and not merged(drv, b.sha):
+                    hit = (fid, b.dep, f"is {drv.state(b.dep)}" if b.dep in recs else "is gone")
                     break
             if hit:
                 break
@@ -483,17 +507,18 @@ def check(drv) -> bool:
 
 
 def landable(drv, fid: str) -> bool:
-    """A queued row lands only after every dep it stacked on is proven with the sha it merged. A dep that landed a
-    different branch resets the row. Once checked, stacked_on is kept only as `stacked` (the deps' names)."""
+    """A queued row lands only after every dep it stacked on left stage `landing` with the sha it merged on main (the
+    dep's proof is not waited for: PB18 lands the row held DEPS). A dep that landed a different branch resets the
+    row. Once checked, stacked_on is kept only as `stacked` (the deps' names)."""
     rec = drv.st["functions"].get(fid, {})
     on = bases(rec)
     if not on:
         return True
     recs = drv.st["functions"]
-    if any(recs.get(b.dep, {}).get("status") not in LANDED for b in on):  # a held dep ends the wait (judge4 P2-2)
+    if any(stage_of(recs.get(b.dep)) is Stage.LANDING for b in on):
         return False
     for b in on:
-        if _git(drv.repo, "merge-base", "--is-ancestor", b.sha, drv.main).returncode != 0:
+        if not merged(drv, b.sha):
             reset(drv, fid, b.dep, f"landed a branch other than {b.sha[:12]}")
             return False
     rec.pop("stacked_on", None)
@@ -505,7 +530,7 @@ def landed(drv, dep: str) -> None:
     """dep landed: each queued row stacked on it merges the new main (no rebuild), so its branch is main + its own
     work again. A conflict is left for land.py to meet (a conflict-fix pass)."""
     for fid, rec in drv.st["functions"].items():
-        if rec.get("status") != "landing" or fid in drv.jobs or dep not in {b.dep for b in bases(rec)}:
+        if stage_of(rec) is not Stage.LANDING or fid in drv.jobs or dep not in {b.dep for b in bases(rec)}:
             continue
         wt = drv.ov / "wt" / fid
         if not (wt / ".git").exists():

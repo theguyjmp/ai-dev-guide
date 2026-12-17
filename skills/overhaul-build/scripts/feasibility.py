@@ -432,8 +432,8 @@ class Gate:
 
     def wanted(self, f) -> bool:
         rec = self.d.st["functions"].get(f.id) or {}
-        return bool(self.cmd) and not rec.get("attempts") and not rec.get("resume") and rec.get(
-            "status") == "planned" and rec.get("feasible") != self.key(f)
+        return bool(self.cmd) and not rec.get("attempts") and not rec.get("resume") and self.d.idle(f.id) \
+            and rec.get("feasible") != self.key(f)
 
     def key(self, f) -> str:
         return row_key(self.d.row_table(f), self.dm.module_section(self.d.arch, f.module))
@@ -443,7 +443,7 @@ class Gate:
         section = dm.module_section(d.arch, f.module)
         paths, unit = d.allowed_lists(f)
         accept = list(dict.fromkeys(anchors.test_file(a) for a in f.acceptance))
-        plan = {g.id: (g.module, (d.st["functions"].get(g.id) or {}).get("status", g.status), g.entry)
+        plan = {g.id: (g.module, d.state(g.id), g.entry)
                 for g in d.order}
         return Row(f.id, f.module, list(f.deps), d.row_table(f), d.acceptance_text(f), section, paths,
                    dm.module_paths(section, f.module), d.dep_paths([f.module]), tuple(d.protected), unit,

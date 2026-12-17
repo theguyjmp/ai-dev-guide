@@ -98,6 +98,12 @@ INVARIANTS = (
 )
 
 
+
+def stage_of(rec) -> str:
+    """A record's drive stage through stack.stage_of, the one reader (imported here: stack loads land, heavy)."""
+    import stack  # noqa: PLC0415
+    return stack.stage_of(rec)
+
 def parse_t(text: str) -> float:
     try:
         return datetime.fromisoformat(str(text)).timestamp()
@@ -172,6 +178,10 @@ class Watchdog:
 
     def harness(self) -> dict:
         return self.conf.get("harness") or {}
+
+    def proven(self) -> set[str]:
+        """The rows whose FUNCTIONS cell is proven (RS1: the cell is the row's state, never state.json)."""
+        return {f.id for f in self.plan_rows() if f.status == "proven"}
 
     def plan_rows(self) -> list:
         """The plan's active (not deferred) rows from its FUNCTIONS.md; [] when unreadable."""
@@ -250,7 +260,7 @@ class Watchdog:
 
     def no_land(self, now, evs, st):
         landing = [f for f, r in (st.get("functions") or {}).items() if isinstance(r, dict)
-                   and r.get("status") == "landing"]
+                   and stage_of(r) == "landing"]
         if not landing:
             return None
         last = last_ts(evs, lambda e: e["event"] == "land_ok")
@@ -328,7 +338,7 @@ class Watchdog:
                                     and str(e.get("detail", "")).startswith(f"audit-phase-{n}")))
             ids_set = set(ids)
             lands = [e["ts"] for e in evs if e["event"] == "land_ok" and e.get("fn") in ids_set]
-            if all((recs.get(i) or {}).get("status") == "proven" for i in ids):
+            if set(ids) <= self.proven():
                 ended = max(lands, default=tail0)
                 if not started and not (audited and audited >= ended) and now - ended >= AUDIT_DUE_S:
                     due.append((n, f"phase {n} all proven {(now - ended) / 60:.0f} min ago, no audit"))
@@ -347,8 +357,7 @@ class Watchdog:
         every = int(har.get("arch_audit_every_lands", 25) or 0)
         first = mem.setdefault("first", {})
         sw = st.get("arch_sweep") or {"at": 0, "status": "idle"}
-        recs = st.get("functions") or {}
-        proven = sum(1 for r in recs.values() if isinstance(r, dict) and r.get("status") == "proven")
+        recs, proven = st.get("functions") or {}, len(self.proven())
         if (not har.get("phase_audit", True) or every < 1 or proven == len(recs) or sw.get("status", "idle") != "idle"
                 or proven - int(sw.get("at") or 0) < every):
             first.pop("arch_sweep", None)
@@ -428,7 +437,7 @@ class Watchdog:
         """needs-plan rows have a plan round in flight or one finished within 30 min."""
         first = mem.setdefault("first", {})
         rows = sorted(f for f, r in (st.get("functions") or {}).items() if isinstance(r, dict)
-                      and r.get("status") == "needs-plan")
+                      and stage_of(r) == "needs-plan")
         if not rows:
             first.pop("needs_plan", None)
             return None
@@ -448,11 +457,11 @@ class Watchdog:
         import drive  # noqa: PLC0415
         recs = st.get("functions") or {}
         seen = mem.setdefault("critical", {})
-        needs = [fid for fid, r in recs.items() if isinstance(r, dict) and r.get("status") == "needs-plan"]
+        needs = [fid for fid, r in recs.items() if isinstance(r, dict) and stage_of(r) == "needs-plan"]
         if not needs:
             seen.clear()
             return None
-        wait = drive.waiters(self.plan_rows(), recs)
+        wait = drive.waiters(self.plan_rows(), self.proven())
         limit = int(self.harness().get("critical_waiters") or CRITICAL_WAITERS)
         flying = set(read_json(self.ov / "supervise" / "round.json").get("ids") or [])
         crit = sorted((f for f in needs if wait.get(f, 0) >= limit and f not in flying), key=lambda f: (-wait[f], f))
@@ -471,7 +480,7 @@ class Watchdog:
         tail0 = min((e["ts"] for e in evs), default=now)
         ended = []
         for n, ids in phases.items():
-            if all((recs.get(i) or {}).get("status") == "proven" for i in ids):
+            if set(ids) <= self.proven():
                 ids_set = set(ids)
                 ended.append((max((e["ts"] for e in evs if e["event"] == "land_ok" and e.get("fn") in ids_set),
                                   default=tail0), n))

@@ -71,6 +71,7 @@ import drive  # noqa: E402
 import memcap  # noqa: E402
 import plan_land  # noqa: E402  fast_forward: the one way main moves
 import router  # noqa: E402
+import stack  # noqa: E402  stage_of: the one reader of a record's stage
 import watchdog  # noqa: E402  5-minute invariants beside the loop
 import worker  # noqa: E402
 
@@ -318,8 +319,8 @@ class Supervisor:
         fns = {f.id: f for f in active}
         req = self.ov / drive.REQUESTS_DIR
         pending = {p.name[len("reset-"):] for p in req.glob("reset-*")} if req.is_dir() else set()
-        wait = drive.waiters(active, recs)
-        needs = sorted((fid for fid, r in recs.items() if fid in fns and r.get("status") == "needs-plan"),
+        wait = drive.waiters(active, {f.id for f in active if f.status == drive.land_mod.PROVEN})
+        needs = sorted((fid for fid, r in recs.items() if fid in fns and stack.stage_of(r) is stack.Stage.NEEDS_PLAN),
                        key=lambda fid: drive.rank_key(fid, fns, wait))
         resets = {fid: int(recs[fid].get("resets", 0)) for fid in needs}
         free = [fid for fid in needs if fid not in busy and fid not in pending and self.starts_left(fid, resets[fid])]
@@ -740,7 +741,7 @@ class Supervisor:
     # ---- exit 0 ----
     def proof(self) -> int:
         left = [f.id for f in self.rows() if f.status != drive.DEFERRED
-                and self.state().get(f.id, {}).get("status") != "proven"]
+                and f.status != drive.land_mod.PROVEN]
         if left:
             raise Stop(f"drive exit 0 but not proven: {' '.join(left)}; no proof-check while functions remain")
         out = self.ov / "proof-check.txt"
