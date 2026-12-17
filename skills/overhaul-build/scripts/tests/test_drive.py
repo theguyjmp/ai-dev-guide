@@ -118,11 +118,6 @@ def finish(text, code=0):
     sys.exit(code)
 
 
-def land_lock(pid):
-    """land.py's .overhaul/lock: drivelock's JSON record naming pid."""
-    return json.dumps({"pid": pid, "owner": "land.py", "since": "now"})
-
-
 def git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
@@ -249,6 +244,11 @@ if mode in ("ok", "stray"):
     git("commit", "-q", "--allow-empty", "-m", f"{fid}: build {n}")
 finish("DONE")
 '''
+
+def land_lock(pid):
+    """land.py's .overhaul/lock: drivelock's JSON record naming pid."""
+    return json.dumps({"pid": pid, "owner": "land.py", "since": "now"})
+
 
 def put(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
