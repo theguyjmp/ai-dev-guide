@@ -528,6 +528,20 @@ class RunIdsTest(unittest.TestCase):
                                     "cargo test -q --test store -- --format pretty --exact store::b"])
         self.assertEqual(res, {nodes[0]: ("pass", None), nodes[1]: ("fail", None)})
 
+    def test_a_batch_with_a_summary_and_no_failed_id_reruns_each_id_alone(self):  # N45
+        nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b"]
+        batch = "test store::a ... ok\ntest store::b ... ok\n\ntest result: ok. 2 passed; 0 failed"
+        res, seen = self.runs("cargo test -q --test {stem} -- --exact {test}", nodes,
+                              [(101, batch), (0, "test store::a ... ok\n\ntest result: ok. 1 passed; 0 failed"),
+                               (101, "test store::b ... ok\n\ntest result: ok. 1 passed; 0 failed\nteardown abort")])
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(res[nodes[0]], land.anchors.IdRun(0, "test result: ok. 1 passed; 0 failed", True))
+        self.assertEqual(res[nodes[1]], land.anchors.IdRun(101, "teardown abort", True))
+        out, _ = self.results("cargo test -q --test {stem} -- --exact {test}", nodes,
+                              [(101, batch), (0, "test store::a ... ok\n\ntest result: ok. 1 passed; 0 failed"),
+                               (101, "test store::b ... ok\n\ntest result: ok. 1 passed; 0 failed\nteardown abort")])
+        self.assertEqual(out, {nodes[0]: ("pass", None), nodes[1]: ("fail", None)})
+
     def test_a_timed_out_batch_fails_every_id_without_a_rerun(self):
         nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b"]
         res, seen = self.results("cargo test -q --test {stem} -- --exact {test}", nodes, [(124, "running 2 tests")])

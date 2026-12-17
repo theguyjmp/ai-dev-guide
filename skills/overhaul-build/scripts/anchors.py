@@ -1112,9 +1112,12 @@ def reporter_for(cmd: str) -> Reporter | None:
 
 
 def crashed(reporter: Reporter | None, output: str, code: int) -> bool:
-    """Whether a run failed with no summary line and no timeout (a compile error, a crashed test binary): id_results
-    FAILs its ids, and land.run_ids reruns each id of a crashed batch alone (N44)."""
-    return reporter is not None and code != 0 and code not in TIMEOUT_CODES and not reporter.summary.search(output)
+    """Whether a run exited non-zero, with no timeout, and its output names no failed test (a compile error, a crashed
+    test binary, a summary with no FAILED id): id_results FAILs its ids, and land.run_ids reruns each id of such a
+    batch alone, so an id is FAIL only on its own run (N44, N45)."""
+    if reporter is None or code == 0 or code in TIMEOUT_CODES:
+        return False
+    return not reporter.summary.search(output) or IdFact.FAILED not in reporter.read(output).values()
 
 
 def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRun | None = None) -> dict[str, IdResult]:

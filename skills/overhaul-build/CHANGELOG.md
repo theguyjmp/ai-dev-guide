@@ -1,5 +1,8 @@
 # overhaul-build changelog
 
+## A failing batch with no failed id reruns each id alone, 2026-12-17
+anchors.crashed now holds for any non-zero, non-timeout run whose output names no FAILED id (a summary line included), so land.run_ids reruns each id alone and an id is FAIL only on its own run (N45). land.kill_tree uses drivelock.kill_pid, the one process-tree killer.
+
 ## The judge lands every row: a typed outcome, held rows and one proof run by id, 2026-12-17
 anchors.py judges a landing (J1): `judge_report(repo, main, tip, ProofPaths, index)` sorts each changed path into
 eight closed shapes, fails closed on a git error (`git_checked`, `AnchorsGitError`), and names its `input_change`,

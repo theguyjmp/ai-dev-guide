@@ -644,9 +644,7 @@ def fill(template, **values):
 
 def kill_tree(proc):
     """Kill a shell command and its children (cargo under cmd.exe), by PID."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    drivelock.kill_pid(proc.pid)  # the one process-tree killer
     proc.kill()
     try:
         proc.wait(timeout=15)
