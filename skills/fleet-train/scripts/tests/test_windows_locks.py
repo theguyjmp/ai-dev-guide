@@ -9,7 +9,7 @@ failing tests' names (a 6000-char tail had cut them off). Temp state only.
 """
 from __future__ import annotations
 
-import json, os, subprocess, sys, tempfile, time
+import errno, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 from unittest import mock
 
@@ -67,16 +67,25 @@ def test_dead_holder_breaks_at_once():
     check("no aside file is left", not list(h.ST.glob("train.lock.stale-*")))
 
 
+def failed_probe():
+    """The OS process probe fails with an error that is not "no such pid": no evidence the holder is gone."""
+    if os.name == "nt":
+        return mock.patch.object(h.drivelock, "_open_nt", lambda pid, access: (None, 31))  # ERROR_GEN_FAILURE
+    return mock.patch.object(h.drivelock.os, "kill", mock.Mock(side_effect=OSError(errno.EIO, "probe failed")))
+
+
 def test_unknown_holder_stays_held():
     p = h.ST / "train.lock"
-    p.write_text(str(dead_pid()), encoding="utf-8")
-    with mock.patch.object(h.drivelock, "proc_start", lambda pid: ""):  # the probe failed: no evidence the holder is gone
-        try:
-            with h.lock("train", wait=0):
-                check("a lock is broken only on evidence its holder is gone", False)
-        except TimeoutError:
-            check("a failed probe leaves the lock held", p.exists())
-    p.unlink()
+    unreadable = mock.patch.object(h.drivelock, "proc_start", lambda pid: "")  # it runs, its start cannot be read
+    for why, probe in (("a failed probe", failed_probe()), ("a holder whose start cannot be read", unreadable)):
+        p.write_text(str(dead_pid()), encoding="utf-8")
+        with probe:
+            try:
+                with h.lock("train", wait=0):
+                    check(f"{why}: a lock is broken only on evidence its holder is gone", False)
+            except TimeoutError:
+                check(f"{why} leaves the lock held", p.exists())
+        p.unlink(missing_ok=True)
 
 
 def test_permission_error_is_contention():
