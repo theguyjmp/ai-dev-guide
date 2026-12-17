@@ -1,10 +1,12 @@
 # Cloud rebaser brief (one session, up to 4 rows)
 
-RETIRED with the land train: under the landing cycle (fleet-train CYCLE.md) a push that conflicts goes back to its
-writer with the reason, so nothing waits in a queue to be rebased. Do not schedule this routine; kept for old queues.
+RETIRED: the land train is deleted. Under the landing cycle (fleet-train CYCLE.md) a push that conflicts goes back to
+its writer with the reason. `cloud.py collect` still queues cloud heads in queue.json, pushes a queued row that no longer
+merges onto `main` as `cloud/rebase-<row>` and swaps in `cloud/rebased-<row>`, but nothing lands the queue until the
+collector replays it onto the trunk (its own step). Do not schedule this routine; kept for old queues.
 
-The land train merges queued rows onto `main` in batches. A queued row that no longer merges cleanly is pushed as
-`cloud/rebase-<row>`. Rebase it onto the current `cloud-base` (= the train's main) so the train merges it clean.
+A queued row that no longer merges cleanly is pushed as `cloud/rebase-<row>`. Rebase it onto the current `cloud-base`
+(= `main`) so it merges clean.
 A CLEAN-* row is never yours: its fix lane owns and restacks it. Skip any `cloud/rebase-CLEAN-*` ref.
 
 Every Bash call: `cd /home/user/<repo> && source <env file> && ...` (the shell keeps neither cwd nor env).
@@ -19,7 +21,7 @@ Every Bash call: `cd /home/user/<repo> && source <env file> && ...` (the shell k
    keeping BOTH sides' behaviour (main's code is landed and proven: never drop it; re-apply the row's change on top).
    Lock files: take main's and let the package manager regenerate. `git add` + `git rebase --continue` until done.
 5. **Check.** Build the tests (errors only, `| head`), run the row's own tests and the unit tests of each package the
-   row touches (`| tail -5`). Fix what the rebase broke, commit. Do not run the whole suite: the train does that.
+   row touches (`| tail -5`). Fix what the rebase broke, commit. Do not run the whole suite: the verifier does that.
 6. **Push.** `git push -q origin HEAD:refs/heads/cloud/rebased-<row>`. Then the next row (back to 2), at most 4 rows.
 7. **Can't make it green** (the same step fails twice): `git push -q origin --delete cloud/rebase-claim-<row>`, skip the row.
 

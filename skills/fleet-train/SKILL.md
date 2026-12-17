@@ -24,7 +24,7 @@ batch land train is deleted.
 | `workflows/cleanup.js` | one agent per disjoint module group (`args.groups`), each landed through the push command |
 | `scripts/remote.py --slot 100` | a second PC |
 | `scripts/cloud.py` + `cloud/` | the cloud fleet |
-| `scripts/dash.py` | a static dashboard page from state/events.jsonl |
+| `scripts/dash.py` | a static dashboard page from trunk.py's `verified` events and the builders' give-backs |
 
 ## Gate rules (the verifier's full gate and the writer floor)
 - The gate's scope and owner are in CYCLE.md "Invariant and refs" and "What ships".
@@ -40,7 +40,8 @@ batch land train is deleted.
 
 - Shrink-only lists (`path count` lines in tracked .txt files) use one assert helper (real <= listed, never `==`).
 
-Each test named `*only_shrink*` prints its tightened list between `--- tightened <path> ---` and `--- end tightened ---`.
+A test named `*only_shrink*` may print its tightened list between `--- tightened <path> ---` and `--- end tightened ---`;
+no script reads these marks until the verifier's bookkeeping push tightens lists after green (PB18v).
 Tightening: CYCLE.md "Fix by problem class, never by instance".
 
 - One known-red rule (`known_red_tests()`, `quarantine.py`) judges a red as CYCLE.md "Verifier: one round" step 4 says.

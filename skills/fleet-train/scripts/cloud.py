@@ -366,12 +366,11 @@ def collect():
 
 
 # ------------------------------------------------------------------ cloud task lanes (kit FIXER.md)
-# A lane hands sessions tasks through harness-cloud: <kind>-tasks.txt (claimable, one id per line), <kind>-check.sh (the
-# train's checks; stamps a passing tree), <kind>-rejects/<task>.md (why a branch came back) and <kind>-tasks/<task>.md
-# (the task's text). A session claims ONE task with the kit's claim_task.sh (unique commit on the new ref
-# cloud/<kind>-claim-<task>), saves WIP on cloud/wip-<kind>-<task> and pushes <kind>/cloud-<task>. collect queues a pushed
-# branch whose tip carries the lane's stamp of its own tree as CLEAN-<kind>-<task>; an unstamped, rejected or unlisted
-# branch goes back to cloud/wip-<kind>-<task> with its reason. A task is claimable while open, unclaimed and not queued.
+# A lane's harness-cloud files: <kind>-tasks.txt (claimable ids), <kind>-check.sh (lane checks; stamps a passing tree),
+# <kind>-rejects/<task>.md (why a branch came back), <kind>-tasks/<task>.md (its text). A session claims ONE task with
+# claim_task.sh (a unique commit on cloud/<kind>-claim-<task>), saves WIP on cloud/wip-<kind>-<task>, pushes
+# <kind>/cloud-<task>. collect queues a branch whose tip carries the lane's stamp of its tree as CLEAN-<kind>-<task>;
+# others go back to cloud/wip-<kind>-<task> with the reason. Claimable: open, unclaimed, not queued.
 #   fix: one clean-up packet the manager lists in state/fix-tasks.txt (text in state/fix-tasks/<id>.md); queued at the
 #   front. A planner lane is the same Lane with a todo of unplanned roadmap phases.
 LANE_TTL = CLOUD_TTL  # a claim whose session pushed nothing (claim, WIP) for this long is released
@@ -456,11 +455,6 @@ def salvage(lane: Lane, task: str, sha: str, why: str) -> bool:
     return True
 
 
-def reject_reason(row: str, sha: str) -> str:
-    hits = [r for r in h.load("rejects.json", {}).get(row, []) if r.get("sha") == sha]
-    return hits[-1]["reason"] if hits else "the branch left the queue without landing (dropped by hand?)"
-
-
 def lane_left_queue(lane: Lane, st: dict, queue: dict, hd: dict, out: dict, freed: set) -> None:
     """A queued task that left the queue: landed (recorded in st <kind>_landed), or back to the lane."""
     queued = st.setdefault(lane.state, {})
@@ -474,7 +468,7 @@ def lane_left_queue(lane: Lane, st: dict, queue: dict, hd: dict, out: dict, free
             (CW / f"{lane.kind}-rejects" / f"{task}.md").unlink(missing_ok=True)
             if f"{lane.wip}{task}" in hd:
                 drop_ref(f"refs/heads/cloud/{lane.wip}{task}", hd[f"{lane.wip}{task}"])
-        elif salvage(lane, task, p["sha"], "rejected by the land train: " + reject_reason(lane.row(task), p["sha"])):
+        elif salvage(lane, task, p["sha"], "the branch left the queue without landing (dropped by hand?)"):
             out["salvaged"].append(task)
         else:
             continue
