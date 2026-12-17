@@ -151,8 +151,7 @@ def runner_scripts(h) -> dict:
 
 
 def lease(args: str) -> str:
-    """desk_lease.py from the kit (one kit layout, N40: the engine beside it) over the lease home, which holds only the
-    shared desk's config and state."""
+    """desk_lease.py from the kit (N40); the lease home holds only config and state."""
     return f"py -3 {in_kit(SCRIPTS + '/desk_lease.py')} --home {LEASE} {args} --project {PROJECT}"
 
 
@@ -164,8 +163,7 @@ def leased(cmd: str) -> str:
 
 
 def lease_refusal(h) -> str:
-    """Why the desk lease refuses a run now ("" = go); asked before a bundle is sent. The lease runs from the kit, so
-    the kit goes first; a lease exit other than not-now (its code missing, a crash) resends the kit next time."""
+    """Why the desk lease refuses a run now ("" = go), the kit sent first; any exit but not-now resends the kit."""
     if not LEASE:
         return ""
     why = kit(h)
