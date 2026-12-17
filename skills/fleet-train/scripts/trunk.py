@@ -32,6 +32,7 @@ class PushJudge(Protocol):
     """Trunk.push's spec reads: the seam the freeze and deferral join (N12-N17)."""
     def no_test(self, trunk: "Trunk", sha: str, rows: tuple) -> list: ...
     def cells_only(self, trunk: "Trunk", base: str, sha: str) -> bool: ...
+    def frozen(self, trunk: "Trunk", base: str, sha: str) -> tuple: ...
 
 
 class SpecJudge:
@@ -47,6 +48,14 @@ class SpecJudge:
         spec = self.table(trunk, sha)
         return [r for r in rows if r in spec and not [i for i in anchors.acceptance_items(spec[r].cell("acceptance"))
                                                       if "::" in i]]
+
+    def frozen(self, trunk: "Trunk", base: str, sha: str) -> tuple:
+        """The proof test ids base..sha changes (N12), by anchors.proof_test_changes over the base spec."""
+        import anchors, land
+        rows = {i: [x for x in anchors.acceptance_items(r.cell("acceptance")) if "::" in x]
+                for i, r in self.table(trunk, base).items()}
+        cells = {i: (ids, land.prop_of({"acceptance": ids}, i)) for i, ids in rows.items()}
+        return anchors.proof_test_changes(trunk.repo, base, sha, cells) if cells else ()
 
     def cells_only(self, trunk: "Trunk", base: str, sha: str) -> bool:
         """base..sha changes status cells alone."""
@@ -194,6 +203,12 @@ class Trunk:
         head = lines[0].split() if lines else []
         if len(head) != 3 or head[0] != "CHECKED" or lines[-1].strip() != "GATES OK":
             return REFUSED, "the check log must start `CHECKED <sha> <patch-id>` and end `GATES OK`"
+        try:
+            frozen = () if kind == VERIFIER else self.judge.frozen(self, base, sha)
+        except (RuntimeError, ValueError) as e:  # AnchorsGitError, JudgeConfigError, a malformed spec
+            return REFUSED, f"cannot judge: {str(e)[-200:]}"
+        if frozen:
+            return REFUSED, f"edits proof test(s) {' '.join(frozen[:5])}: a proven test changes only by ruling"
         if bare := self.judge.no_test(self, sha, tuple(rows)):
             return REFUSED, f"no own test id for row(s) {' '.join(bare)}: a row lands only with an acceptance test"
         trunk = self.rev(TRUNK)

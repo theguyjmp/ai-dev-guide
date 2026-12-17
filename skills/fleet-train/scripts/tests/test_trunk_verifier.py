@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory() as d:
     git(repo, "init", "-q", "-b", "main")
     Path(repo, "spec").mkdir()
     Path(repo, "spec/FUNCTIONS.md").write_text(SPEC.format(s1="planned"), encoding="utf-8")
+    Path(repo, "tests/acceptance").mkdir(parents=True)
+    Path(repo, "tests/acceptance/a.rs").write_text("#[test]\nfn test_a() {\n    assert!(true);\n}\n", encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "root")
     root = git(repo, "rev-parse", "HEAD")
@@ -62,6 +64,14 @@ with tempfile.TemporaryDirectory() as d:
     code, rid = t.push(a, root, log_for(t, root, a), rows=("F01",))
     check("a row with an own test pushes", code == tk.PUSHED, rid)
 
+    edit = commit(repo, {"tests/acceptance/a.rs": "#[test]\nfn test_a() {\n    assert!(false);\n}\n"}, a)
+    code, why = t.push(edit, a, log_for(t, a, edit))
+    check("a lane push editing an existing acceptance fn is REFUSED naming it", code == tk.REFUSED
+          and "tests/acceptance/a.rs::test_a" in why and t.rev("integ") == a, why)
+    added = commit(repo, {"tests/acceptance/n.rs": "#[test]\nfn test_n() {}\n"}, a)
+    code, why = t.push(added, a, log_for(t, a, added))
+    check("one adding a test file is PUSHED", code == tk.PUSHED, why)
+    a = added
     sneaky = commit(repo, {"a.rs": "b\n"}, a)
     check("a verifier push of a non-cell change is REFUSED", t.push(sneaky, a, "", kind=tk.VERIFIER)[0] == tk.REFUSED)
     rowed = commit(repo, {"spec/FUNCTIONS.md": SPEC.format(s1="proven")}, a)
