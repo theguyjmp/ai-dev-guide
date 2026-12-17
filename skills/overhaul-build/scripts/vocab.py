@@ -130,7 +130,8 @@ def _tables(doc: Mapping, prefix: str, out: dict[str, _Raw], problems: list[str]
             _tables(val, cid, out, problems)
             continue
         if not prefix or key not in FIELDS:
-            problems.append(f"{prefix or '<top>'}: unknown key {key!r} (keys: {', '.join(FIELDS)}; a table is a concept)")
+            where = prefix or "<top>"
+            problems.append(f"{where}: unknown key {key!r} (keys: {', '.join(FIELDS)}; a table is a concept)")
             continue
         raw = out[prefix]
         if key == "label":
