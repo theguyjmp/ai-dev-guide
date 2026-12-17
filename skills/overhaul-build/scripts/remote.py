@@ -592,7 +592,8 @@ def fetch(loc, fid):
 
 def hold_path(repo, name):
     """The file the watchdog writes to hold a host offline: <repo>/.overhaul/remote/<name>.offline."""
-    return Path(repo) / ".overhaul" / "remote" / f"{re.sub(r'[^\w.-]', '_', name)}.offline"
+    safe = re.sub(r"[^\w.-]", "_", name)  # built outside the f-string: 3.11 refuses a backslash inside one
+    return Path(repo) / ".overhaul" / "remote" / f"{safe}.offline"
 
 
 def held(repo, name, now=None):

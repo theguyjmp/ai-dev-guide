@@ -1676,7 +1676,7 @@ class _Ctx:
     named: frozenset[str]
     index: Callable[[], Mapping[str, str]] | None
     functions: str = FUNCTIONS_DEFAULT  # the FUNCTIONS path at base: never a SPEC_DOC
-    kinds: Mapping[str, Kind] = BUILTIN  # the kinds at base: their suffixes are the source suffixes
+    kinds: Mapping[str, Kind] = field(default_factory=lambda: BUILTIN)  # the kinds at base: their suffixes are the source suffixes
 
     def proof_free(self, path: str) -> bool:
         d = self.ws_new.crate_of(path) or self.ws_old.crate_of(path) or ""
