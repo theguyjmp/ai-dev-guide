@@ -1,5 +1,8 @@
 # overhaul-plan changelog
 
+## Stubs per called item, one owner per item, 2026-12-17
+Docs (draft, lands after the code it names): `needs` orders proof, never builds; each item a dependant calls has a stub, and each stub item belongs to one row; `--feasibility` over every row is part of PLAN OK; a plan fix is a scoped, live plan push that resets only the rows it touches.
+
 ## One body per entry point, 2026-11-18
 A pilot plan stubbed every verb as a `run` that refused until built plus the body `apply`, and told each builder
 "make `run` call `apply`": about 700 one-line forwarding wrappers landed, one per verb, and the plan seam kept

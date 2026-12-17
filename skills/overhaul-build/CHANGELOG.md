@@ -1,5 +1,8 @@
 # overhaul-build changelog
 
+## One engine, the batch flow, the 10-minute terms, 2026-12-17
+Docs (draft, lands after the code it names): `stacked_starts = "stubs"` starts every row at once with no phase barrier; reviewed rows land in batches, one gate job per candidate; one full regate follows the last batch; a stub red is the required red, never charged. Each wait term (a batch gate, a review, the regate) is measured against about 10 minutes, and hosts and compile lanes set the wall.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new
