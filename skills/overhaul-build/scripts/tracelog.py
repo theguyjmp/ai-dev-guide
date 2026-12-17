@@ -17,7 +17,9 @@ Readers that read the raw lines (dash, verdict, watchdog, router, fleet_beat) se
 from __future__ import annotations
 
 import json
+import re
 import socket
+import subprocess
 import threading
 import time
 from collections.abc import Mapping
@@ -30,7 +32,8 @@ from types import MappingProxyType
 # The two files a project keeps today; skill_lint refuses an append to either outside this module.
 TRACE_FILES = ("log.jsonl", "events.jsonl")
 _STAMPS = ("t", "ts", "event")  # written from `start` and `name`, never taken from `extra`
-_TEXT = ("row", "sha", "host", "step", "outcome", "rule", "run", "lane")
+_TEXT = ("row", "sha", "host", "step", "outcome", "rule", "run", "lane", "patch_id")
+PATCH_ID = re.compile(r"[0-9a-f]{40}")  # `git patch-id --stable`: the change's id, the same across rebases
 _APPEND = threading.Lock()  # threads of one process (drive's pool, fleet-train's pick threads) append in turn
 
 
@@ -71,7 +74,9 @@ def _frozen(extra: Mapping[str, object]) -> Mapping[str, object]:
 class TraceEvent:
     """One trace record. `kind` is None only for a legacy name outside the ten kinds; `name` is the record's `event`
     (the kind's value when not given). `start` and `end` are epoch seconds. `rule` names a RULES.md number, a ruling
-    id or a typed refusal's name; `inputs` what it read. A refuse or held event without both is refused."""
+    id or a typed refusal's name; `inputs` what it read. A refuse or held event without both is refused. `patch_id`
+    ties a refusal to a later land of the same change (T5's false refusals): claim, build, check, verdict, land and
+    revert events of a change set it; a set one that is not a patch-id is refused."""
     kind: Kind | None
     row: str | None = None
     sha: str | None = None
@@ -84,6 +89,7 @@ class TraceEvent:
     inputs: tuple[str, ...] = ()
     run: str | None = None
     lane: str | None = None
+    patch_id: str | None = None  # the change's stable id (diff_patch_id); None only where no diff exists
     name: str = ""
     extra: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
 
@@ -98,6 +104,8 @@ class TraceEvent:
         if not all(isinstance(i, str) and i for i in inputs):
             raise TraceRefused(f"{self.name}: inputs are non-empty strings, got {self.inputs!r}")
         object.__setattr__(self, "inputs", inputs)
+        if self.patch_id is not None and not PATCH_ID.fullmatch(self.patch_id):
+            raise TraceRefused(f"{self.name}: patch_id {self.patch_id!r} is not a git patch-id")
         if self.kind in NEEDS_WHY and not (self.rule and inputs):
             raise TraceRefused(f"a {self.kind} event names its rule and the inputs it read (row {self.row})")
         object.__setattr__(self, "extra", _frozen(self.extra))
@@ -143,8 +151,8 @@ def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> Tra
     typed: dict[str, object] = {}
     rest = {k: v for k, v in rec.items() if k not in _STAMPS}
     for k in _TEXT:
-        if isinstance(rest.get(k), str) and rest[k]:
-            typed[k] = rest.pop(k)
+        if isinstance(rest.get(k), str) and rest[k] and (k != "patch_id" or PATCH_ID.fullmatch(rest[k])):
+            typed[k] = rest.pop(k)  # a malformed patch_id stays in extra: an old line is read, never refused
     if isinstance(rest.get("end"), (int, float)) and not isinstance(rest["end"], bool):
         typed["end"] = float(rest.pop("end"))
     inputs = rest.get("inputs")
@@ -202,6 +210,16 @@ def read(path: Path | str, since: float | None = None) -> list[TraceEvent]:
         if since is None or ev.start >= since:
             out.append(ev)
     return out
+
+
+def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
+    """The stable patch-id of a diff (`git patch-id --stable`): equal for the same change on any base, whitespace in
+    context aside. None for an empty diff, which has no id."""
+    if not diff.strip():
+        return None
+    out = subprocess.run(["git", "patch-id", "--stable"], input=diff.encode("utf-8"), cwd=cwd, capture_output=True,
+                         check=True).stdout.decode("ascii", "replace").split()
+    return out[0] if out else None
 
 
 def host_id() -> str:

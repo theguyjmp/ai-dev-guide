@@ -160,5 +160,31 @@ lines = busy.read_text(encoding="utf-8").splitlines()
 check("concurrent writers of one file leave every line whole", len(lines) == N_THREADS * N_EACH
       and len(tl.read(busy)) == N_THREADS * N_EACH, len(lines))
 
+# ---- patch_id: the change's stable id, so a refusal and a later land of the same change join (T5) ----
+DIFF = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n"
+MOVED = DIFF.replace("@@ -1,2 +1,2 @@", "@@ -40,2 +40,2 @@")  # the same change on another base
+pid = tl.diff_patch_id(DIFF, cwd=TMP)
+check("diff_patch_id gives a 40-hex git patch-id, the same for the same change on another base, None for no diff",
+      bool(pid) and tl.PATCH_ID.fullmatch(pid) and tl.diff_patch_id(MOVED, cwd=TMP) == pid
+      and tl.diff_patch_id(DIFF.replace("+TWO", "+Two"), cwd=TMP) != pid and tl.diff_patch_id("  \n") is None, pid)
+check("patch_id is a typed field after the plan's twelve", [f.name for f in dataclasses.fields(tl.TraceEvent)][12]
+      == "patch_id")
+refusal = tl.TraceEvent(K.REFUSE, row="A5", patch_id=pid, rule="RULES.md 41", inputs=("src/a.rs",), start=10.0)
+landed = tl.TraceEvent(K.LAND, row="A5", patch_id=pid, sha="feed", start=20.0)
+pfile = TMP / "pid" / "log.jsonl"
+for e in (refusal, landed):
+    tl.emit(pfile, e)
+back = tl.read(pfile)
+check("a refusal and the later land of the same change read back with the same typed patch_id",
+      back == [refusal, landed] and {e.patch_id for e in back} == {pid}
+      and json.loads(pfile.read_text(encoding="utf-8").splitlines()[0])["patch_id"] == pid, back)
+check("a patch_id that is not a git patch-id is refused at construction", "not a git patch-id" in refused(
+    lambda: tl.TraceEvent(K.CHECK, patch_id="abc")))
+old_pid = write_lines(TMP / "old-pid.jsonl", [{"t": "2026-12-17T10:00:00-06:00", "fn": "A6", "event": "land_ok",
+                                               "patch_id": "not-a-patch-id"}])
+got = tl.read(old_pid)
+check("an old line with a malformed patch_id still loads, the value kept in extra", len(got) == 1
+      and got[0].patch_id is None and got[0].extra["patch_id"] == "not-a-patch-id", got)
+
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
 done()
