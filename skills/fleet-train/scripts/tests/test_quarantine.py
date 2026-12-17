@@ -263,6 +263,101 @@ class MergedSpec(Fixture):
         self.assertIs(h.train_spec(ROWS), ROWS)
 
 
+class Settings(Fixture):
+    """Each setting of quarantine.Settings (h.QUARANTINE) and each per-call setting, against its default."""
+
+    def settings(self, **kw):
+        p = mock.patch.object(h, "QUARANTINE", Q.Settings(**kw))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_defaults_are_the_train_behaviour(self):
+        self.assertEqual(h.QUARANTINE, Q.Settings())
+
+    def test_base_judges_at_the_given_ref_and_none_at_base_ref(self):
+        refs = []
+
+        @contextmanager
+        def at_main(ref=None):
+            refs.append(ref)
+            yield self.sha
+        self.main("a" * 40, {RED: "red"})
+        with mock.patch.object(h, "at_main", at_main):
+            self.assertTrue(Q.heal(h, BATCH, ROWS, [RED], base="verified"))
+            Q.main_baseline(h, [OTHER])
+        self.assertEqual(refs, ["verified", None], "base: at_main(base); none: the host's BASE_REF")
+
+    def test_ids_default_to_the_merged_rows(self):
+        self.main("a" * 40, {MINE: "own red"})
+        self.assertFalse(Q.heal(h, BATCH, ROWS, [MINE]), "R1 of the merged batch owns MINE")
+
+    def test_no_verdict_tails_are_never_cached_nor_quarantined(self):
+        tail = "no verdict alone: hit its cap twice"
+        self.main("a" * 40, {RED: tail})
+        with mock.patch.object(h, "QUARANTINE", Q.Settings(no_verdict=("no verdict alone: ",))):
+            red, none = Q.main_baseline(h, [RED])
+            self.assertEqual((red, list(none)), ({}, [RED]))
+            self.assertFalse(Q.heal(h, BATCH, ROWS, [RED], ["R1", "R2"]))
+            self.assertEqual(len(self.runs), 2, "a no-verdict tail is rerun, never cached")
+        self.assertEqual(Q.main_baseline(h, [RED])[0], {RED: tail}, "default: only a build failure is no verdict")
+
+    def test_stamped_keeps_the_baseline_through_the_host_checked_pair(self):
+        stamp, saved = ["c1"], []
+
+        def load_checked(name, default):
+            got = h.load(name, None)
+            return stamp[0], got["value"] if got and got["code"] == stamp[0] else default
+
+        def save_checked(name, code, value):
+            saved.append(code)
+            h.save(name, {"code": code, "value": value})
+        self.settings(stamped=True)
+        self.main("a" * 40, {RED: "red"})
+        with mock.patch.multiple(h, load_checked=load_checked, save_checked=save_checked, create=True):
+            Q.main_baseline(h, [RED])
+            Q.main_baseline(h, [RED])
+            self.assertEqual((saved, len(self.runs)), (["c1"], 1), "stamped and cached")
+            stamp[0] = "c2"
+            Q.main_baseline(h, [RED])
+        self.assertEqual((saved, len(self.runs)), (["c1", "c2"], 2), "a new code drops the cache")
+
+    def test_on_known_runs_after_entries_and_before_release(self):
+        calls = []
+        self.settings(on_known=lambda hh: calls.append(sorted(hh.known_red())))
+        self.main("a" * 40, {RED: "red"})
+        Q.heal(h, BATCH, ROWS, [RED], ["R1", "R2"])
+        self.assertEqual(calls, [[RED]], "after the entry is written")
+        Q.release(h)
+        self.assertEqual(calls, [[RED], [RED]], "release runs it first (a backfill)")
+
+    def test_write_request_template(self):
+        Q.write_request(h, RED, "tail", "b" * 40, Q.FLAKY_REQUEST)
+        self.assertIn("FLAKY", Q.request_path(h, RED).read_text(encoding="utf-8"))
+        Q.request_path(h, RED).unlink()
+        Q.write_request(h, RED, "tail", "b" * 40)
+        self.assertIn("fails run ALONE on main", Q.request_path(h, RED).read_text(encoding="utf-8"))
+
+
+class Flaky(Fixture):
+    def test_flaky_is_quarantined_and_released_only_once_its_request_is_closed(self):
+        self.assertEqual(Q.flaky(h, {RED: "red in the gate, green alone"}, "c" * 40, "gate tail"), [RED])
+        entry = h.known_red()[RED]
+        self.assertTrue(Q.is_flaky(entry) and entry["evidence"] == "gate tail" and entry["sha"] == "c" * 40)
+        self.assertIn("FLAKY", Q.request_path(h, RED).read_text(encoding="utf-8"))
+        self.assertEqual(Q.flaky(h, {RED: "again"}, "c" * 40), [], "an entry is written once")
+        self.assertEqual(Q.release(h), [], "green alone proves nothing for a flaky test while its request is open")
+        self.assertTrue(Q.close_request(h, RED))
+        self.assertFalse(Q.close_request(h, RED), "no request: nothing to close")
+        self.assertEqual(Q.release(h), [RED])
+
+    def test_flaky_past_cap_pauses(self):
+        h.save(Q.KNOWN, {f"tests/acceptance/k{i}.rs::k": "red" for i in range(Q.CAP)})
+        with self.assertRaises(Q.MainBroken):
+            Q.flaky(h, {RED: "flaky"}, "c" * 40)
+        self.assertNotIn(RED, h.known_red())
+        self.assertTrue((h.ST / Q.BROKEN).exists())
+
+
 class AloneRunner(unittest.TestCase):
     """run_tests and run_alone share one alone-runner: pass, failure tail, perf debt, timeout, missing binary."""
     OUT = {"t_ok": (0, "ok"), "t_red": (101, "assert left == right"), "t_perf": (101, "frame over budget: 12 ms"), "t_slow": None}

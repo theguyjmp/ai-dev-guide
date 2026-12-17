@@ -31,6 +31,7 @@ REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
 ST = HOME / "state"
 BASE_REF = os.environ.get("HARNESS_BASE_REF", "main")  # the proven tree baselines compare with (merge first: verified)
+QUARANTINE = quarantine.Settings()
 WT = Path(os.environ.get("HARNESS_WT", str(REPO.parent / "vh")))  # per-slot worktrees, fixed paths -> warm incremental builds
 TARGETS = REPO / ".overhaul" / "target"
 SPEC = "spec/FUNCTIONS.md"
@@ -1107,9 +1108,9 @@ def unit_verdict(r, base, cwd=None) -> tuple:
 
 
 @contextmanager
-def at_main():
-    """The train tree at BASE_REF for a baseline run, restored after."""
-    sha = git("rev-parse", BASE_REF).stdout.strip()
+def at_main(ref: str | None = None):
+    """The train tree at ref (None: BASE_REF) for a baseline run, restored after."""
+    sha = git("rev-parse", ref or BASE_REF).stdout.strip()
     cur = git("rev-parse", "HEAD", cwd=TRAIN).stdout.strip()
     git("checkout", "-q", "--detach", "-f", sha, cwd=TRAIN)
     try:
