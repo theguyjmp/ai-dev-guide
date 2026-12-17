@@ -145,8 +145,10 @@ os.environ.setdefault("HARNESS_HOME", tempfile.mkdtemp())
 import desk  # noqa: E402
 
 desk.LEASE, desk.PROJECT, desk.KIT = r"D:\lease", "low", r"D:\kit"
+desk.kit = lambda h: ""  # the kit is on the desk (desk_lease.py runs from it, N40; test_desk.py sends it)
 line = desk.leased("py -3 -u desk.py accept --rid %1")
-check("accept runs under desk_lease run", line.startswith(r"py -3 D:\lease\desk_lease.py --home D:\lease run --project low"
+check("accept runs under desk_lease run", line.startswith(r"py -3 D:\kit\fleet-train\scripts\desk_lease.py"
+                                                          r" --home D:\lease run --project low"
                                                           " --job %1") and line.endswith("-- py -3 -u desk.py accept --rid %1"), line)
 check("its result file is the one the caller polls", r"--result D:\kit\runs\%1.result.json" in line, line)
 asked = []

@@ -45,7 +45,8 @@ CONF = load_conf(os.environ, Path(os.environ.get("HARNESS_HOME", str(Path(__file
 HOST, ROOT, ENV = CONF.host, CONF.root, CONF.env
 LEASE, PROJECT = CONF.lease, CONF.project
 KIT = ROOT + "\\desk-kit"
-ACCEPT = "py -3 -u " + Path(__file__).resolve().parents[1].name + "\\scripts\\desk.py accept --rid %1"  # from the kit root
+SCRIPTS = Path(__file__).resolve().parents[1].name + "\\scripts"  # this folder in the kit (codewatch.kit_layout)
+ACCEPT = f"py -3 -u {SCRIPTS}\\desk.py accept --rid %1"  # from the kit root
 RREPO = ROOT + "\\repo.git"
 ON = "desk-on"
 MAX_UNITS = 12  # place() tries 2^n splits
@@ -149,21 +150,33 @@ def runner_scripts(h) -> dict:
     }
 
 
+def lease(args: str) -> str:
+    """desk_lease.py from the kit (one kit layout, N40: the engine beside it) over the lease home, which holds only the
+    shared desk's config and state."""
+    return f"py -3 {in_kit(SCRIPTS + '/desk_lease.py')} --home {LEASE} {args} --project {PROJECT}"
+
+
 def leased(cmd: str) -> str:
     """cmd under the desk lease of a shared desk (desk_lease.py run: deferred or yielded = no verdict)."""
     if not LEASE:
         return cmd
-    return (f"py -3 {LEASE}\\desk_lease.py --home {LEASE} run --project {PROJECT} --job %1 "
-            f"--result {KIT}\\runs\\%1.result.json -- {cmd}")
+    return lease("run") + f" --job %1 --result {KIT}\\runs\\%1.result.json -- {cmd}"
 
 
 def lease_refusal(h) -> str:
-    """Why the desk lease refuses a run now ("" = go); asked before a bundle is sent."""
+    """Why the desk lease refuses a run now ("" = go); asked before a bundle is sent. The lease runs from the kit, so
+    the kit goes first; a lease exit other than not-now (its code missing, a crash) resends the kit next time."""
     if not LEASE:
         return ""
-    r = ssh(h, f"py -3 {LEASE}\\desk_lease.py --home {LEASE} may --project {PROJECT}", timeout=180)
+    why = kit(h)
+    if why:
+        return "desk lease: " + why
+    r = ssh(h, lease("may"), timeout=180)
     if r.returncode == 0:
         return ""
+    import drivelock
+    if r.returncode != drivelock.NOT_NOW:
+        h.save(KIT_SIG, {})
     return "desk lease: " + ((r.stdout or r.stderr).strip().splitlines() or [f"exit {r.returncode}"])[0][:300]
 
 

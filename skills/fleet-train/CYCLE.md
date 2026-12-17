@@ -250,7 +250,8 @@ It yields to the verifier gate; green moves `native-verified`.
 Only proven tests (never timing or budget ones) route red, re-run alone; standing reds join the native-red list.
 
 ## Shared desk (several projects on one native box)
-One lease per machine: `scripts/desk_lease.py` with `drivelock.py` copied beside it; every heavy desk job runs through it.
+One lease per machine: its home holds only `projects.json` and state; `desk_lease.py` runs from the desk kit.
+Every heavy desk job runs through it.
 Fail closed: an unreadable process table or config is "not now".
 The owner reclaims the machine with a per-worker wait flag: no new shard claims, never a killed build.
 - `projects.json` maps each project to a `priority` and a `probe` (`match`, `ignore`, `children_of`); a lower number wins.

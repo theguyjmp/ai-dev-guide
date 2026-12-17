@@ -287,12 +287,32 @@ def test_desk_side_and_kit():
     check("remote.py takes the second machine's config from desk.py", remote.HOST is desk.HOST and remote.ROOT is desk.ROOT)
 
 
-def test_kit_is_one_skills_folder():
-    """N40: the desk kit is the one skills-folder layout (codewatch.kit_layout): desk.py accept, run on a second machine
-    from the kit alone, imports harness.py and the engine beside it."""
-    kit = TMP / "second-machine" / "desk-kit"
+def desk_side(kit: Path, cmd, timeout=180):
+    """A command desk.py sends to the second machine (ssh, run.cmd), run here as that machine would: `py -3` is this
+    interpreter, isolated (-E -s), `%1` the run id g-9, a backslash a path separator, a process env holding only the
+    kit's HARNESS_ variables (env_kit)."""
+    words, argv = cmd.replace("%1", "g-9").split(), []
+    for i, w in enumerate(words):
+        if w == "py" and words[i + 1:i + 2] == ["-3"]:
+            argv += [sys.executable, "-E", "-s"]
+        elif not (w == "-3" and words[i - 1:i] == ["py"]):
+            argv.append(w.replace("\\", "/"))
+    return subprocess.run(argv, cwd=kit, env=env_kit(kit), capture_output=True, text=True, timeout=timeout)
 
-    def scp(h_, src, dst, timeout=600):  # the transport as a local copy: the kit lands where the desk would hold it
+
+def env_kit(kit: Path) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "HARNESS_"))}
+    env.update(HARNESS_HOME=str(kit), HARNESS_REPO=str(kit.parent / "repo"), HARNESS_WT=str(kit.parent / "vh"))
+    return env
+
+
+def second_machine(name: str):
+    """(kit, why kit() failed, run.cmd, sha): the kit sent to a scratch second machine <TMP>/<name> (the transport a
+    local copy, so the kit lands where the desk would hold it), its desk mirror holding one commit, and run g-9's spec
+    (`git rev-parse HEAD` at that commit) in the kit's runs folder."""
+    kit = TMP / name / "desk-kit"
+
+    def scp(h_, src, dst, timeout=600):
         Path(dst.replace("\\", "/")).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst.replace("\\", "/"))
         return True
@@ -305,12 +325,7 @@ def test_kit_is_one_skills_folder():
     finally:
         desk.ssh, desk.scp, desk.KIT = real
         h.save(desk.KIT_SIG, {})
-    check("the kit is a skills folder: fleet-train's scripts beside the engine's, none flat at the kit root",
-          why == "" and (kit / "fleet-train" / "scripts" / "harness.py").is_file()
-          and (kit / SHARED / "scripts" / "fntable.py").is_file() and not (kit / "harness.py").exists(), why)
-    check("run.cmd starts desk.py from the kit's fleet-train scripts", "fleet-train\\scripts\\desk.py accept --rid %1" in run_cmd,
-          run_cmd)
-    repo = kit.parent / "repo"  # the desk's mirror: one commit to check out
+    repo = kit.parent / "repo"
     repo.mkdir()
     for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty",
                                   "-m", "c"]):
@@ -319,16 +334,89 @@ def test_kit_is_one_skills_folder():
     (kit / "runs").mkdir(exist_ok=True)
     (kit / "runs" / "g-9.json").write_text(json.dumps({"rid": "g-9", "sha": sha, "op": "cmd", "cmds": ["git rev-parse HEAD"],
                                                        "timeout": 120, "first_fail": True}), "utf-8")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "HARNESS_"))}
-    env.update(HARNESS_HOME=str(kit), HARNESS_REPO=str(repo), HARNESS_WT=str(kit.parent / "vh"))
-    r = subprocess.run([sys.executable, "-E", "-s", "fleet-train/scripts/desk.py", "accept", "--rid", "g-9"], cwd=kit,
-                       env=env, capture_output=True, text=True, timeout=300)
+    return kit, why, run_cmd, sha
+
+
+def accepted(kit: Path, sha: str) -> tuple:
+    """(ok, detail): run g-9's result in the kit is a clean pass at sha."""
     out = kit / "runs" / "g-9.result.json"
     res = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else {}
+    return (res.get("head") == sha and not res.get("error") and [x["rc"] for x in res.get("runs", [])] == [0]
+            and sha in res["runs"][0]["out"]), res.get("error", "")[-200:]
+
+
+def test_kit_is_one_skills_folder():
+    """N40: the desk kit is the one skills-folder layout (codewatch.kit_layout): desk.py accept, run on a second machine
+    from the kit alone, imports harness.py and the engine beside it."""
+    kit, why, run_cmd, sha = second_machine("second-machine")
+    check("the kit is a skills folder: fleet-train's scripts beside the engine's, none flat at the kit root",
+          why == "" and (kit / "fleet-train" / "scripts" / "harness.py").is_file()
+          and (kit / SHARED / "scripts" / "fntable.py").is_file() and not (kit / "harness.py").exists(), why)
+    check("run.cmd starts desk.py from the kit's fleet-train scripts", "fleet-train\\scripts\\desk.py accept --rid %1" in run_cmd,
+          run_cmd)
+    r = desk_side(kit, desk.ACCEPT, timeout=300)
+    ok, err = accepted(kit, sha)
     check("desk.py accept runs from the kit alone: harness.py and the engine import, the result is written",
-          r.returncode == 0 and res.get("head") == sha and not res.get("error")
-          and [x["rc"] for x in res.get("runs", [])] == [0] and sha in res["runs"][0]["out"],
-          ((r.stdout + r.stderr)[-400:], res.get("error", "")[-200:]))
+          r.returncode == 0 and ok, ((r.stdout + r.stderr)[-400:], err))
+
+
+def test_leased_start_runs_from_the_kit():
+    """N40: a shared desk starts its run under desk_lease.py from the kit (the one kit layout, beside the engine it
+    imports); the lease home holds only the lease's config and state, never a flat copy of its code. Both entries: the
+    `may` asked before a bundle, and run.cmd's leased accept."""
+    lease = TMP / "second-machine-leased" / "lease"
+    lease.mkdir(parents=True)
+    (lease / "projects.json").write_text(json.dumps({"projects": {"p": {"priority": 1}}}), "utf-8")
+    real = desk.LEASE, desk.PROJECT, desk.KIT, desk.ssh, desk.kit
+    desk.LEASE, desk.PROJECT = str(lease), "p"
+    try:
+        kit, why, run_cmd, sha = second_machine("second-machine-leased")
+        desk.KIT, desk.kit = str(kit), lambda h_: ""
+        desk.ssh = lambda h_, cmd, timeout=180: desk_side(kit, cmd, timeout)
+        refusal = desk.lease_refusal(h)
+    finally:
+        desk.LEASE, desk.PROJECT, desk.KIT, desk.ssh, desk.kit = real
+    check("may, asked before a bundle, runs the kit's desk_lease.py: a free desk is no refusal",
+          why == "" and refusal == "", why, refusal)
+    line = run_cmd.strip().splitlines()[-1]
+    r = desk_side(kit, line.split(" > ")[0], timeout=300)
+    ok, err = accepted(kit, sha)
+    check("run.cmd's leased accept starts from the kit: desk_lease.py imports the engine, desk.py accept writes it",
+          "desk_lease.py --home" in line and r.returncode == 0 and ok, line, (r.stdout + r.stderr)[-400:], err)
+    check("the lease home is config and state only: no code copied there", not list(lease.glob("*.py")),
+          sorted(p.name for p in lease.iterdir()))
+
+
+def test_lease_asks_after_the_kit():
+    """The lease runs from the kit, so lease_refusal sends the kit first: a fresh desk, or one that lost its kit, is
+    never refused for want of the code that answers. Only not-now keeps the kit signature; any other lease exit (its
+    code gone, a crash) clears it, so the next ask resends the kit."""
+    order, rc, sent = [], [3], [""]
+    real = desk.LEASE, desk.PROJECT, desk.ssh, desk.kit
+    desk.LEASE, desk.PROJECT = r"D:\lease", "p"
+    desk.kit = lambda h_: order.append("kit") or sent[0]
+    desk.ssh = lambda h_, cmd, timeout=180: order.append(cmd) or SimpleNamespace(stdout="busy\n", stderr="",
+                                                                                   returncode=rc[0])
+    try:
+        h.save(desk.KIT_SIG, {"sig": "s"})
+        why = desk.lease_refusal(h)
+        may = f"py -3 {desk.KIT}\\fleet-train\\scripts\\desk_lease.py --home D:\\lease may --project p"
+        check("the kit goes first, then may from the kit's desk_lease.py",
+              order[0] == "kit" and len(order) == 2 and order[1] == may, order)
+        check("not now: refused by name, the kit signature kept", why == "desk lease: busy"
+              and h.load(desk.KIT_SIG, {}).get("sig") == "s", why)
+        rc[0] = 2
+        why = desk.lease_refusal(h)
+        check("a lease that could not answer: refused, the kit signature cleared", why == "desk lease: busy"
+              and not h.load(desk.KIT_SIG, {}).get("sig"), why)
+        order.clear()
+        sent[0] = "kit scp failed: run.cmd"
+        why = desk.lease_refusal(h)
+        check("a kit that did not arrive: refused with its reason, may not asked",
+              why == "desk lease: kit scp failed: run.cmd" and order == ["kit"], why, order)
+    finally:
+        desk.LEASE, desk.PROJECT, desk.ssh, desk.kit = real
+        h.save(desk.KIT_SIG, {})
 
 
 def test_kit_resend():
