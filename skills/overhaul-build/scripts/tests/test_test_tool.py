@@ -141,6 +141,44 @@ class StemsTest(unittest.TestCase):
                                            "tests/test_integ.py": affected.Pick.STEM})
 
 
+class NoUnitsTest(unittest.TestCase):
+    """Ruling N81: a change that selects no test unit is NO_UNITS. It passes only when no code file changed (docs,
+    notes, specs: [select] docs); a code change no test covers is refused, naming its files."""
+    def test_docs_only_passes(self):
+        wt = repo({"notes/a.md": "a\n", "tests/test_x.py": GREEN})
+        base = git(wt, "rev-parse", "HEAD")
+        write(wt, {"notes/a.md": "b\n", "spec/s.txt": "s\n"})
+        got = affected.affected(str(wt), base, None, (), affected.Settings.from_conf(anchors.parse_toml(TOML % 540, "t")))
+        self.assertEqual((dict(got.nodes), got.code, got.cover), ({}, (), affected.Cover.NO_UNITS))
+        self.assertEqual(cli(wt, "test"), (0, ["TEST GREEN 0 secs (no_units: no code file changed)"]))
+
+    def test_uncovered_code_is_refused_naming_its_files(self):
+        wt = repo({"helper.py": "x = 1\n", "push.sh": "#\n", "tests/test_x.py": GREEN})
+        base = git(wt, "rev-parse", "HEAD")
+        write(wt, {"helper.py": "x = 2\n", "push.sh": "# b\n", "notes/a.md": "a\n"})
+        got = affected.affected(str(wt), base, None, (), affected.Settings.from_conf(anchors.parse_toml(TOML % 540, "t")))
+        self.assertEqual((dict(got.nodes), got.code, got.cover), ({}, ("helper.py", "push.sh"), affected.Cover.UNCOVERED))
+        self.assertEqual(cli(wt, "test"), (4, ["TEST NO-VERDICT no_units: no test covers this change: helper.py push.sh"]))
+
+    def test_the_selector_cli_takes_base_and_head(self):
+        wt = repo({"integ.py": "x = 1\n", "tests/test_integ.py": GREEN})
+        revs = [git(wt, "rev-parse", "HEAD")]
+        for files in ({"integ.py": "x = 2\n"}, {"notes/a.md": "a\n"}, {"push.sh": "#\n"}):
+            write(wt, files)
+            git(wt, "add", "-A")
+            git(wt, "commit", "-qm", "c")
+            revs.append(git(wt, "rev-parse", "HEAD"))
+
+        def sel(base, head):
+            p = subprocess.run([sys.executable, str(SCRIPTS / "affected.py"), "--repo", str(wt), "--base", base,
+                                "--head", head], capture_output=True, text=True)
+            return p.returncode, p.stdout.strip().splitlines()
+        self.assertEqual(sel(revs[0], revs[1]), (0, ["tests/test_integ.py", "UNITS 1"]))
+        self.assertEqual(sel(revs[1], revs[2]), (0, ["NO_UNITS pass: no code file changed"]))
+        self.assertEqual(sel(revs[2], revs[3]), (1, ["UNCOVERED refused: no test covers this change: push.sh"]))
+        self.assertEqual(sel(revs[0], "nosuchrev")[0], 2)
+
+
 class TestCliTest(unittest.TestCase):
     def test_selected_run_is_green_with_no_base(self):
         wt = repo({"integ.py": "x = 1\n", "tests/test_integ.py": GREEN, "tests/test_other.py": "import sys\nsys.exit(1)\n"})
