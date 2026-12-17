@@ -1,10 +1,13 @@
-"""`lineset` git merge driver: three-way merge of an order-free line-set data file.
+"""The `lineset` git merge driver: a three-way merge of a line-set data file (an allowlist, a held-row list), where
+each line is one entry and order carries no meaning.
 
   .gitattributes:  tools/cloud/held-rows.txt merge=lineset
-  .git/config:     merge.lineset.driver = py -3 <harness>/lineset_merge.py %O %A %B %P
+  .git/config:     merge.lineset.driver = py -3 <scripts>/lineset_merge.py %O %A %B %P
 
-A removed line stays removed (`merge=union` would resurrect it). Ambiguous: git's text merge, exit 1.
-"""
+A line stays when both sides keep it or one adds it; a line either side removed stays removed (`merge=union` would
+resurrect it). Falls back to git's text merge (conflict markers; the driver then always exits 1, even when clean) when the
+file is not a `.txt` data file or the result holds two `<count> <key>` / `<key> <count>` lines for one key (both sides
+changed one entry's count). A clone with no driver configured gets git's text merge by itself."""
 from __future__ import annotations
 
 import subprocess
@@ -13,7 +16,7 @@ from pathlib import Path
 
 
 def count_key(line: str) -> str | None:
-    """Key of a `<count> <key>` or `<key> <count>` line, else None."""
+    """The key of a two-token `<count> <key>` or `<key> <count>` entry, else None (comments, single-token lines)."""
     parts = line.split()
     if len(parts) != 2 or line.lstrip().startswith("#"):
         return None
@@ -24,6 +27,7 @@ def count_key(line: str) -> str | None:
 
 
 def counts(lines: list[str]) -> dict[str, int]:
+    """{key: count} of the counted entries in lines."""
     out = {}
     for line in lines:
         k = count_key(line)
@@ -33,7 +37,11 @@ def counts(lines: list[str]) -> dict[str, int]:
 
 
 def merge(base: list[str], ours: list[str], theirs: list[str]) -> list[str] | None:
-    """Merged lines (ours' order, then theirs' additions), or None when ambiguous. Counts sum each side's delta."""
+    """The merged lines (ours' order, then theirs' additions), or None when the merge is ambiguous.
+
+    Counted entries (`<key> <count>`) merge by count, three-way: each side's change from base adds up
+    (base 3, ours 2, theirs 2 -> 1: both sides typed one key each). A key either side removed, or whose merged count
+    reaches 0, is removed."""
     cb, co, ct = counts(base), counts(ours), counts(theirs)
     merged = {}
     for k in set(cb) | set(co) | set(ct):
@@ -71,13 +79,14 @@ def merge(base: list[str], ours: list[str], theirs: list[str]) -> list[str] | No
 
 
 def read(path: str) -> tuple[list[str], str, bool]:
+    """Lines of path, its line ending and whether it ends in one."""
     text = Path(path).read_bytes().decode("utf-8")
     eol = "\r\n" if "\r\n" in text else "\n"
     return text.splitlines(), eol, text.endswith(("\n", "\r"))
 
 
 def text_merge(base: str, ours: str, theirs: str) -> int:
-    """git merge-file into ours: 0 when clean, else 1."""
+    """git's own three-way text merge into ours (conflict markers): 0 when clean, else 1."""
     r = subprocess.run(["git", "merge-file", "-L", "ours", "-L", "base", "-L", "theirs", ours, base, theirs], check=False)
     return 0 if r.returncode == 0 else 1
 
