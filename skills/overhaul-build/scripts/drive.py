@@ -898,8 +898,26 @@ class Driver(mainred.MainRed):
         self.save()
 
     def log(self, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
-            tokens: int | None = None, **typed: object) -> None:
-        tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens, **typed)
+            tokens: int | None = None) -> None:
+        tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens)
+
+    def trace(self, kind: tracelog.Kind, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
+              tokens: int | None = None, **fields: object) -> None:
+        """A claim, build, verdict or revert drive records (T2): its line, typed, through land's one seam."""
+        land_mod.trace(self.ov / "log.jsonl", kind, fn, event, detail, seconds, tokens, **fields)
+
+    def change(self, fid: str) -> dict[str, str]:
+        """fn/<id>'s tip sha and patch-id against main, for a build's end and its verdicts (T5 joins on the
+        patch-id); empty when the branch is gone or has no diff."""
+        sha, pid = land_mod.change_of(str(self.repo), self.main, f"fn/{fid}")
+        return {k: v for k, v in (("sha", sha), ("patch_id", pid)) if v}
+
+    def trace_verdict(self, job: Job, event: str, outcome: str, detail: str, tokens: int | None,
+                      step: str = "review") -> None:
+        """A review's or a verifier's verdict on the reviewed head (T2): its step, outcome and the change's patch-id."""
+        pid = land_mod.patch_of(str(self.repo), self.main, job.head) if job.head else None
+        self.trace(tracelog.Kind.VERDICT, job.fn, event, detail, time.monotonic() - job.started, tokens, step=step,
+                   outcome=outcome, end=time.time(), sha=job.head or None, patch_id=pid)
 
     def log_why(self, kind: tracelog.Kind, fn: str | None, event: str, detail: str, rule: str,
                 inputs: tuple[str, ...], **typed: object) -> None:
@@ -1186,9 +1204,7 @@ class Driver(mainred.MainRed):
         land_mod.main_reprove(str(self.repo), argparse.Namespace(  # releases the lock
             main=self.main, timeout=land_mod.COMMAND_TIMEOUT_S, fid="", evidence=""))
         self.save(LOCK_WAIT_S)  # adopts its row states and its main sha
-        proven = [fid for fid in held if recs[fid]["status"] == land_mod.PROVEN]
-        for fid in proven:
-            self.log(fid, "land_ok", "proven by a reprove run on main")
+        proven = [fid for fid in held if recs[fid]["status"] == land_mod.PROVEN]  # land_ok each: land's trace_outcome
         if proven:
             self.record_proven()
         return bool(proven)
@@ -1923,10 +1939,14 @@ class Driver(mainred.MainRed):
         host = self.jobs[f.id].host
         # a fresh branch from main: a fresh conflict budget; a resumed one keeps its own
         self.set(f.id, status="building", host=host or None, **({} if resume else {"conflicts": 0}))
+        place = {"step": "build", "attempt": attempt, "host": host or tracelog.host_id()}
+        if not resume:  # the row is taken here; a resumed build continues the claim its first start made
+            self.trace(tracelog.Kind.CLAIM, f.id, "claim", f"attempt {attempt}", paths=self.claims(f), **place)
         on_host = f" host={host}" if host else ""
-        self.log(f.id, "build_start", f"attempt {attempt} model={self.jobs[f.id].model}{on_host}"
-                 + (" resumed" if resume else "") + (f" continues attempt {attempt - 1}" if retry and not dropped
-                                                      else f" restarts from {self.main}: {dropped}" if retry else ""))
+        self.trace(tracelog.Kind.BUILD, f.id, "build_start", f"attempt {attempt} model={self.jobs[f.id].model}{on_host}"
+                   + (" resumed" if resume else "") + (f" continues attempt {attempt - 1}" if retry and not dropped
+                                                        else f" restarts from {self.main}: {dropped}" if retry else ""),
+                   **place)
         if on and not resume:
             self.log(f.id, "stacked", f"built on unlanded {', '.join(on)}")
         self.say(f"build {f.id} attempt {attempt}{on_host}" + (f" stacked on {', '.join(on)}" if on else ""))
@@ -1989,8 +2009,10 @@ class Driver(mainred.MainRed):
         flags = (" over-budget" if turns is not None and turns > cap else "") + \
                 (" timeout" if job.timed_out else "")
         self.st["functions"][job.fn]["last_summary"] = text.strip()[-SUMMARY_MAX:]  # the retry brief quotes it
-        self.log(job.fn, "build_end", f"rc={job.proc.returncode} turns={turns}/{cap}{flags} "
-                 f"model={job.model}", time.monotonic() - job.started, tokens)
+        outcome = "timeout" if job.timed_out else "ok" if job.proc.returncode == 0 else "failed"
+        self.trace(tracelog.Kind.BUILD, job.fn, "build_end", f"rc={job.proc.returncode} turns={turns}/{cap}{flags} "
+                   f"model={job.model}", time.monotonic() - job.started, tokens, step="build", outcome=outcome,
+                   end=time.time(), attempt=job.attempt, host=job.host or tracelog.host_id(), **self.change(job.fn))
         if self.blocked_by(job.fn, text):
             return
         if problem := self.build_problem(job, text):
@@ -2459,14 +2481,14 @@ class Driver(mainred.MainRed):
         return keep
 
     def after_review(self, job: Job) -> None:
-        fid, secs = job.fn, time.monotonic() - job.started
+        fid = job.fn
         tokens, _, _ = read_result(job.out)
         self.reset_wt(fid, job.head)
         raw = read_json(self.ov / "reviews" / f"{fid}.json")
         nos = None if job.timed_out else checklist_nos(raw)
         if nos is None:
             why = "reviewer timed out" if job.timed_out else "review file missing or not the checklist JSON shape"
-            self.log(fid, "review_fail", f"{why} model={job.model}", secs, tokens)
+            self.trace_verdict(job, "review_fail", "fail", f"{why} model={job.model}", tokens)
             self.fail(fid, f"review FAIL: {why}")
             return
         gap = str(raw.get("plan_gap") or "").strip() if isinstance(raw, dict) else ""
@@ -2478,12 +2500,12 @@ class Driver(mainred.MainRed):
         blocking = self.round_filter(fid, blocking, job.head)
         if not blocking:
             self.keep_gap(fid, gap)
-            self.log(fid, "review_pass", detail, secs, tokens)
+            self.trace_verdict(job, "review_pass", "pass", detail, tokens)
             self.land_queue.append(fid)
             self.set(fid, status="landing")
             return
-        self.log(fid, "review_nos", f"{detail}: " + " / ".join(f"{n['id']} {where(n)}" for n in blocking),
-                 secs, tokens)
+        nos_line = " / ".join(f"{n['id']} {where(n)}" for n in blocking)
+        self.trace_verdict(job, "review_nos", "nos", f"{detail}: {nos_line}", tokens)
         self.start_verify(fid, job, blocking, gap)
 
     def verify_brief(self, fid: str, branch: str, findings: list[dict], rnd: int) -> Path:
@@ -2520,7 +2542,7 @@ class Driver(mainred.MainRed):
         self.jobs[fid].head = job.head
 
     def after_verify(self, job: Job) -> None:
-        fid, secs = job.fn, time.monotonic() - job.started
+        fid = job.fn
         tokens, _, _ = read_result(job.out)
         self.reset_wt(fid, job.head)
         meta = self.verify_meta.pop(fid, {})
@@ -2528,7 +2550,7 @@ class Driver(mainred.MainRed):
         real = self.verified(fid, job.attempt, findings, job.timed_out)
         if real is None:
             why = "verifier timed out" if job.timed_out else "verify file missing or not a JSON list"
-            self.log(fid, "verify_fail", f"{why} model={job.model}", secs, tokens)
+            self.trace_verdict(job, "verify_fail", "fail", f"{why} model={job.model}", tokens, "verify")
             self.fail(fid, f"review FAIL: {why}; the review's NOs were not checked")
             return
         dropped = [n for n in findings if not any(r["id"] == n["id"] and where(r) == where(n) for r in real)]
@@ -2537,7 +2559,8 @@ class Driver(mainred.MainRed):
                      + " / ".join(f"{n['id']} {where(n)}" for n in dropped))
         if not real:
             self.keep_gap(fid, gap)
-            self.log(fid, "review_pass", f"0 verified of {len(findings)} blocking NOs model={job.model}", secs, tokens)
+            self.trace_verdict(job, "review_pass", "pass", f"0 verified of {len(findings)} blocking NOs "
+                               f"model={job.model}", tokens, "verify")
             self.land_queue.append(fid)
             self.set(fid, status="landing")
             return
@@ -2546,19 +2569,21 @@ class Driver(mainred.MainRed):
         # that module; the function waits for it without spending an attempt, then retries with the NO.
         stuck = self.gap_nos(fid, gap, real)
         if stuck and all(n["id"] in DEDUP_IDS for n in stuck) and len(stuck) == len(real):
-            if self.dup_depfix(fid, gap, real, job, secs, tokens):
+            if self.dup_depfix(fid, gap, real, job, tokens):
                 return
             stuck = []  # no other module to change: the builder reuses the existing item itself
         stuck = [n for n in stuck if n["id"] not in DEDUP_IDS]
         if stuck:
             notes = (f"PLAN-GAP: {gap} / " if gap else "") + " / ".join(
                 f"[{n['id']} {where(n)}] {n.get('evidence', '')} {n.get('fix', '')}" for n in stuck)
-            self.log(fid, "review_fail", f"plan gap: {len(stuck)} of {len(real)} verified blocking NOs need a change "
-                     f"outside the allowed paths: {notes[:REASON_MAX]} model={job.model}", secs, tokens)
+            self.trace_verdict(job, "review_fail", "plan_gap", f"plan gap: {len(stuck)} of {len(real)} verified "
+                               f"blocking NOs need a change outside the allowed paths: {notes[:REASON_MAX]} "
+                               f"model={job.model}", tokens, "verify")
             self.park(fid, f"review asks for a change outside the allowed paths (plan gap): {notes}")
             return
         self.keep_gap(fid, gap)
-        self.log(fid, "review_fail", f"{len(real)} verified blocking NOs model={job.model}", secs, tokens)
+        self.trace_verdict(job, "review_fail", "fail", f"{len(real)} verified blocking NOs model={job.model}", tokens,
+                           "verify")
         self.fail(fid, self.review_nos(fid, job, real))
 
     def review_nos(self, fid: str, job: Job, real: list[dict]) -> str:
@@ -2573,7 +2598,7 @@ class Driver(mainred.MainRed):
         return head + (listing if len(head) + len(listing) <= REASON_MAX
                        else listing[:REASON_MAX - len(head) - 4] + " ...")
 
-    def dup_depfix(self, fid: str, gap: str, real: list[dict], job: Job, secs: float, tokens: int | None) -> bool:
+    def dup_depfix(self, fid: str, gap: str, real: list[dict], job: Job, tokens: int | None) -> bool:
         """Verified duplicate NOs only another module can clear (it must export the item): a plan gap, plus one fix
         pass in that module (depfix-dup-<id>); the function fails review, waits for it without spending an attempt
         and retries with the NOs. False when no other owner module is found or this function had its dup depfix."""
@@ -2586,8 +2611,9 @@ class Driver(mainred.MainRed):
             return False
         note = " / ".join(f"[{n['id']} {where(n)}] {n.get('evidence', '')} {n.get('fix', '')}" for n in real)
         self.keep_gap(fid, f"{gap} / {note}" if gap else note)
-        self.log(fid, "review_fail", f"{len(real)} verified dedup NOs ({', '.join(n['id'] for n in real)}) need "
-                 f"{module} to export the existing item: plan gap + {dfid} model={job.model}", secs, tokens)
+        ids = ", ".join(n["id"] for n in real)
+        self.trace_verdict(job, "review_fail", "plan_gap", f"{len(real)} verified dedup NOs ({ids}) need {module} to "
+                           f"export the existing item: plan gap + {dfid} model={job.model}", tokens, "verify")
         reason = self.review_nos(fid, job, real)
         self.set(fid, status="planned", dupfixes=rec.get("dupfixes", 0) + 1, blocked_on=dfid,
                  last_reason=f"waiting on {dfid}; then {reason}"[:REASON_MAX])
@@ -3157,8 +3183,8 @@ class Driver(mainred.MainRed):
                                                 f"({len(issues)} issues > {best[1]} after round {best[0]})"):
             pol["best"] = [rnd, len(issues), sha]
             return issues, len(issues)
-        self.log(None, "polish_revert", f"round {rnd - 1} fixes reverted: {len(issues)} issues > {best[1]}",
-                 kind=tracelog.Kind.REVERT)
+        self.trace(tracelog.Kind.REVERT, None, "polish_revert", f"round {rnd - 1} fixes reverted: {len(issues)} "
+                   f"issues > {best[1]}", step="polish")
         self.say(f"polish round {rnd - 1} raised issues {best[1]} -> {len(issues)}: reverted")
         return kept, len(kept)
 
@@ -3289,8 +3315,8 @@ class Driver(mainred.MainRed):
         nos = None if job.timed_out else checklist_nos(read_json(self.ov / "reviews" / f"{fid}.json"))
         if nos is None:
             why = "reviewer timed out" if job.timed_out else "review file missing or not the checklist JSON shape"
-            self.log(fid, self.fix_event(fid), f"review FAIL: {why} model={job.model}", time.monotonic() - job.started,
-                     tokens)
+            self.trace_verdict(job, self.fix_event(fid), "fail", f"review FAIL: {why} model={job.model}", tokens,
+                               "polish_review")
             self.polish_failed(fid, f"review FAIL: {why}")
             return
         self.log_nits(fid, [n for n in nos if n["severity"] not in BLOCKING], "polish review")
@@ -3304,8 +3330,8 @@ class Driver(mainred.MainRed):
         if over:
             self.log(fid, "review_overreach", f"{len(over)} NOs on unchanged code, not blocking: "
                      + " / ".join(f"{n['id']} {where(n)}" for n in over))
-        self.log(fid, self.fix_event(fid), f"review {'NO' if mine else 'PASS'}: {len(mine)} blocking NOs in changed code "
-                 f"model={job.model}", time.monotonic() - job.started, tokens)
+        self.trace_verdict(job, self.fix_event(fid), "nos" if mine else "pass", f"review {'NO' if mine else 'PASS'}: "
+                           f"{len(mine)} blocking NOs in changed code model={job.model}", tokens, "polish_review")
         if not mine:
             self.polish_lands.append(fid)
             return

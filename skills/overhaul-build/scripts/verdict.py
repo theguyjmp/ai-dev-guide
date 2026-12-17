@@ -931,7 +931,8 @@ def main(argv=None):
     model = p["cfg"].get("model") if isinstance(p["cfg"].get("model"), dict) else {}
     doc = judge(p, prev, t_now, checks, read_log(p["log"]), this_host(repo, model))
     write_atomic(p["verdict"], json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
-    tracelog.log_event(p["log"], "-", "verdict", doc["line"], time.monotonic() - t0, 0, at=parse_t(doc["t"]).timestamp())
+    land.trace(p["log"], tracelog.Kind.VERDICT, "-", "verdict", doc["line"], time.monotonic() - t0, 0,
+               parse_t(doc["t"]).timestamp(), step="verdict", outcome=doc["verdict"], end=time.time())
     say(doc["line"])
     return 0 if doc["verdict"] == "GOOD" else 1
 
