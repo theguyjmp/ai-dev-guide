@@ -17,6 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # skills' shared code
+import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader and table-row splitter
+
 misses = []
 
 
@@ -31,10 +34,20 @@ def rows(path):
         return []
     out = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        s = line.strip()
-        if s.startswith("|") and not re.fullmatch(r"\|[\s:|-]+\|?", s):
-            out.append([c.strip() for c in s.strip("|").split("|")])
+        if line.strip().startswith("|") and not fntable.is_separator(fntable.cells(line)):
+            out.append(fntable.cells(line))
     return out[1:] if out else []  # drop the header row of the first table
+
+
+def function_ids(path):
+    """The ids of spec/FUNCTIONS.md through the one reader; a table problem is a miss (no ids read past it)."""
+    if not path.is_file():
+        return set()
+    try:
+        return set(fntable.read(path.read_text(encoding="utf-8", errors="replace")).by_id())
+    except fntable.FnTableError as e:
+        miss(f"spec/FUNCTIONS.md: {e}")
+        return set()
 
 
 def norm(text):
@@ -44,8 +57,7 @@ def norm(text):
 def find_plan_validate(argv):
     if "--plan-validate" in argv:
         return Path(argv[argv.index("--plan-validate") + 1])
-    # dev-plan/scripts/fresh_check.py -> <skills>/overhaul-build/scripts/plan_validate.py
-    return Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts" / "plan_validate.py"
+    return Path(fntable.__file__).with_name("plan_validate.py")  # beside the shared reader
 
 
 def check_plan(repo, argv):
@@ -69,7 +81,7 @@ def check_features(repo):
     later = [(norm(r[0]), norm(r[1])) for r in features if len(r) > 2 and norm(r[2]) in ("later", "maybe")]
     if not now:
         miss("prep/FEATURES.md has no \"now\" row: run dev-prep first")
-    ids = {r[0] for r in rows(repo / "spec" / "FUNCTIONS.md") if r and re.fullmatch(r"[A-Z]+\d+[a-z]?", r[0])}
+    ids = {i for i in function_ids(repo / "spec" / "FUNCTIONS.md") if re.fullmatch(r"[A-Z]+\d+[a-z]?", i)}
     fmap = rows(repo / "spec" / "FEATURE-MAP.md")  # | # | System | Function | FUNCTIONS ids |
     mapped, named = set(), set()
     for r in fmap:

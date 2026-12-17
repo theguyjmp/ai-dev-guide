@@ -13,6 +13,10 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # skills' shared code
+import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader and table-row splitter
 
 RATE_H = 3
 STALE_VERIFIED_S = 2 * 3600
@@ -34,27 +38,26 @@ def clean_id(cell: str) -> str:
 def table_rows(text: str) -> list[dict[str, str]]:
     """Every row of every markdown table, as {lower-case header: cell}."""
     rows, head = [], None
-    for line in text.lstrip("﻿").splitlines():
-        s = line.strip()
-        if not s.startswith("|"):
+    for line in text.lstrip(fntable.BOM).splitlines():
+        if not line.strip().startswith("|"):
             head = None
             continue
-        cells = [c.strip() for c in s.strip("|").split("|")]
+        cells = fntable.cells(line)
         if head is None:
             head = [c.lower() for c in cells]
-        elif not all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
+        elif not fntable.is_separator(cells):
             rows.append(dict(zip(head, cells)))
     return rows
 
 
-def plan_index(rows: list[dict[str, str]]) -> dict[str, dict[str, str]]:
-    """{id: row} of the rows with an id and a status; a repeated id counts once (its first row)."""
-    out: dict[str, dict[str, str]] = {}
-    for r in rows:
-        rid = clean_id(r.get("id", ""))
-        if rid and "status" in r:
-            out.setdefault(rid, r)
-    return out
+def plan_index(text: str) -> dict[str, dict[str, str]]:
+    """{id: {column: cell}} of the FUNCTIONS rows through overhaul-build's one reader. A table problem (a repeated id
+    included) is a ReadError: the card is never counted from a table it cannot read."""
+    try:
+        rows = fntable.read(text).by_id()
+    except fntable.FnTableError as e:
+        raise ReadError(str(e)) from e
+    return {rid: {k: c.text for k, c in r.cells.items()} for rid, r in rows.items()}
 
 
 @dataclass(frozen=True)
@@ -186,7 +189,7 @@ def read(a: argparse.Namespace, now: float | None = None) -> Snapshot:
     log = git(a.repo, "log", "--first-parent", "--format=%ct %s", a.main)
     if log is None:
         raise ReadError("cannot read the history of %s" % a.main)
-    plan = plan_index(table_rows(text))
+    plan = plan_index(text)
     done_status = {x.strip().lower() for x in a.done_status.split(",")}
     proven = {rid for rid, r in plan.items() if clean_id(r.get("status", "")).lower() in done_status}
     tagged, pushes = landings(log, a.tag_re)

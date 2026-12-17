@@ -16,6 +16,8 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
+# the driver subprocess reaches overhaul-build's fntable as QS: this checkout's sibling, not an installed copy
+os.environ["HARNESS_QS"] = str(Path(__file__).resolve().parents[3] / "overhaul-build" / "scripts")
 import keyed_merge as km  # noqa: E402
 
 HARNESS = Path(sys.argv[1]).resolve() if __name__ == "__main__" and len(sys.argv) > 1 else HOME / "harness.py"

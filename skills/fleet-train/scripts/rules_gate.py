@@ -671,6 +671,13 @@ ROW_PLAN_LEFT = ("check_architecture", "check_stems", "check_new_owners", "check
 
 
 def planned_rows(text) -> list:
+    """The not-deferred rows of a FUNCTIONS text (none when the file is absent). A table problem of the one reader is
+    a RuntimeError (no verdict), never rows read past it; plan problems stay plan_validate's to report."""
+    if not text.strip():
+        return []
+    table = rl.qs_import("fntable").read(text)
+    if table.problems:
+        raise RuntimeError(f"{FUNCTIONS} unreadable: {'; '.join(map(str, table.problems[:3]))}")
     pv = rl.qs_import("plan_validate")
     return [r for r in pv.parse_functions(text, [], FUNCTIONS) if pv.bare(r["status"]) != pv.DEFERRED]
 

@@ -89,6 +89,7 @@ import sys
 from pathlib import Path
 
 import anchors  # beside this script
+import fntable  # beside this script: the one FUNCTIONS reader and table-row splitter
 import drive  # beside this script: parse_needs, the one reading of the needs cell
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
 import entry_match  # beside this script
@@ -119,7 +120,6 @@ ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ACCEPT = re.compile(r"^tests/acceptance/[\w./-]+\.(py|rs)(::[A-Za-z_]\w*)+$")
 OWNER_LINE = re.compile(r"^[\s>*-]*\**\s*(forbidden[ _-]types|why[ _-]new|capability)\s*\**\s*:\s*(.*)$", re.I)
 NO_ENTRY = {"", "-", "--", "none", "n/a", "na", "tbd", "todo", "?"}
-SEPARATOR = re.compile(r"^:?-+:?$")
 STUB_COLUMNS = ("files", "needs")  # required beside COLUMNS, in any order after them
 OPTIONAL_COLUMNS = ("rules",)  # allowed beside them: the project rule ids (P07, S18) a row must hold
 STUB_CHECK = """import importlib, sys
@@ -189,16 +189,8 @@ def run_cmd(cmd, cwd, timeout, full=False):
     return (code, tail, out or "") if full else (code, tail)
 
 
-def cells(line):
-    """Cells of one markdown table row; `\\|` stays inside its cell."""
-    body = line.strip()
-    body = body[1:] if body.startswith("|") else body
-    body = body[:-1] if body.endswith("|") and not body.endswith("\\|") else body
-    return [c.replace("\\|", "|").strip() for c in re.split(r"(?<!\\)\|", body)]
-
-
-def bare(cell):
-    return cell.strip().strip("`").strip()
+cells = fntable.cells  # the one table-row splitter
+bare = fntable.bare  # the one cell trim
 
 
 def function_header(line):
@@ -212,40 +204,29 @@ def function_header(line):
 
 
 def parse_functions(text, problems, label):
-    """Rows of every FUNCTIONS.md table (one per phase is fine; drive.py reads them all) as dicts with `line`."""
-    lines = text.splitlines()
-    starts = [i for i, line in enumerate(lines) if function_header(line)]
-    if not starts:
+    """plan_validate's projection of the one FUNCTIONS reader: the rows of every table whose header function_header
+    accepts (one per phase is fine; drive.py reads them all) as {column: text} dicts with `line` (1-based). Every
+    table problem is a plan problem; NO_TABLE is the no-header line below, which also covers a header of other
+    columns."""
+    table = fntable.read(text)
+    problems += [f"{label}:{p.line + 1}: {p.text}" for p in table.problems if p.kind is not fntable.ProblemKind.NO_TABLE]
+    lines = text.lstrip(fntable.BOM).splitlines()
+    heads = {h: function_header(lines[h]) for h in table.header_lines}
+    if not any(heads.values()):
         problems.append(f"{label}: no table with the header | {' | '.join(COLUMNS + list(STUB_COLUMNS))} |")
         return []
+    for h, names in heads.items():
+        lacking = [c for c in STUB_COLUMNS if names and c not in names]
+        if lacking:
+            problems.append(f"{label}:{h + 1}: the table lacks the required column(s) {', '.join(lacking)}: "
+                            "`files` names each function's stub files, `needs` is stub (default) or behaviour per dep")
     rows = []
-    for i in starts:
-        rows += parse_table(lines, i, function_header(lines[i]), problems, label)
+    for r in table.rows:
+        names = heads[table.header_of(r)]
+        if names:
+            rows.append({**dict(zip(names, (c.text for c in r.cells.values()))), "line": r.line + 1})
     if not rows:
         problems.append(f"{label}: no function rows")
-    return rows
-
-
-def parse_table(lines, header_at, names, problems, label):
-    """The rows of the one FUNCTIONS.md table whose header is on line index header_at."""
-    rows = []
-    lacking = [c for c in STUB_COLUMNS if c not in names]
-    if lacking:
-        problems.append(f"{label}:{header_at + 1}: the table lacks the required column(s) {', '.join(lacking)}: "
-                        "`files` names each function's stub files, `needs` is stub (default) or behaviour per dep")
-    i = header_at + 1
-    if i < len(lines) and lines[i].lstrip().startswith("|") and all(SEPARATOR.match(c) for c in cells(lines[i])):
-        i += 1
-    for n in range(i, len(lines)):
-        if not lines[n].lstrip().startswith("|"):
-            break
-        c = cells(lines[n])
-        if len(c) != len(names):
-            problems.append(f"{label}:{n + 1}: row has {len(c)} cells, want {len(names)}")
-            continue
-        row = dict(zip(names, c))
-        row["line"] = n + 1
-        rows.append(row)
     return rows
 
 
@@ -373,9 +354,7 @@ def check_rows(rows, mods, repo, problems, flabel):
         rid = bare(r["id"])
         if not ID.match(rid):
             problems.append(f"{flabel}:{r['line']}: malformed id {r['id']!r}")
-        elif rid in by_id:
-            problems.append(f"{flabel}:{r['line']} {rid}: duplicate id (first on line {by_id[rid]['line']})")
-        else:
+        elif rid not in by_id:  # a repeat is fntable's DUP_ID, reported by parse_functions on each copy
             by_id[rid] = r
         r["rid"] = rid
         ph = bare(r["phase"])
@@ -1010,7 +989,7 @@ def roadmap_rows(lines, rel, problems):
             if not lines[n].lstrip().startswith("|"):
                 break
             c = cells(lines[n])
-            if all(SEPARATOR.match(x) for x in c):
+            if fntable.is_separator(c):
                 continue
             if len(c) != len(head):
                 problems.append(f"{rel}:{n + 1}: row has {len(c)} cells, want {len(head)}")
@@ -1204,7 +1183,7 @@ def check_traces(cfg, mods, every, repo, problems):
                 cols = (mod, test) if mod is not None and test is not None else ("skip",)
                 found = found or cols != ("skip",)
                 continue
-            if cols == ("skip",) or all(SEPARATOR.match(x) for x in c if x):
+            if cols == ("skip",) or fntable.is_separator(c):
                 continue
             raw = cells(line)
             if max(cols) >= len(raw):
@@ -1429,7 +1408,9 @@ def baseline_rows(repo, ref, flabel):
         return None
     if p.returncode:
         return None
-    return {bare(r["id"]): r for r in parse_functions(p.stdout, [], flabel)}
+    unread = []
+    rows = parse_functions(p.stdout, unread, flabel)
+    return None if unread else {bare(r["id"]): r for r in rows}
 
 
 def same_row(a, b):
@@ -1680,7 +1661,7 @@ def feasibility_rows(repo, ids=None):
         files = list(dict.fromkeys(anchors.test_file(a) for a in f.acceptance))
         accept = "\n\n".join(f"`{x}`\n" + ((repo / x).read_text(encoding="utf-8", errors="replace")
                                             if (repo / x).is_file() else "(missing)") for x in files)
-        table = f"{f.header}\n|{'---|' * len(drive.cells(f.header))}\n{f.row}"
+        table = f"{f.header}\n|{'---|' * len(cells(f.header))}\n{f.row}"
         rows.append(feasibility.Row(f.id, f.module, list(f.deps), table, accept, section, cell, own, dep_paths,
                                     tuple(sorted(prot)), unit, list(dict.fromkeys(cell + files)), plan))
     return feasibility.plan_problems(repo, rows, cfg["harness"], "HEAD", drive.paths_overlap) if rows else []

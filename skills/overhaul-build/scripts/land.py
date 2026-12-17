@@ -63,6 +63,7 @@ import tomllib
 from pathlib import PurePosixPath
 
 import anchors  # beside this script
+import fntable  # beside this script: the one FUNCTIONS reader
 import index_api  # beside this script: the capability INDEX files and the semantic duplicate gate
 import memcap  # beside this script: [limits] proc_mem_gb
 import priority  # beside this script: Windows process priority classes
@@ -272,55 +273,23 @@ def release_lock(repo, name="lock", tries=100):
 
 # ---- FUNCTIONS.md ---------------------------------------------------------------------------------------------------
 
-def _clean(cell):
-    return cell.strip().strip("`").strip()
-
-
-def _split(line):
-    """(body, pipe positions, cells) for a table row, else None."""
-    body = line.rstrip("\r\n")
-    if not body.lstrip().startswith("|"):
-        return None
-    pipes = [i for i, ch in enumerate(body) if ch == "|"]
-    if not body.rstrip().endswith("|"):
-        pipes.append(len(body))
-    return body, pipes, [body[pipes[k] + 1:pipes[k + 1]] for k in range(len(pipes) - 1)]
-
-
 def parse_functions(text):
-    """{id: {"acceptance": [nodes], "status": str, "line": index, "status_col": k}} from the markdown tables."""
-    cols = {"id": 0, "module": 2, "acceptance": 5, "status": 6}
+    """{id: {"acceptance": [nodes], "status": str, "line": index, "module": str, "row": FnRow}}: land's projection of
+    the one FUNCTIONS reader. Any table problem is a LandFail naming its line (fail closed: no landing)."""
+    try:
+        table = fntable.read(text).by_id()
+    except fntable.FnTableError as e:
+        raise LandFail(str(e)) from e
     rows = {}
-    for n, line in enumerate(text.splitlines(keepends=True)):
-        parts = _split(line)
-        if not parts:
-            continue
-        cells = [_clean(c) for c in parts[2]]
-        low = [c.lower() for c in cells]
-        if {"id", "acceptance", "status"} <= set(low):
-            cols = {name: low.index(name) if name in low else cols[name] for name in cols}
-            continue
-        if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c) or len(cells) <= max(cols.values()):
-            continue
-        fid = cells[cols["id"]]
-        if not fid:
-            continue
-        nodes = [x.strip().strip("`").strip() for x in cells[cols["acceptance"]].split(";")]
-        rows[fid] = {"acceptance": [x for x in nodes if x and x != "-"], "status": cells[cols["status"]].lower(),
-                     "line": n, "status_col": cols["status"],
-                     "module": cells[cols["module"]] if len(cells) > cols["module"] else ""}
+    for fid, r in table.items():
+        nodes = [fntable.bare(x) for x in r.cell("acceptance").split(";")]
+        rows[fid] = {"acceptance": [x for x in nodes if x and x != "-"], "status": r.status, "line": r.line,
+                     "module": fntable.bare(r.cell("module")), "row": r}
     return rows
 
 
 def set_status(text, row, status="proven"):
-    lines = text.splitlines(keepends=True)
-    line = lines[row["line"]]
-    body, pipes, cells = _split(line)
-    k = row["status_col"]
-    width = len(cells[k])
-    new = f" {status} " if width <= len(status) + 2 else f" {status}".ljust(width)
-    lines[row["line"]] = body[:pipes[k] + 1] + new + body[pipes[k + 1]:] + line[len(body):]
-    return "".join(lines)
+    return fntable.set_cell(text, row["row"], "status", status)
 
 
 def commit_status(repo, main, fpath, fid, message):

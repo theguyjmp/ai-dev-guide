@@ -238,15 +238,15 @@ ROW_RE = re.compile(r"^[A-Z]\d")
 
 
 def parse_spec(text: str) -> dict:
+    if not text.strip():
+        return {}
+    fntable = rules_langs.qs_import("fntable")
     rows = {}
-    for line in text.splitlines():
-        if not line.startswith("|"):
-            continue
-        c = [x.strip() for x in line.strip().strip("|").split("|")]
-        if len(c) < 8 or not ROW_RE.match(c[0]):
-            continue
-        rows[c[0]] = {"id": c[0], "phase": c[1], "module": c[2], "deps_raw": c[3], "entry": c[4],
-                      "acceptance": c[5], "status": c[6], "files": c[7]}
+    for r in fntable.read(text).require().rows:
+        if ROW_RE.match(r.id):
+            rows[r.id] = {"id": r.id, "phase": r.cell("phase"), "module": r.cell("module"), "deps_raw": r.cell("deps"),
+                          "entry": r.cell("entry"), "acceptance": r.cell("acceptance"), "status": r.status,
+                          "files": r.cell("files")}
     for r in rows.values():
         r["deps"] = [d for d in re.findall(r"[A-Z]\d{2,4}", r["deps_raw"]) if d in rows and d != r["id"]]
         r["tests"] = [t.strip() for t in r["acceptance"].split(";") if "::" in t]
@@ -746,15 +746,11 @@ def run_env(extra):
 
 
 def mark_proven(text: str, ids) -> str:
-    out = []
-    for line in text.splitlines(keepends=True):
-        if line.startswith("|"):
-            c = line.split("|")
-            if len(c) > 8 and c[1].strip() in ids:
-                c[7] = " proven "
-                line = "|".join(c)
-        out.append(line)
-    return "".join(out)
+    fntable = rules_langs.qs_import("fntable")
+    for r in fntable.read(text).require().rows:
+        if r.id in ids:
+            text = fntable.set_cell(text, r, "status", "proven")
+    return text
 
 
 def tests_cmd(tests):
@@ -2289,7 +2285,7 @@ def own_spec_rows(q: dict, queue: list) -> list:
     if parents:
         found = own(under + parents)
     taken = landing_ids(others) | set(lands_rows(q))
-    ids = [i for i in found if ROW_RE.match(i) and i not in taken]  # a spec row id (parse_spec's shape)
+    ids = [i for i in found if ROW_RE.match(i) and i not in taken]  # parse_spec's id shape
     if not ids or any(i.startswith("CLEAN-") and i != q["row"] for i in found):
         return []
     main = main_spec()

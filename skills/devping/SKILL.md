@@ -8,6 +8,7 @@ description: Put a project on the owner's Discord dashboard (one card per projec
 
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`).
 What it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
+Requires: the overhaul-build skill installed beside this one; scripts/stats_example.py import its `fntable.py` (the one FUNCTIONS reader) and its tests `testcheck.py`.
 
 One Discord card per project, edited in place, shows how the project is doing.
 Alerts are lines on that card ("last alert ..."), only for what the owner must act on soon.

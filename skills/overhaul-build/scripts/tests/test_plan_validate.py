@@ -16,6 +16,7 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import anchors  # noqa: E402
+import fntable  # noqa: E402
 import plan_validate as pv  # noqa: E402
 
 try:
@@ -160,7 +161,7 @@ class Base(unittest.TestCase):
         if arch is not None:
             files["spec/ARCHITECTURE.md"] = arch
         if props:  # v3: 1 to 3 Hypothesis property tests per function, planned with the acceptance tests
-            for fid in re.findall(r"^\|\s*([A-Za-z0-9][\w.-]*)\s*\|", files["spec/FUNCTIONS.md"], re.M):
+            for fid in (r.id for r in fntable.read(files["spec/FUNCTIONS.md"]).rows):
                 files.setdefault(anchors.property_file(fid), PROP)
         for rel, text in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -209,7 +210,14 @@ class StaticChecks(Base):
                 self.only(self.problems(self.make(table(R1, R2, bad))), needle)
 
     def test_duplicate_id_and_missing_table(self):
-        self.only(self.problems(self.make(table(R1, R2, r3(), r3(i="F002")))), "duplicate id")
+        # fntable's decided reading: DUP_ID on each copy, and plan_validate reports each, naming the other copy's line
+        p = self.problems(self.make(table(R1, R2, r3(), r3(i="F002"))))
+        pairs = [re.search(r":(\d+): F002: duplicate id \(also on line (\d+)\)", x) for x in p]
+        self.assertEqual(len(p), 2, p)
+        self.assertTrue(all(pairs), p)
+        (a, b), (c, d) = (m.groups() for m in pairs)
+        self.assertEqual((a, b), (d, c), p)
+        self.assertNotEqual(a, b, p)
         self.only(self.problems(self.make("# Functions\n\nnothing here\n")), "no table with the header")
         self.assertTrue(self.has(self.problems(self.make(table())), "no function rows"))
 
@@ -612,7 +620,8 @@ class StubsAndNeeds(Base):
 
     @staticmethod
     def drop_columns(text, n):
-        return "\n".join(ln.rsplit("|", n + 1)[0] + "|" if ln.startswith("|") else ln for ln in text.splitlines()) + "\n"
+        return "\n".join("| " + " | ".join(fntable.cells(ln)[:-n]) + " |" if ln.startswith("|") else ln
+                         for ln in text.splitlines()) + "\n"
 
     def test_files_and_needs_columns_are_required(self):
         p = self.problems(self.make(self.drop_columns(table(R1, R2, r3()), 2)))

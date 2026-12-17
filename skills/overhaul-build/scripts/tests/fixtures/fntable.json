@@ -1,0 +1,237 @@
+{
+ "about": "The one FUNCTIONS reader's decided cases (overhaul-build fntable.read and set_cell). Lines are 0-based indexes into text.splitlines(); problems are [line, ProblemKind]; a row lists only the cells it pins. Shared: every binding of fntable reads this file, so a case changes here once.",
+ "cases": [
+  {
+   "name": "escaped pipe: the entry keeps its pipes, the status cell is its own",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | `f(\\|a\\| a)` | tests/a.py::t | proven |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "proven",
+     "cells": {
+      "entry": "`f(|a| a)`",
+      "status": "proven"
+     }
+    }
+   ],
+   "problems": [],
+   "set": {
+    "id": "F01",
+    "cell": "status",
+    "value": "planned"
+   },
+   "after": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | `f(\\|a\\| a)` | tests/a.py::t | planned |\n"
+  },
+  {
+   "name": "set_cell keeps a wider cell's width",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | planned      |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "planned"
+    }
+   ],
+   "problems": [],
+   "set": {
+    "id": "F01",
+    "cell": "status",
+    "value": "proven"
+   },
+   "after": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | proven       |\n"
+  },
+  {
+   "name": "a header naming a column twice is DUP_COLUMN and its table is unread",
+   "text": "| id | `status` | status |\n|---|---|---|\n| F01 | planned | proven |\n",
+   "rows": [],
+   "problems": [
+    [
+     0,
+     "DUP_COLUMN"
+    ]
+   ]
+  },
+  {
+   "name": "a decorated status cell is DECORATED and not a row",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | planned |\n| F02 | 1 | core | - | f() | tests/a.py::t | **proven** |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "planned"
+    }
+   ],
+   "problems": [
+    [
+     3,
+     "DECORATED"
+    ]
+   ]
+  },
+  {
+   "name": "a decorated id cell is DECORATED and not a row",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| *F01* | 1 | core | - | f() | tests/a.py::t | planned |\n",
+   "rows": [],
+   "problems": [
+    [
+     2,
+     "DECORATED"
+    ]
+   ]
+  },
+  {
+   "name": "a duplicated id is DUP_ID on each copy, both rows kept in order",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | planned |\n| F02 | 1 | core | - | f() | tests/a.py::t | planned |\n| F01 | 1 | core | - | f() | tests/a.py::t | proven |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "planned"
+    },
+    {
+     "id": "F02",
+     "line": 3,
+     "status": "planned"
+    },
+    {
+     "id": "F01",
+     "line": 4,
+     "status": "proven"
+    }
+   ],
+   "problems": [
+    [
+     2,
+     "DUP_ID"
+    ],
+    [
+     4,
+     "DUP_ID"
+    ]
+   ]
+  },
+  {
+   "name": "a short row is CELL_COUNT and not a row",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | planned |\n| F02 | 1 | core | - | f() | proven |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "planned"
+    }
+   ],
+   "problems": [
+    [
+     3,
+     "CELL_COUNT"
+    ]
+   ]
+  },
+  {
+   "name": "a BOM is dropped",
+   "text": "﻿| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | proven |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "proven"
+    }
+   ],
+   "problems": [],
+   "set": {
+    "id": "F01",
+    "cell": "status",
+    "value": "planned"
+   },
+   "after": "﻿| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | planned |\n"
+  },
+  {
+   "name": "header names: backticks stripped, lower-cased; a missing column reads empty",
+   "text": "| `ID` | Status | Notes |\n|:--|:-:|--:|\n| `F01` | `Proven` | a |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "proven",
+     "cells": {
+      "notes": "a",
+      "entry": ""
+     }
+    }
+   ],
+   "problems": []
+  },
+  {
+   "name": "prose ends a table (no default columns); a second table with its own header reads; another table is not read",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | planned |\n\nSome prose.\n\n| term | meaning |\n|---|---|\n| a | b |\n\n| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F02 | 1 | core | - | f() | tests/a.py::t | proven |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "planned"
+    },
+    {
+     "id": "F02",
+     "line": 12,
+     "status": "proven"
+    }
+   ],
+   "problems": [],
+   "header_lines": [
+    0,
+    10
+   ]
+  },
+  {
+   "name": "rows after a non-table line with no header are ORPHAN_ROW",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\n|---|---|---|---|---|---|---|\n| F01 | 1 | core | - | f() | tests/a.py::t | planned |\n\n| F02 | 1 | core | - | f() | tests/a.py::t | planned |\n| F03 | 1 | core | - | f() | tests/a.py::t | planned |\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "planned"
+    }
+   ],
+   "problems": [
+    [
+     4,
+     "ORPHAN_ROW"
+    ],
+    [
+     5,
+     "ORPHAN_ROW"
+    ]
+   ]
+  },
+  {
+   "name": "no header anywhere is NO_TABLE",
+   "text": "# Functions\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+   "rows": [],
+   "problems": [
+    [
+     0,
+     "NO_TABLE"
+    ]
+   ]
+  },
+  {
+   "name": "CRLF lines read as LF lines; set_cell keeps the line ending and the cell width",
+   "text": "| id | phase | module | deps | entry | acceptance | status |\r\n|---|---|---|---|---|---|---|\r\n| F01 | 1 | core | - | f() | tests/a.py::t | planned |\r\n",
+   "rows": [
+    {
+     "id": "F01",
+     "line": 2,
+     "status": "planned"
+    }
+   ],
+   "problems": [],
+   "set": {
+    "id": "F01",
+    "cell": "status",
+    "value": "proven"
+   },
+   "after": "| id | phase | module | deps | entry | acceptance | status |\r\n|---|---|---|---|---|---|---|\r\n| F01 | 1 | core | - | f() | tests/a.py::t | proven  |\r\n"
+  }
+ ]
+}

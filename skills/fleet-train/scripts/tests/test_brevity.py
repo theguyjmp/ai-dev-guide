@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parents[1]
 TMP = Path(tempfile.mkdtemp(prefix="fleet-brevity-"))
 os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / "repo"), "HARNESS_WT": str(TMP / "wt")})
 sys.path.insert(0, str(HERE))
+os.environ["HARNESS_QS"] = str(HERE.parents[1] / "overhaul-build" / "scripts")  # this checkout's fntable
 import brevity_check as bc  # noqa: E402
 import harness as h  # noqa: E402
 
@@ -56,7 +57,7 @@ class Prune(unittest.TestCase):
         with mock.patch.object(h, "sh"), mock.patch.object(h, "git"):  # the index refresh and the commit
             h.finish_spec(["F01"])
         spec = (h.TRAIN / h.SPEC).read_text(encoding="utf-8")
-        self.assertRegex(spec, r"\| F01 \|.*\| proven \|")
+        self.assertRegex(spec, r"\| F01 \|.*\| proven +\|")  # the one cell rewrite keeps the cell width
         self.assertNotIn("F01: ", spec)
         self.assertNotIn("keeps going", spec)
         self.assertIn("- F02: `y` stays.", spec)

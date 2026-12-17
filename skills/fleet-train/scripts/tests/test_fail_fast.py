@@ -229,7 +229,7 @@ def test_pick_accept():
     git("checkout", "-q", "-f", "main")
     row = "| {} | 1 | m | | e | tests/{}.rs::t | {} | {} |\n"
     (h.REPO / "spec").mkdir(exist_ok=True)
-    (h.REPO / "spec/FUNCTIONS.md").write_text(row.format("P1", "p1", "proven", "src/a.rs")
+    (h.REPO / "spec/FUNCTIONS.md").write_text("| id | phase | module | deps | entry | acceptance | status | files |" + chr(10) + "|---" * 8 + "|" + chr(10) + row.format("P1", "p1", "proven", "src/a.rs")
                                               + row.format("P2", "p2", "proven", "src/b.rs")
                                               + row.format("X", "x", "planned", "src/a.rs"), encoding="utf-8")
     (h.REPO / "src").mkdir(exist_ok=True)
@@ -261,7 +261,8 @@ def test_pick_accept():
     h.batch_review = lambda merged, cwd=None, base="main": []
     check("accept: rejected at pick", h.pick_screen([x]) == {x["sha"]}
           and "p1.rs" in h.load("rejects.json", {})["X"][-1]["reason"], h.load("rejects.json", {}).get("X"))
-    (h.REPO / "spec/FUNCTIONS.md").write_text("spec only\n", encoding="utf-8")
+    spec = h.REPO / "spec/FUNCTIONS.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\nspec only\n", encoding="utf-8")
     git("commit", "-q", "-am", "spec only")
     check("accept: a spec-only main keeps the verdict", h.pick_accept_red(x["sha"], git("rev-parse", "main")) != "")
     (h.REPO / "src/b.rs").write_text("// b changed\n", encoding="utf-8")
@@ -419,7 +420,7 @@ def test_prescreen_compile():
           "PR" not in h.load("rejects.json", {}) and rows["PR"]["sha"] in {q["sha"] for q in h.load("queue.json", [])})
     git("merge", "-q", "--ff-only", head)
     (h.REPO / h.SPEC).parent.mkdir(parents=True, exist_ok=True)
-    (h.REPO / h.SPEC).write_text("PB proven" + chr(10), encoding="utf-8")
+    (h.REPO / h.SPEC).write_text("| id | phase | module | deps | entry | acceptance | status | files |" + chr(10) + "|---" * 8 + "|" + chr(10) + chr(10) + "PB proven" + chr(10), encoding="utf-8")
     git("add", "-A")
     git("commit", "-q", "-m", "finish_spec: PB proven")
     h.save("queue.json", [rows["PX"]])
