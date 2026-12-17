@@ -31,7 +31,10 @@ regression (`tier rerun passed` in land.out).
 Land throughput: up to `[harness] land_parallel` (default 3; older key max_lands) lands run at once (`land.py
 --parallel`) when their footprints (changed and claimed files, the owning module and every module whose Paths they
 change) do not overlap. Each gates on main outside the lock in its own worktree and `land-<k>` target dir; the commit
-and fast-forward stay serialized under `.overhaul/lock`. A land whose base moved re-merges main and reruns the
+and fast-forward stay serialized under `.overhaul/lock`. Batch land (`land.py --batch`, `[harness] land_batch`): one
+candidate holds up to `land_batch` reviewed rows (code only; status cells are never merged), one gate job shards its set
+by `--rows` over the lanes, and `land.advance_main` moves main. Blame follows the gate: an own FAIL goes back alone, a
+non-member red on main is a main flake, a cross-member break is bisected, and an interaction splits into halves. A land whose base moved re-merges main and reruns the
 whole-tree commands, its own acceptance, the rows newly proven since its gate and the proven rows of the modules the
 newly landed files touch or that depend on them (`Depends on:`); a newly landed file outside every module's Paths
 (other than spec/*.md) reruns every row. `[harness] heavy_tests` (globs) with `heavy_runner` (a template with {sha}
@@ -53,6 +56,10 @@ proven or its fn/<dep> passed review and waits to land; the worktree merges main
 names them. The row lands only after them (queued meanwhile); a landed dep's dependents merge the new main. A dep that
 leaves the land queue any other way resets its dependents to planned, attempt not counted (`stack_reset`). Review and
 the pre-review checks diff against main + the dep shas; `stacked` events, `stacked N` in verdict and dash.
+`stacked_starts` modes (stack.StackMode): `off` (every dep proven), `reviewed` (true; a dep proven or reviewed) and `stubs`
+(a row builds once the plan's stubs for the items it calls are on main, so every row can start at once). `stubs` is refused
+together with `phase_barrier = true`. A row's red at a stacked dep's stub marker is the required red, never a charged
+failure; the row goes on to review and lands `held` until every dep is proven, then proves in a later gate with no rebuild.
 `[gates.periodic]` (scripts/periodic.py): slow gates (CI parity matrix via `periodic.py ci`, full scale tier, GPU over ssh)
 run on main in the background every N lands or M minutes and once at the end; `BENCH` lines are judged against
 spec/BUDGETS.toml (CI at ci_factor 2x, macOS record-only); each gate keeps its own green, so a red gate bisects to
@@ -87,6 +94,16 @@ checklist `W` items are asked only by the whole-tree audit. Builders and fixers 
 the modules theirs depends on; a cross-module duplication goes to the caller module, owner fix first.
 `[harness] trim_policies = true` gives each brief only the policy-list lines naming its id and the domain rules homed in
 its module or a module it depends on.
+
+## Locks, main and the final regate
+One lock owner: drivelock gives every lane its own `CARGO_TARGET_DIR`; cargo_slots keeps only the compile cap. A plan check
+takes its own lane, so `plan_land.lock` is gone. Main moves only through `land.advance_main`, on `[harness] main_host`
+(default: this machine); the lock is held only for the compare-and-swap. When main moved under a gate, the retry reruns every
+member's own ids with the selector's set on the merged tree, `stack.mark` takes only that run's passes, and `held` rows are
+recomputed. After the last batch, drive runs one full regate of the whole suite, sharded as gate jobs; a red one sends the row
+back with its log, and Exit 0 follows only a green one.
+`T(N)` (verdict.py): the expected wall per host count, its terms read from the run's log and `[model]`; a proof chain costs one
+closure gate plus one tail per proof-time rework. It goes to verdict.json `wall`, never the VERDICT line.
 
 ## Exit 3: the plan-fix round in full
 drive.py exits 3 when nothing is READY and some function is needs-plan: its retries are used up, its brief is over budget, or it cannot land. drive.py has stopped, so nothing races the edits. supervise.py runs the round: every needs-plan function at once (up to `[harness] plan_fix_parallel`, default 12) gets a `claude -p --model opus` plan-fix agent (`templates/plan-fix-brief.md`) in its own worktree on `plan/fix-<id>`, with 5 new ids reserved for it after the highest id, so splits never collide. One integrator (`templates/plan-fix-merge.md`, `[harness] plan_merge_model`, default sonnet; skipped for a single fix) cherry-picks the branches into `plan/fixes-r<round>`, keeping `[plan] max_phase_size` (overflow rows move to the next phase with their dependents). supervise.py checks PLAN OK on it, fast-forwards main (the guard lets plan commits through), runs `plan_validate --run` once (a proven acceptance that fails reruns once alone; passing then is only "flaky under load") and `drive.py --reset` for each fixed id that is still a row. A function with two plan fixes is never reset again: its agent replaces it with new rows. Each agent follows these rules. For each such function read only its row, its review reason (`.overhaul/reviews/<id>.txt`) and its last events (`grep <id> .overhaul/log.jsonl | tail -n 3`), never its diff, and make one plan fix by overhaul-plan's rules:
