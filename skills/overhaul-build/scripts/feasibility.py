@@ -54,11 +54,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import anchors  # beside this script: the one split of a test item
+import launch_seam as seam  # spawn_env (TG13p): the agent names its launch row
 import router
 import worker
 
 MODEL = "sonnet"
 MAX_TURNS = 8
+LAUNCH = "feasibility"  # the check's row in worker.LAUNCHES (fence off; codesearch through lean_flags)
 TIMEOUT_S = 300.0
 PARALLEL = 4
 FRESH_S = 60.0  # prefetch looks a row's valid cached answer up again after this long
@@ -151,8 +153,9 @@ def agent_cmd(har: dict) -> list[str] | None:
 
 
 def agent_env(cmd: list[str]) -> dict[str, str]:
-    """Lean env for a lean claude command, prompt caching never disabled."""
-    env = dict(worker.env(cmd, None) or os.environ)
+    """Lean env for a lean claude command, its launch row's variables over the caller's, prompt caching never
+    disabled. A custom command gets the row too: the row names the pass, whatever agent runs it."""
+    env = {**(worker.env(cmd, None) or os.environ), **seam.spawn_env(LAUNCH, seam.Role.FEASIBILITY)}
     for k in CACHE_ENV:
         env.pop(k, None)
     return env

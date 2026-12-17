@@ -20,6 +20,7 @@ SKILLS = QS.parents[1]
 
 import batch, cargo_failures as cf, desk, quarantine, rules_gate
 import fntable
+import launch_seam as seam  # spawn_env (TG13p) and mcp_config (TG14s): every claude spawn here names its launch row
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -1425,6 +1426,17 @@ REVIEW_PROMPT = (REVIEW_PROMPT.replace("@LANG@", P["lang"]).replace("@OWNERS@", 
 CLAUDE_BIN = (shutil.which("claude.exe") or shutil.which("claude")
               or str(Path.home() / "AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"))
 REVIEW_MAX_FNS = 300
+REVIEW_LAUNCH = "review"  # batch_review's row in worker.LAUNCHES (fence off; codesearch by argv)
+
+
+def review_spawn(cwd) -> tuple[list, dict]:
+    """The reviewer's (command without the prompt, environment): its launch row's variables over this process's
+    environment, and the codesearch server for the reviewed tree at HEAD (the reviewer reads no other tree)."""
+    git_dir = git("rev-parse", "--absolute-git-dir", cwd=cwd).stdout.strip()
+    search = seam.mcp_config([seam.Repo(seam.PRODUCT_REPO, git_dir, "HEAD", False)])
+    cmd = [CLAUDE_BIN, "-p", "--output-format", "json", "--model", "sonnet", "--max-turns", "60",
+           "--mcp-config", json.dumps(search), "--dangerously-skip-permissions"]
+    return cmd, {**os.environ, **seam.spawn_env(REVIEW_LAUNCH, seam.Role.REVIEW)}
 
 
 class ReviewUnavailable(Exception):
@@ -1471,9 +1483,8 @@ def batch_review(merged, cwd=None, base="main") -> list:
     t0, last = now(), ""
     for attempt in (1, 2):
         try:
-            r = sh([CLAUDE_BIN, "-p", "--output-format", "json", "--model", "sonnet", "--max-turns", "60",
-                    "--dangerously-skip-permissions"], cwd=cwd, check=False, timeout=1500,
-                   stdin=review_prompt(added))
+            cmd, env = review_spawn(cwd)
+            r = sh(cmd, cwd=cwd, check=False, env=env, timeout=1500, stdin=review_prompt(added))
             res = json.loads(r.stdout).get("result", "")
             dups = review_verdict(res).get("duplicates", [])
             dups = [d for d in dups if isinstance(d, dict) and d.get("file") and d.get("fn")]

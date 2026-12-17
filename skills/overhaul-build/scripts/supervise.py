@@ -68,6 +68,7 @@ sys.path.insert(0, str(HERE))
 import codewatch  # noqa: E402  drive's recorded code against the installed bytes
 import drivelock  # noqa: E402  one drive per repo
 import drive  # noqa: E402
+import launch_seam as seam  # noqa: E402  spawn_env (TG13p): each agent names its launch row
 import memcap  # noqa: E402
 import plan_land  # noqa: E402  fast_forward: the one way main moves
 import router  # noqa: E402
@@ -81,6 +82,7 @@ LIVE_RETRIES = 2  # a live round that did not land is tried again this many time
 BG_WAIT = {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}  # headless claude waits for its own background work
 NUM_ID = re.compile(r"^(.*?)(\d+)$")
 POLL_S = 0.5
+PLAN_FIX_LAUNCH = "plan-fix"  # the plan-fix and merge agents' row in worker.LAUNCHES (fence off in step 1)
 LIVE_POLL_S = 60.0  # how often a running drive's state.json is read for needs-plan functions (no tight loop)
 CRITICAL_WAITERS = 10  # [harness] critical_waiters: a needs-plan row with this many rows waiting gets its own round
 READY_ZERO_S = 600.0  # ready rows 0 this long: a round for the top-ranked needs-plan rows, tried or not
@@ -622,7 +624,8 @@ class Supervisor:
                 cmd = [*base, "-p", "--dangerously-skip-permissions", "--output-format", "json",
                        *worker.lean_flags(base[0], "build"), "--model", model, f"Read and do {brief.as_posix()}"]
                 try:
-                    proc = drive.spawn(cmd, cwd, out, worker.env(cmd, self.env()))
+                    env = {**self.env(), **seam.spawn_env(PLAN_FIX_LAUNCH, seam.Role.PLAN_FIX)}
+                    proc = drive.spawn(cmd, cwd, out, worker.env(cmd, env))
                 except OSError as e:
                     raise Stop(f"cannot start claude for {tag}: {e}") from e
                 running.append((tag, proc, time.monotonic() + self.agent_timeout_s))

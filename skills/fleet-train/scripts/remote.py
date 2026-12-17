@@ -7,6 +7,8 @@ from pathlib import Path
 H = Path(__file__).parent
 import os
 from desk import ENV, HOST, ROOT  # the second machine's config has one owner
+sys.path.append(str(H.parents[1] / "overhaul-build" / "scripts"))
+import launch_seam as seam  # spawn_env (TG13p) and mcp_config (TG14s): the builder on worker2 names its launch row
 REPO = os.environ.get("HARNESS_REPO", ".")
 LOCAL_WT = os.environ.get("HARNESS_WT", str(Path(REPO).parent / "vh"))
 
@@ -32,11 +34,40 @@ Never edit the status column of spec/FUNCTIONS.md or other rows' tests. About 90
 Finish with `git add -A && git commit -m "<row>: <what>"`. Your last line of output must be exactly DONE or BLOCKED: <reason>."""
 
 
+LAUNCH = "ft-remote"  # this loop's row in worker.LAUNCHES (fence off; codesearch by argv in the ssh command)
+CMD_UNSAFE = set('"%^&|<>\r\n')  # cmd.exe would end or expand a quoted `set` at any of these
+
+
+class UnsafeValue(ValueError):
+    """A launch variable holds a character cmd.exe would act on: refused, never written into the ssh command."""
+
+
+def claude_line(slot: int, wt: str, tgt: str, mcp: str) -> str:
+    """The cmd.exe line run over ssh: the second machine's env, the launch row's variables, then `claude -p` in the
+    slot's worktree with the codesearch config file mcp (a file: JSON in an ssh command line would need quoting)."""
+    sets = []
+    for k, v in seam.spawn_env(LAUNCH, seam.Role.BUILD).items():
+        if CMD_UNSAFE & set(k + v):
+            raise UnsafeValue(f"{k}: {v[:80]!r}")
+        sets.append(f'set "{k}={v}"&& ')
+    return (f"{ENV}&& set CARGO_TARGET_DIR={tgt}&& {''.join(sets)}cd /d {wt} && type ..\\brief-{slot}.txt"
+            f" | claude -p --dangerously-skip-permissions --mcp-config {mcp} --max-turns 120")
+
+
+def write_mcp(path: Path, wt: str) -> Path:
+    """Write the codesearch config for the slot's worktree on the second machine (its repo at HEAD, fetch off)."""
+    path.write_text(json.dumps(seam.mcp_config([seam.Repo(seam.PRODUCT_REPO, f"{wt}\\.git", "HEAD", False)])),
+                    encoding="utf-8")
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--slot", type=int, required=True)
     ap.add_argument("--max", type=int, default=40)
     a = ap.parse_args()
+    wt, tgt = f"{ROOT}\\vh\\s{a.slot}", f"{ROOT}\\vh\\target-{a.slot}"
+    line = claude_line(a.slot, wt, tgt, f"..\\mcp-{a.slot}.json")  # UnsafeValue stops the loop before any claim
     for _ in range(a.max):
         out = hz("claim", "--slot", str(a.slot), "--wait", "540")
         try:
@@ -48,8 +79,6 @@ def main():
         if not c.get("row"):
             continue
         row, br = c["row"], c["branch"]
-        wt = f"{ROOT}\\vh\\s{a.slot}"
-        tgt = f"{ROOT}\\vh\\target-{a.slot}"
         run(["git", "-C", REPO, "push", "-q", "-f", "desk", f"main:refs/heads/main", f"main:refs/heads/{br}"])
         setup = (f"cd /d {ROOT}\\repo.git && (if not exist {wt}\\.git git worktree add -q -f {wt} {br})"
                  f" & cd /d {wt} && git checkout -q -f -B {br} {br} 2>nul & git -C {wt} reset -q --hard {br} & git -C {wt} clean -qfd")
@@ -57,9 +86,10 @@ def main():
         Path(H / "state" / f"remote-{a.slot}.brief").write_text(
             BRIEF.format(claim=json.dumps(c), branch=br, target=tgt, branch_prev=br), encoding="utf-8")
         run(["scp", "-q", str(H / "state" / f"remote-{a.slot}.brief"), f"{HOST}:{wt}\\..\\brief-{a.slot}.txt"])
+        mcp = write_mcp(H / "state" / f"remote-{a.slot}.mcp.json", wt)
+        run(["scp", "-q", str(mcp), f"{HOST}:{wt}\\..\\mcp-{a.slot}.json"])
         t0 = time.time()
-        r = run(["ssh", "-o", "ServerAliveInterval=30", HOST,
-                 f"{ENV}&& set CARGO_TARGET_DIR={tgt}&& cd /d {wt} && type ..\\brief-{a.slot}.txt | claude -p --dangerously-skip-permissions --max-turns 120"],
+        r = run(["ssh", "-o", "ServerAliveInterval=30", HOST, line],
                 timeout=3 * 3600)
         tail = (r.stdout or "").strip().splitlines()[-1:] or [""]
         f = run(["git", "-C", REPO, "fetch", "-q", "desk", f"+refs/heads/{br}:refs/remotes/desk/{br}"])
