@@ -2,7 +2,8 @@
 holds a stub marker keyed to its row (rust_tests.stub_rows, the lister's one pass), and a landing that adds a marker
 keyed to a proven row (a regression, never a demotion). N48: the one proven writer (write_proven) refuses a landing
 or polish that would prove any marked row, and --reprove keeps a marked row held STUB while the rest prove.
-plan_validate reads the rows a plan adds (added_ids) from the rev it lands on (--base: plan_land.py and drive pass main).
+plan_validate reads the rows a plan adds (added_ids) from the rev it lands on (--base: plan_land.py and drive pass
+main).
 Run from the scripts dir:  py -3 -m unittest tests.test_stub_gate
 """
 import subprocess
