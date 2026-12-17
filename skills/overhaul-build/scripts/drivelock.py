@@ -380,7 +380,7 @@ def holder(repo: Path) -> dict | None:
     return path_holder(lock_path(repo))
 
 
-LOCK_FORMAT = "json"  # what take writes; install_gate.py reads it off the installed copy (none: old text may be written)
+LOCK_FORMAT = "json"  # what take writes; install_gate.py reads it off the installed copy (absent: old text)
 PROBE_SECS = 5.0  # a waiter asks the process table about one holder at most this often
 UNWRITTEN_S = 60.0  # an empty or unreadable lock younger than this is a taker mid-write (no stale age given)
 NOTE_SECS = 60.0  # take calls on_wait at most this often
@@ -504,10 +504,10 @@ def acquire(repo: Path, owner: str) -> str:
 
 def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float | None = None,
          on_wait: Callable[[dict], object] | None = None) -> dict:
-    """Create the lock file `path` exclusively for this process and return the JSON record written. A free, dead or (`stale`) hung holder's lock is taken over; a live holder is waited for up to `wait`
-    s, its liveness probed at most once per PROBE_SECS, on_wait(holder record) called every NOTE_SECS. Raises Held
-    when it is still held at the end. The one exclusive-file lock of both skills, fleet-train's desk lease and the
-    harness."""
+    """Create the lock file `path` exclusively for this process and return the JSON record written. A free, dead or
+    (`stale`) hung holder's lock is taken over; a live holder is waited for up to `wait` s, its liveness probed at
+    most once per PROBE_SECS, on_wait(holder record) called every NOTE_SECS. Raises Held when it is still held at the
+    end. The one exclusive-file lock of both skills, fleet-train's desk lease and the harness."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     end, noted, probe, blips = time.monotonic() + max(wait, 0.0), None, ("", 0.0, False), 0

@@ -3,9 +3,10 @@
 Every lock holds drivelock's JSON record since PB9a-w. A reader from before PB9a-r misreads it (land's breaks a live
 holder's lock at 60 s, fleet-train's and the harness's go by age only), and PB9a-w's reader reads old text as no
 record. So while the installed drivelock may still write old text (it lacks drivelock.LOCK_FORMAT), the install
-refuses while drivelock.install_blocks lists anything: a skill or harness script started before the install stamp (the installed
-drivelock.py's mtime: the skills folder is cloned fresh on each install), or an old-format lock under a lock directory
-(fleet-train's state/, the harness's state/, the project's .overhaul/). Cloud sessions share no lock file with a host.
+refuses while drivelock.install_blocks lists anything: a skill or harness script started before the install stamp (the
+installed drivelock.py's mtime: the skills folder is cloned fresh on each install), or an old-format lock under a lock
+directory (fleet-train's state/, the harness's state/, the project's .overhaul/). Cloud sessions share no lock file
+with a host.
 
 check_skills.py runs it from the new clone before it swaps any skill in:
 

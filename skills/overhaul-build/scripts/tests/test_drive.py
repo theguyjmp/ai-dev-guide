@@ -118,6 +118,11 @@ def finish(text, code=0):
     sys.exit(code)
 
 
+def land_lock(pid):
+    """land.py's .overhaul/lock: drivelock's JSON record naming pid."""
+    return json.dumps({"pid": pid, "owner": "land.py", "since": "now"})
+
+
 def git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
@@ -1194,10 +1199,10 @@ class TestLock(Toy):
         put(repo / ".overhaul" / "state.json", json.dumps(st))
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
-        put(drive.lock_path(repo), json.dumps({"pid": dead.pid, "owner": "land.py", "since": "long ago"}))  # land.py killed hard
+        put(drive.lock_path(repo), land_lock(dead.pid))  # land.py killed hard
         self.assertTrue(drv.save())
         self.assertEqual(drv.st["functions"]["F1"]["status"], "proven")
-        put(drive.lock_path(repo), json.dumps({"pid": os.getpid(), "owner": "land.py", "since": "now"}))  # a live holder is respected
+        put(drive.lock_path(repo), land_lock(os.getpid()))  # a live holder is respected
         self.assertFalse(drive.drivelock.try_take(drive.lock_path(repo), "drive.py"))
         drive.drivelock.drop(drive.lock_path(repo))
 
@@ -1216,11 +1221,11 @@ class TestLock(Toy):
         repo = self.make_repo()
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
-        put(Path(land.lock_path(str(repo))), json.dumps({"pid": dead.pid, "owner": "land.py", "since": "long ago"}))
+        put(Path(land.lock_path(str(repo))), land_lock(dead.pid))
         self.assertTrue(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py"))  # broken, then ours
         self.assertFalse(drive.drivelock.try_take(drive.lock_path(repo), "drive.py"))  # drive.py and land.py share one lock
         drive.drivelock.drop(land.lock_path(str(repo)))
-        put(Path(land.lock_path(str(repo))), json.dumps({"pid": os.getpid(), "owner": "land.py", "since": "now"}))
+        put(Path(land.lock_path(str(repo))), land_lock(os.getpid()))
         self.assertFalse(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py"))  # a live holder keeps it
         put(Path(land.lock_path(str(repo))), "")
         self.assertFalse(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py"))  # created a moment ago, not written yet

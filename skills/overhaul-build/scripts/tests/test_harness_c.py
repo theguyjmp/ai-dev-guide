@@ -119,7 +119,7 @@ class Repolish(Toy):
         drv.st["polish"] = {"round": 2, "status": "done", "history": [{"round": 1}], "repolishes": 0}
         lock = drive.lock_path(repo)
         lock.parent.mkdir(parents=True, exist_ok=True)
-        lock.write_text(json.dumps({"pid": os.getpid(), "owner": "drive.py", "since": "now"}), encoding="utf-8")  # a live holder
+        lock.write_text(json.dumps({"pid": os.getpid(), "owner": "drive.py"}), encoding="utf-8")  # a live holder
         self.addCleanup(lock.unlink, missing_ok=True)
         with self.assertRaisesRegex(drive.DriveError, "is held by drive.py pid"):
             drv.repolish()
