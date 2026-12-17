@@ -26,17 +26,27 @@ sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "sc
 from testcheck import check, done  # noqa: E402
 
 
+def held(pid: int) -> str:
+    """A lock file's text: drivelock's JSON record naming pid."""
+    return json.dumps({"pid": pid, "start": "", "owner": "fleet-train", "since": "2026-12-17T00:00:00"})
+
+
+def holder(p: Path) -> int:
+    """The pid the lock file p's JSON record names."""
+    return json.loads(p.read_text(encoding="utf-8"))["pid"]
+
+
 def test_release_only_own():
     h.ST.mkdir(parents=True, exist_ok=True)
     p = h.ST / "state.lock"
-    p.write_text("999999", encoding="utf-8")  # another process's live lock
+    p.write_text(held(999999), encoding="utf-8")  # another process's live lock
     h.drivelock.drop(h.ST / "state.lock")
     check("another process's lock survives drivelock.drop", p.exists())
-    p.write_text(str(os.getpid()), encoding="utf-8")
+    p.write_text(held(os.getpid()), encoding="utf-8")
     h.drivelock.drop(h.ST / "state.lock")
     check("own lock is released", not p.exists())
     with h.lock("state"):
-        check("lock() writes this pid", (h.ST / "state.lock").read_text(encoding="utf-8").strip() == str(os.getpid()))
+        check("lock() writes this pid", holder(h.ST / "state.lock") == os.getpid())
     check("lock() releases on exit", not p.exists())
 
 
@@ -50,7 +60,7 @@ def dead_pid() -> int:
 def test_timeout_names_holder():
     p = h.ST / "train.lock"
     live = os.getppid()  # a running process that is not this one
-    p.write_text(str(live), encoding="utf-8")
+    p.write_text(held(live), encoding="utf-8")
     try:
         with h.lock("train", wait=0):
             check("held lock times out", False)
@@ -61,9 +71,9 @@ def test_timeout_names_holder():
 
 def test_dead_holder_breaks_at_once():
     p = h.ST / "train.lock"
-    p.write_text(str(dead_pid()), encoding="utf-8")  # fresh mtime: only the dead holder can free it
+    p.write_text(held(dead_pid()), encoding="utf-8")  # fresh mtime: only the dead holder can free it
     with h.lock("train", wait=0):
-        check("a lock whose holder is gone is taken at once", (h.ST / "train.lock").read_text(encoding="utf-8").strip() == str(os.getpid()))
+        check("a lock whose holder is gone is taken at once", holder(h.ST / "train.lock") == os.getpid())
     check("no aside file is left", not list(h.ST.glob("train.lock.stale-*")))
 
 
@@ -78,7 +88,7 @@ def test_unknown_holder_stays_held():
     p = h.ST / "train.lock"
     unreadable = mock.patch.object(h.drivelock, "proc_start", lambda pid: "")  # it runs, its start cannot be read
     for why, probe in (("a failed probe", failed_probe()), ("a holder whose start cannot be read", unreadable)):
-        p.write_text(str(dead_pid()), encoding="utf-8")
+        p.write_text(held(dead_pid()), encoding="utf-8")
         with probe:
             try:
                 with h.lock("train", wait=0):
@@ -115,12 +125,12 @@ def test_failed_taker_leaves_no_lock():
         except OSError:
             check("a taker whose holder write fails removes its lock file (12-09: an empty lock blocked starts)", not p.exists())
     with h.lock("failed", wait=1):
-        check("the lock is free after a failed taker", (h.ST / "failed.lock").read_text(encoding="utf-8").strip() == str(os.getpid()))
+        check("the lock is free after a failed taker", holder(h.ST / "failed.lock") == os.getpid())
 
 
 def test_beat_marks_progress():
     p = h.ST / "cloud.lock"
-    p.write_text(str(os.getpid()), encoding="utf-8")
+    p.write_text(held(os.getpid()), encoding="utf-8")
     os.utime(p, (1, 1))
     h.beat("cloud")
     check("beat: the held lock's mtime is now (a watchdog reads progress from it)", time.time() - p.stat().st_mtime < 5)

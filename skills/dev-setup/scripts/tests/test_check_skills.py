@@ -62,6 +62,25 @@ class CheckSkills(unittest.TestCase):
         self.assertRegex(self.call(), r"UPDATED \w{7} -> \w{7} \(demo\); re-read the SKILL.md")
         self.assertEqual(self.installed(), "two")
 
+    def test_a_skills_install_gate_refuses_and_keeps_the_installed_skills(self):
+        """A skill's scripts/install_gate.py, run from the new clone against the installed skills folder, refuses the
+        install when it exits non-zero (PB9a-w: old lock code still runs); the next check tries again."""
+        self.call()
+        gate = self.work / "skills" / "demo" / "scripts" / "install_gate.py"
+        gate.parent.mkdir()
+        gate.write_text("import sys\nprint('install waits: process: pid 7: py -3 -u landing_worker.py 1 '\n"
+                        "      + sys.argv[1])\n"
+                        "sys.exit(3)\n", encoding="utf-8")
+        self.publish("two")
+        out = self.call()
+        self.assertIn("update refused (demo: install waits: process: pid 7: py -3 -u landing_worker.py 1", out)
+        self.assertIn(str(self.home / "skills"), out)  # the gate was told where the installed skills are
+        self.assertEqual(self.installed(), "one")
+        gate.write_text("", encoding="utf-8")
+        self.publish("three")
+        self.assertIn("UPDATED", self.call())
+        self.assertEqual(self.installed(), "three")
+
     def test_help_and_a_bad_flag_never_run_a_check(self):
         with mock.patch.object(cs, "remote_head", side_effect=AssertionError("ran a check")), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

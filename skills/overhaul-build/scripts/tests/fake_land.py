@@ -30,7 +30,7 @@ lock, end = repo / ".overhaul" / "lock", time.monotonic() + 5
 while True:  # like land.py: O_EXCL create, wait a little, else one reason line
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, f"land.py pid {os.getpid()} since now\n".encode())
+        os.write(fd, json.dumps({"pid": os.getpid(), "owner": "land.py", "since": "now"}).encode())
         os.close(fd)
         break
     except FileExistsError:

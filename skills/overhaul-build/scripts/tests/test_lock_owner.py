@@ -1,10 +1,10 @@
-"""drivelock as the one lock owner (PB9a-r, readers first): the three old text formats read as held while their pid
-runs, take writes each lock's old format so today's readers still see it held, the wait loop, stale ages, beat and
-procs.
+"""drivelock as the one lock owner (PB9a-r readers, PB9a-w writers): every lock holds the JSON record, old text holds
+nothing and keeps the install off the host (install_gate), the wait loop, stale ages, beat and procs.
 
   py -3 tests/test_lock_owner.py
 """
 import errno
+import json
 import os
 import re
 import subprocess
@@ -21,14 +21,13 @@ import drivelock as dl  # noqa: E402
 LIVE = os.getppid()  # a running process that is not this one
 SKILLS = Path(__file__).resolve().parents[3]
 
-# Today's three old readers, frozen: each says "held" for a lock text (their bodies go in PB9a-r, their processes
-# run until PB9a-w installs).
-OLD_READERS = {
-    dl.Legacy.LAND: lambda t: bool(m := re.search(r"\bpid (\d+)", t)) and dl.live(int(m.group(1)), ""),
-    dl.Legacy.FLEET: lambda t: t.strip().isdigit() and dl.live(int(t.strip()), ""),
-    dl.Legacy.HARNESS: lambda t: (lambda pid, start: pid.isdigit() and dl.live(int(pid), start))(
-        *(t.strip().partition(" ")[::2])),
-}
+# The three old text formats PB9a-r still wrote (land's, fleet-train's, the harness's), each naming a live pid.
+OLD_TEXTS = (f"land.py pid {LIVE} since 2026-12-17T00:00:00\n", str(LIVE), f"{LIVE} {dl.proc_start(LIVE)}")
+
+
+def rec(pid: int, start: str = "", owner: str = "land.py") -> str:
+    """A lock file's JSON record text."""
+    return json.dumps({"pid": pid, "start": start, "owner": owner, "since": "2026-12-17T00:00:00"})
 
 
 def dead_pid() -> int:
@@ -57,14 +56,14 @@ class LockOwner(unittest.TestCase):
         os.utime(self.path, (t, t))
 
     def test_a_reused_pid_holds_no_lock(self):
-        for text in ('{"pid": %d, "start": "1", "owner": "x"}' % os.getpid(), f"{os.getpid()} 1"):
+        for text in (rec(os.getpid(), "1"),):
             self.put(text)
             self.assertIsNone(dl.path_holder(self.path), text)
             self.assertEqual(dl.take(self.path, "t")["pid"], os.getpid())  # taken over at once
             self.assertTrue(dl.drop(self.path))
 
-    def test_each_old_format_with_a_live_pid_is_held(self):
-        for text in (f"land.py pid {LIVE} since 2026-12-17T00:00:00\n", str(LIVE), f"{LIVE} {dl.proc_start(LIVE)}"):
+    def test_a_json_lock_with_a_live_pid_is_held(self):
+        for text in (rec(LIVE), rec(LIVE, dl.proc_start(LIVE) or "")):
             self.put(text)
             self.assertEqual((dl.path_holder(self.path) or {}).get("pid"), LIVE, text)
             with self.assertRaises(dl.Held):
@@ -72,8 +71,20 @@ class LockOwner(unittest.TestCase):
             self.assertFalse(dl.drop(self.path))  # another process's lock stays
             self.assertTrue(self.path.exists())
 
+    def test_old_text_holds_no_record_and_is_an_old_lock(self):
+        """PB9a-w deletes the old-format reader: old text is no holder (an unwritten lock, by age), and old_locks
+        lists it so the install waits; the JSON record and an empty file (a taker mid-write) are not old."""
+        for text in OLD_TEXTS:
+            self.put(text)
+            self.assertIsNone(dl.parse(text), text)
+            self.assertIsNone(dl.path_holder(self.path), text)
+            self.assertEqual(dl.old_locks([self.dir]), [self.path], text)
+        for text in (rec(LIVE), ""):
+            self.put(text)
+            self.assertEqual(dl.old_locks([self.dir]), [], text)
+
     def test_take_with_wait_calls_on_wait_with_the_holder(self):
-        self.put(f"plan_land.py branch plan/a pid {LIVE} since 2026-12-17T00:00:00\n")
+        self.put(rec(LIVE, owner="plan_land.py branch plan/a"))
         seen = []
         t0 = time.monotonic()
         with self.assertRaises(dl.Held):
@@ -81,25 +92,23 @@ class LockOwner(unittest.TestCase):
         self.assertGreaterEqual(time.monotonic() - t0, 0.5)
         self.assertEqual([(r["pid"], r["owner"]) for r in seen], [(LIVE, "plan_land.py branch plan/a")])
 
-    def test_a_lock_take_writes_is_held_by_each_old_reader(self):
-        for legacy, old_reader in OLD_READERS.items():
-            rec = dl.take(self.path, "land.py", legacy=legacy)
-            text = self.path.read_text(encoding="utf-8")
-            self.assertTrue(old_reader(text), (legacy, text))
-            self.assertEqual(dl.path_holder(self.path)["pid"], os.getpid())
-            self.assertEqual(rec["pid"], os.getpid())
-            self.assertTrue(dl.drop(self.path))
-            self.assertFalse(self.path.exists())
+    def test_take_writes_the_json_record(self):
+        took = dl.take(self.path, "land.py")
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), took)
+        self.assertEqual((took["pid"], took["owner"]), (os.getpid(), "land.py"))
+        self.assertEqual(dl.path_holder(self.path)["pid"], os.getpid())
+        self.assertTrue(dl.drop(self.path))
+        self.assertFalse(self.path.exists())
 
     def test_stale_ages_hold(self):
         for stale in (120.0, 3600.0):
-            self.put(str(LIVE), age=stale - 30)
+            self.put(rec(LIVE), age=stale - 30)
             with self.assertRaises(dl.Held):
                 dl.take(self.path, "t", stale=stale)
-            self.put(str(LIVE), age=stale + 30)  # a live holder that stopped beating: hung, taken over
-            self.assertEqual(dl.take(self.path, "t", stale=stale, legacy=dl.Legacy.FLEET)["pid"], os.getpid())
+            self.put(rec(LIVE), age=stale + 30)  # a live holder that stopped beating: hung, taken over
+            self.assertEqual(dl.take(self.path, "t", stale=stale)["pid"], os.getpid())
             self.assertTrue(dl.drop(self.path))
-        self.put(f"land.py pid {LIVE} since x", age=99_999)  # no stale age (land's lock): a live holder holds
+        self.put(rec(LIVE), age=99_999)  # no stale age (land's lock): a live holder holds
         with self.assertRaises(dl.Held):
             dl.take(self.path, "t")
 
@@ -113,7 +122,7 @@ class LockOwner(unittest.TestCase):
         self.assertEqual(dl.take(self.path, "t")["pid"], os.getpid())
 
     def test_the_probe_interval_caches_a_holder(self):
-        self.put(str(LIVE))
+        self.put(rec(LIVE))
         with mock.patch.object(dl, "live", wraps=dl.live) as probe, mock.patch.object(dl, "POLL_SECS", 0.05):
             with self.assertRaises(dl.Held):
                 dl.take(self.path, "t", wait=0.6)
@@ -123,7 +132,7 @@ class LockOwner(unittest.TestCase):
         """A lock is broken only on positive evidence its holder is gone: no such pid, or another start time (a reused
         pid). A probe that fails any other way keeps it held, as fleet-train's pid_state None did."""
         pid = dead_pid()
-        for text in (str(pid), f"{pid} 1", f"land.py pid {pid} since 2026-12-17T00:00:00\n"):
+        for text in (rec(pid), rec(pid, "1")):
             self.put(text)
             with probe_fails(gone=False):
                 self.assertEqual(dl.proc_start(pid), "", "a failed probe is no evidence the pid is gone")
@@ -145,14 +154,14 @@ class LockOwner(unittest.TestCase):
         self.assertLess(move.call_count, 10)
 
     def test_drop_reads_again_when_the_lock_is_unreadable_a_moment(self):
-        dl.take(self.path, "t", legacy=dl.Legacy.FLEET)
+        dl.take(self.path, "t")
         real, calls = dl._seen, []
         with mock.patch.object(dl, "_seen", lambda p: None if not calls and not calls.append(1) else real(p)):
             self.assertTrue(dl.drop(self.path))
         self.assertFalse(self.path.exists())
 
     def test_beat_moves_the_mtime(self):
-        self.put(str(LIVE), age=500)
+        self.put(rec(LIVE), age=500)
         dl.beat(self.path)
         self.assertLess(time.time() - self.path.stat().st_mtime, 5)
         dl.beat(self.dir / "gone.lock")  # no lock: nothing to do
@@ -188,11 +197,11 @@ class LockOwner(unittest.TestCase):
 
     def test_break_dead_removes_only_a_lock_that_holds_nothing(self):
         """watchdog's stale .overhaul/lock: a dead holder's lock is removed, a live or young unwritten one stays."""
-        self.put(f"land.py pid {LIVE} since now")
+        self.put(rec(LIVE))
         self.assertFalse(dl.break_dead(self.path))
         self.put("", age=1)
         self.assertFalse(dl.break_dead(self.path))
-        self.put(f"land.py pid {dead_pid()} since then")
+        self.put(rec(dead_pid()))
         self.assertTrue(dl.break_dead(self.path))
         self.assertEqual(list(self.dir.iterdir()), [])
 
@@ -203,6 +212,13 @@ class LockOwner(unittest.TestCase):
         hits = sorted(p.relative_to(SKILLS).as_posix() for p in SKILLS.rglob("*.py")
                       if "tests" not in p.parts and pat.search(p.read_text(encoding="utf-8", errors="replace")))
         self.assertEqual(hits, ["devping/scripts/devping.py", "overhaul-build/scripts/drivelock.py"])
+
+    def test_no_legacy_symbol_remains(self):
+        """PB9a-w deletes the per-adapter `legacy` setting and its formats: no skill file names them, tests included."""
+        pat = re.compile(r"\bLegacy\b|\blegacy=|LOCK_LEGACY")
+        hits = [p.relative_to(SKILLS).as_posix() for p in SKILLS.rglob("*.py")
+                if p.name != Path(__file__).name and pat.search(p.read_text(encoding="utf-8", errors="replace"))]
+        self.assertEqual(hits, [])
 
     def test_the_adapter_grep_lists_the_fleet_train_files(self):
         """The plan's recorded adapter grep, `(\\bh\\.|with )lock\\(` over *.py, tests excluded: this repo's five files

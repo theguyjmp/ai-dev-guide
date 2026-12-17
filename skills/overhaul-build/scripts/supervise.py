@@ -455,8 +455,7 @@ class Supervisor:
         self.plan_tests(branch, merge_wt, work, label)
         checked = self.git("rev-parse", self.main).strip()
         lock = drive.lock_path(self.repo)
-        if not drivelock.try_take(lock, "supervise.py live plan land", wait=LIVE_LOCK_WAIT_S,
-                                  legacy=plan_land.land.LOCK_LEGACY):
+        if not drivelock.try_take(lock, "supervise.py live plan land", wait=LIVE_LOCK_WAIT_S):
             raise Stop(f".overhaul/lock held by {drivelock.who(lock)} for {LIVE_LOCK_WAIT_S:.0f}s")
         try:  # no land moves main while the plan is rebased, checked and fast-forwarded
             self.check_main()
@@ -661,8 +660,7 @@ class Supervisor:
         lock = Path(plan_land.land.lock_path(repo, plan_land.LOCK_NAME))
         if not drivelock.try_take(lock, f"supervise round {rnd} branch {branch}", wait=3600.0,
                                   on_wait=lambda rec: self.log(f"round {rnd}: waiting for plan_land of "
-                                                               f"{drivelock.describe(rec)}"),
-                                  legacy=plan_land.land.LOCK_LEGACY):
+                                                               f"{drivelock.describe(rec)}")):
             raise Stop(f"round {rnd}: plan_land lock busy for an hour")
         try:
             self.land_plan_unlocked(branch, merge_wt, work, rnd)

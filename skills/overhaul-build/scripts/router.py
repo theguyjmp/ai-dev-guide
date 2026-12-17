@@ -643,7 +643,7 @@ def land_plan(sup, land_mod, branch: str, merge_wt: Path, work: Path, label: str
         raise supervise.Stop(f"{branch} is not PLAN OK with --run: {line}")
     import drivelock  # noqa: PLC0415
     lock = Path(land_mod.lock_path(str(sup.repo)))
-    if not drivelock.try_take(lock, "router.py", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
+    if not drivelock.try_take(lock, "router.py", wait=LOCK_WAIT_S):
         raise supervise.Stop(".overhaul/lock held too long by land.py")
     try:
         sup.git("rebase", "-q", sup.main, cwd=merge_wt)

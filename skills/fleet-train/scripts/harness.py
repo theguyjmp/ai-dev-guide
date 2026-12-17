@@ -102,10 +102,10 @@ def git(*a, cwd=REPO, check=True):
 
 @contextmanager
 def lock(name: str, wait: float = 600):
-    """state/<name>.lock via drivelock (the one lock owner), in the old pid text; hung past 120 s (state) or 3600 s."""
+    """state/<name>.lock via drivelock (the one lock owner), its JSON record; hung past 120 s (state) or 3600 s."""
     p = ST / f"{name}.lock"
     try:
-        drivelock.take(p, "fleet-train", wait=wait, stale=120 if name == "state" else 3600, legacy=drivelock.Legacy.FLEET)
+        drivelock.take(p, "fleet-train", wait=wait, stale=120 if name == "state" else 3600)
     except drivelock.Held as e:
         raise TimeoutError(f"{name} lock held for over {wait:.0f}s: {e}") from e
     try:

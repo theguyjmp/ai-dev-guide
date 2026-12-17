@@ -246,7 +246,7 @@ class LandTest(unittest.TestCase):
         lock = os.path.join(repo, ".overhaul", "lock")
         os.makedirs(os.path.dirname(lock))
         with open(lock, "w", encoding="utf-8") as f:
-            f.write(f"drive.py pid {os.getpid()}\n")
+            f.write(json.dumps({"pid": os.getpid(), "owner": "drive.py"}))
         code, out, _ = self.land(repo)
         self.assertEqual(code, 1)
         self.assertEqual(out, f"lock held: .overhaul/lock (drive.py pid {os.getpid()})")
@@ -419,7 +419,7 @@ class LockTest(unittest.TestCase):
         # with WinError 32 (a stacked land under load), so drivelock.drop waits for the reader instead of raising.
         repo = tempfile.mkdtemp(prefix="landlock-")
         self.addCleanup(shutil.rmtree, repo, True)
-        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", legacy=land.LOCK_LEGACY))
+        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py"))
         reader = open(land.lock_path(repo), encoding="utf-8")
         threading.Timer(0.3, reader.close).start()
         land.drivelock.drop(land.lock_path(repo))

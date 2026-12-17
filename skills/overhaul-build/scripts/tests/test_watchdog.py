@@ -170,7 +170,7 @@ class Dog(unittest.TestCase):
     def test_no_land_for_45_min_with_landing_rows_removes_a_stale_lock(self):
         self.log((NOW - 50 * 60, "land_ok", "main -> a"))
         self.state(functions={"R1": {"status": "landing"}, "R2": {"status": "proven"}})
-        (self.ov / "lock").write_text("pid 999999 land.py since x", encoding="utf-8")
+        (self.ov / "lock").write_text(json.dumps({"pid": 999999, "owner": "land.py", "since": "x"}), encoding="utf-8")
         self.assertEqual(self.dog.check(), ["no_land"])
         self.assertFalse((self.ov / "lock").exists())
         self.assertIn("no_land: no land_ok for 50 min with 1 landing (R1); removed a stale .overhaul/lock",
@@ -180,7 +180,7 @@ class Dog(unittest.TestCase):
     def test_no_land_with_a_live_lock_holder_alerts(self):
         self.log((NOW - 50 * 60, "land_ok", "main -> a"))
         self.state(functions={"R1": {"status": "landing"}})
-        (self.ov / "lock").write_text(f"pid {os.getpid()} land.py", encoding="utf-8")
+        (self.ov / "lock").write_text(json.dumps({"pid": os.getpid(), "owner": "land.py"}), encoding="utf-8")
         self.assertEqual(self.dog.check(), ["no_land"])
         self.assertTrue((self.ov / "lock").exists())
         self.assertIn("no_land: no land_ok for 50 min", self.alerts())

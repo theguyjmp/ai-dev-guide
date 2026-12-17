@@ -1,4 +1,5 @@
 """plan_land.py: a plan commit reruns the proven acceptance tests its files can break before main moves to it."""
+import json
 import os
 import shutil
 import subprocess
@@ -154,7 +155,7 @@ class Cli(unittest.TestCase):
     def test_a_second_run_waits_for_the_first_instead_of_running_in_parallel(self):
         self.branch("plan/one", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
         import land
-        self.assertTrue(plan_land.drivelock.try_take(plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME), "plan_land.py branch plan/first", wait=5, legacy=plan_land.land.LOCK_LEGACY))
+        self.assertTrue(plan_land.drivelock.try_take(plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME), "plan_land.py branch plan/first", wait=5))
         p = subprocess.Popen([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
                               "plan/one", "--tests-only", "--timeout", "120"], stdout=subprocess.PIPE, text=True)
         try:
@@ -172,7 +173,7 @@ class Cli(unittest.TestCase):
         self.branch("plan/held", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
         import land
         lp = land.lock_path(str(self.repo), plan_land.LOCK_NAME)
-        self.assertTrue(plan_land.drivelock.try_take(plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME), "supervise round 1 branch plan/held", wait=5, legacy=plan_land.land.LOCK_LEGACY))
+        self.assertTrue(plan_land.drivelock.try_take(plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME), "supervise round 1 branch plan/held", wait=5))
         self.addCleanup(plan_land.drivelock.drop, plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME))
         p = subprocess.run([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
                             "plan/held", "--tests-only", "--timeout", "120"], capture_output=True, text=True,
@@ -193,7 +194,7 @@ class Cli(unittest.TestCase):
         for name, (holder, env, want) in cases.items():
             lp.unlink(missing_ok=True)
             if holder is not None:
-                lp.write_text(f"supervise round 1 branch b pid {holder} since now\n")
+                lp.write_text(json.dumps({"pid": holder, "owner": "supervise round 1 branch b", "since": "now"}))
             with mock.patch.dict(os.environ, {plan_land.LOCK_ENV: env} if env else {}):
                 if env is None:
                     os.environ.pop(plan_land.LOCK_ENV, None)
@@ -204,7 +205,7 @@ class Cli(unittest.TestCase):
         import land
         lp = land.lock_path(str(self.repo), plan_land.LOCK_NAME)
         os.makedirs(os.path.dirname(lp), exist_ok=True)
-        Path(lp).write_text("plan_land.py branch plan/x pid 999999 since now\n")
+        Path(lp).write_text(json.dumps({"pid": 999999, "owner": "plan_land.py branch plan/x", "since": "now"}))
         code, line = self.run_cli("plan/two")
         self.assertEqual(code, 0, line)
 

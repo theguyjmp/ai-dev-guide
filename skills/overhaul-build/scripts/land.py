@@ -188,7 +188,6 @@ def git(cwd, *args, check=True, env=None):
 
 # ---- lock -----------------------------------------------------------------------------------------------------------
 
-LOCK_LEGACY = drivelock.Legacy.LAND  # .overhaul/lock's text "<owner> pid N since <iso>" while its old readers run
 
 
 def lock_path(repo, name="lock"):
@@ -1722,7 +1721,7 @@ def main(argv=None):
     if own:
         return main_stacked(repo, a, stack)
 
-    if not drivelock.try_take(lock_path(repo), "land.py", wait=a.wait, legacy=LOCK_LEGACY):
+    if not drivelock.try_take(lock_path(repo), "land.py", wait=a.wait):
         print(f"lock held: .overhaul/lock ({drivelock.who(lock_path(repo))})")
         return 1
     if a.reprove:
@@ -1768,7 +1767,7 @@ def main_stacked(repo, a, stack):
     t0 = time.monotonic()
     wait_stack(repo, a.main, functions_path(repo, a.main), stack if ctx is None else ctx["stacked"], log_at,
                a.timeout)
-    if not drivelock.try_take(lock_path(repo), "land.py", wait=a.timeout, legacy=LOCK_LEGACY):
+    if not drivelock.try_take(lock_path(repo), "land.py", wait=a.timeout):
         print("lock held: .overhaul/lock")
         return 1
     pause_budget(time.monotonic() - t0)

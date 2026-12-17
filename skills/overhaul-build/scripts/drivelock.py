@@ -22,8 +22,8 @@ was alive). They overwrote each other's .overhaul/state.json (manager resets "di
   every adopted tree. Only the owner's stop (`drive.py --stop`, Ctrl-C) kills them.
 - Other locks: take/drop/path_holder are the one exclusive-file lock of both skills and the harness (land's .overhaul/lock
   and plan_land.lock, fleet-train's and the harness's state/<name>.lock): a wait loop with on_wait notes, a stale age
-  (a live holder older than it is hung and taken over), a probe interval and beat. While older readers still run, a
-  lock written with a `Legacy` format keeps its old text; path_holder reads the JSON record and all three old formats.
+  (a live holder older than it is hung and taken over), a probe interval and beat. Every lock holds the JSON record
+  (PB9a-w); install_gate.py keeps this off a host while code from before it may still write or read old text.
 - Code: the holder's record also carries `code`, {module path: content id} of what the running drive loaded
   (record_code, re-taken each cycle). land.py and plan_land.py started under it exit NOT_NOW when a module both
   loaded differs (codewatch.not_now); supervise.py restarts drive when those modules' installed bytes moved.
@@ -38,6 +38,7 @@ import re
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -334,6 +335,40 @@ def procs(names: Iterable[str], before: float) -> list[tuple[int, str]]:
     return out
 
 
+class Block(Enum):
+    """Why an install that changes the lock format waits (install_gate.py)."""
+    PROCESS = "process"  # a skill or harness script started before the install stamp still runs
+    OLD_LOCK = "old lock"  # a lock file holds text from before the JSON record
+
+
+@dataclass(frozen=True)
+class InstallBlock:
+    kind: Block
+    what: str  # the process (pid and command line) or the lock file's path
+
+
+LOCK_FILES = ("lock", "*.lock")  # land's .overhaul/lock, plan_land.lock, drive.lock and every state/<name>.lock
+
+
+def old_locks(dirs: Iterable[Path]) -> list[Path]:
+    """The lock files directly under `dirs` whose text is not the JSON record: written by code from before PB9a-w. An
+    empty file is a taker mid-write, not old text; a file that cannot be read this moment counts as old."""
+    out = []
+    for d in dirs:
+        for p in sorted({p for g in LOCK_FILES for p in Path(d).glob(g) if p.is_file()}):
+            seen = _seen(p)
+            if seen is None or (seen[0].strip() and parse(seen[0]) is None):
+                out.append(p)
+    return out
+
+
+def install_blocks(names: Iterable[str], before: float, dirs: Iterable[Path]) -> list[InstallBlock]:
+    """What keeps an install that changes the lock format off this host: each process procs(names, before) lists and
+    each old-format lock under `dirs`. Empty: it may install."""
+    return ([InstallBlock(Block.PROCESS, f"pid {pid}: {cmd}") for pid, cmd in procs(names, before)]
+            + [InstallBlock(Block.OLD_LOCK, p.as_posix()) for p in old_locks(dirs)])
+
+
 # ---- the drive lock -------------------------------------------------------------------------------------------------
 
 def lock_path(repo: Path) -> Path:
@@ -345,50 +380,30 @@ def holder(repo: Path) -> dict | None:
     return path_holder(lock_path(repo))
 
 
-class Legacy(Enum):
-    """A lock's old text format, still written while a reader from before the JSON record runs (PB9a-r); None: JSON."""
-    LAND = "land"  # "<owner> pid N since <iso>": land.py's .overhaul/lock and plan_land.lock
-    FLEET = "fleet"  # "N": fleet-train's state/<name>.lock
-    HARNESS = "harness"  # "N start" (me()): a harness's state/<name>.lock
-
-
+LOCK_FORMAT = "json"  # what take writes; install_gate.py reads it off the installed copy (none: old text may be written)
 PROBE_SECS = 5.0  # a waiter asks the process table about one holder at most this often
 UNWRITTEN_S = 60.0  # an empty or unreadable lock younger than this is a taker mid-write (no stale age given)
 NOTE_SECS = 60.0  # take calls on_wait at most this often
 POLL_SECS = 0.2
-_LAND_TEXT = re.compile(r"(?P<owner>.*?) ?\bpid (?P<pid>\d+)\b(?:.*? since (?P<since>.*))?.*", re.S)  # any "pid N", as land
-_PID_TEXT = re.compile(r"(?P<pid>\d+)(?: (?P<start>\d*))?")
 
 
 def parse(text: str) -> dict | None:
-    """The record a lock file's text holds ({"pid": int, "start", "owner", "since"}), from the JSON record or any of
-    the three Legacy formats; None when it holds none (empty, or being written)."""
+    """The JSON record a lock file's text holds ({"pid": int, "start", "owner", "since"}); None when it holds none
+    (empty or being written, or text from before PB9a-w, which install_gate keeps off a host)."""
     try:
         rec = json.loads(text)
     except ValueError:
-        rec = None
-    if isinstance(rec, dict):
-        try:
-            return {**rec, "pid": int(rec["pid"]), "start": str(rec.get("start") or "")}
-        except (KeyError, TypeError, ValueError):
-            return None
-    m = _LAND_TEXT.fullmatch(text.strip()) or _PID_TEXT.fullmatch(text.strip())
-    if not m:
         return None
-    got = m.groupdict()
-    return {"pid": int(got["pid"]), "start": got.get("start") or "", "owner": got.get("owner") or "?",
-            "since": got.get("since") or ""}
+    try:
+        return {**rec, "pid": int(rec["pid"]), "start": str(rec.get("start") or "")} if isinstance(rec, dict) else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
-def render(rec: dict, legacy: Legacy | None) -> str:
-    """The text take writes for rec: the JSON record, or the lock's old format."""
-    if legacy is Legacy.LAND:
-        return f"{rec['owner']} pid {rec['pid']} since {rec['since']}\n"
-    if legacy is Legacy.FLEET:
-        return str(rec["pid"])
-    if legacy is Legacy.HARNESS:
-        return f"{rec['pid']} {rec['start']}".strip()
-    return json.dumps(rec)
+def record(owner: str) -> dict:
+    """The record take writes for this process: {"pid", "start", "owner", "since"}."""
+    return {"pid": os.getpid(), "start": proc_start(os.getpid()) or "", "owner": owner,
+            "since": datetime.now().isoformat(timespec="seconds")}
 
 
 def _seen(path: Path) -> tuple[str, float] | None:
@@ -488,9 +503,8 @@ def acquire(repo: Path, owner: str) -> str:
 
 
 def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float | None = None,
-         on_wait: Callable[[dict], object] | None = None, legacy: Legacy | None = None) -> dict:
-    """Create the lock file `path` exclusively for this process and return the record written (in `legacy`'s text
-    when given). A free, dead or (`stale`) hung holder's lock is taken over; a live holder is waited for up to `wait`
+         on_wait: Callable[[dict], object] | None = None) -> dict:
+    """Create the lock file `path` exclusively for this process and return the JSON record written. A free, dead or (`stale`) hung holder's lock is taken over; a live holder is waited for up to `wait`
     s, its liveness probed at most once per PROBE_SECS, on_wait(holder record) called every NOTE_SECS. Raises Held
     when it is still held at the end. The one exclusive-file lock of both skills, fleet-train's desk lease and the
     harness."""
@@ -520,11 +534,10 @@ def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float 
                 on_wait(rec or {})
             time.sleep(POLL_SECS)
             continue
-        rec = {"pid": os.getpid(), "start": proc_start(os.getpid()) or "", "owner": owner,
-               "since": datetime.now().isoformat(timespec="seconds")}
+        rec = record(owner)
         try:
             try:
-                os.write(fd, render(rec, legacy).encode("utf-8"))
+                os.write(fd, json.dumps(rec).encode("utf-8"))
             finally:
                 os.close(fd)
         except BaseException:  # an empty lock reads as a young holder: a taker that cannot name itself holds nothing

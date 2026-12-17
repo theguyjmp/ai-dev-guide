@@ -4,7 +4,7 @@ One `git ls-remote` compares the stored version (~/.claude/skills/.ai-dev-guide-
 installs on a difference; offline, slow or no git carries on with the installed skills. --force reinstalls even when
 the version is unchanged, restoring a damaged skill folder.
 """
-import argparse, json, os, shutil, subprocess, tempfile
+import argparse, json, os, shutil, subprocess, sys, tempfile
 
 REPO = "https://github.com/theguyjmp/ai-dev-guide.git"
 SKILLS = os.path.join(os.path.expanduser("~"), ".claude", "skills")
@@ -12,7 +12,9 @@ AGENTS = os.path.join(os.path.expanduser("~"), ".claude", "agents")
 STAMP = os.path.join(SKILLS, ".ai-dev-guide-check.json")
 LS_REMOTE_TIMEOUT = 15  # seconds; the check runs first in every skill
 CLONE_TIMEOUT = 120
-MAX_SECONDS = LS_REMOTE_TIMEOUT + CLONE_TIMEOUT + 45  # the hook's timeout
+GATE = os.path.join("scripts", "install_gate.py")  # a skill's own say on whether this host may install it now
+GATE_TIMEOUT = 30
+MAX_SECONDS = GATE_TIMEOUT + LS_REMOTE_TIMEOUT + CLONE_TIMEOUT + 45  # the hook's timeout
 
 
 def load():
@@ -57,11 +59,28 @@ def remote_head():
     return git("ls-remote", REPO, "refs/heads/main", timeout=LS_REMOTE_TIMEOUT).split()[0]
 
 
+class Refused(Exception):
+    """A skill's install gate says this host may not install it now (its lines say why); the next check retries."""
+
+
+def gate(src, names):
+    """Run each new skill's install gate (GATE, from the clone) against the installed skills before any is replaced;
+    raise Refused when one exits non-zero."""
+    for n in names:
+        path = os.path.join(src, n, GATE)
+        if os.path.isfile(path):
+            r = subprocess.run([sys.executable, "-I", path, SKILLS], capture_output=True, text=True,
+                               timeout=GATE_TIMEOUT)
+            if r.returncode:
+                raise Refused(n + ": " + "; ".join((r.stdout + r.stderr).split("\n")[:3]).strip("; "))
+
+
 def install(tmp):
     """Clone the repo to tmp and install its skills and subagents; the installed skill names."""
     git("clone", "-q", "--depth", "1", REPO, tmp)
     src = os.path.join(tmp, "skills")
     names = sorted(n for n in os.listdir(src) if os.path.isfile(os.path.join(src, n, "SKILL.md")))
+    gate(src, names)
     for n in names:
         install_dir(os.path.join(src, n), os.path.join(SKILLS, n))
     agents = os.path.join(tmp, "agents")
@@ -98,6 +117,8 @@ def main(argv=None):
     tmp = tempfile.mkdtemp(prefix="ai-dev-guide-")
     try:
         names = install(tmp)
+    except Refused as e:
+        return report(state, "update refused (" + str(e) + "), using installed skills")
     except (OSError, subprocess.SubprocessError) as e:
         return report(state, "update failed (" + type(e).__name__ + "), using installed skills")
     finally:

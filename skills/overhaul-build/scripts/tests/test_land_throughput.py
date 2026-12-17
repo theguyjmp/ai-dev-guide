@@ -62,7 +62,7 @@ class ParallelLandTest(LandTest):
         code, out, err = self.land(repo)  # F2 (module toy) lands meanwhile
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self.solo_runs(repo), 2)
-        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", wait=5, legacy=land.LOCK_LEGACY))
+        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", wait=5))
         try:
             land.commit_land(repo, ctx, "main", 120)
         finally:
@@ -91,7 +91,7 @@ class ParallelLandTest(LandTest):
         code, out, err = self.land(repo)
         self.assertEqual(code, 0, out + err)
         before = git(repo, "rev-parse", "main")
-        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", wait=5, legacy=land.LOCK_LEGACY))
+        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", wait=5))
         try:
             with self.assertRaises(land.LandFail) as cm:
                 land.commit_land(repo, ctx, "main", 120)

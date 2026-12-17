@@ -319,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     inherited = held_by_caller(repo)
     lock = Path(land.lock_path(str(repo), LOCK_NAME))
     if not inherited and not drivelock.try_take(lock, f"plan_land.py branch {a.branch}", wait=LOCK_WAIT_S,
-                                                on_wait=note, legacy=land.LOCK_LEGACY):
+                                                on_wait=note):
         print(f"{RED}: {a.branch}: plan_land lock busy", flush=True)
         return 1
     try:

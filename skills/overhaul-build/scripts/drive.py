@@ -20,8 +20,8 @@ is reviewed and landed again.
 
 Exit 0 = every function proven (or a command done), 3 = manager needed, 1 = error.
 
-state.json is shared with land.py under the lock file .overhaul/lock (drivelock.take and drop, in
-land.LOCK_LEGACY's text). land.py holds it for a whole land, so drive.py holds it only around its own state.json write, never
+state.json is shared with land.py under the lock file .overhaul/lock (drivelock.take and drop, its JSON
+record). land.py holds it for a whole land, so drive.py holds it only around its own state.json write, never
 while land.py runs, and defers a write (retried every loop pass) while land.py has it.
 
 Live re-plan (owner 2026-11-09): supervise.py lands plan fixes on main while drive runs, then writes
@@ -832,7 +832,7 @@ class Driver(mainred.MainRed):
 
     def save(self, wait: float = 0.0) -> bool:
         """Write state.json under .overhaul/lock. False, with `dirty` set, if land.py keeps the lock past `wait`."""
-        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=wait, legacy=land_mod.LOCK_LEGACY):
+        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=wait):
             self.dirty = True
             return False
         try:  # only our own read-merge-write happens under the lock, never a subprocess
@@ -1148,7 +1148,7 @@ class Driver(mainred.MainRed):
         held = [fid for fid in self.fns if recs[fid]["status"] == land_mod.HELD]
         if not held or self.st.get("reproved") == git(self.repo, "rev-parse", self.main).strip():
             return False
-        if not self.save(LOCK_WAIT_S) or not drivelock.try_take(lock_path(self.repo), "drive.py --reprove", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
+        if not self.save(LOCK_WAIT_S) or not drivelock.try_take(lock_path(self.repo), "drive.py --reprove", wait=LOCK_WAIT_S):
             return False
         land_mod.main_reprove(str(self.repo), argparse.Namespace(  # releases the lock
             main=self.main, timeout=land_mod.COMMAND_TIMEOUT_S, fid="", evidence=""))
@@ -3131,7 +3131,7 @@ class Driver(mainred.MainRed):
         """Commit good's tree on top of main (head) under the land lock; False if main moved or the lock is busy."""
         if good == head:
             return False
-        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
+        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=LOCK_WAIT_S):
             return False
         try:
             tree = git(self.repo, "rev-parse", f"{good}^{{tree}}").strip()
@@ -4076,7 +4076,7 @@ class Driver(mainred.MainRed):
     def mark_proven(self, fid: str, evidence: Path) -> None:
         if not evidence.is_file() or not read_text(evidence).strip():
             raise DriveError(f"evidence file missing or empty: {evidence}")
-        if not drivelock.try_take(lock_path(self.repo), "drive.py --mark-proven", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
+        if not drivelock.try_take(lock_path(self.repo), "drive.py --mark-proven", wait=LOCK_WAIT_S):
             raise DriveError(f"lock held by {drivelock.who(lock_path(self.repo))}")
         try:  # land.py's --reprove of this one row: proven only when its proof set runs and passes on main
             outcome = land_mod.reprove(str(self.repo), self.main, land_mod.COMMAND_TIMEOUT_S, (fid,),
