@@ -192,10 +192,10 @@ def test_cargo_lock_is_drivelocks():
         rec = h.drivelock.path_holder(lk)
         check("the held cargo lock names this process", rec is not None and rec["pid"] == os.getpid())
     check("the cargo lock is dropped on exit", not lk.exists())
-    lk.write_text(str(dead_pid()), encoding="utf-8")
+    lk.write_text(held(dead_pid()), encoding="utf-8")
     with slots._locked(wait=0):
         check("a dead holder's cargo lock is taken at once", h.drivelock.path_holder(lk)["pid"] == os.getpid())
-    lk.write_text(str(os.getppid()), encoding="utf-8")
+    lk.write_text(held(os.getppid()), encoding="utf-8")
     try:
         with slots._locked(wait=0):
             check("a live holder's cargo lock is waited for", False)
