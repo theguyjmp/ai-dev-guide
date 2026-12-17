@@ -1,0 +1,17 @@
+# The skill repo's overhaul.toml: only the tables it uses (agent-tools.md section 2). It has no spec/ARCHITECTURE.md,
+# so drive and plan_validate refuse this tree: it starts no build. Each table's owner step adds its own keys.
+
+[commands]  # AT2: land.py test runs each test file as one id (the SCRIPT reporter: its exit code, no output = no verdict)
+test_runner = "script"
+acceptance = "py -3 {file}"
+
+[select]  # AT2: the changed test files plus tests/test_<stem>.py of each changed script (affected.py)
+units = "stems"
+dirs = ["skills/*/scripts"]
+
+[tools]  # the push entry first, then the checks a builder runs; trunk: the branch a lane starts from (release: harness-next)
+floor = ["harness:notes/harness_push.sh"]
+trunk = "harness-next"
+
+[test]  # a land.py test call past this many seconds returns PARTIAL with a RunId that --resume continues
+budget_secs = 540
