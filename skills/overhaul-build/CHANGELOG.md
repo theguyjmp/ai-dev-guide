@@ -7,6 +7,16 @@ every marker of the tree by row in one pass: a keyed one for its row wherever it
 owning its file. `rust_stubbed` moved there from plan_validate (one scanner, `file_markers`).
 check_stubs refuses an unkeyed marker in a row of its new `added` (the rows a plan adds; no caller passes it
 yet), keyed by `ids` (default: the checked rows' ids).
+## One bootstrap, no path-finders; pinned checks as a skills folder, 2026-12-17
+Every skill reaches the shared code by testcheck.py's two-line bootstrap (`Path(__file__).resolve()` up to the skills
+folder, then `overhaul-build/scripts`), inline or through a module-level name. `skill_lint.py --code <skills>`
+(`keep_check`) reads code: it refuses any other sys.path write (a variable included) and any Path or os.path join
+naming overhaul-build that is not the bootstrap's path, checks that each SKILL.md `Requires:` line (`requires()`, its
+one reader) lists the shared modules the skill imports, and fails a partial install with that line; its `ALLOW` only
+shrinks and a stale entry fails. `codewatch.pin(skills_root, skills, home)` copies the named skills' scripts folders
+(no tests) into `<home>/state/pins/<content id>/<skill>/scripts`, so the bootstrap resolves inside the pin. legacy/
+(tick_fleet.py, verdict_fleet.py, run and imported by nothing) is deleted, and remote.py's `SHIP_SKIP` entry with it.
+Tests: test_skill_lint, test_codewatch.
 
 ## Test kinds as data, row classes and the lister's kind dispatch, 2026-12-16
 `anchors.Kind(name, suffix, dirs, property_dir, property_name, entries)` (frozen) is the one typed home of a test

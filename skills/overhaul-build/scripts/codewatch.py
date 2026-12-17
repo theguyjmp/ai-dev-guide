@@ -6,6 +6,8 @@
   sys.modules under `roots`. A loop re-takes it each round (Watch), so a module it imports at call time joins on the
   round it loads, with the content it loaded, and only a later change to it counts.
 - `changed` holds a restart back while any watched module fails to parse (an install still writing files).
+- `pin` copies the code a check runs into a skills folder keyed by its content id, so the check re-enters from a
+  copy that a skill sync mid-check never changes and the one bootstrap resolves inside it (M3d).
 - A code manifest (`CodeFile` records, `manifest`/`read_manifest`) lists what a process installed elsewhere runs: a
   RESIDENT file it loads once and keeps, a PER_USE file it reads again at each use.
 Callers: drive.py records its Watch in the drive lock (drivelock.record_code); land.py and plan_land.py started under
@@ -15,8 +17,11 @@ installed bytes of drive's modules moved.
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -94,6 +99,39 @@ class Watch:
         """The loop's modules whose installed bytes moved since they loaded (all parse); [] while none did."""
         born = self.take()
         return changed(born, stamp(born))
+
+
+PIN_SKIP = frozenset({"tests", "__pycache__"})  # never part of the code a check runs
+
+
+def pin(skills_root: Path, skills, home: Path) -> Path:
+    """The pinned skills folder `<home>/state/pins/<id>/`: each named skill's scripts folder copied in the skills-folder
+    layout (`<id>/<skill>/scripts`), tests and caches left out, so the one bootstrap resolves inside the pin. `<id>` is
+    the content id over every copied file's path and bytes, taken from the copy: a sync mid-copy pins what was copied,
+    and the same files reuse one folder."""
+    root, state = Path(skills_root), (Path(home) / "state").resolve()
+    pins = state / "pins"
+    tmp = pins / f".new-{os.getpid()}-{time.monotonic_ns()}"
+
+    def skip(folder, names):  # a home inside a copied folder: its state (the pins included) is never code
+        return [n for n in names if n in PIN_SKIP or (Path(folder) / n).resolve() == state]
+    try:
+        for skill in skills:
+            src = root / skill / "scripts"
+            if not src.is_dir():
+                raise FileNotFoundError(f"no {skill}/scripts in {root}: a partial install (see its SKILL.md Requires: line)")
+            shutil.copytree(src, tmp / skill / "scripts", ignore=skip)
+        ids = stamp(f for f in tmp.rglob("*") if f.is_file())
+        dst = pins / code_id(f"{f.relative_to(tmp).as_posix()}:{cid}" for f, cid in ids.items())
+        try:
+            tmp.rename(dst)
+        except OSError:  # the same files are pinned already (another check pinned them first)
+            pass
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if not dst.is_dir():
+        raise OSError(f"pin {dst} not written")
+    return dst
 
 
 RESIDENT, PER_USE = "resident", "per_use"

@@ -58,7 +58,7 @@ AUTH_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 # A builder that could not run on the host's account: no login, an expired token, a spent usage limit.
 NO_ACCOUNT = re.compile(r"hit your (?:\w+ )?limit|usage limit|Invalid API key|Please run /login|OAuth token (?:has )?"
                         r"expired|authentication_error|Not logged in|Credit balance is too low", re.I)
-SHIP_SKIP = ("tests", "legacy", "__pycache__")
+SHIP_SKIP = ("tests", "__pycache__")
 HB_S = 30.0  # host heartbeat interval
 IDLE_MIN = 5.0  # no line from the host for this long: the host hung
 TIMEOUT_MIN = 45.0  # [harness.remote] timeout_min: a remote build's deadline (remote-hang-report: rows ran 23-30 min)

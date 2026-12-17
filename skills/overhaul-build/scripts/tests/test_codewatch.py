@@ -242,5 +242,46 @@ class NotNowOwnerTest(unittest.TestCase):
         self.assertEqual(out.stdout.strip(), "True", out.stderr)
 
 
+class PinTest(Tmp):
+    """codewatch.pin (M3d): a check's code copied as a skills folder keyed by its content id."""
+
+    def skills(self):
+        root = self.dir / "skills"
+        for skill, files in (("a", {"push.sh": "echo a\n", "x.py": "import y\n", "tests/t.py": ""}), ("b", {"y.py": "v = 1\n"})):
+            for name, text in files.items():
+                (root / skill / "scripts" / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / skill / "scripts" / name).write_text(text, encoding="utf-8")
+        return root
+
+    def test_the_pin_is_a_skills_folder_the_bootstrap_resolves_in(self):
+        root, home = self.skills(), self.dir / "home"
+        pin = codewatch.pin(root, ["a", "b"], home)
+        self.assertEqual(pin.parent, home / "state" / "pins")
+        self.assertEqual(sorted(f.relative_to(pin).as_posix() for f in pin.rglob("*") if f.is_file()),
+                         ["a/scripts/push.sh", "a/scripts/x.py", "b/scripts/y.py"])  # tests are never pinned
+
+    def test_the_same_files_reuse_one_pin_and_a_sync_after_it_changes_nothing(self):
+        root, home = self.skills(), self.dir / "home"
+        pin = codewatch.pin(root, ["a", "b"], home)
+        self.assertEqual(codewatch.pin(root, ["a", "b"], home), pin)
+        (root / "b" / "scripts" / "y.py").write_text("v = 2\n", encoding="utf-8")  # a sync of the shared skill
+        self.assertEqual((pin / "b" / "scripts" / "y.py").read_text(encoding="utf-8"), "v = 1\n")
+        self.assertNotEqual(codewatch.pin(root, ["a", "b"], home), pin)
+        self.assertEqual(len([d for d in (home / "state" / "pins").iterdir()]), 2)  # no temp folder left behind
+
+    def test_a_missing_skill_is_a_partial_install(self):
+        home = self.dir / "home"
+        with self.assertRaisesRegex(FileNotFoundError, "partial install"):
+            codewatch.pin(self.skills(), ["a", "gone"], home)
+        self.assertEqual(list((home / "state" / "pins").iterdir()), [])  # no half copy left behind
+
+    def test_a_home_inside_a_pinned_scripts_folder_is_never_copied(self):
+        root = self.skills()
+        home = root / "a" / "scripts"  # harness.py's HOME when HARNESS_HOME is unset
+        pin = codewatch.pin(root, ["a", "b"], home)
+        self.assertEqual(codewatch.pin(root, ["a", "b"], home), pin)
+        self.assertFalse((pin / "a" / "scripts" / "state").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

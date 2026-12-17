@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
+import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader
 import brevity_check as bc
 import plan_cache
 import rules_langs as rl
@@ -224,7 +226,7 @@ def scan(lang: rl.Lang, rel: str, text: str, arch: Arch | None, rules=None) -> l
         hits += [Hit(rid, line, c[:160]) for rid, pats in lang.comment.items() if rid in want
                  and any(re.search(p, c) for p in pats)]
     if "owner" in want and arch is not None and arch.stems:
-        pv = rl.qs_import("plan_validate")
+        import plan_validate as pv
         mine = arch.module_of(rel)
         for name, line in lang.items(lang.tokens(text)):
             if f"{rel}::{name}" in arch.overlaps:
@@ -276,7 +278,8 @@ def text_files(cwd) -> list:
 
 
 def read_arch(text: str) -> Arch:
-    mods = rl.qs_import("plan_validate").parse_architecture(text)
+    import plan_validate
+    mods = plan_validate.parse_architecture(text)
     over = set(re.findall(r"`?([\w./-]+\.\w+::\w+)`?", "\n".join(
         line for line in text.splitlines() if re.match(r"^[\s>*-]*\**\s*Overlaps\s*\**\s*:", line, re.I))))
     return Arch({m: list(v["paths"] or []) for m, v in mods.items()}, {m: list(v["stems"]) for m, v in mods.items()},
@@ -502,7 +505,8 @@ def dup_problems(lang: rl.Lang, code: TreeCode, cwd, base, st, changed) -> list:
     debt = load_debt(st)
     dups, hint = debt.get("dups", {}), "" if "dups" in debt else " (no dups debt: run rules_gate.py init on main)"
     try:
-        tests = rl.qs_import("helper_copies").problems(cwd, base, changed)
+        import helper_copies
+        tests = helper_copies.problems(cwd, base, changed)
         now = Snapshot(cwd)
         mine = [f for f in changed if code.product(f) and now.arch.module_of(f)]
         if not mine:
@@ -638,7 +642,7 @@ def stub_files(cwd) -> set:
     path = Path(cwd) / FUNCTIONS
     if not path.is_file():
         return set()
-    pv = rl.qs_import("plan_validate")
+    import plan_validate as pv
     return {f for x in planned_rows(path.read_text(encoding="utf-8", errors="replace"))
             if pv.bare(x["status"]).lower() != "proven" for f in pv.row_files(x)}
 
@@ -675,16 +679,17 @@ def planned_rows(text) -> list:
     a RuntimeError (no verdict), never rows read past it; plan problems stay plan_validate's to report."""
     if not text.strip():
         return []
-    table = rl.qs_import("fntable").read(text)
+    table = fntable.read(text)
     if table.problems:
         raise RuntimeError(f"{FUNCTIONS} unreadable: {'; '.join(map(str, table.problems[:3]))}")
-    pv = rl.qs_import("plan_validate")
+    import plan_validate as pv
     return [r for r in pv.parse_functions(text, [], FUNCTIONS) if pv.bare(r["status"]) != pv.DEFERRED]
 
 
 def stub_lines(rows, repo) -> list:
     out = []
-    rl.qs_import("plan_validate").check_stubs(rows, Path(repo), out, FUNCTIONS)
+    import plan_validate
+    plan_validate.check_stubs(rows, Path(repo), out, FUNCTIONS)
     return sorted(LINE_NO.sub(r"\1", x) for x in out)
 
 
@@ -692,7 +697,7 @@ def row_plan_problems(cwd, base, scratch, landing=()) -> list:
     """New check_stubs lines of `cwd` over commit `base` on the rows its diff reaches; RuntimeError = no verdict."""
     if not plan_applies(cwd):
         return []
-    pv = rl.qs_import("plan_validate")
+    import plan_validate as pv
     r = git(cwd, "diff", "--name-only", "--no-renames", base)  # deletions too
     if r.returncode:
         raise RuntimeError(f"git diff against {base} failed in {cwd}: {r.stderr[-300:]}")

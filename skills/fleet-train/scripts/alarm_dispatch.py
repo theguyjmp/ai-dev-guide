@@ -18,6 +18,7 @@ from typing import Callable
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cargo_slots  # noqa: E402
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
 STATE = "dispatch.json"
 TRAIN_STAGE = "train-stage.json"  # harness.TRAIN_STAGE
 MAX_AGENTS = 2  # the laptop is the gate machine
@@ -83,9 +84,8 @@ class Manager:
 class Launcher:
     """Headless claude through overhaul-build's supervise.py modules."""
 
-    def __init__(self, qs: str):
-        sys.path.insert(0, qs)
-        import drive, drivelock, memcap, worker  # noqa: E401  beside supervise.py
+    def __init__(self):
+        import drive, drivelock, memcap, worker  # noqa: E401  overhaul-build's, beside supervise.py
         self.drive, self.lock, self.worker = drive, drivelock, worker
         self.base = memcap.resolve(["claude"])
 
@@ -430,7 +430,7 @@ def main(argv=None) -> int:
             if not a.no_beat:
                 run_beat(h)
             texts = h.load("health.json", {}).get("detail", [])
-            launcher = Launcher(str(h.QS))
+            launcher = Launcher()
             d = Dispatcher(h, alarm_handlers.TABLE, alarm_handlers.alarm_id, launcher, dry=a.dry,
                            busy=alarm_handlers.manual_lane, cargo=cargo_slots.CargoSlots(launcher.alive),
                            fleet=os.environ.get("FLEET_NAME", ""))

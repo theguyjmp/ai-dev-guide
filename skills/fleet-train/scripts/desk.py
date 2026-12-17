@@ -62,7 +62,7 @@ RATE_KEEP = 3  # samples kept per machine and kind (median)
 RATE_TTL = {"here": 12 * 3600.0}  # this machine's load swings; the desk's samples do not age
 MACHINES, KINDS = ("here", "desk"), ("par", "solo")
 KIT_SIG = "desk-kit.json"
-LOCAL_ONLY = ("HARNESS_HOME", "HARNESS_REPO", "HARNESS_WT", "HARNESS_DESK", "HARNESS_LOG_DIR", "HARNESS_QS",
+LOCAL_ONLY = ("HARNESS_HOME", "HARNESS_REPO", "HARNESS_WT", "HARNESS_DESK", "HARNESS_LOG_DIR",
               "HARNESS_REMOTE_", "HARNESS_CLOUD_")  # paths or switches of this machine: never forwarded
 
 

@@ -20,7 +20,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from queue import SimpleQueue
 
+QS = Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"
+sys.path.append(str(QS))
+
 import batch, cargo_failures as cf, desk, quarantine, rules_gate, rules_langs
+import fntable
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -240,7 +244,6 @@ ROW_RE = re.compile(r"^[A-Z]\d")
 def parse_spec(text: str) -> dict:
     if not text.strip():
         return {}
-    fntable = rules_langs.qs_import("fntable")
     rows = {}
     for r in fntable.read(text).require().rows:
         if ROW_RE.match(r.id):
@@ -553,7 +556,6 @@ def cmd_release(a):
 # ---------------------------------------------------------------- stack profile
 # Every stack-specific command and pattern lives here; HARNESS_STACK (else harness.toml `stack`, else rust) picks the
 # profile and a harness.toml [profile] table overrides any key. Placeholders: see expand(); "" turns a step off.
-QS = os.environ.get("HARNESS_QS", str(Path.home() / ".claude/skills/overhaul-build/scripts"))
 JS_EXTS = [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"]
 STACKS = {
     "rust": {
@@ -723,7 +725,7 @@ def changed_files(cwd, base: str, dirs=None, exts=None) -> list:
 
 def expand(cmd: str, files: list) -> list:
     """The command(s) to run for a profile string: {QS} filled, {files} once over all, {file} once per file; [] = skip."""
-    cmd = cmd.replace("{QS}", QS).replace("{changed}", "{files}")
+    cmd = cmd.replace("{QS}", str(QS)).replace("{changed}", "{files}")
     if "{file}" in cmd:
         return [cmd.replace("{file}", f'"{f}"') for f in files]
     if "{files}" in cmd:
@@ -746,7 +748,6 @@ def run_env(extra):
 
 
 def mark_proven(text: str, ids) -> str:
-    fntable = rules_langs.qs_import("fntable")
     for r in fntable.read(text).require().rows:
         if r.id in ids:
             text = fntable.set_cell(text, r, "status", "proven")
@@ -1006,10 +1007,7 @@ def fmt_tree(cwd):
         if git("status", "--porcelain", cwd=cwd, check=False).stdout.strip():
             git("commit", "-qam", "train: format", cwd=cwd, check=False)
         return
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("fmt_check", f"{QS}/fmt_check.py")
-    fc = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fc)
+    import fmt_check as fc
     for ed, files in fc.roots(Path(cwd)).items():
         for i in range(0, len(files), 60):
             subprocess.run(["rustfmt", "--edition", ed, *files[i:i + 60]], cwd=cwd, capture_output=True, creationflags=NO_WINDOW)
@@ -1127,7 +1125,7 @@ def main_unit_baseline() -> cf.CargoFailures:
 
 
 PY = "py -3" if os.name == "nt" else "python3"
-QUALITY_CMDS = [c.replace("{QS}", QS) if " " in c else f"{PY} {QS}/{c} {' '.join(P['src_dirs'])}" for c in P["qa"]]
+QUALITY_CMDS = [c.replace("{QS}", str(QS)) if " " in c else f"{PY} {QS}/{c} {' '.join(P['src_dirs'])}" for c in P["qa"]]
 CLIPPY_STRICT = P["lint_strict"]  # the strict linter (name kept from the rust-only harness)
 FILE_LINES = int(os.environ.get("HARNESS_FILE_LINES", "500"))  # spec/STANDARDS.md S8 module-size cap
 TEST_FILE_LINES = int(os.environ.get("HARNESS_TEST_FILE_LINES", "600"))  # the same cap for test files
@@ -2370,8 +2368,6 @@ def main_static_clean(base: str, cache: dict) -> bool:
 
 def proc_start(pid: int) -> str:
     """pid's start time ('' if gone), from overhaul-build's drivelock."""
-    if QS not in sys.path:
-        sys.path.insert(0, QS)
     import drivelock
     return drivelock.proc_start(pid) or ""
 
@@ -2795,6 +2791,12 @@ def append_note(text: str, at: datetime | None = None) -> Path:
     return path
 
 
+def cmd_pin(a):
+    import codewatch, skill_lint
+    here = Path(__file__).resolve().parents[1]
+    print(codewatch.pin(here.parent, [here.name, *skill_lint.requires(here).skills], HOME).as_posix())
+
+
 def cmd_note(a):
     try:
         print(append_note(a.text))
@@ -2828,10 +2830,11 @@ def main():
     p.add_argument("--front", action="store_true", help="queue ahead of every row (a fix the owner wants first)")
     p.add_argument("--replace", action="store_true", help="replace another slot's queued sha this one does not contain")
     sp.add_parser("note", help="append one line to the dated log").add_argument("text")
+    sp.add_parser("pin", help="print the pinned skills folder push.sh re-enters from (this skill and its Requires:)")
     sp.add_parser("pick-accept", help="desk acceptance of queued rows (on: state/pick-accept-on)")
     a = ap.parse_args()
     {"frontier": cmd_frontier, "claim": cmd_claim, "submit": cmd_submit, "release": cmd_release,
-     "train": cmd_train, "status": cmd_status, "note": cmd_note, "pick-accept": lambda a: print(pick_accept_queue()),
+     "train": cmd_train, "status": cmd_status, "note": cmd_note, "pin": cmd_pin, "pick-accept": lambda a: print(pick_accept_queue()),
      "clean-start": cmd_clean_start, "self-review": cmd_self_review, "review-prompt": cmd_review_prompt,
      "unit-baseline": cmd_unit_baseline, "unit-check": cmd_unit_check,
      "quality-check": cmd_quality_check, "clean-submit": cmd_clean_submit}[a.cmd](a)

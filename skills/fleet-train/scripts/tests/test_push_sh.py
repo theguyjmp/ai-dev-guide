@@ -23,10 +23,12 @@ def git(d, *a) -> str:
 
 with tempfile.TemporaryDirectory() as d:
     d = Path(d)
-    kit, repo, home = d / "kit", d / "repo", d / "home"
-    kit.mkdir()
-    for f in ("push.sh", "trunk.py", "keepalive.py"):
-        shutil.copy(SCRIPTS / f, kit / f)
+    skills, repo, home = d / "skills", d / "repo", d / "home"
+    kit = skills / "fleet-train" / "scripts"  # a skills folder laid out as check_skills.py installs it
+    for skill in ("fleet-train", "overhaul-build"):
+        shutil.copytree(SCRIPTS.parents[1] / skill / "scripts", skills / skill / "scripts",
+                        ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        shutil.copy(SCRIPTS.parents[1] / skill / "SKILL.md", skills / skill / "SKILL.md")
     (kit / "finish.py").write_text(f"open({str(d / 'checks')!r}, 'a').write('x')\nprint('unit ok')\nprint('GATES OK')\n",
                                    encoding="utf-8")
     repo.mkdir()
@@ -110,5 +112,25 @@ with tempfile.TemporaryDirectory() as d:
     check("a check pins its scripts: a sync mid-check changes neither its trunk.py nor its verdict",
           r.returncode == 0 and synced.startswith("raise") and "f.txt" in git(repo, "ls-tree", "--name-only", "integ"),
           (r.returncode, r.stdout[-300:], r.stderr[-300:]))
+
+    # the pin is a skills folder: the pinned push imports overhaul-build code through the one bootstrap, inside the pin
+    work("h", "h\n")
+    shared = skills / "overhaul-build" / "scripts" / "fntable.py"
+    real_shared = shared.read_bytes()
+    (kit / "finish.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        'sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))\n'
+        f"open({str(shared)!r}, 'w').write('raise SystemExit(9)')\n"
+        f"import fntable\nopen({str(d / 'loaded')!r}, 'w').write(fntable.__file__)\nprint('GATES OK')\n", encoding="utf-8")
+    r = push("h")
+    shared.write_bytes(real_shared)
+    loaded = Path((d / "loaded").read_text(encoding="utf-8")) if (d / "loaded").exists() else Path()
+    check("the pinned push resolves an overhaul-build module inside the pin; a sync of it mid-check changes nothing",
+          r.returncode == 0 and (home / "state" / "pins") in loaded.parents and "h.txt" in git(repo, "ls-tree", "--name-only", "integ"),
+          (r.returncode, loaded, r.stdout[-300:], r.stderr[-300:]))
+    pins = {p.name for p in (home / "state" / "pins").iterdir()}
+    again = subprocess.run([sys.executable, str(kit / "harness.py"), "pin"], capture_output=True, text=True, env=env)
+    check("the same files reuse one pin folder", again.returncode == 0 and Path(again.stdout.strip()).name in pins
+          and {p.name for p in (home / "state" / "pins").iterdir()} == pins, (again.stdout, again.stderr[-300:], pins))
 
 done()

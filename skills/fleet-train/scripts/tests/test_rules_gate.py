@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
-os.environ["HARNESS_QS"] = str(HERE.parents[1] / "overhaul-build" / "scripts")
 sys.path.insert(0, str(HERE))
 import rules_gate as g  # noqa: E402
 import plan_cache  # noqa: E402
@@ -309,7 +308,7 @@ class RowPlan(Base):
     def test_every_validate_check_is_classified(self):
         import inspect
         import re
-        pv = rl.qs_import("plan_validate")
+        import plan_validate as pv
         called = {c.split(".")[-1] for c in re.findall(r"\b((?:check_\w+|entry_match\.\w+_problems))\(",
                                                        inspect.getsource(pv.validate))}
         self.assertTrue(called)
@@ -365,7 +364,8 @@ class Dups(Base):
     def test_a_test_helper_another_test_file_has_fails_and_a_caller_passes(self):
         helper = "fn two_boxes(n: u8) -> u8 {\n    n + 1\n}\n"
         r = self.repo({"spec/ARCHITECTURE.md": ARCH3, "tests/a.rs": helper})
-        rl.qs_import("index_api").write(r, {})  # the owners come from the committed index (spec/index/tests.md)
+        import index_api
+        index_api.write(r, {})  # the owners come from the committed index (spec/index/tests.md)
         self.commit(r, {"tests/b.rs": "fn uses() -> u8 {\n    3\n}\n"})
         self.assertEqual(self.dups(r), [])
         self.commit(r, {"tests/c.rs": helper})

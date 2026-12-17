@@ -6,15 +6,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
+import rust_src  # noqa: E402  overhaul-build's Rust tokenizer
 
-def qs() -> Path:
-    return Path(os.environ.get("HARNESS_QS", str(Path.home() / ".claude/skills/overhaul-build/scripts")))
 
-
-def qs_import(name):
-    if str(qs()) not in sys.path:
-        sys.path.insert(0, str(qs()))
-    return __import__(name)
 
 
 @dataclass(frozen=True)
@@ -159,7 +154,7 @@ class RustModules:
         if rel not in self._mods:
             p, out = self.cwd / rel, {}
             if p.is_file():
-                rs = qs_import("rust_src")
+                rs = rust_src
                 toks = rs.tokens(p.read_text(encoding="utf-8", errors="replace"))
                 test = {k for a, b in rs.cfg_test_spans(toks) for k in range(a, b + 1)}
                 for i in range(len(toks) - 6):  # `#[cfg(test)] [pub(..)] mod x;`, rust_src's attribute match
@@ -205,11 +200,11 @@ RUST_MODS = ("async", "unsafe", "extern")
 
 
 def rust_test_tokens(toks: list) -> set:
-    return {k for a, b in qs_import("rust_src").cfg_test_spans(toks) for k in range(a, b + 1)}
+    return {k for a, b in rust_src.cfg_test_spans(toks) for k in range(a, b + 1)}
 
 
 def rust_decls(toks: list) -> list:
-    rs, skip = qs_import("rust_src"), rust_test_tokens(toks)
+    rs, skip = rust_src, rust_test_tokens(toks)
     out, depth = [], 0
     for i, (kind, t, line) in enumerate(toks):
         if kind == "punct" and t in ("{", "}"):
@@ -230,16 +225,16 @@ def rust_decls(toks: list) -> list:
 
 def rust_functions(toks: list) -> list:
     skip = rust_test_tokens(toks)
-    return [(f["name"], *f["body"]) for f in qs_import("rust_src").functions(toks)
+    return [(f["name"], *f["body"]) for f in rust_src.functions(toks)
             if f["body"] and not f["test"] and f["start"] not in skip]
 
 
 RUST = Lang(
     "rust", ("crates", "src"), rust_product,
-    tokens=lambda text: qs_import("rust_src").tokens(text),
+    tokens=lambda text: rust_src.tokens(text),
     comments=lambda text: [],
     decls=rust_decls, functions=rust_functions,
-    skip_spans=lambda toks: qs_import("rust_src").cfg_test_spans(toks),
+    skip_spans=lambda toks: rust_src.cfg_test_spans(toks),
     tree=rust_tree, manifests=("Cargo.toml",),
     code={
         "swallow": (r"^let _=(?!write(?:ln)?!\().*\(",  # writeln! into a String cannot fail
@@ -296,7 +291,7 @@ def js_decls(toks: list) -> list:
 
 def js_functions(toks: list) -> list:
     """`function f(..) {..}`, `const f = (..) => {..}` and `const f = function (..) {..}`; methods are not read."""
-    rs, out = qs_import("rust_src"), []
+    rs, out = rust_src, []
     at = lambda k: toks[k][1] if 0 <= k < len(toks) else ""  # noqa: E731
     for i, (kind, t, _) in enumerate(toks):
         if t == "function" and at(i - 1 - (at(i - 1) == "async")) in ("", ";", "{", "}", "export", "default"):

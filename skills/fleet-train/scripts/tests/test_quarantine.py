@@ -15,7 +15,6 @@ HERE = Path(__file__).resolve().parents[1]
 TMP = Path(tempfile.mkdtemp(prefix="fleet-quarantine-"))
 os.environ.update({"HARNESS_HOME": str(TMP / "home"), "HARNESS_REPO": str(TMP / "repo"), "HARNESS_WT": str(TMP / "wt")})
 sys.path.insert(0, str(HERE))
-os.environ["HARNESS_QS"] = str(HERE.parents[1] / "overhaul-build" / "scripts")  # this checkout's fntable
 import beat_alarms  # noqa: E402
 import harness as h  # noqa: E402
 import quarantine as Q  # noqa: E402

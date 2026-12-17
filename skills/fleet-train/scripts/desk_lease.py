@@ -26,12 +26,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE, Path(os.environ.get("HARNESS_QS", _HERE)), _HERE.parent.parent / "overhaul-build" / "scripts",
-           Path.home() / ".claude/skills/overhaul-build/scripts"):  # an install copies drivelock.py beside this file
-    if (_p / "drivelock.py").exists():
-        sys.path.insert(0, str(_p))  # first, even when already on the path: never another copy's drivelock
-        break
-import drivelock
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
+import drivelock  # noqa: E402
 
 OK, YIELD = 0, 75
 NOT_NOW = drivelock.NOT_NOW  # the one not-now exit code

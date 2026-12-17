@@ -34,7 +34,7 @@ BASE = "cloud-base"  # origin branch every session starts from (refreshed from l
 CLOUD_TTL = int(os.environ.get("HARNESS_CLOUD_TTL", str(2 * 3600)))  # a session that claimed a row and pushed nothing for this long is released
 STATE = h.CLOUD_STATE
 QA_DIR = "/tmp/harness-qa"  # claim.sh copies qa/ here
-SESSION_RULES_CHECK = (f"HARNESS_QS={QA_DIR} python3 {QA_DIR}/rules_gate.py check --dir . --base origin/{BASE} "
+SESSION_RULES_CHECK = (f"python3 {QA_DIR}/rules_gate.py check --dir . --base origin/{BASE} "
                        f"--state {QA_DIR} --lang {h.STACK}")
 
 

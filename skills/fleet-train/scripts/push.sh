@@ -9,16 +9,13 @@
 set -uo pipefail
 S=$(cd "$(dirname "$0")" && pwd)
 PY=${PY:-$(command -v py >/dev/null 2>&1 && echo "py -3" || echo python3)}
-# A check runs the scripts it started on (CYCLE.md "Pinned checks"): this folder's scripts are copied once per content
-# hash and the push re-enters from that copy, so a skill sync or harness push mid-check never changes this push.
+# A check runs the scripts it started on (CYCLE.md "Pinned checks"): `harness.py pin` copies this skill's scripts and
+# the skills it requires into a skills folder keyed by content id, and the push re-enters from that copy, so a skill
+# sync or harness push mid-check never changes this push.
 if [ -z "${PUSH_PIN:-}" ]; then
-  pin="${HARNESS_HOME:-.}/state/pins/$(cat "$S"/*.py "$S"/*.sh "$S"/*.json 2>/dev/null | git hash-object --stdin | cut -c1-12)"
-  if [ ! -d "$pin" ]; then
-    mkdir -p "$pin.$$" && cp "$S"/*.py "$S"/*.sh "$S"/*.json "$pin.$$"/ 2>/dev/null
-    mv "$pin.$$" "$pin" 2>/dev/null || rm -rf "$pin.$$"  # another push pinned the same scripts first
-  fi
-  [ -f "$pin/push.sh" ] || { echo "REFUSED no pinned scripts in $pin"; exit 1; }
-  PUSH_PIN=$pin exec bash "$pin/push.sh" "$@"
+  pin=$($PY "$S/harness.py" pin | tr -d '\r')
+  [ -f "$pin/fleet-train/scripts/push.sh" ] || { echo "REFUSED no pinned scripts in ${pin:-state/pins}"; exit 1; }
+  PUSH_PIN=$pin exec bash "$pin/fleet-train/scripts/push.sh" "$@"
 fi
 slot=$1; name=$2; shift 2
 receipt="${HARNESS_HOME:-.}/state/trunk/push-$name.receipt"

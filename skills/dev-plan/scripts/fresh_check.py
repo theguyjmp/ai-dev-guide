@@ -17,7 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # skills' shared code
+QS = Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"  # the one bootstrap: skills' shared code
+sys.path.append(str(QS))
 import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader and table-row splitter
 
 misses = []
@@ -54,14 +55,8 @@ def norm(text):
     return re.sub(r"\s+", " ", re.sub(r"[`*_]", "", text)).strip().lower()
 
 
-def find_plan_validate(argv):
-    if "--plan-validate" in argv:
-        return Path(argv[argv.index("--plan-validate") + 1])
-    return Path(fntable.__file__).with_name("plan_validate.py")  # beside the shared reader
-
-
 def check_plan(repo, argv):
-    tool = find_plan_validate(argv)
+    tool = Path(argv[argv.index("--plan-validate") + 1]) if "--plan-validate" in argv else QS / "plan_validate.py"
     if not tool.is_file():
         miss(f"plan_validate.py not found at {tool}")
         return

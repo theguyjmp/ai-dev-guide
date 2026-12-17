@@ -20,7 +20,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import rules_langs
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
+import fntable  # noqa: E402  overhaul-build's one table-row splitter
 from lineset_merge import read, text_merge
 
 Key = tuple
@@ -44,7 +45,6 @@ TEST_NAME = re.compile(r'name\s*=\s*"([^"]+)"')
 
 
 def split_markdown(lines: list[str]) -> list[Unit]:
-    fntable = rules_langs.qs_import("fntable")  # overhaul-build's one table-row splitter
     units: list[Unit] = []
     seen: dict[tuple, int] = {}
     heading: tuple = ("", 0)
