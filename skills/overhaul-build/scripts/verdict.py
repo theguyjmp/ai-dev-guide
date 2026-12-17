@@ -21,6 +21,11 @@ GOOD only when all of these hold:
     (one per module, or per disjoint files cell), build and land minutes the medians of recent build_end and
     land_ok events (default 8 and none), builds per land rolling over 3 h (default 1.5). The red names the stage
     that costs most: idle slots, needs-plan, blocked on deps, rework builds per land or the landing queue.
+  9 the row count holds: claimable, held, built, proven, deferred and needs-plan rows are the FUNCTIONS ids (read
+    through fntable), each once; a row with a status no bucket takes, or one the view lost, is a red.
+The wall-clock model T(N) of the build per host count (this host, probed by remote.probe, plus [model] cloud
+sessions) goes to verdict.json "wall", never the line: its terms come from log.jsonl and FUNCTIONS, and the ones
+nothing logs yet from overhaul.toml [model] (g, P, f, p, g_p; m, b_m, a_p default 0; lane_gb); none set, no wall.
 Nits (capped at 5) and the open-audit trend (the latest open_audit event: SCORES s1..s7 | ISSUES n) are reported
 and never gate.
 Otherwise BAD, with at most 5 reds ranked by harm, each naming its automatic action (R in an action is the repo).
@@ -32,19 +37,27 @@ and prints one line:
 it exists.) The rate is proven per hour over the last 3 h of state.json proven_history.
   py -3 verdict.py --repo R [--no-checks] [--timeout S]     exit 0 GOOD, 1 BAD, 2 no repo
 """
+from __future__ import annotations
+
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from enum import StrEnum
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import anchors  # noqa: E402  beside this script: host_os, the one target_os of a platform
 import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader
 import land  # noqa: E402  beside this script: fill, the one expansion of a command's {scripts}
+import remote  # noqa: E402  beside this script: probe, the one body of host facts
 import router  # noqa: E402  beside this script: failure classes
 
 try:
@@ -153,19 +166,20 @@ def read_log(path):
 
 
 def read_functions(path):
-    """(rows, problems) of FUNCTIONS.md through the one reader: rows in plan order as {column: text} with the bare id
-    and status, problems as lines. A row a problem names is not counted. (None, []) if no file."""
+    """(rows, problems, ids) of FUNCTIONS.md through the one reader: rows in plan order as {column: text} with the
+    bare id and status, problems as lines, ids every row's id (problem rows too, for the row count). A row a problem
+    names is not counted. (None, [], []) if no file."""
     try:
         with open(path, encoding="utf-8") as f:
             table = fntable.read(f.read())
     except OSError:
-        return None, []
+        return None, [], []
     named = {p.line for p in table.problems}
     rows = []
     for r in table.rows:
         if r.id and r.line not in named:
             rows.append({**{k: c.text for k, c in r.cells.items()}, "id": r.id, "status": r.status})
-    return rows, [str(p) for p in table.problems]
+    return rows, [str(p) for p in table.problems], [r.id for r in table.rows if r.id]
 
 
 def function_view(rows, state):
@@ -200,10 +214,11 @@ def load_project(repo):
     state = load_json(state_path, {})
     state = state if isinstance(state, dict) else {}
     fpath = paths.get("functions") or "spec/FUNCTIONS.md"
-    rows, problems = read_functions(os.path.join(repo, fpath))
+    rows, problems, ids = read_functions(os.path.join(repo, fpath))
     every = function_view(rows, state)
     view = [f for f in every if f["status"] != "deferred"]  # planned later: neither proven nor missing
     return {"repo": repo, "cfg": cfg, "fpath": fpath, "table_problems": problems, "state": state, "view": view,
+            "every": every, "count": row_count(ids if rows is not None else [f["id"] for f in every], every),
             "total": len(view),
             "deferred": len(every) - len(view),
             "proven": sum(f["status"] == "proven" for f in view), "odir": odir,
@@ -306,6 +321,251 @@ def throughput(p, events, t_now):
             "top_stage": top, "top_cost": round(costs[top], 2), "costs": {k: round(v, 2) for k, v in costs.items()}}
 
 
+# ---- row count: every FUNCTIONS id sits in exactly one bucket, every tick --------------------------------------------
+
+class Bucket(StrEnum):
+    CLAIMABLE = "claimable"  # planned: not claimed yet
+    HELD = "held"  # landed code waiting on its deps' proof (anchors.HeldWhy names why)
+    BUILT = "built"  # claimed through landing: building, review, landing
+    PROVEN = "proven"
+    DEFERRED = "deferred"
+    NEEDS_PLAN = "needs-plan"
+
+
+BUCKET_OF = {"planned": Bucket.CLAIMABLE, "held": Bucket.HELD, **{s: Bucket.BUILT for s in ACTIVE},
+             "proven": Bucket.PROVEN, "deferred": Bucket.DEFERRED,
+             "needs-plan": Bucket.NEEDS_PLAN}  # a status missing here buckets nowhere: the count check fails on it
+
+
+@dataclass(frozen=True)
+class RowCount:
+    """The buckets of one tick against the FUNCTIONS ids. `dropped`: ids in no bucket (an unknown status, a row the
+    view lost); `extra`: bucketed ids FUNCTIONS does not have. OK only when both are empty."""
+    buckets: Mapping[Bucket, tuple[str, ...]]
+    dropped: tuple[str, ...]
+    extra: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.dropped and not self.extra
+
+    def text(self) -> str:
+        return " ".join(f"{b.value} {len(self.buckets.get(b, ()))}" for b in Bucket)
+
+
+def row_count(ids, every) -> RowCount:
+    """Bucket each function of `every` (function_view, deferred included) by its status; `ids` are the FUNCTIONS ids
+    read through fntable, problem rows included, so a row the view drops is named, never silently uncounted."""
+    buckets, placed = {b: [] for b in Bucket}, set()
+    for f in every:
+        b = BUCKET_OF.get(f["status"])
+        if b is not None and f["id"] not in placed:
+            buckets[b].append(f["id"])
+            placed.add(f["id"])
+    want = list(dict.fromkeys(ids))
+    return RowCount({b: tuple(v) for b, v in buckets.items()}, tuple(i for i in want if i not in placed),
+                    tuple(sorted(placed - set(want))))
+
+
+# ---- the wall-clock model T(N) of a build, its terms read from the run's own log.jsonl -------------------------------
+
+class Source(StrEnum):
+    MEASURED = "m"  # from this run's log.jsonl or FUNCTIONS
+    INFERRED = "i"  # derived from measured terms by the stated rule
+    SCENARIO = "s"  # nothing emits it yet: overhaul.toml [model] gives it
+
+
+@dataclass(frozen=True)
+class Term:
+    """A term's low and high value in minutes, rows or a rate. Values keep 2 decimals: the one rounding rule, so the
+    model computes with the numbers it reports."""
+    low: float
+    high: float
+    src: Source
+
+    @staticmethod
+    def of(low, high=None, src=Source.MEASURED) -> Term:
+        return Term(round(float(low), 2), round(float(low if high is None else high), 2), src)
+
+
+@dataclass(frozen=True)
+class Terms:
+    """T(N)'s terms. Build and review minutes (b, r), one batch gate g, one affected-test re-run t, its rate per wave
+    r_t, the plan term P and final retest f (serial minutes), plan fixes p with check g_p and agent run a_p, main
+    retries m over rerun rows b_m, review and proof-time failure shares q_b and q_p, the slowest row's build reworks
+    W_b, builds per row a, proof depth D, rows R and the ready closure K."""
+    b50: Term
+    b90: Term
+    r50: Term
+    r90: Term
+    g: Term
+    t: Term
+    r_t: Term
+    P: Term
+    f: Term
+    p: Term
+    g_p: Term
+    a_p: Term
+    m: Term
+    b_m: Term
+    q_b: Term
+    q_p: Term
+    W_b: Term
+    a: Term
+    D: Term
+    R: Term
+    K: Term
+
+    def tail(self) -> float:
+        """One row's tail: its slowest build, review and the batch gate."""
+        return self.b90.low + self.r90.low + self.g.low
+
+
+@dataclass(frozen=True)
+class Hosts:
+    """A host count: L_w Windows lanes (gates, P and f run there), C cloud sessions, desktops for foreground tests."""
+    name: str
+    lanes: int
+    cloud: int
+    desktops: int
+
+    @property
+    def n(self) -> int:
+        return self.lanes + self.cloud
+
+    @staticmethod
+    def of(name, facts, gate_os, cloud=0) -> Hosts:
+        """The probed hosts (remote.HostFacts) plus `cloud` sessions. Only hosts of target_os `gate_os` (the one the
+        acceptance tests need, anchors.host_os) gate, so only their lanes and desktops count."""
+        def os_of(h):
+            try:
+                return anchors.host_os(h.platform)
+            except ValueError:  # a platform no cfg value is known for gates nothing
+                return ""
+        gate = [h for h in facts if os_of(h) == gate_os]
+        return Hosts(name, sum(h.lanes for h in gate), cloud, sum(h.desktops for h in gate))
+
+
+@dataclass(frozen=True)
+class Wall:
+    """Minutes for one host count: clean (no rework) low-high, the measured-rate lower bound (with each rework's
+    re-gate as its top) and the upper bound, T(N) at the high values."""
+    hosts: Hosts
+    clean: tuple[float, float]
+    lower: tuple[float, float]
+    upper: float
+
+
+HIGH, LOW = "high", "low"
+
+
+def _v(term, at):
+    return term.high if at == HIGH else term.low
+
+
+def serial(terms, hosts, at, term):
+    """P or f: sharded over the Windows lanes plus one gate; high, every test foreground, over the desktops."""
+    low = term.low / max(1, hosts.lanes) + terms.g.low
+    return low if at == LOW else max(term.high / max(1, hosts.desktops), low)
+
+
+def t_k(terms, hosts, k, t):
+    """One gate over k ready rows, its set sharded over the Windows lanes: t + (ceil(k / L_w) - 1) x r_t."""
+    return t + (math.ceil(k / max(1, hosts.lanes)) - 1) * terms.r_t.low
+
+
+def pool(terms, hosts, a):
+    return (math.ceil(a * terms.R.low / max(1, hosts.n)) - 1) * (terms.b50.low + terms.r50.low)
+
+
+def odds(q):
+    return q / (1 - q) if q < 1 else math.inf
+
+
+def t_n(terms, hosts, at) -> float:
+    """T(N) = P + pool(N) + tail + W_b x tail + t(K) + m x t(b) + D x q_p / (1 - q_p) x (tail + t)
+    + p x (a_p + g_p + tail) + f: the proof chain is one closure gate t(K), and each proof-time rework adds a tail and
+    a re-gate t, never a gate per level."""
+    tail, t = terms.tail(), _v(terms.t, at)
+    return (serial(terms, hosts, at, terms.P) + pool(terms, hosts, _v(terms.a, at)) + tail + _v(terms.W_b, at) * tail
+            + t_k(terms, hosts, terms.K.low, t) + terms.m.low * t_k(terms, hosts, terms.b_m.low, t)
+            + terms.D.low * odds(_v(terms.q_p, at)) * (tail + t)
+            + terms.p.low * (terms.a_p.low + terms.g_p.low + tail) + serial(terms, hosts, at, terms.f))
+
+
+def wall(terms, hosts) -> Wall:
+    zero = Term.of(0, src=Source.INFERRED)
+    clean = replace(terms, W_b=zero, q_p=zero, a=Term.of(1, src=Source.INFERRED), p=zero, m=zero)
+    tail, t, rework = terms.tail(), terms.t.low, terms.D.low * odds(terms.q_p.low)
+    ends = serial(terms, hosts, LOW, terms.P) + terms.p.low * terms.g_p.low + serial(terms, hosts, LOW, terms.f)
+    chain = tail + t_k(terms, hosts, terms.K.low, t) + rework * tail
+    paths = (pool(terms, hosts, terms.a.low) + tail + t, tail + terms.W_b.low * tail)
+    return Wall(hosts, (round(t_n(clean, hosts, LOW), 1), round(t_n(clean, hosts, HIGH), 1)),
+                (round(ends + max(*paths, chain), 1), round(ends + max(*paths, chain + rework * t), 1)),
+                round(t_n(terms, hosts, HIGH), 1))
+
+
+def _pct(xs, q):
+    """The nearest-rank q-quantile of xs; None for none."""
+    xs = sorted(xs)
+    return xs[max(0, math.ceil(q * len(xs)) - 1)] if xs else None
+
+
+def proof_depth(rows) -> int:
+    """Levels of the longest `deps` chain over every edge (a chain of 11 rows is 11 levels); a cycle counts once."""
+    deps = {r["id"]: [d for d in _deps(r.get("deps")) if d != r["id"]] for r in rows}
+    memo = {}
+
+    def depth(fid, seen):
+        if fid not in memo:
+            memo[fid] = 1 + max((depth(d, seen | {fid}) for d in deps.get(fid, ()) if d in deps and d not in seen),
+                                default=0)
+        return memo[fid]
+    return max((depth(fid, frozenset()) for fid in deps), default=0)
+
+
+def measure(events, every, model) -> Terms | None:
+    """T(N)'s terms from the run's events, its FUNCTIONS rows (`every`, deferred included) and overhaul.toml [model]
+    for the scenario terms nothing emits yet (g, P, f, p, g_p; m, b_m and a_p default 0). None when a needed term
+    has no value: no builds, reviews or lands logged, a scenario term missing, or as many own failures as builds."""
+    def mins(kinds):
+        return [float(e["seconds"]) / 60 for e in events if e.get("event") in kinds and e.get("seconds")]
+    builds, reviews, lands = mins(("build_end",)), mins(("review_pass", "review_fail")), mins(("land_ok",))
+    sc = {k: model.get(k) for k in ("g", "P", "f", "p", "g_p", "m", "b_m", "a_p")}
+    if not builds or not reviews or not lands or any(sc[k] is None for k in ("g", "P", "f", "p", "g_p")):
+        return None
+    cls = [m.group(1) for e in events if e.get("event") == "routed"
+           and (m := re.match(r"class=(\w+)", str(e.get("detail") or "")))]
+    starts = {}
+    for e in events:
+        if e.get("event") == "build_start":
+            starts[e.get("fn")] = starts.get(e.get("fn"), 0) + 1
+    landed = {e.get("fn") for e in events if e.get("event") == "land_ok"}
+    n, rows = len(builds), [f for f in every if f["status"] != "deferred"]
+    own = cls.count("review_quality") + cls.count("other")
+    if own >= n:  # routed parks and land fails outnumber builds: no share in [0, 1), so no model
+        return None
+    q_b = Term.of(cls.count("review_quality") / n)
+    R = len(rows)
+    w_low = math.ceil(math.log(R) / math.log(1 / q_b.low)) if R > 1 and 0 < q_b.low < 1 else 0
+    s = lambda k, d=0: Term.of(sc[k] if sc[k] is not None else d, src=Source.SCENARIO)  # noqa: E731
+    return Terms(b50=Term.of(_median(builds)), b90=Term.of(_pct(builds, 0.9)), r50=Term.of(_median(reviews)),
+                 r90=Term.of(_pct(reviews, 0.9)), g=s("g"), t=Term.of(min(lands), _pct(lands, 0.9)),
+                 r_t=Term.of(float(sc["P"]) / max(1, R - len(landed)), src=Source.INFERRED), P=s("P"), f=s("f"),
+                 p=s("p"), g_p=s("g_p"), a_p=s("a_p"), m=s("m"), b_m=s("b_m", R), q_b=q_b,
+                 q_p=Term.of(cls.count("other") / n, own / n), W_b=Term(w_low, max(starts.values(), default=1) - 1,
+                                                                         Source.INFERRED),
+                 a=Term.of(1 / (1 - own / n), n / max(1, len(landed))),
+                 D=Term.of(proof_depth(rows)), R=Term.of(R), K=Term.of(R, src=Source.INFERRED))
+
+
+def wall_text(walls) -> str:
+    """' wall <hosts> L/C/D clean A-B lower C-D upper E' per host count; '' with none."""
+    return "".join(f" wall {w.hosts.name} {w.hosts.lanes}/{w.hosts.cloud}/{w.hosts.desktops} clean "
+                   f"{w.clean[0]:g}-{w.clean[1]:g} lower {w.lower[0]:g}-{w.lower[1]:g} upper {w.upper:g}"
+                   for w in walls)
+
+
 def run_checks(repo, commands, timeout):
     """Run each whole-tree command from the repo root; {name: {cmd, exit, ok, seconds, tail}}."""
     out = {}
@@ -384,14 +644,20 @@ def phase_audits(state):
     return out
 
 
-def judge(p, prev, t_now, checks, events):
-    """The verdict document from measurements; checks is None when skipped."""
+def judge(p, prev, t_now, checks, events, hosts=()):
+    """The verdict document from measurements; checks is None when skipped; hosts the host counts (Hosts) T(N) is
+    reported for."""
     view, proven, total, state = p["view"], p["proven"], p["total"], p["state"]
     reds = []  # (harm rank, kind, what, action)
     if not total:
         reds.append((0, "plan", f"no functions in {p['fpath']}", "run overhaul-plan: it writes the function table"))
     for problem in p.get("table_problems", ()):
         reds.append((0, "plan", f"{p['fpath']} {problem}", "fix the table: a row a problem names is not counted"))
+    count = p.get("count")
+    if count is not None and not count.ok:
+        reds.append((0, "count", f"row count off: {count.text()}; dropped {' '.join(count.dropped) or '-'}, extra "
+                     f"{' '.join(count.extra) or '-'}", "a dropped row has a status no bucket takes or a table "
+                     "problem: fix its FUNCTIONS row or state.json entry; an extra row is in state.json only"))
     if checks is not None:
         if not checks:
             reds.append((1, "check", "overhaul.toml has no whole-tree [commands]",
@@ -537,6 +803,9 @@ def judge(p, prev, t_now, checks, events):
             "checks": checks if checks is not None else "skipped", "needs_plan_since": since,
             "polish_issues": issues, "nits": nits, "trend": trend, "phase_audits": audits,
             "deferred": p.get("deferred", 0), "throughput": tp, "width": width, "failures": fails, "stacked": stacked,
+            "row_count": count and {"ok": count.ok, **{b.value: len(v) for b, v in count.buckets.items()},
+                                    "dropped": list(count.dropped), "extra": list(count.extra)},
+            "wall": walls_doc(p, events, hosts),
             "line": f"VERDICT {verdict} proven {proven}/{total}"
                     f"{' deferred ' + str(p['deferred']) if p.get('deferred') else ''} rate {rate:.1f}/h"
                     f"{expected_text(tp, width)}{needs_plan_text(counts, p.get('odir'))}"
@@ -559,6 +828,24 @@ RATE_FIX = {
     "rework builds per land": "builds per land above 1.5: read the top failure reasons in log.jsonl and fix that "
                               "cause (brief, gate, plan) before adding builders",
     "landing queue": "lands are the ceiling: shorten the land gate or raise [harness] max_lands"}
+
+
+def walls_doc(p, events, hosts):
+    """T(N) per host count as {terms, walls, text}, or None when a term has no value (see measure)."""
+    model = p["cfg"].get("model") if isinstance(p["cfg"].get("model"), dict) else {}
+    terms = measure(events, p.get("every") or p["view"], model) if hosts else None
+    if terms is None:
+        return None
+    walls = [wall(terms, h) for h in hosts]
+    return {"terms": {k: [v.low, v.high, v.src.value] for k, v in vars(terms).items()},
+            "walls": [{"hosts": vars(w.hosts), "clean": w.clean, "lower": w.lower, "upper": w.upper} for w in walls],
+            "text": wall_text(walls).strip()}
+
+
+def this_host(repo, model):
+    """This machine, probed: its lanes and desktops for T(N) (more hosts come with the host seam, PB17a)."""
+    facts = remote.probe("this", work=repo, lane_gb=float(model.get("lane_gb") or remote.LANE_GB))
+    return [Hosts.of("this", [facts], anchors.host_os(), cloud=as_int(model.get("cloud")))]
 
 
 def stacked_counts(events):
@@ -636,7 +923,8 @@ def main(argv=None):
     prev = prev if isinstance(prev, dict) else {}
     cmds = p["cfg"].get("commands") if isinstance(p["cfg"].get("commands"), dict) else {}
     checks = None if a.no_checks else run_checks(repo, cmds, a.timeout)
-    doc = judge(p, prev, t_now, checks, read_log(p["log"]))
+    model = p["cfg"].get("model") if isinstance(p["cfg"].get("model"), dict) else {}
+    doc = judge(p, prev, t_now, checks, read_log(p["log"]), this_host(repo, model))
     write_atomic(p["verdict"], json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     append_event(p["log"], {"t": doc["t"], "fn": "-", "event": "verdict", "detail": doc["line"],
                             "seconds": round(time.monotonic() - t0, 1), "tokens": 0})

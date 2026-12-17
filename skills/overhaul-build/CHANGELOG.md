@@ -1,5 +1,17 @@
 # overhaul-build changelog
 
+## The build's wall-clock model T(N), a per-tick row count, and one host probe, 2026-12-16
+`verdict.py` measures the wall-clock model T(N) of a build (parallel-build-hosts plan section 4): build and review
+minutes, re-run time t, review and proof-time failure shares q_b and q_p, the slowest row's reworks W_b, builds per
+row a and proof depth D from log.jsonl and FUNCTIONS; the terms nothing logs yet (batch gate g, plan term P, final
+retest f, plan fixes p and g_p) from overhaul.toml [model]. The proof chain is one closure gate t(K) plus D x q_p /
+(1 - q_p) x (tail + t), never a gate per level. Per host count it writes clean, lower and upper minutes to
+verdict.json `wall`; the VERDICT line is unchanged. Every tick a row count puts each FUNCTIONS id in one bucket
+(claimable, held, built, proven, deferred, needs-plan); a dropped or extra row is a red. `remote.probe(host) ->
+HostFacts` (stdlib only) is the one body of host facts: free bytes per drive, desktops, slots left under each named
+cap, lanes; drive's and watchdog's free-disk readings call its `free_bytes`. Tests: test_wall_model (15), a synthetic
+replay of section 4's table, and the expected-rate output byte-equal to before.
+
 ## One held-reason type: anchors.HeldWhy, 2026-12-16
 `anchors.HeldWhy` (StrEnum: INPUTS, NO_VERDICT, HELPERS) is why a landed row waits unproven (state `held`),
 engine-owned so land.py, the harness and later reasons type theirs with it and add a member, never a type. It has
