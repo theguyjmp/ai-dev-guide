@@ -211,13 +211,15 @@ def range_texts(cwd: Path | str, base: str, head: str) -> list[Text]:
     """What `base..head` adds: each added line (path:line), each new or renamed path, each commit message line."""
     for ref in (base, head):
         _git(cwd, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
-    texts, path, no = [], "", 0
+    texts, path, no, in_hunk = [], "", 0, False
     for ln in _git(cwd, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", base, head).split("\n"):
-        if ln.startswith("+++ "):
+        if ln.startswith("diff --git "):
+            in_hunk = False  # a file header follows: `+++ ` is a path only here, never an added `++ ` line
+        elif not in_hunk and ln.startswith("+++ "):
             path = ln[6:] if ln.startswith("+++ b/") else ln[4:]
         elif ln.startswith("@@ "):
-            no = int(m.group(1)) if (m := re.match(r"@@ -\S+ \+(\d+)", ln)) else 0
-        elif ln.startswith("+"):
+            in_hunk, no = True, int(m.group(1)) if (m := re.match(r"@@ -\S+ \+(\d+)", ln)) else 0
+        elif in_hunk and ln.startswith("+"):
             texts.append(Text(Source.LINE, f"{path}:{no}", ln[1:]))
             no += 1
     names = _git(cwd, "diff", "--name-only", "--diff-filter=ACR", "-z", base, head)
