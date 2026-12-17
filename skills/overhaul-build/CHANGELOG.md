@@ -5,6 +5,15 @@ RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verif
 verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old
 line without them loads untyped). `Kind.NOTE` is a free-text line. `defect`, `typed()`, `emit_why` and `emit_defect` live here once (N64: T2 and T4 call them, neither defines them); a defect
 needs its rule (the exception's type) and inputs (where it ran, the frame) like a refuse or held. The docstring line that raw-line readers stay is gone: they move in T1r.
+## The trace's one reader, its rotation and the land order, 2026-12-17
+`tracelog.read(path, since=, tail_bytes=, cursor=, archived=)` returns a typed `Trace` (events and a `Cursor`, the byte
+offset past the last whole line plus that line's digest, so a read after a rotation resumes after the same line).
+verdict, watchdog, router, periodic, land.wait_stack, drive.land_logged, both dashes, fleet-train read_events and the
+desk relay read through it. Rotation moved here from the harness's jsonl_rotate: emit rotates over 4 MB under the
+trace's lock file. trunk's push, verified and unhold events and its reverts go to the train's events.jsonl
+(trunk-events.jsonl and reverted.jsonl retired). skill_lint --code refuses a raw trace reader (`trace_readers`) and a
+`.jsonl` append that is no typed ledger's (`jsonl_logs`). `tracelog.py land` and `backfill-lands` write the door's land
+events (RELEASE-harness-next section 3, T1r).
 
 ## One trace writer and reader: tracelog.py, 2026-12-17
 tracelog.py owns a project's trace (RELEASE-harness-next section 3, T1): the frozen `TraceEvent`, its ten `Kind`s, `emit`
