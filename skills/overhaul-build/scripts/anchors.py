@@ -1,5 +1,5 @@
 """anchors.py: planned tests are anchors (overhaul v3), and the one test lister. Python standard library, plus the
-skill's Rust scanner modules (LISTER_MODULES).
+skill modules of LISTER_MODULES.
 
     py -3 anchors.py --repo R --base <main sha> --head <branch sha> [--functions spec/FUNCTIONS.md] [--plan <sha>]
 
@@ -39,7 +39,9 @@ from types import MappingProxyType
 import rust_src  # beside this script: the one Rust token and item scanner (read only inside test_fns)
 import rust_tests  # beside this script: the one rule of which include! a test file may hold
 
-LISTER_MODULES = ("anchors", "rust_src", "rust_tests")  # every skill module the test lister reads: its code identity
+# every skill module anchors reads (the lister's scanners; entry_match and fntable inside row_class and
+# acceptance_items): its code identity
+LISTER_MODULES = ("anchors", "rust_src", "rust_tests", "entry_match", "fntable")
 
 
 def git(repo, *args):
