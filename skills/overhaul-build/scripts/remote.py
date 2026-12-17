@@ -20,6 +20,11 @@ ssh (command list), env (table), path_prefix (dirs put before PATH), path_map (l
 brief), offline_min (default 10), remote_idle_min (default 5), heartbeat_s (default 30), timeout_min (default 45:
 drive's deadline for a remote build instead of builder_timeout_min; the host shares its CPUs with heavy tests).
 
+Hosts: each host is one `Host` record (id, kind ssh or cloud, os, lanes, desktops), loaded by `host_of` from
+[harness.remote] (one ssh host, lanes = slots), from each [[harness.hosts]] table (its own keys name, host, kind, os,
+lanes, desktops and target; the rest are its transport's, the [harness.remote] keys above for ssh) and from a JSON
+host list (`hosts_from_json`). `place` puts a job (build, review or gate) on a host that meets its needs.
+
 Host log and heartbeat: the host program appends its notes and one line per builder event to <work>/logs/<id>.log,
 writes <work>/logs/<id>.hb every heartbeat_s and prints a `remote-hb` line on stderr; the builder's events go to stdout
 as they come (drive's run file fills live). The laptop wrapper counts any line on the ssh stdout or stderr as life: none
@@ -29,6 +34,8 @@ any failure it fetches the host log into <runs>/<id>-host.log. A host the watchd
 Why (pilot 2026-11-10 05:57-06:10): five remote builds in 13 min timed out with no output and no host-side trace, so the
 hang could not be diagnosed; the builder's output came back only after it exited.
 """
+from __future__ import annotations
+
 import base64
 import hashlib
 import io
@@ -43,8 +50,11 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
+from typing import Protocol
 
 HOST_JOB = None  # the job, in the program host_program sends to the host
 HOST_LINE = "HOST_JOB = None  # the job, in the program host_program sends to the host"
@@ -376,6 +386,178 @@ def probe(host: str, work=".", drives=(), caps: Mapping[str, Callable[[], int]] 
     return HostFacts(host, platform, work_drive, disks, desktops(platform, environ), left, float(lane_gb))
 
 
+# ---- hosts: the one host record, its one loader, and where a job may run (laptop side) -------------------------------
+
+class HostKind(str, Enum):
+    """How the hub reaches a host: ssh (this file's host program) or a cloud session."""
+    SSH = "ssh"
+    CLOUD = "cloud"
+
+
+class JobKind(str, Enum):
+    """What a job does off the hub: a row's build pass, a review, or a gate (a batch gate, an affected-test re-run, a
+    `--run` shard). Its Needs, read from the tests it runs, decide which hosts may take it."""
+    BUILD = "build"
+    REVIEW = "review"
+    GATE = "gate"
+
+
+class HostError(ValueError):
+    """A host entry or source the loader refuses, with the entry's id and why."""
+
+
+HOST_KEYS = frozenset({"name", "host", "kind", "os", "lanes", "desktops", "target"})  # Host's fields; the rest: conf
+
+
+@dataclass(frozen=True)
+class Host:
+    """The one host record: [harness.remote], [[harness.hosts]] and a JSON host list all load through `host_of`.
+    `os` is the host's target_os in anchors' vocabulary (anchors.host_os: "windows", "linux", "macos"); "" (not
+    configured) takes no platform-gated job. `lanes` is the owner's cap on its parallel jobs; `desktops` the
+    interactive desktops a foreground test can take. `conf` holds its transport's keys (ssh: repo, git, work, ...)."""
+    id: str
+    kind: HostKind
+    os: str
+    lanes: int
+    desktops: int
+    address: str = ""  # the ssh destination (the entry's `host` key)
+    target: str = ""  # the host's cargo target root; "" is <work>/target
+    conf: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}), hash=False)
+
+    def probed(self, facts: HostFacts) -> Host:
+        """This host as probed on it: lanes within its configured cap (the owner's), never above the probe's (free
+        disk, each cap's slots left), and the probed desktops."""
+        return replace(self, lanes=min(self.lanes, facts.lanes), desktops=facts.desktops)
+
+
+def count_key(entry: Mapping, key: str, default: int, hid: str) -> int:
+    v = entry.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise HostError(f"host {hid}: {key} must be a whole number >= 0, not {v!r}")
+    return v
+
+
+def host_of(entry: object, defaults: Mapping = MappingProxyType({})) -> Host:
+    """One source entry (defaults under it) as a Host; HostError names a refused entry."""
+    if not isinstance(entry, Mapping):
+        raise HostError(f"a host entry must be a table, not {entry!r}")
+    e = {**defaults, **entry}
+    address = str(e.get("host") or "")
+    hid = str(e.get("name") or address)
+    if not hid:
+        raise HostError("a host entry needs a name or a host")
+    try:
+        kind = HostKind(str(e.get("kind") or HostKind.SSH.value))
+    except ValueError:
+        raise HostError(f"host {hid}: kind must be ssh or cloud, not {e.get('kind')!r}") from None
+    if kind is HostKind.SSH and not address:
+        raise HostError(f"host {hid}: an ssh host needs its host (the ssh destination)")
+    return Host(hid, kind, str(e.get("os") or "").lower(), count_key(e, "lanes", 1, hid),
+                count_key(e, "desktops", 0, hid), address, str(e.get("target") or ""),
+                MappingProxyType({k: v for k, v in e.items() if k not in HOST_KEYS}))
+
+
+def unique_hosts(hosts: list[Host]) -> list[Host]:
+    seen = set()
+    for h in hosts:
+        if h.id in seen:
+            raise HostError(f"host {h.id} is configured twice (a host's id is its name, or its host)")
+        seen.add(h.id)
+    return hosts
+
+
+def remote_entry(conf: Mapping) -> dict:
+    """[harness.remote] as a host entry: an ssh host whose lanes are its slots (read as Pool always read them)."""
+    return {**{k: v for k, v in conf.items() if k != "slots"}, "kind": HostKind.SSH.value,
+            "lanes": max(0, int(conf.get("slots", 1)))}
+
+
+def load_hosts(har: Mapping) -> list[Host]:
+    """Every host the [harness] table configures: [harness.remote] (with a host) as one ssh host, then each
+    [[harness.hosts]] entry, in order; ids unique."""
+    rem = har.get("remote")
+    entries: list = [remote_entry(rem)] if isinstance(rem, dict) and rem.get("host") else []
+    listed = har.get("hosts", [])
+    if not isinstance(listed, list):
+        raise HostError("[harness] hosts must be an array of tables ([[harness.hosts]])")
+    return unique_hosts([host_of(e) for e in [*entries, *listed]])
+
+
+def hosts_from_json(path, key: str | None = None, defaults: Mapping = MappingProxyType({})) -> list[Host]:
+    """A JSON host list (a list of entries, or the list under `key` of an object) through the TOML sources' loader;
+    `defaults` fills what the file leaves out (a list of one OS's workers gives its os). OSError or ValueError for an
+    unreadable or malformed file."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    items = data.get(key) if key is not None and isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise HostError(f"{Path(path).name}: no host list{f' under {key!r}' if key else ''}")
+    return unique_hosts([host_of(e, defaults) for e in items])
+
+
+class Platform(Protocol):
+    """A test's platform predicate (anchors.Cfg, a TestFn.platform): whether a host of target_os `os` compiles it."""
+    def on(self, os: str) -> bool: ...
+
+
+@dataclass(frozen=True)
+class Needs:
+    """What a host must have to run a job: `platforms`, the platform of each platform-gated test it runs; `foreground`,
+    whether one of its tests takes a desktop."""
+    platforms: tuple[Platform, ...] = ()
+    foreground: bool = False
+
+    def os_ok(self, os: str) -> bool:
+        """Whether a host of target_os `os` compiles every test the job runs; an unknown os only when none is gated."""
+        return not self.platforms or (bool(os) and all(p.on(os) for p in self.platforms))
+
+
+@dataclass(frozen=True)
+class Job:
+    kind: JobKind
+    id: str  # the row id, or the gate's own id
+    needs: Needs = Needs()
+
+
+@dataclass(frozen=True)
+class Load:
+    """What a host's running jobs take now."""
+    lanes: int = 0
+    desktops: int = 0
+
+
+class Wait(str, Enum):
+    """Why a job has no host now."""
+    NO_HOST = "no_host"  # no configured host meets its needs: it runs on the hub
+    LANES = "lanes"  # every host that meets them has no free lane now
+    DESKTOP = "desktop"  # every one of those with a free lane has its desktops taken
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Where a job goes: a host, or why it waits; exactly one is set."""
+    host: Host | None = None
+    wait: Wait | None = None
+
+    def __post_init__(self):
+        if (self.host is None) == (self.wait is None):
+            raise ValueError("a Placement has a host or a wait, exactly one")
+
+
+def place(job: Job, hosts: list[Host], used: Mapping[str, Load] = MappingProxyType({})) -> Placement:
+    """The first host, in configured order, that meets the job's needs and has a free lane (and, for a foreground
+    job, a free desktop), given each host's `used` load; else why it waits."""
+    n = job.needs
+    fit = [h for h in hosts if h.lanes > 0 and n.os_ok(h.os) and (h.desktops > 0 or not n.foreground)]
+    if not fit:
+        return Placement(wait=Wait.NO_HOST)
+    free = [h for h in fit if used.get(h.id, Load()).lanes < h.lanes]
+    if not free:
+        return Placement(wait=Wait.LANES)
+    if n.foreground:
+        free = [h for h in free if used.get(h.id, Load()).desktops < h.desktops]
+    return Placement(host=free[0]) if free else Placement(wait=Wait.DESKTOP)
+
+
 # ---- laptop side ----------------------------------------------------------------------------------------------------
 
 def as_list(v, default):
@@ -387,13 +569,16 @@ def as_list(v, default):
 class Pool:
     """The remote slots of one host: which are busy, whether the host is offline, and the jobs that start them."""
 
-    def __init__(self, conf, log=None, say_=None):
-        self.host = str(conf["host"])
-        self.name = str(conf.get("name") or self.host)
-        self.slots = max(0, int(conf.get("slots", 1)))
+    def __init__(self, spec: Host | Mapping, log=None, say_=None):
+        """spec: the ssh Host this pool builds on; a [harness.remote] table loads as one through host_of."""
+        self.spec = spec if isinstance(spec, Host) else host_of(remote_entry(spec))
+        conf = self.spec.conf
+        self.host = self.spec.address
+        self.name = self.spec.id
         self.repo = str(conf["repo"]).replace("\\", "/")
         self.git = str(conf.get("git") or self.name)
         self.work = str(conf.get("work") or f"{self.repo}.work").replace("\\", "/").rstrip("/")
+        self.target = (self.spec.target.replace("\\", "/").rstrip("/") or f"{self.work}/target")  # slot dirs' root
         self.python = as_list(conf.get("python"), ["py", "-3"])
         self.claude = str(conf.get("claude") or "claude")
         self.ssh = as_list(conf.get("ssh"), SSH)
@@ -413,11 +598,30 @@ class Pool:
 
     @classmethod
     def from_harness(cls, har, log=None, say_=None):
-        """The pool [harness.remote] configures, or None (no table, slots = 0, or no host)."""
-        conf = har.get("remote") if isinstance(har.get("remote"), dict) else None
-        if not conf or not conf.get("host") or not conf.get("repo") or int(conf.get("slots", 1)) <= 0:
-            return None
-        return cls(conf, log, say_)
+        """The pool of the one ssh host that builds (a repo to push to and a lane; load_hosts' hosts), or None.
+        HostError for more than one: drive's start path gives builds to one host until it places jobs over hosts."""
+        builders = [h for h in load_hosts(har) if h.kind is HostKind.SSH and h.conf.get("repo") and h.lanes > 0]
+        if len(builders) > 1:
+            raise HostError(f"drive builds on one ssh host, not {len(builders)}: {', '.join(h.id for h in builders)}")
+        return cls(builders[0], log, say_) if builders else None
+
+    @property
+    def slots(self) -> int:
+        """Its host's lanes: the one record of them is self.spec."""
+        return self.spec.lanes
+
+    @slots.setter
+    def slots(self, n: int) -> None:
+        self.spec = replace(self.spec, lanes=max(0, int(n)))
+
+    def lanes_in(self, har) -> int:
+        """Its host's lanes as `har` configures them now (0 when it is gone), for drive's reload of the slot counts."""
+        return next((h.lanes for h in load_hosts(har) if h.id == self.name), 0)
+
+    @property
+    def load(self) -> Load:
+        """What this pool's running builds take on its host, for `place`."""
+        return Load(lanes=len(self.busy))
 
     # ---- slots ----
     def free_slot(self, now=None):
@@ -483,7 +687,7 @@ class Pool:
         job = {"action": "build", "fid": fid, "attempt": attempt, "slot": k, "name": self.name, "host": self.host,
                "repo": self.repo, "work": self.work, "wt": self.wt(fid), "branch": f"fn/{fid}", "sha": sha,
                "pidfile": self.pidfile(k), "hb_s": self.hb_s,
-               "env": {**ident, **(lean_env or {}), **self.env, "CARGO_TARGET_DIR": f"{self.work}/target/slot-{k}"},
+               "env": {**ident, **(lean_env or {}), **self.env, "CARGO_TARGET_DIR": f"{self.target}/slot-{k}"},
                "path_prefix": self.path_prefix, "auth": not custom, "cmd": host_cmd,
                "brief": self.map_text(Path(brief).read_text(encoding="utf-8"), pairs),
                "ship": self.ship(dirs),

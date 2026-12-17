@@ -4034,16 +4034,20 @@ class Driver(mainred.MainRed):
         return ""
 
     def reload_slots(self) -> None:
-        """Re-read [harness] max_parallel, land_parallel and [harness.remote] slots from overhaul.toml, so the manager moves build
-        load between machines without a restart (pilot 2026-11-10: 24 cold laptop slots at 94% CPU, desktop idle).
-        Running jobs finish where they are; new starts follow the new numbers."""
+        """Re-read [harness] max_parallel, land_parallel and the build host's lanes (remote.load_hosts) from
+        overhaul.toml, so the manager moves build load between machines without a restart (pilot 2026-11-10: 24 cold
+        laptop slots at 94% CPU, desktop idle). Running jobs finish where they are; new starts follow the new numbers."""
         try:
             har = load_config(self.repo)["harness"]
         except Exception as e:  # noqa: BLE001 - a bad edit must not stop the run; the old numbers stay
             self.log(None, "slots_reload_refused", str(e)[:300])
             return
         local = max(1, int(har.get("max_parallel") or self.max_parallel))
-        rem = int((har.get("remote") or {}).get("slots", 0) or 0)
+        try:
+            rem = self.remote.lanes_in(har) if self.remote else 0
+        except ValueError as e:  # remote.HostError: a refused host entry; the old numbers stay
+            self.log(None, "slots_reload_refused", str(e)[:300])
+            return
         lands = max(1, int(har.get("land_parallel") or har.get("max_lands") or self.max_lands))
         before = (self.max_parallel, self.remote.slots if self.remote else 0, self.max_lands)
         self.max_parallel, self.max_lands = local, lands
