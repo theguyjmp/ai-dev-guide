@@ -81,8 +81,7 @@ RULES = ("# Rules\n\n1. Push only through the land script, never by hand.\n"
 CAPS = [{"glob": "RULES.md", "words": 200, "rules": 3},
         {"glob": "notes/*.md", "words": 50, "restated": 0, "read_whole_lines": 5, "missing_rules_pointer": 0},
         {"glob": "*.py", "lines": 20, "function_lines": 5, "parse_errors": 0}]
-HELD = {("cloud.py", "comment_share"), ("fleet_beat.py", "comment_share"), ("fleet_beat.py", "dated_comments"),
-        ("harness.py", "comment_share")}  # the scripts the shipped ratchet holds above their cap until they are cut
+HELD = {("cloud.py", "comment_share"), ("harness.py", "comment_share")}  # the scripts the shipped ratchet holds above their cap until they are cut
 IDENT = ("-c", "user.name=t", "-c", "user.email=t@t")
 
 

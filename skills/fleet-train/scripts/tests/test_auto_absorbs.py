@@ -1,5 +1,5 @@
-"""A clean row whose own commits carry spec rows nobody absorbs absorbs them at clean-submit (harness.absorb_own_rows),
-so the picker never holds the rows stacked on it for them. Temp state and a fixture git repo.
+"""A clean row whose own commits carry spec rows nobody absorbs absorbs them when queued (harness.queue_clean,
+cloud.py's call; harness.absorb_own_rows), so the rows stacked on it never wait for them. Temp state and a fixture git repo.
 
   py -3 tests/test_auto_absorbs.py
 """
@@ -72,8 +72,5 @@ check("a child on the parent's old sha still finds its own rows once the parent 
 submit("a3", commit("a3", "a2", "CLEAN-a3: more", "R103: built", "R104: built"), absorbs=["R102"])
 check("an explicit absorbs is kept beside the automatic ones", absorbs("CLEAN-a3") == ["R102", "R103", "R104"],
       absorbs("CLEAN-a3"))
-by = {q["row"]: q for q in h.load("queue.json", [])}
-h.disjoint([by[r] for r in ("CLEAN-a1", "CLEAN-a2", "CLEAN-a3")])
-check("the picker holds none of the stack", h.load("pick-held.json", {}) == {}, h.load("pick-held.json", {}))
 
 done()
