@@ -858,11 +858,6 @@ class Driver(mainred.MainRed):
     def say(msg: str) -> None:
         print(f"drive: {msg}"[:240], flush=True)
 
-    @property
-    def arch_map(self) -> archmap.ArchMap:
-        """ARCHITECTURE.md as read from main; archmap.read caches by text, so a re-read main is re-parsed once."""
-        return archmap.read(self.arch)
-
     def read_main(self, rel: str) -> str | None:
         r = subprocess.run(["git", "show", f"{self.main}:{rel}"], cwd=self.repo,
                            stdin=subprocess.DEVNULL, capture_output=True)
@@ -1166,14 +1161,14 @@ class Driver(mainred.MainRed):
         """The files a function's build locks: its FUNCTIONS.md `files` cell, else its whole module's paths, plus
         the files the router widened it by. The module's `shared:` files are left out: a clash there goes to the
         conflict-fix pass."""
-        mod = self.arch_map.module(f.module)
+        mod = archmap.read(self.arch).module(f.module)
         shared = set(mod.shared)
         own = f.files or mod.paths
         return [p for p in dict.fromkeys([*own, *self.extra(f.id)]) if p not in shared]
 
     def widen_scope(self, f: Fn, deps: bool = True) -> list[str]:
         """Where the router may widen f's claim: its own module's paths and, with deps, its dep modules' paths."""
-        return list(self.arch_map.module(f.module).paths) + (
+        return list(archmap.read(self.arch).module(f.module).paths) + (
             self.dep_paths([f.module]) if deps else [])
 
     def waiters(self) -> dict[str, int]:
@@ -1503,15 +1498,15 @@ class Driver(mainred.MainRed):
         return self.lint_hook(wt)
 
     def allowed_lists(self, f: Fn) -> tuple[list[str], list[str]]:
-        mod = self.arch_map.module(f.module)
+        mod = archmap.read(self.arch).module(f.module)
         paths = [*f.files, *mod.shared] if f.files else mod.paths
         tests = unit_dirs(self.cfg["commands"].get("test", "")) or ["tests/unit/"]
         return list(dict.fromkeys([*paths, *self.extra(f.id)])), tests
 
     def dep_paths(self, modules: list[str]) -> list[str]:
         """The paths of the modules these modules depend on (ARCHITECTURE.md `Depends on:`), themselves excluded."""
-        deps = dict.fromkeys(d for m in modules for d in self.arch_map.module(m).dep_modules() if d not in modules)
-        return list(dict.fromkeys(p for d in deps for p in self.arch_map.module(d).paths))
+        deps = dict.fromkeys(d for m in modules for d in archmap.read(self.arch).module(m).dep_modules() if d not in modules)
+        return list(dict.fromkeys(p for d in deps for p in archmap.read(self.arch).module(d).paths))
 
     @staticmethod
     def vis_line(where: str, vis: list[str]) -> list[str]:
@@ -1524,7 +1519,7 @@ class Driver(mainred.MainRed):
 
     def vis_lists(self, f: Fn, paths: list[str]) -> tuple[list[str], list[str]]:
         """Where f may make only visibility edits: the rest of its module (outside paths), its deps' modules."""
-        own = [p for p in self.arch_map.module(f.module).paths if p not in paths]
+        own = [p for p in archmap.read(self.arch).module(f.module).paths if p not in paths]
         return own, self.dep_paths([f.module])
 
     def allowed(self, f: Fn) -> str:
@@ -1547,14 +1542,14 @@ class Driver(mainred.MainRed):
         """Why a change to a file of f's own module outside its files cell, or of a module f's module depends on,
         is more than a visibility edit, or ''."""
         paths = [p for group in self.allowed_lists(f) for p in group]
-        vis = list(self.arch_map.module(f.module).paths) + self.dep_paths([f.module])
+        vis = list(archmap.read(self.arch).module(f.module).paths) + self.dep_paths([f.module])
         return self.vis_problem(changed, branch, paths, vis, f"outside its files cell (module {f.module} and the "
                                 "modules it depends on) a function")
 
     def polish_vis_problem(self, fid: str, module: str, branch: str) -> str:
         """A polish fix's edits in the modules its own modules depend on must be visibility-only (pass E)."""
         mods = module.split(", ")
-        own = [p for m in mods for p in self.arch_map.module(m).paths]
+        own = [p for m in mods for p in archmap.read(self.arch).module(m).paths]
         own += unit_dirs(self.cfg["commands"].get("test", "")) or ["tests/unit/"]
         if fid.startswith(PROBE_PREFIX):
             own.append("tests/property/")
@@ -1575,7 +1570,7 @@ class Driver(mainred.MainRed):
             return []
         f = self.fns[fid]  # its own and its deps' module files count: an edit there passed the visibility check
         allowed = [p for group in self.allowed_lists(f) for p in group]
-        allowed += list(self.arch_map.module(f.module).paths) + self.dep_paths([f.module])
+        allowed += list(archmap.read(self.arch).module(f.module).paths) + self.dep_paths([f.module])
         changed = git(self.repo, "diff", "--name-only", *self.span(f"fn/{fid}")).splitlines()
         return hits if all(in_paths(p, allowed) for p in changed) else []  # else the builder strayed: ordinary FAIL
 
@@ -1672,7 +1667,7 @@ class Driver(mainred.MainRed):
     def index_modules(self) -> dict[str, list[str]]:
         """{module: paths} of every planned module, as the allowed paths read them from ARCHITECTURE.md."""
         mods = dict.fromkeys(f.module for f in self.order if f.module)
-        return {m: list(self.arch_map.module(m).paths) for m in mods}
+        return {m: list(archmap.read(self.arch).module(m).paths) for m in mods}
 
     def helpers_lines(self, f: Fn) -> list[str]:
         """main's INDEX lines of the row's module and every module it may depend on (transitively), ranked by
@@ -1682,7 +1677,7 @@ class Driver(mainred.MainRed):
             m = todo.pop(0)
             if m not in mods:
                 mods.append(m)
-                todo += self.arch_map.module(m).dep_modules()
+                todo += archmap.read(self.arch).module(m).dep_modules()
         try:
             idx = index_api.index_at(self.repo, self.main_sha(), self.index_modules())
         except (OSError, ValueError, subprocess.SubprocessError) as e:
@@ -1840,7 +1835,7 @@ class Driver(mainred.MainRed):
         brief = render("build-brief.md", {
             "id": f.id, "attempt": str(attempt), "branch": f"fn/{f.id}",
             "worktree": (self.ov / "wt" / f.id).as_posix(), "row": self.row_table(f), "entry": f.entry,
-            "module": f.module, "module_section": self.arch_map.section(f.module)
+            "module": f.module, "module_section": archmap.read(self.arch).section(f.module)
             or "(spec/ARCHITECTURE.md has no section naming this module)",
             "allowed_paths": self.allowed(f), "acceptance_source": self.acceptance_text(f),
             "policies": self.policies(f), "commands": self.commands_text(f), "max_calls": str(calls),
@@ -1954,7 +1949,7 @@ class Driver(mainred.MainRed):
     def owner_module(self, path: str) -> str:
         """The module whose ARCHITECTURE paths hold path, or ''."""
         for m in dict.fromkeys(f.module for f in self.order):
-            if any(paths_overlap([path], [p]) for p in self.arch_map.module(m).paths):
+            if any(paths_overlap([path], [p]) for p in archmap.read(self.arch).module(m).paths):
                 return m
         return ""
 
@@ -2296,12 +2291,12 @@ class Driver(mainred.MainRed):
         """The `## Policies` section of ARCHITECTURE.md: concurrency, persistence and error owners. With
         [harness] trim_policies and a function, its id lists keep only that id and its domain rules only the homes in
         its own module or a module it depends on, so a big plan's briefs stay small."""
-        text = self.arch_map.section("Policies")
+        text = archmap.read(self.arch).section("Policies")
         if not text:
             return "(spec/ARCHITECTURE.md declares no Policies section; re-run plan_validate.py)"
         if f is None or not self.cfg["harness"].get("trim_policies"):
             return text
-        mods = {f.module} | set(self.arch_map.module(f.module).dep_modules())
+        mods = {f.module} | set(archmap.read(self.arch).module(f.module).dep_modules())
         lists = set(ID_LISTS) | {str(k).lower() for k in (self.cfg.get("plan") or {}).get("policy_lists") or {}}
         out = []
         for line in text.splitlines():
@@ -2323,7 +2318,7 @@ class Driver(mainred.MainRed):
 
     def standard_values(self, f: Fn) -> dict[str, str]:
         """The quality-standard placeholders of a build or review brief for function f."""
-        text = "\n".join((self.row_table(f), self.arch_map.section(f.module), self.acceptance_text(f)))
+        text = "\n".join((self.row_table(f), archmap.read(self.arch).section(f.module), self.acceptance_text(f)))
         return {"standard_path": STANDARD.as_posix(), "standard": relevant_rules(text),
                 "project_rules": self.project_rules(f)}
 
@@ -2359,7 +2354,7 @@ class Driver(mainred.MainRed):
         review_file.parent.mkdir(parents=True, exist_ok=True)
         review_file.unlink(missing_ok=True)
         values = self.standard_values(f)
-        scope = "\n".join((self.row_table(f), self.arch_map.section(f.module), self.acceptance_text(f)))
+        scope = "\n".join((self.row_table(f), archmap.read(self.arch).section(f.module), self.acceptance_text(f)))
         span = self.span(branch)  # the row's own diff: a stacked row's deps are not under review
         brief = render("review-brief.md", {
             "id": fid, "branch": branch, "row": self.row_table(f), "allowed_paths": self.allowed(f),
@@ -2560,7 +2555,7 @@ class Driver(mainred.MainRed):
         """The land's modules: the function's own plus every module whose ARCHITECTURE Paths hold one of files."""
         mods = {self.fns[fid].module} if fid in self.fns else set()
         for m in dict.fromkeys(f.module for f in self.order):
-            if m not in mods and paths_overlap(files, list(self.arch_map.module(m).paths)):
+            if m not in mods and paths_overlap(files, list(archmap.read(self.arch).module(m).paths)):
                 mods.add(m)
         return mods - {""}
 
@@ -2808,7 +2803,7 @@ class Driver(mainred.MainRed):
         named = {str(e.get("module") or "") for e in gaps} - {""}
         text = "\n".join(str(e.get("gap") or "") for e in gaps)
         for m in {f.module for f in self.order}:
-            paths = list(self.arch_map.module(m).paths)
+            paths = list(archmap.read(self.arch).module(m).paths)
             if re.search(rf"(?<![\w]){re.escape(m)}(?![\w])", text) or any(p.rstrip("/") in text for p in paths):
                 named.add(m)
         return sorted(named)
@@ -2839,7 +2834,7 @@ class Driver(mainred.MainRed):
     def polish_claims(self, module: str) -> list[str]:
         out = []
         for m in module.split(", ") + self.polish_owners.get(module, []):  # gaps: several; owners: visibility edits
-            out += [*self.arch_map.module(m).paths, *self.arch_map.module(m).shared]
+            out += [*archmap.read(self.arch).module(m).paths, *archmap.read(self.arch).module(m).shared]
         return out
 
     def polish_ready(self) -> list[tuple[str, list[dict]]]:
@@ -2890,7 +2885,7 @@ class Driver(mainred.MainRed):
 
     def polish_allowed(self, module: str, fid: str = "") -> str:
         mods = module.split(", ")
-        paths = [p for m in mods for p in self.arch_map.module(m).paths]
+        paths = [p for m in mods for p in archmap.read(self.arch).module(m).paths]
         tests = unit_dirs(self.cfg["commands"].get("test", "")) or ["tests/unit/"]
         return "\n".join([f"- `{p}`" for p in paths] + [f"- `{t}` (unit tests for this module only)" for t in tests]
                          + (["- `tests/property/` (add property tests; never edit a planned one)"]
@@ -2909,7 +2904,7 @@ class Driver(mainred.MainRed):
             "scratch": self.polish_dir().as_posix(), "policies": self.policies(), "commands": self.polish_commands(),
             "standard": STANDARD.as_posix(), "checklist_path": CHECKLIST.as_posix(),
             "checklist_version": checklist()[0], "checklist": checklist_text(applicable_items(None)),
-            "modules": "\n".join(f"- `{m}`: " + ", ".join(self.arch_map.module(m).paths) for m in modules)})
+            "modules": "\n".join(f"- `{m}`: " + ", ".join(archmap.read(self.arch).module(m).paths) for m in modules)})
         path = self.ov / "briefs" / f"polish-audit-{self.polish_tag()}{rnd}.md"
         path.write_text(brief, encoding="utf-8")
         self.start_polish_job(fid, "polish_audit", rnd, path, self.prepare_worktree(fid))
@@ -2942,7 +2937,7 @@ class Driver(mainred.MainRed):
         changed = [f for f in git(self.repo, "diff", "--name-only", f"{best[2]}..{self.main}").split() if f]
         if self.beside_builds() and self.polish_phase() is not None:  # builds landed meanwhile: not this round's
             mine = [p for m in self.polish_state().get("locked") or []
-                    for p in self.arch_map.module(m).paths]
+                    for p in archmap.read(self.arch).module(m).paths]
             changed = [f for f in changed if in_paths(f, mine)]
         items = self.read_audit(prev) or []
         listed = "\n".join(f"- [{n.get('id')}] `{where(n)}`: {n.get('evidence') or ''}"[:400] for n in items)
@@ -3065,7 +3060,7 @@ class Driver(mainred.MainRed):
         text = " ".join(str(item.get(k) or "") for k in ("evidence", "how", "fix", "issue", "other"))
         out = []
         for m in sorted({f.module for f in self.order}):
-            paths = [p.rstrip("/") for p in self.arch_map.module(m).paths]
+            paths = [p.rstrip("/") for p in archmap.read(self.arch).module(m).paths]
             if any(p and p in text for p in paths) or re.search(rf"(?<![\w/.-]){re.escape(m)}(?![\w-])", text):
                 out.append(m)
         return out
@@ -3080,7 +3075,7 @@ class Driver(mainred.MainRed):
             home = str(item.get("module") or "unknown").strip()
             if str(item.get("id") or item.get("rule") or "") in DUP_IDS + ARCH_DUP_IDS:
                 involved = [home] + [m for m in self.named_modules(item) if m != home]
-                callers = [m for m in involved if all(o == m or o in self.arch_map.module(m).dep_modules() for o in involved)]
+                callers = [m for m in involved if all(o == m or o in archmap.read(self.arch).module(m).dep_modules() for o in involved)]
                 if len(involved) > 1 and callers:
                     home = callers[0]
                     item = {**item, "module": home, "owners": [m for m in involved if m != home]}
@@ -3339,7 +3334,7 @@ class Driver(mainred.MainRed):
             if fid in self.fns:
                 mine = self.claims(self.fns[fid])
             elif fid in probes:
-                mine = list(self.arch_map.module(probes[fid]).paths)
+                mine = list(archmap.read(self.arch).module(probes[fid]).paths)
             else:
                 continue
             if paths_overlap(mine, paths):
@@ -3367,7 +3362,7 @@ class Driver(mainred.MainRed):
             return self.polish_claims(module)
         files += [str(n["other"]).rsplit(":", 1)[0] for n in items if n.get("other")]
         for m in self.polish_owners.get(module, []):
-            files += list(self.arch_map.module(m).paths)
+            files += list(archmap.read(self.arch).module(m).paths)
         return list(dict.fromkeys(files))
 
     def fix_locks(self) -> list[tuple[set[str], list[str]]]:
@@ -3410,7 +3405,7 @@ class Driver(mainred.MainRed):
         mine = {f.module for f in self.phase_fns(n)} if scoped else {f.module for f in self.order}
         mods = sorted({f.module for f in self.order})
         listing = "\n".join(f"- `{m}`{' (in scope)' if m in mine else ''}: "
-                            + ", ".join(self.arch_map.module(m).paths) for m in mods)
+                            + ", ".join(archmap.read(self.arch).module(m).paths) for m in mods)
         scope = (f"phase {n}: the code of the modules marked (in scope); later phases may still be building"
                  if scoped else "the whole tree: every module")
         brief = render("arch-audit.md", {
@@ -3563,7 +3558,7 @@ class Driver(mainred.MainRed):
         """The module's unit test dir and its functions' property test files that exist on main. A Rust module (.rs
         files and no .py in its Paths) gives instead: its .rs files holding `#[cfg(test)]` (mutate.py runs --lib for a
         path under src/), each `<path>/tests` dir and its functions' tests/property/test_<id>.rs ([[test]] targets)."""
-        paths = list(self.arch_map.module(module).paths)
+        paths = list(archmap.read(self.arch).module(module).paths)
         tree = run(["git", "ls-tree", "-r", "--name-only", self.main, "--", *paths], self.repo).stdout.split()
         if any(p.endswith(".rs") for p in tree) and not any(p.endswith(".py") for p in tree):
             grep = run(["git", "grep", "-l", "-F", "-e", "#[cfg(test)]", self.main, "--", *paths], self.repo)
@@ -3591,7 +3586,7 @@ class Driver(mainred.MainRed):
                 f"module {module} has no unit tests (tests/unit/{module}/) and no property tests on main"]})
             return
         wt = self.prepare_worktree(fid)
-        paths = list(self.arch_map.module(module).paths)
+        paths = list(archmap.read(self.arch).module(module).paths)
         cmd = [sys.executable, str(script), "--repo", str(wt), "--paths", *paths, "--tests", *tests,
                "--max-mutants", str(self.max_mutants)] + (["--cmd", self.probe_cmd] if self.probe_cmd else [])
         out = self.ov / "runs" / f"{fid}-mutate.out"

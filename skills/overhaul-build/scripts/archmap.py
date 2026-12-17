@@ -46,15 +46,19 @@ class Module:
     overlaps: tuple[str, ...]
     key_lines: Mapping[str, int]
 
+    def named_deps(self) -> tuple[str, ...]:
+        """The module names its Depends on line gives, once each, `-` and `none` left out (itself kept)."""
+        return tuple(dict.fromkeys(d for d in self.depends_on or () if d.lower() not in NO_DEPS))
+
     def dep_modules(self) -> tuple[str, ...]:
         """The modules this one depends on, itself left out."""
-        return tuple(d for d in self.depends_on or () if d != self.name)
+        return tuple(d for d in self.named_deps() if d != self.name)
 
 
 @dataclass(frozen=True)
 class ArchMap:
-    """ARCHITECTURE.md read once: its `## Module` sections in order, each name defined more than once (name, line;
-    the first definition is the module), and every Overlaps entry in the file."""
+    """ARCHITECTURE.md read once: its `## Module` sections in order, each later heading of a name already defined
+    (name, line; its lines continue that module), and every Overlaps entry in the file."""
     lines: tuple[str, ...]
     modules: Mapping[str, Module]
     duplicates: tuple[tuple[str, int], ...]
@@ -66,7 +70,7 @@ class ArchMap:
 
     def dep_graph(self) -> dict[str, set[str]]:
         """{module: the modules its `Depends on:` line names} for every `## Module` section."""
-        return {n: set(m.depends_on or ()) for n, m in self.modules.items()}
+        return {n: set(m.named_deps()) for n, m in self.modules.items()}
 
     def section(self, name: str) -> str:
         """The text of the first heading section that names `name` (to the next heading of its level or above), or
@@ -99,8 +103,7 @@ class ArchMap:
 
 
 def items(rest: str) -> list[str]:
-    """The comma- or semicolon-separated entries of a key line's value, backticks, bold marks and asides dropped."""
-    rest = re.sub(r"\s*\([^()]*\)", "", rest)  # `lib.rs (its `VERBS`; namespace `field`)`: an aside, not an entry
+    """The comma- or semicolon-separated entries of a key line's value, backticks and bold marks dropped."""
     vals = (x.strip().strip("`").strip() for x in re.split(r"[,;]", rest.strip().strip("*")))
     return [x for x in vals if x]
 
@@ -138,7 +141,7 @@ def _module(name: str, line: int, body: list[tuple[int, str]]) -> Module:
         elif key == "shared":
             shared = vals
         elif vals:
-            deps = list(dict.fromkeys(d for d in vals if d.lower() not in NO_DEPS))
+            deps = [] if [x.lower() for x in vals] in (["-"], ["none"]) else vals
     return Module(name, line, tuple(paths) if paths else derived_paths(name), bool(paths),
                   None if deps is None else tuple(deps), None if public is None else tuple(public), tuple(shared),
                   tuple(api), tuple(stems), why, capability, tuple(over), MappingProxyType(keys))
@@ -146,16 +149,11 @@ def _module(name: str, line: int, body: list[tuple[int, str]]) -> Module:
 
 @lru_cache(maxsize=16)
 def read(text: str) -> ArchMap:
-    """ARCHITECTURE.md text as an ArchMap. Fenced code blocks are skipped: an example is never a module."""
-    lines, heads, dups, over, fence = tuple(text.splitlines()), [], [], set(), False
+    """ARCHITECTURE.md text as an ArchMap. A heading repeated later continues its module (its last key line wins)."""
+    lines, heads, dups, over = tuple(text.splitlines()), [], [], set()
     bodies: dict[str, list[tuple[int, str]]] = {}
     cur = None
     for n, line in enumerate(lines, 1):
-        if line.lstrip().startswith("```"):
-            fence = not fence
-            continue
-        if fence:
-            continue
         m = KEY_LINE.match(line)
         if m and m.group(1).lower() == "overlaps":
             over.update(OVERLAP_ITEM.findall(m.group(2)))
@@ -164,7 +162,7 @@ def read(text: str) -> ArchMap:
             name = m.group(1).strip("`:*")
             if name in bodies:
                 dups.append((name, n))
-                cur = None
+                cur = bodies[name]
             else:
                 heads.append((name, n))
                 cur = bodies[name] = []

@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import archmap  # noqa: E402
 import drive  # noqa: E402
 import index_api  # noqa: E402
 import land  # noqa: E402
@@ -298,7 +299,7 @@ class Repo(unittest.TestCase):
             git(self.repo, "config", k, v)
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "base")
-        self.mods = land.module_paths(ARCH)
+        self.mods = archmap.read(ARCH).declared_paths()
         index_api._AT.clear()
 
     def branch(self, name, files):

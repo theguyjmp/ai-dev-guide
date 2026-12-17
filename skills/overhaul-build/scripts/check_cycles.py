@@ -116,7 +116,7 @@ def arch_problems(am):
             if other != name:
                 probs.append((n, f"path {path} is claimed by modules {other} and {name}"))
         n = mod.key_lines.get("depends on", mod.line)
-        for dep in mod.depends_on or ():
+        for dep in mod.named_deps():
             if dep == name:
                 probs.append((n, f"module {name} depends on itself"))
             elif dep not in mods:

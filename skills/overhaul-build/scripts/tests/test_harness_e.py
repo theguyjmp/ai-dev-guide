@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import archmap  # noqa: E402
 import drive  # noqa: E402
 from test_drive import ARCH, CHAIN, Toy, git, put  # noqa: E402
 
@@ -44,9 +45,9 @@ class Base(Toy):
 
 class VisibilityInDeps(Base):
     def test_module_deps_reads_the_depends_on_line(self):
-        self.assertEqual(drive.module_deps(DEP_ARCH, "beta"), ["alpha"])
-        self.assertEqual(drive.module_deps(DEP_ARCH, "alpha"), [])
-        self.assertEqual(drive.module_deps("## core\nDepends on: -\n", "core"), [])
+        self.assertEqual(list(archmap.read(DEP_ARCH).module("beta").dep_modules()), ["alpha"])
+        self.assertEqual(list(archmap.read(DEP_ARCH).module("alpha").dep_modules()), [])
+        self.assertEqual(list(archmap.read("## core\nDepends on: -\n").module("core").dep_modules()), [])
 
     def test_builder_brief_offers_visibility_edits_in_its_deps(self):
         text = self.drv.allowed(self.drv.fns["F2"])
