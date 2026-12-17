@@ -401,6 +401,17 @@ class NoClass:
 RowClass = Verb | Declared | NoClass
 
 
+PART_SUFFIX = re.compile(r"[a-z]+\d*")  # what a planned part adds to its ROADMAP row's id: R5614a, RS33.2ab, R5721b1
+
+
+def planned_from(spec_id: str, roadmap_ids) -> str | None:
+    """The ROADMAP row (of the id set `roadmap_ids`) a FUNCTIONS row `spec_id` is credited to (plan B2): the longest
+    one it equals or extends by PART_SUFFIX (R1232a of R1232; of R1232a itself when that is a row too); None when
+    none."""
+    cuts = (k for k in range(len(spec_id), 0, -1) if k == len(spec_id) or PART_SUFFIX.fullmatch(spec_id, k))
+    return next((spec_id[:k] for k in cuts if spec_id[:k] in roadmap_ids), None)
+
+
 def row_class(row, kinds: Mapping[str, Kind] = BUILTIN) -> RowClass:
     """The class of a FUNCTIONS row (a mapping with an `entry` cell), from entry_match.parse_entry only; KindError for
     an entry prefix no kind knows (NoClass: a known prefix no kind claims)."""
