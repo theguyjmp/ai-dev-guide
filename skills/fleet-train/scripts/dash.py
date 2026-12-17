@@ -1,21 +1,7 @@
 import json, subprocess, time, html, os, datetime
 H = os.path.dirname(os.path.abspath(__file__))
+import harness  # noqa: E402  beside this script: the trace's reader
 TOTAL, BASE, BAR = 425, 79, 10
-
-
-def jl(p):
-    out = []
-    try:
-        for l in open(p, encoding='utf-8'):
-            l = l.strip()
-            if l:
-                try:
-                    out.append(json.loads(l))
-                except Exception:
-                    pass
-    except Exception:
-        pass
-    return out
 
 
 def jf(p, d):
@@ -25,9 +11,9 @@ def jf(p, d):
         return d
 
 
-ev = jl(os.path.join(H, 'state', 'events.jsonl'))
+ev = harness.read_events()  # tracelog.read, the one reader
 # landed = pushes trunk.py's `verified` events moved over; a reject = a builder's give-back (`release`)
-verified = [e for e in jl(os.path.join(H, 'state', 'trunk-events.jsonl')) if e.get('event') == 'verified' and e.get('pushes')]
+verified = [e for e in ev if e.get('event') == 'verified' and e.get('pushes')]
 claims = jf(os.path.join(H, 'state', 'claims.json'), {})
 queue = jf(os.path.join(H, 'state', 'queue.json'), [])
 st = {}
