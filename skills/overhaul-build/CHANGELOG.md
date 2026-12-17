@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## The run report, 2026-12-17
+RELEASE-harness-next section 3, T5 (N65). `tracelog.report(events, cells, since)` over `read`'s typed events: rows
+proven per hour (a change with a land and a verified event, counted at its verification, N57), push red share overall
+and per check step, verifier round median and p90 (verified events with an end), the ten slowest steps, why each held
+change waits (HeldWhy from its held event; FUNCTIONS' proven cell clears it), false refusals and defects. Every join
+is on patch_id, never row: a row is only a label and the FUNCTIONS key, so a trunk push with no row still joins.
+`tracelog.py report [--trace T]... [--since ISO] [--json]` reads every trace named, archives included; a missing
+trace or an unreadable FUNCTIONS is exit 2, never an empty report.
 ## Kind gains verified and note, 2026-12-17
 RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's
 verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old
