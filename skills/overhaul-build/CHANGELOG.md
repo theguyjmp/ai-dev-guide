@@ -1,5 +1,14 @@
 # overhaul-build changelog
 
+## One owner of ssh to a host: host_link, 2026-12-17
+T7's second pass. `host_link.py` is the one owner of ssh, scp and git over ssh to a host: the default clients and their
+options (a host entry's `ssh`, `scp` and `python` keys replace them), `reach`, `ask` (moved from remote.py) and the
+build's `push` and `fetch` to the host repo (moved from remote.py). `host_link.Link` binds a host to a caller's state
+file, runner, slot locks, atomic write and event sink: bounded calls, a doubling backoff after a refusal with no client
+started inside the window, at most `SLOTS` connections at once, one `link_down` and one `link_up` event per outage. A
+harness reaches its desk only through a `Link` (its own ssh link is deleted). remote.py ships host_link to hosts.
+test_host_link checks that no other script names an ssh or scp client or its options.
+
 ## A trace event sent to another host: remote.emit_on, 2026-12-17
 RELEASE-harness-next step 86 (T7). `remote.emit_on(host, trace, ev)` appends a trace event to the trace file of an ssh
 `host_seam.Host` through its one writer: the host program ships tracelog and drivelock and runs `tracelog.emit` there,

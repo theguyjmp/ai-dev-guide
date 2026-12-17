@@ -52,7 +52,8 @@ class TestHostLink(unittest.TestCase):
 
     def link(self, **conf) -> host_link.Link:
         host = host_seam.host_of({"name": "desk", "host": "desk-host", **conf})
-        return host_link.Link(host, self.dir / "link.json", self.fake.run, self.fake.slot, now=lambda: self.clock[0],
+        return host_link.Link(host, self.dir / "link.json", self.fake.run, self.fake.slot, write=Path.write_text,
+                              now=lambda: self.clock[0],
                               on_event=lambda name, **kw: self.events.append(name))
 
     def test_one_client_and_option_list_for_ssh_scp_and_git(self):
@@ -71,7 +72,8 @@ class TestHostLink(unittest.TestCase):
         self.link(ssh=["fake-ssh"], scp="fake-scp -x").ssh("echo ok")
         self.assertEqual(self.fake.ran[0][0], ["fake-ssh", "desk-host", "echo ok"])
         self.assertEqual(host_link.reach(self.link(python="python3").host), (list(host_link.SSH), ["python3"]))
-        self.assertEqual(host_link.scp_client(self.link(scp="fake-scp -x").host), ["fake-scp", "-x"])
+        self.link(scp="fake-scp -x").scp(self.dir / "a", "kit")
+        self.assertEqual(self.fake.ran[-1][0], ["fake-scp", "-x", "-q", str(self.dir / "a"), "desk-host:kit"])
 
     def test_a_refusal_backs_off_doubling_with_no_client_inside_the_window(self):
         lk, waits = self.link(), []
@@ -110,11 +112,11 @@ class TestHostLink(unittest.TestCase):
         finally:
             host_link.SLOT_WAIT = saved
         self.assertEqual((r.returncode, self.fake.ran, lk.state()), (255, [], {}))
-        self.assertIn("no free link slot", r.stderr)
+        self.assertIn("no free desk link slot", r.stderr)
 
     def test_one_owner_of_the_ssh_client_in_the_skill(self):
         """host_link is the only script naming an ssh or scp client or its options (one ssh owner)."""
-        spawn = re.compile(r"""\[\s*["'](ssh|scp)["']|ConnectTimeout|ServerAlive|BatchMode|GIT_SSH_COMMAND""")
+        spawn = re.compile(r"""(?<![\w\]])\[\s*["'](ssh|scp)["']|ConnectTimeout|ServerAlive|BatchMode|GIT_SSH_COMMAND""")
         found = [f"{p.name}:{i}" for p in sorted(HERE.glob("*.py")) if p.name != "host_link.py"
                  for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if spawn.search(line)]
         self.assertEqual(found, [])

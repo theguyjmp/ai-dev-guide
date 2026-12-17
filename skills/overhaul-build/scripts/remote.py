@@ -22,7 +22,6 @@ import io
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -33,22 +32,21 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
-import host_seam  # beside this script, stdlib only, shipped ahead of it in the host program: the host record, its keys
+import host_link  # beside this script, stdlib only, shipped ahead of it in the host program: the one ssh owner
+import host_seam  # the same: the host record, its keys
 
 HOST_JOB = None  # the job, in the program host_program sends to the host
 HOST_LINE = "HOST_JOB = None  # the job, in the program host_program sends to the host"
 OFFLINE = 75  # EX_TEMPFAIL: the host could not be used; not the function's attempt
 SSH_DROP = 255  # ssh's own exit code for a connection it could not make or lost
 OFFLINE_MIN = 10
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
-       "-o", "ServerAliveCountMax=4"]
 KILL_TIMEOUT_S = 60
 AUTH_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 # A builder that could not run on the host's account: no login, an expired token, a spent usage limit.
 NO_ACCOUNT = re.compile(r"hit your (?:\w+ )?limit|usage limit|Invalid API key|Please run /login|OAuth token (?:has )?"
                         r"expired|authentication_error|Not logged in|Credit balance is too low", re.I)
 SHIP_SKIP = ("tests", "__pycache__")
-SHIPPED = ("host_seam",)  # the stdlib-only modules beside this file it imports: the host program loads them first
+SHIPPED = ("host_seam", "host_link")  # the stdlib-only modules beside this file it imports: the host program loads them first
 EMIT_SHIPPED, EMIT_ACK, EMIT_S = (*SHIPPED, "drivelock", "tracelog"), "remote: emitted", 60  # T7: an emit job
 HB_S = 30.0  # host heartbeat interval
 IDLE_MIN = 5.0  # no line from the host for this long: the host hung
@@ -285,6 +283,8 @@ def host_run(job, work, wt, pidfile, env, stats):
 
 
 def host_main(job):
+    """Host side: run one job (emit, kill, log or build) and return its exit code.
+    tags: host, job, run, dispatch, remote, emit, kill, log, build"""
     if job["action"] == "emit":  # T7: the event into this host's trace file through its one writer, then the ack
         import tracelog
         tracelog.emit(job["trace"], tracelog.parse(json.dumps(job["record"])))
@@ -303,17 +303,6 @@ def host_main(job):
 
 # ---- laptop side ----------------------------------------------------------------------------------------------------
 
-def reach(spec: host_seam.Host) -> tuple[list[str], list[str]]:
-    """An ssh Host's ssh client and python. Tags: host, ssh, transport, command, python, remote, reach, config."""
-    return as_list(spec.conf.get("ssh"), SSH), as_list(spec.conf.get("python"), ["py", "-3"])
-
-
-def as_list(v, default):
-    if v is None or v == "" or v == []:
-        return list(default)
-    return [str(x) for x in v] if isinstance(v, list) else shlex.split(str(v), posix=False)
-
-
 class Pool:
     """The remote slots of one host: which are busy, whether the host is offline, and the jobs that start them."""
 
@@ -326,10 +315,10 @@ class Pool:
         self.git = str(conf.get("git") or self.name)
         self.work = str(conf.get("work") or f"{self.repo}.work").replace("\\", "/").rstrip("/")
         self.target = (self.spec.target.replace("\\", "/").rstrip("/") or f"{self.work}/target")  # slot dirs' root
-        self.ssh, self.python = reach(self.spec)
+        self.ssh, self.python = host_link.reach(self.spec)
         self.claude = str(conf.get("claude") or "claude")
         self.env = {str(k): str(v) for k, v in (conf.get("env") or {}).items()}
-        self.path_prefix = [str(p) for p in as_list(conf.get("path_prefix"), [])]
+        self.path_prefix = [str(p) for p in host_link.as_list(conf.get("path_prefix"), [])]
         self.path_map = {str(k).replace("\\", "/"): str(v).replace("\\", "/")
                          for k, v in (conf.get("path_map") or {}).items()}
         self.offline_s = float(conf.get("offline_min", OFFLINE_MIN)) * 60
@@ -506,37 +495,13 @@ def last_line(path):
 
 
 def host_program(job, ship=SHIPPED):
-    """What `python -` runs on the host: each `ship` module loaded under its name, then this file, job set, as main."""
+    """What `python -` runs on the host: each `ship` module loaded under its name, then this file, job set, as main.
+    tags: host, program, job, ship, module, remote, source, stdin, python"""
     here, src = Path(__file__).resolve().parent, Path(__file__).read_text(encoding="utf-8")
     mods = {m: (here / f"{m}.py").read_text(encoding="utf-8") for m in ship}
     return ("import sys, types\nfor _n, _s in %r.items():\n    _m = sys.modules[_n] = types.ModuleType(_n)\n"
             "    exec(compile(_s, _n + '.py', 'exec'), _m.__dict__)\nexec(compile(%r, 'remote.py', 'exec'))\n"
             % (mods, src.replace(HOST_LINE, f"HOST_JOB = {json.dumps(job)!r}", 1))).encode("utf-8")
-
-
-def push(loc, sha, fid):
-    """sha as refs/remote-builds/<id> (forced; a branch checked out in a host worktree refuses a push, so the host
-    program makes fn/<id> from it) and main (fast-forward only, a refusal is fine) to the host repo; '' or why not."""
-    import land
-    p = land.git(loc["repo"], "push", "-q", "-f", loc["git"], f"{sha}:refs/remote-builds/{fid}", check=False)
-    if p.returncode:
-        return f"git push of fn/{fid} to {loc['git']} failed: {(p.stderr or p.stdout).strip()[:300]}"
-    p = land.git(loc["repo"], "push", "-q", loc["git"], f"{loc['main']}:refs/heads/{loc['main']}", check=False)
-    if p.returncode and land.UNREACHABLE.search(p.stderr or ""):
-        return f"git push of {loc['main']} to {loc['git']} failed: {p.stderr.strip()[:300]}"
-    return ""
-
-
-def fetch(loc, fid):
-    """fn/<id> from the host repo into the laptop worktree (its branch reset to it); '' or why not."""
-    import land
-    ref = f"refs/remote-builds/{fid}"
-    p = land.git(loc["repo"], "fetch", "-q", loc["git"], f"+refs/heads/fn/{fid}:{ref}", check=False)
-    if p.returncode:
-        return f"git fetch of fn/{fid} from {loc['git']} failed: {(p.stderr or p.stdout).strip()[:300]}"
-    p = land.git(loc["wt"], "reset", "-q", "--hard", ref, check=False)
-    land.git(loc["repo"], "update-ref", "-d", ref, check=False)
-    return "" if p.returncode == 0 else f"reset of the worktree to fetched fn/{fid} failed: {p.stderr.strip()[:300]}"
 
 
 def relay(cmd, program, idle_s, poll_s=1.0):
@@ -581,30 +546,23 @@ def relay(cmd, program, idle_s, poll_s=1.0):
 
 def emit_on(host: host_seam.Host, trace: str, ev) -> None:
     """Trace event ev appended once to `trace` on ssh `host` by tracelog.emit there; not acked (no retry): HostError
-    TRANSPORT naming the host and file. Tags: trace, event, emit, send, host, ssh, transport, note."""
-    ssh, python = reach(host)
-    code, out, err = ask([*ssh, host.address, *python, "-"], {"action": "emit", "trace": trace, "record": ev.record()},
-                         EMIT_S, EMIT_SHIPPED)
+    TRANSPORT naming the host and file.
+    tags: trace, event, emit, send, host, ssh, transport, note, remote"""
+    ssh, python = host_link.reach(host)
+    job = {"action": "emit", "trace": trace, "record": ev.record()}
+    code, out, err = host_link.ask([*ssh, host.address, *python, "-"], host_program(job, EMIT_SHIPPED), EMIT_S)
     if code != 0 or out.decode("utf-8", errors="replace").strip().splitlines()[-1:] != [EMIT_ACK]:
         why = err if code is None else f"ssh exit {code}: {err}" if code else f"exit 0 with no ack: {err}"
         raise host_seam.HostError(host_seam.HostRefusal.TRANSPORT, f"{ev.name} not sent to {host.id}:{trace}: {why}",
                                   (host.id, trace))
 
 
-def ask(cmd, job, timeout, ship=SHIPPED):
-    """job run once on the host by cmd (ssh to its `python -`): (exit code, stdout, stderr tail); code None when ssh
-    could not start or timed out. Tags: host, job, ssh, run, program, remote, stdout, transport."""
-    try:
-        p = subprocess.run(cmd, input=host_program(job, ship), capture_output=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return None, b"", f"{type(e).__name__}: {e}"
-    return p.returncode, p.stdout, p.stderr.decode("utf-8", errors="replace").strip()[-300:]
-
-
 def fetch_log(loc, job, dest):
-    """Copy the job's host log to dest (laptop) over ssh; True when something came back."""
+    """Copy the job's host log to dest (laptop) over ssh; True when something came back.
+    tags: host, log, fetch, copy, ssh, remote, diagnose, failure, job"""
     log = f"{job['work']}/logs/{job['fid']}.log"
-    _, out, _ = ask([*loc["ssh"], job["host"], *loc["python"], "-"], {"action": "log", "log": log}, LOG_FETCH_S)
+    _, out, _ = host_link.ask([*loc["ssh"], job["host"], *loc["python"], "-"],
+                              host_program({"action": "log", "log": log}), LOG_FETCH_S)
     if out:
         Path(dest).write_bytes(out)
     return bool(out)
@@ -628,7 +586,7 @@ def run_build(job_path):
 
 def build_on_host(job, loc):
     import land
-    if why := push(loc, job["sha"], job["fid"]):
+    if why := host_link.push(loc, job["sha"], job["fid"]):
         say(why)
         return OFFLINE
     idle_s = float(loc.get("idle_s") or IDLE_MIN * 60)
@@ -641,7 +599,7 @@ def build_on_host(job, loc):
         return OFFLINE
     if code:
         return code
-    if why := fetch(loc, job["fid"]):
+    if why := host_link.fetch(loc, job["fid"]):
         say(why)
         return OFFLINE
     return 0
