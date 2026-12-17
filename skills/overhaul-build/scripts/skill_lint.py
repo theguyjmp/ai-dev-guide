@@ -38,7 +38,11 @@ trace writer) and tests/ folders, an append to log.jsonl or events.jsonl: `open`
 "a" mode, or `os.open` with O_APPEND, whose path holds a literal whose last part is one of tracelog.TRACE_FILES, or a
 local bound to one in the same or an enclosing scope. Not seen: a path passed in as a parameter or kept in an
 attribute, and a write through another library.
-  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (all three checks)
+The trace-reader check (`trace_readers`, T1r) refuses there any other open, `read_text`, `read_bytes` or `json.load(s)`
+of such a path: tracelog.read is the one reader. The log check (`jsonl_logs`, T1r) refuses an append to any other
+`.jsonl` path unless a `with` around it writes `json.dumps(asdict(record))`: a typed ledger (trunk's receipts, the
+train's perf debt, periodic's bench); anything else is a trace event. Neither keeps a list: every reader moved.
+  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (all five checks)
 """
 from __future__ import annotations
 
@@ -427,29 +431,37 @@ def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owne
                     for p, e in sorted(unused)]
 
 
-TRACE_OWNER = f"{SHARED}/scripts/tracelog.py"  # the one writer of a project's trace files (T1)
+TRACE_OWNER = f"{SHARED}/scripts/tracelog.py"  # the one writer and reader of a project's trace files (T1, T1r)
 _OPENERS = ("io", "codecs", "builtins")  # `<name>.open(path, mode)` opens like the builtin
 
 
-def _names_trace(node: ast.AST, local: frozenset[str] | set[str] = frozenset()) -> bool:
-    """Does the expression hold a trace file's name (a literal whose last path part is one) or a local bound to one."""
+def _is_trace(part: str) -> bool:
+    return part in TRACE_FILES
+
+
+def _is_log(part: str) -> bool:
+    return part.endswith(".jsonl") and part not in TRACE_FILES  # a trace file's append is trace_writers' finding
+
+
+def _names(node: ast.AST, local: frozenset[str] | set[str], match) -> bool:
+    """Does the expression hold a file name `match` accepts (a literal's last path part) or a local bound to one."""
     for n in ast.walk(node):
-        if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.split(r"[\\/]", n.value)[-1] in TRACE_FILES:
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and match(re.split(r"[\\/]", n.value)[-1]):
             return True
         if isinstance(n, ast.Name) and n.id in local:
             return True
     return False
 
 
-def _append_target(call: ast.Call) -> ast.AST | None:
-    """The path an append-mode open writes to; None when the call is no append."""
+def _opened(call: ast.Call) -> tuple[ast.AST, bool] | None:
+    """(path, appends) of an open call: `open`, `io.open`, `Path.open` (an "a" mode appends) or `os.open` (O_APPEND)."""
     f, args = call.func, call.args
     mode = next((k.value for k in call.keywords if k.arg in ("mode", "flags")), None)
     if isinstance(f, ast.Attribute) and f.attr == "open" and isinstance(f.value, ast.Name) and f.value.id == "os":
         flags = mode if mode is not None else (args[1] if len(args) > 1 else None)
         appends = flags is not None and any(isinstance(n, (ast.Attribute, ast.Name)) and "O_APPEND" in (
             getattr(n, "attr", "") or getattr(n, "id", "")) for n in ast.walk(flags))
-        return args[0] if appends and args else None
+        return (args[0], appends) if args else None
     if isinstance(f, ast.Name) and f.id == "open" or isinstance(f, ast.Attribute) and f.attr == "open" \
             and isinstance(f.value, ast.Name) and f.value.id in _OPENERS:
         target, mode = (args[0] if args else None), mode if mode is not None else (args[1] if len(args) > 1 else None)
@@ -458,47 +470,99 @@ def _append_target(call: ast.Call) -> ast.AST | None:
     else:
         return None
     appends = isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "a" in mode.value
-    return target if appends else None
+    return (target, appends) if target is not None else None
 
 
-def _trace_appends(scope: ast.AST, outer: frozenset[str] = frozenset()):
-    """(line, exact call) of each append to a trace file in scope and the scopes inside it (locals as in _walks)."""
+def _append_target(call: ast.Call) -> ast.AST | None:
+    """The path an append-mode open writes to; None when the call is no append."""
+    o = _opened(call)
+    return o[0] if o and o[1] else None
+
+
+def _read_target(call: ast.Call) -> ast.AST | None:
+    """The path a call reads: any other open, `.read_text()`, `.read_bytes()`, or `json.load`/`json.loads`'s argument."""
+    f = call.func
+    if isinstance(f, ast.Attribute) and f.attr in ("read_text", "read_bytes"):
+        return f.value
+    if isinstance(f, ast.Attribute) and f.attr in ("load", "loads") and isinstance(f.value, ast.Name) \
+            and f.value.id == "json":
+        return call.args[0] if call.args else None
+    o = _opened(call)
+    return o[0] if o and not o[1] else None
+
+
+def _file_calls(scope: ast.AST, pick, match, outer: frozenset[str] = frozenset()):
+    """(line, exact call, call) of each call in scope and the scopes inside it whose `pick` target names a file `match`
+    accepts (locals as in _walks)."""
     nodes = list(_own_nodes(scope))
     local, grew = set(outer), True
     while grew:
         grew = False
         for name, value in (b for n in nodes for b in _binds(n)):
-            if name not in local and _names_trace(value, local):
+            if name not in local and _names(value, local, match):
                 local.add(name)
                 grew = True
     for n in sorted(nodes, key=lambda x: (getattr(x, "lineno", 0), getattr(x, "col_offset", 0))):
-        if isinstance(n, ast.Call) and (target := _append_target(n)) is not None and _names_trace(target, local):
-            yield n.lineno, ast.unparse(n)
+        if isinstance(n, ast.Call) and (target := pick(n)) is not None and _names(target, local, match):
+            yield n.lineno, ast.unparse(n), n
         if isinstance(n, _SCOPES):
-            yield from _trace_appends(n, frozenset(local))
+            yield from _file_calls(n, pick, match, frozenset(local))
 
 
-def trace_writers(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
-    """Every append to a trace file in the .py files under root outside `owner` and tests/ folders (fixtures seed
-    logs there). A file that does not parse is dep_walks' finding, run beside this one."""
-    root, found = Path(root), []
-    for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
+def _typed_appends(tree: ast.AST) -> set[int]:
+    """The open calls of `with` statements whose body writes `json.dumps(asdict(...))`: a typed ledger's append."""
+    out = set()
+    for w in (n for n in ast.walk(tree) if isinstance(n, (ast.With, ast.AsyncWith))):
+        if any(isinstance(c, ast.Call) and ast.unparse(c.func) == "json.dumps" and c.args
+               and isinstance(c.args[0], ast.Call) and ast.unparse(c.args[0].func).split(".")[-1] == "asdict"
+               for stmt in w.body for c in ast.walk(stmt)):
+            out |= {id(item.context_expr) for item in w.items}
+    return out
+
+
+def _scan(root: Path, owner: str):
+    """(rel, tree) of each .py file under root outside `owner` and tests/ folders (fixtures seed logs there). A file
+    that does not parse is dep_walks' finding, run beside these."""
+    for f in sorted(p for p in Path(root).rglob("*.py") if "__pycache__" not in p.parts):
         rel = f.relative_to(root).as_posix()
         if rel == owner or "tests" in Path(rel).parts:
             continue
         try:
-            tree = ast.parse(f.read_text(encoding="utf-8"))
+            yield rel, ast.parse(f.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
-        found += [Finding(rel, line, "trace-writer", f"{text}: {' and '.join(TRACE_FILES)} are appended through "
-                          f"tracelog.emit") for line, text in _trace_appends(tree)]
+
+
+def trace_writers(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
+    """Every append to a trace file in the .py files under root outside `owner` and tests/ folders."""
+    return [Finding(rel, line, "trace-writer", f"{text}: {' and '.join(TRACE_FILES)} are appended through "
+                    f"tracelog.emit") for rel, tree in _scan(root, owner)
+            for line, text, _ in _file_calls(tree, _append_target, _is_trace)]
+
+
+def trace_readers(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
+    """Every open, read_text, read_bytes or json parse of a trace file outside `owner` and tests/ folders (T1r)."""
+    return [Finding(rel, line, "trace-reader", f"{text}: {' and '.join(TRACE_FILES)} are read through tracelog.read")
+            for rel, tree in _scan(root, owner) for line, text, _ in _file_calls(tree, _read_target, _is_trace)]
+
+
+def jsonl_logs(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
+    """Every append to another .jsonl file outside `owner` and tests/ folders, unless it is a typed ledger's: inside a
+    `with` whose body writes `json.dumps(asdict(record))` (T1r: a new log is an event, never a second trace)."""
+    found = []
+    for rel, tree in _scan(root, owner):
+        typed = _typed_appends(tree)
+        found += [Finding(rel, line, "jsonl-log", f"{text}: a log is a trace event (tracelog.emit); a ledger writes "
+                          f"json.dumps(asdict(record))") for line, text, call in _file_calls(tree, _append_target, _is_log)
+                  if id(call) not in typed]
     return found
 
 
 def main():
     if sys.argv[1:2] == ["--code"]:
         root = Path(sys.argv[2])
-        bad = [str(f) for f in keep_check(root) + dep_walks(root) + trace_writers(root)]
+        bad = [str(f) for f in keep_check(root) + dep_walks(root) + trace_writers(root) + trace_readers(root)
+               + jsonl_logs(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")

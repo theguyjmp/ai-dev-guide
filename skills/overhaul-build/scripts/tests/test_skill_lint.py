@@ -187,6 +187,44 @@ with tempfile.TemporaryDirectory() as d:
 bad = [str(f) for f in skill_lint.trace_writers(SKILLS)]
 check("this checkout's skills folder appends its trace files through tracelog.emit alone", not bad, bad)
 
+# The trace-reader and log checks (T1r): one reader of the trace, tracelog.read; a new .jsonl is an event or a typed ledger.
+READERS = {  # file: (text, reader refused, log refused)
+    "x/scripts/r_raw.py": ('import json\nrows = [json.loads(x) for x in open(".overhaul/log.jsonl", encoding="utf-8")]\n',
+                           True, False),
+    "x/scripts/r_path.py": ('from pathlib import Path\ndef f(ov):\n    log = ov / "log.jsonl"\n'
+                            '    return log.read_text(encoding="utf-8").splitlines()\n', True, False),
+    "x/scripts/r_bytes.py": ('from pathlib import Path\nPath("state/events.jsonl").read_bytes()\n', True, False),
+    "x/scripts/r_seek.py": ('def f(ov):\n    with (ov / "log.jsonl").open("rb") as fh:\n        fh.seek(9)\n', True, False),
+    "x/scripts/l_new.py": ('import json\ndef f(st):\n    with open(st / "new-log.jsonl", "a", encoding="utf-8") as fh:\n'
+                           '        fh.write(json.dumps({"event": "x"}) + "\\n")\n', False, True),
+    "x/scripts/ok_ledger.py": ('import json\nfrom dataclasses import asdict\ndef f(st, r):\n'
+                               '    with open(st / "receipts.jsonl", "a", encoding="utf-8") as fh:\n'
+                               '        fh.write(json.dumps(asdict(r)) + "\\n")\n', False, False),
+    "x/scripts/ok_ledger_read.py": ('import json\nrows = [json.loads(x) for x in open("receipts.jsonl")]\n', False, False),
+    "x/scripts/ok_size.py": ('import os\nos.path.getsize("log.jsonl")\n', False, False),
+    "x/scripts/tests/ok_fixture.py": ('open("log.jsonl").read()\nopen("x.jsonl", "a").write("{}")\n', False, False),
+    f"{SHARED}/scripts/tracelog.py": ('open("log.jsonl").read()\nopen("x.jsonl", "a").write("{}")\n', False, False),
+}
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d) / "skills"
+    for name, (text, _, _) in READERS.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    got = {f.path for f in skill_lint.trace_readers(root)}
+    want = {n for n, (_, bad, _) in READERS.items() if bad}
+    check("a planted raw reader of log.jsonl or events.jsonl is refused (open, Path.open, read_text, read_bytes, json "
+          "parse)", got == want, {"wrong": got ^ want})
+    got = {f.path for f in skill_lint.jsonl_logs(root)}
+    want = {n for n, (_, _, bad) in READERS.items() if bad}
+    check("a planted new .jsonl log is refused; a typed ledger's json.dumps(asdict(record)) append is not",
+          got == want, {"wrong": got ^ want})
+    run = subprocess.run([sys.executable, str(SCRIPTS / "skill_lint.py"), "--code", str(root)], capture_output=True,
+                         text=True)
+    check("skill_lint --code fails on a planted reader and log", run.returncode == 1 and "trace-reader" in run.stdout
+          and "jsonl-log" in run.stdout, run.stdout[-400:])
+bad = [str(f) for f in skill_lint.trace_readers(SKILLS) + skill_lint.jsonl_logs(SKILLS)]
+check("this checkout's skills folder reads its traces through tracelog.read and keeps no other .jsonl log", not bad, bad)
+
 check("the allow-list only shrinks: every entry was there when it landed", skill_lint.ALLOW <= TODAY, skill_lint.ALLOW - TODAY)
 req = skill_lint.requires(SKILLS / "devping")
 check("requires() reads a SKILL.md Requires: line", req.skills == ("overhaul-build",) and "fntable" in req.modules
