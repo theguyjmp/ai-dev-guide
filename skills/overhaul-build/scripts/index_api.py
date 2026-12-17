@@ -220,19 +220,28 @@ TAG_LINE = re.compile(r"tags:\s*(.*)\Z", re.I)  # the tags format (references/ta
 
 
 def split_tags(text):
-    """The tags of a `a, b, c` list (a doc comment's tags line, an INDEX line's tags part), blanks out."""
+    """The tags of a `a, b, c` list (a doc comment's tags line, an INDEX line's tags part), blanks out.
+
+    tags: tags, parse, split, comma, list, search, keyword, index line, doc comment
+    """
     return [t.strip() for t in (text or "").split(",") if t.strip()]
 
 
 def tag_key(tag):
-    """A tag as the tags check compares it: its words() joined (case and plurals do not matter)."""
+    """A tag as the tags check compares it: its words() joined (case and plurals do not matter).
+
+    tags: tags, normalize, key, compare, distinct, case, plural, words, dedupe
+    """
     return " ".join(words(tag)) or tag.lower()
 
 
 def doc_parts(doc):
     """(first doc line, doc paragraph, tags) of a doc comment's lines, comment markers stripped: the one reader of a
     doc comment. The paragraph runs to the first blank or `#` line; a `tags: a, b` line anywhere in the comment holds
-    the item's tags (each once by tag_key, as first written, in order) and is never doc text."""
+    the item's tags (each once by tag_key, as first written, in order) and is never doc text.
+
+    tags: doc comment, docstring, parse, tags, paragraph, summary, extract, search, metadata
+    """
     text, tags = [], []
     for d in (d.strip() for d in doc):
         if m := TAG_LINE.match(d):
@@ -342,6 +351,10 @@ def _inside(spans, i):
 
 
 def rust_items(text, path):
+    """The item dicts of a Rust file, read with rust_src's lexer.
+
+    tags: rust, parse, items, index, functions, structs, doc comment, signature, lexer, extract
+    """
     toks = rust_src.tokens(text)
     lines = text.splitlines()
     fns = rust_src.functions(toks)
@@ -440,6 +453,10 @@ def _py_span(node, lines):
 
 
 def python_items(text, path):
+    """The item dicts of a Python file (module defs, classes and their methods), read with ast.
+
+    tags: python, parse, items, index, ast, functions, classes, docstring, signature, extract
+    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -559,6 +576,10 @@ def _js_span(text, m):
 
 
 def js_items(text, path):
+    """The item dicts of a JS or TS file, read with JS_ITEM.
+
+    tags: javascript, typescript, parse, items, index, regex, functions, classes, doc comment, extract
+    """
     out, lines = [], text.splitlines()
     for m in JS_ITEM.finditer(text):
         ln = text.count("\n", 0, m.start()) + 1
