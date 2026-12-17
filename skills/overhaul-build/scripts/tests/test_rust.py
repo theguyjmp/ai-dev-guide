@@ -199,8 +199,8 @@ class RustSrcTest(unittest.TestCase):
         write(d, {"a.rs": "fn f() -> i32 { 1 } // todo!()\n", "b.rs": "fn f() -> i32 { unimplemented!() }\n",
                   "tests/property/p.rs": F01_BLOCK + "#[test]\nfn outside() {}\n",
                   "tests/property/m.rs": PROP_MACRO + F01_BLOCK + "#[test]\nfn outside() {}\n"})
-        self.assertFalse(pv.rust_stubbed(d / "a.rs"))
-        self.assertTrue(pv.rust_stubbed(d / "b.rs"))
+        self.assertFalse(rust_tests.rust_stubbed(d / "a.rs"))
+        self.assertTrue(rust_tests.rust_stubbed(d / "b.rs"))
         self.assertEqual(pv.proptest_tests(d, "tests/property/p.rs"), 1)
         self.assertEqual([f.path for f in pv.rust_test_fns(d, "tests/property/p.rs")], ["add_commutes", "outside"])
         # A2b build ruling 1: the local `macro_rules! proptest` stays refused (a macro decides names the lister

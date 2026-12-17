@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## Keyed stub markers, 2026-12-17
+`rust_tests.Marker` (path, line, macro, row) is a `todo!`/`unimplemented!` call keyed to the row id leading its
+message (`todo!("F150: ...")`; any other message leaves it unkeyed), and `rust_tests.stub_rows(tree, owners)` lists
+every marker of the tree by row in one pass: a keyed one for its row wherever it sits, an unkeyed one for every row
+owning its file. `rust_stubbed` moved there from plan_validate (one scanner, `file_markers`). check_stubs refuses an
+unkeyed marker in a file an unproven row shares with another row; an unkeyed marker in a row's own file passes.
+
 ## Test kinds as data, row classes and the lister's kind dispatch, 2026-12-16
 `anchors.Kind(name, suffix, dirs, property_dir, property_name, entries)` (frozen) is the one typed home of a test
 kind: `BUILTIN` holds `cargo` and `python` (today's scopes, moved), and `anchors.kinds(conf)` adds each

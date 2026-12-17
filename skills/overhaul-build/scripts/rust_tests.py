@@ -9,21 +9,31 @@ test files into a few targets keeps `cargo clippy --all-targets` and `cargo test
 one crate per file. A repo may hold these layouts side by side; a test's identity stays `<file>::<fn>` either way, and
 callers turn it into the cargo command through `Target`.
 
+It also lists the stub markers (`Marker`, `stub_rows`): a `todo!` or `unimplemented!` call, keyed to a row by the row
+id leading its message (`todo!("F150: ...")`); an unkeyed one counts for every row owning its file.
+
   py -3 rust_tests.py <repo> <test file or stem>...   # per input: <target> <filter> (filter '' = the whole target)
 """
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 import sys
 import tomllib
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
+
+import rust_src  # beside this script: the one Rust token scanner
 
 MOD = re.compile(r"^mod (\w+);", re.M)  # a group root's out-of-line child modules (not `pub mod`, not inline ones)
 DERIVED = 'include!(concat!(env!("OUT_DIR"), "/test_groups/'  # a derived group root (build.rs writes its modules)
 DERIVED_ROOT = re.compile(r"group_(\w+)")  # a derived root's file stem: `group_<area>`
 MEMBER_LEAD = "test_"  # what a derived member's stem may start with before its area (`test_r0530` in area r0)
+STUB_MACROS = ("todo", "unimplemented")  # a stub marker's macros
+KEYED = ":"  # what may follow the row id leading a marker's message
 
 
 def member_area(stem: str, areas) -> str | None:
@@ -129,6 +139,73 @@ def problem(rel: str, table: dict[str, Target]) -> str:
         return (f"{rel} is not a cargo test module: declare `mod {stem};` in its area's group root, or (a derived "
                 f"root) start its name with the root's area ({', '.join(roots)})")
     return f'{rel} is not a cargo test target: add [[test]] name = "{stem}" path = "{rel}" to the root Cargo.toml'
+
+
+@dataclass(frozen=True)
+class Marker:
+    """One stub marker: a `todo!` or `unimplemented!` call (as code, not in a comment or string) of a Rust file."""
+    path: str  # repo-relative posix path of its file
+    line: int  # 1-based
+    macro: str  # one of STUB_MACROS
+    row: str | None  # the row id that leads its message (KEYED); None: unkeyed, it counts for every row owning its file
+
+
+def _key(message: str, ids: Collection[str]) -> str | None:
+    """The marker grammar: the row id first in the message, `F150: ...` (or `F150 ...`, or `F150` alone); a first word
+    that is no row id of `ids` leaves the marker unkeyed."""
+    words = message.split(None, 1)
+    head = words[0].removesuffix(KEYED) if words else ""
+    return head if head in ids else None
+
+
+def file_markers(rel: str, text: str, ids: Collection[str] = ()) -> tuple[Marker, ...]:
+    """The stub markers of the Rust file `rel` (its text `text`), each keyed to a row of `ids` by its message."""
+    toks = rust_src.tokens(text)
+    out = []
+    for i, (kind, word, line) in enumerate(toks[:-1]):
+        if kind == "ident" and word in STUB_MACROS and toks[i + 1][1] == "!":
+            arg = toks[i + 3] if i + 3 < len(toks) and toks[i + 2][1] in ("(", "[", "{") else None
+            out.append(Marker(rel, line, word, _key(arg[1], ids) if arg and arg[0] == "str" else None))
+    return tuple(out)
+
+
+def rust_stubbed(path) -> bool:
+    """True when the Rust file at `path` holds a stub marker."""
+    p = Path(path)
+    return bool(file_markers(p.name, p.read_text(encoding="utf-8", errors="replace")))
+
+
+def _norm(rel: str) -> str:
+    return rel.replace("\\", "/").removeprefix("./")
+
+
+def tree_files(tree) -> list[str]:
+    """The repo-relative posix paths of the Rust files of `tree`, sorted; build output (`target`) and hidden folders
+    are not the tree."""
+    tree, out = Path(tree), []
+    for folder, dirs, files in os.walk(tree):
+        dirs[:] = sorted(d for d in dirs if d != "target" and not d.startswith("."))
+        rel = Path(folder).relative_to(tree).as_posix()
+        out += [f if rel == "." else f"{rel}/{f}" for f in files if f.endswith(".rs")]
+    return sorted(out)
+
+
+def stub_rows(tree, owners: Mapping[str, Sequence[str]]) -> Mapping[str, tuple[Marker, ...]]:
+    """{row id: its stub markers} over every Rust file of `tree`, in one pass: a keyed marker counts for its row
+    wherever it sits (another row's file included), an unkeyed one for every row of `owners` ({row id: its files})
+    owning its file. A row with no marker is not a key."""
+    held: dict[str, list[str]] = {}  # file: the rows owning it
+    for rid, files in owners.items():
+        for f in files:
+            if rid not in (rows := held.setdefault(_norm(f), [])):
+                rows.append(rid)
+    out: dict[str, list[Marker]] = {}
+    for rel in tree_files(tree):
+        text = (Path(tree) / rel).read_text(encoding="utf-8", errors="replace")
+        for m in file_markers(rel, text, owners.keys()):
+            for rid in [m.row] if m.row else held.get(rel, ()):
+                out.setdefault(rid, []).append(m)
+    return MappingProxyType({rid: tuple(ms) for rid, ms in out.items()})
 
 
 def main(argv: list[str]) -> int:

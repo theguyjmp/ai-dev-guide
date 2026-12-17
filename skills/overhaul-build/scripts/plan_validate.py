@@ -93,7 +93,6 @@ import fntable  # beside this script: the one FUNCTIONS reader and table-row spl
 import drive  # beside this script: parse_needs, the one reading of the needs cell
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
 import entry_match  # beside this script
-import rust_src  # beside this script
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 
@@ -294,22 +293,11 @@ def find_cycles(graph):
     return cycles
 
 
-def rust_tokens(path):
-    return rust_src.tokens(Path(path).read_text(encoding="utf-8", errors="replace"))
-
-
 def rust_test_fns(repo, rel):
     """The test fns of the test file `rel` by its kind's lister (anchors.test_fns: a Rust file as cargo names it, a
     Python file as pytest does; the name is older than the dispatch); anchors.ListerError for a file it refuses."""
     text = (Path(repo) / rel).read_text(encoding="utf-8", errors="replace")
     return anchors.test_fns(rel, text, anchors.dir_reader(repo))
-
-
-def rust_stubbed(path):
-    """True when a Rust file calls `todo!` or `unimplemented!` (as code, not in a comment or string)."""
-    toks = rust_tokens(path)
-    return any(k == "ident" and t in ("todo", "unimplemented") and toks[i + 1][1] == "!"
-               for i, (k, t, _) in enumerate(toks[:-1]))
 
 
 def proptest_tests(repo, rel):
@@ -475,10 +463,27 @@ def module_name(path):
     return ".".join(parts[:-1] if parts and parts[-1] == "__init__" else parts)
 
 
+def unkeyed_stubs(r, rs, repo, owners, where):
+    """A problem line per unkeyed stub marker in the row `r`'s Rust files `rs` that another row of `owners` ({row id:
+    its files}) also owns."""
+    rid, out = bare(r["id"]), []
+    for f in rs:
+        others = [o for o, files in owners.items() if o != rid and f in files]
+        if not others:
+            continue
+        text = (repo / f).read_text(encoding="utf-8", errors="replace")
+        out += [f"{where}: unkeyed stub at {f}:{m.line}, a file {', '.join(others)} also "
+                f"own{'s' if len(others) == 1 else ''}: lead its message with the row id, {m.macro}!(\"{rid}: ...\")"
+                for m in rust_tests.file_markers(f, text, owners) if m.row is None]
+    return out
+
+
 def check_stubs(rows, repo, problems, flabel, timeout=120):
     """The plan commit lands an interface stub for every function: each unproven row's files exist, its .py files
     raise NotImplementedError somewhere (the stub bodies) and import cleanly, its .rs files call todo!() or
-    unimplemented!() (the clippy lint-green check compiles them)."""
+    unimplemented!() (the clippy lint-green check compiles them). An unkeyed marker (rust_tests.Marker) in a file
+    another row of `rows` owns is refused: it would hold that row unproven too; its message leads with the row id."""
+    owners = {bare(r["id"]): row_files(r) for r in rows}
     mods = []
     for r in rows:
         where = f"{flabel}:{r['line']} {bare(r['id'])}"
@@ -498,8 +503,9 @@ def check_stubs(rows, repo, problems, flabel, timeout=120):
                           for f in py):
             problems.append(f"{where}: no stub in {', '.join(py)}: no body raises NotImplementedError")
         rs = [f for f in files if f.endswith(".rs")]
-        if rs and not any(rust_stubbed(repo / f) for f in rs):
+        if rs and not any(rust_tests.rust_stubbed(repo / f) for f in rs):
             problems.append(f"{where}: no stub in {', '.join(rs)}: no body calls todo!() or unimplemented!()")
+        problems += unkeyed_stubs(r, rs, repo, owners, where)
         mods +=[module_name(f) for f in py]
     if not mods:
         return
