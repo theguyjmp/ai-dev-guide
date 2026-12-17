@@ -1681,7 +1681,8 @@ def main_reprove(repo, a):
                 if r.state.status != PROVEN]
         proven = [r.row for r in outcome.rows if r.state.status == PROVEN]
         detail = "; ".join(([f"proven {' '.join(proven)}"] if proven else []) + held) or "nothing held"
-        trace_outcome(repo, a.fid, "reprove", detail, time.monotonic() - start, outcome, kind=tracelog.Kind.VERDICT)
+        trace_outcome(repo, a.fid, "reprove", detail, time.monotonic() - start, outcome, kind=tracelog.Kind.VERDICT,
+                      step_of="reprove")
         print(detail)
         return 1 if held else 0
     finally:
@@ -1693,13 +1694,32 @@ def trace_path(repo) -> str:
     return os.path.join(repo, ".overhaul", "log.jsonl")
 
 
+def trace(path, kind, fid, event, detail="", seconds=0.0, tokens=None, at=None, **fields) -> tracelog.TraceEvent:
+    """A typed record of a step in drive's line shape (fn, detail, seconds, tokens; T2): built by tracelog.typed, so
+    a bad field is refused before anything is written, never demoted to `extra` as an old line is; appended by
+    tracelog.emit to the trace file at `path`. drive, land and verdict write every claim, build, check, verdict and
+    land through it (a refusal, hold or defer through tracelog.emit_why). `fid` is the row too, but `-` (drive's no
+    row). `at` is the record's stamp, now by default: a step's end record keeps the moment it ended, its typed `end`,
+    and the start record of the same step (row and attempt) its start."""
+    ev = tracelog.typed(kind, event, at, row=fid if fid and fid != "-" else None, fn=fid, detail=detail,
+                        seconds=round(seconds, 1), tokens=tokens, **fields)
+    tracelog.emit(path, ev)
+    return ev
+
+
 def change_of(repo, main, branch) -> tuple[str | None, str | None]:
     """(tip sha, patch-id) of branch's change against main, read once before a land (T2: T5 joins a refusal to a
     later land of the same change by it); (None, None) when the branch is gone, the patch-id None for no diff."""
     sha = git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}", check=False).stdout.strip()
     if not sha:
         return None, None
-    return sha, tracelog.diff_patch_id(git(repo, "diff", f"refs/heads/{main}...{sha}", check=False).stdout, repo)
+    return sha, patch_of(repo, main, sha)
+
+
+def patch_of(repo, main, sha) -> str | None:
+    """The patch-id of sha's change against main (`main...sha`), the one place a change's id is read (T2): None for
+    no diff or a sha git cannot read."""
+    return tracelog.diff_patch_id(git(repo, "diff", f"refs/heads/{main}...{sha}", check=False).stdout, repo)
 
 
 def refusal_of(e: LandFail, *read: str | None) -> tuple[str, tuple[str, ...]]:
@@ -1719,21 +1739,25 @@ def check_step(repo, fid, step, sha=None):
         e.step = e.step or step
         raise
     finally:
-        typed = {"sha": sha} if sha else {}
-        tracelog.log_event(trace_path(repo), fid, "check", step, time.time() - t0, at=t0, kind=tracelog.Kind.CHECK,
-                           step=step, outcome=outcome, end=time.time(), **typed)
+        end = time.time()
+        trace(trace_path(repo), tracelog.Kind.CHECK, fid, "check", step, end - t0, at=t0, step=step, outcome=outcome,
+              end=end, sha=sha)
 
 
 def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, kind=tracelog.Kind.LAND, patch_id=None,
-                  **more):
-    """A landing's records (T2): its line (`event`, kind land, the new main sha, outcome proven when its own row is)
-    and one held event per row it leaves held, naming the HeldWhy and the names behind it (the landed sha when none)."""
+                  step_of="land", **more):
+    """A landing's records (T2): its line (`event`, kind land, the new main sha, outcome proven when its own row is),
+    one land event (land_ok, step `step_of`) per other row it proves (a reprove's or a polish land's: drive's readers
+    count each row's land_ok) and one held event per row it leaves held, naming the HeldWhy and the names behind it
+    (the landed sha when none)."""
     path = trace_path(repo)
     own = next((r.state for r in outcome.rows if r.row == fid), None)
-    typed = {"patch_id": patch_id} if patch_id else {}
-    tracelog.log_event(path, fid, event, detail, seconds, kind=kind, sha=outcome.sha,
-                       outcome=own.status if own else "landed", **typed, **more)
+    trace(path, kind, fid, event, detail, seconds, sha=outcome.sha, outcome=own.status if own else "landed",
+          patch_id=patch_id, **more)
     for r in outcome.rows:
+        if r.row != fid and r.state.status == PROVEN:
+            trace(path, tracelog.Kind.LAND, r.row, "land_ok", f"proven by {event} {outcome.sha[:12]}", step=step_of,
+                  sha=outcome.sha, outcome=PROVEN)
         if (rs := r.state).status == HELD:
             tracelog.emit_why(path, tracelog.Kind.HELD, f"HeldWhy.{rs.held_why.name}", rs.names or (outcome.sha,),
                               r.row, "held", ", ".join(rs.names)[:300], outcome=rs.held_why.value, sha=outcome.sha)
@@ -1762,7 +1786,7 @@ def main_polish(repo, fid, main, timeout):
         tracelog.emit_defect(trace_path(repo), e, f"polish land {fid}", fid, "polish_land_fail", detail,
                              time.monotonic() - start)
     if ok:
-        trace_outcome(repo, fid, "polish_land_ok", detail, time.monotonic() - start, outcome)
+        trace_outcome(repo, fid, "polish_land_ok", detail, time.monotonic() - start, outcome, step_of="polish")
     print(f"landed {fid}: {detail}" if ok else detail)
     return 0 if ok else 1
 

@@ -10,6 +10,16 @@ revert and mark_proven emit the same way. A crash of drive, supervise or the lan
 skill_lint --code refuses a silent refusal (`refusal_sites`): a refusal type handled without re-raising or emitting,
 a refused return, a `*_refused` event, a held write, or a loop top without a defect handler. Old tests that assert a whole log read their own
 records through `tracelog.events` (N69).
+Claims, builds and verdicts emit typed too, through land.py's one seam `trace` (drive's line shape over
+`tracelog.typed`, strict: a bad field is refused, never demoted to `extra`); `check_step`, `trace_outcome` and drive's
+revert use it, and `Driver.log` no longer takes a kind. A fresh build start writes a `claim` (row, attempt, host, its
+claimed paths; a resumed build continues its claim); `build_start` and `build_end` carry step build, attempt and host,
+the end its outcome, `end` and fn/<id>'s sha and patch-id; every review, verifier and polish-review verdict carries its
+step, outcome, the reviewed head and its patch-id; verdict.py's `verdict` its outcome and `end`. A step's start record
+holds its start and its end record its end: each stamp stays the moment it was written, as verdict.py and watchdog
+read it. `trace_outcome` writes one `land_ok` per other row a reprove or polish land proves (drive's own copy after a
+reprove is gone: one writer). Left for a later step: drive's proven mark as a `verified` event (it needs a patch-id a
+reprove has none of).
 
 ## Kind gains verified and note, 2026-12-17
 RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's

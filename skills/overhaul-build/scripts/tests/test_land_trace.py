@@ -6,11 +6,13 @@ patch-id. Runs real lands on test_land's toy repo; only this file's own tests (n
 """
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import unittest
 
 import test_land  # beside this file: the toy repo and the land runner
-from test_land import git
+from test_land import git, land
 
 STEPS = ["judge", "red_before", "stub", "gate", "own_proof", "affected"]
 
@@ -42,6 +44,21 @@ class LandTraceTest(test_land.LandTest):
         self.assertEqual((end["event"], end["kind"], end["outcome"], end["row"]), ("land_ok", "land", "proven", "F2"))
         self.assertEqual(end["sha"], git(repo, "rev-parse", "main"))
         self.assertRegex(end["patch_id"], r"^[0-9a-f]{40}$")
+
+    def test_the_seam_builds_strictly_and_writes_nothing_it_refuses(self):
+        repo = tempfile.mkdtemp(prefix="land-trace-")
+        self.addCleanup(test_land.shutil.rmtree, repo, True)
+        path = land.trace_path(repo)
+        with self.assertRaises(land.tracelog.TraceRefused):  # never demoted to extra, as legacy would
+            land.trace(path, land.tracelog.Kind.CHECK, "F2", "check", patch_id="not-a-patch-id")
+        self.assertFalse(os.path.exists(path))
+        ev = land.trace(path, "check", "F2", "check", "judge", 1.24, step="judge", attempt=2)
+        rec, = self.log(repo)
+        self.assertEqual((rec["kind"], rec["row"], rec["fn"], rec["detail"], rec["seconds"], rec["step"],
+                          rec["attempt"]), ("check", "F2", "F2", "judge", 1.2, "judge", 2))
+        self.assertEqual(ev.record(), {**rec})
+        land.trace(path, "verdict", "-", "verdict")
+        self.assertNotIn("row", self.log(repo)[-1])  # drive's `-` is no row
 
 
 if __name__ == "__main__":
