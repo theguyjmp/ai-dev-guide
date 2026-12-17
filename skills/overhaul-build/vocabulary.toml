@@ -246,7 +246,7 @@ narrower = ["io.file", "io.path", "io.stream", "io.serialize", "io.temp", "io.fl
 [io.file]
 label = "file"
 synonyms = ["document", "doc"]
-narrower = ["io.file.save", "io.file.load", "io.file.delete", "io.file.copy", "io.file.move", "io.file.watch"]
+narrower = ["io.file.save", "io.file.load", "io.file.delete", "io.file.copy", "io.file.rename", "io.file.watch"]
 
 [io.file.save]
 label = "save"
@@ -266,7 +266,7 @@ label = "copy"
 synonyms = ["copying", "copied", "cp", "replicate", "mirror", "sync"]
 shared = ["mirror"]
 
-[io.file.move]
+[io.file.rename]
 label = "rename"
 synonyms = ["renaming", "renamed", "relocate", "mv", "move"]
 shared = ["move"]
@@ -321,7 +321,7 @@ synonyms = ["memmap", "mapped", "memorymap", "pagecache"]
 label = "ui"
 synonyms = ["gui", "interface", "frontend", "screen", "widget", "ux", "user"]
 narrower = ["ui.history", "ui.button", "ui.menu", "ui.dialog", "ui.layout", "ui.keyboard", "ui.mouse",
-            "ui.select", "ui.view", "ui.theme", "ui.form", "ui.notify", "ui.window", "ui.accessibility",
+            "ui.select", "ui.view", "ui.theme", "ui.form", "ui.notification", "ui.window", "ui.accessibility",
             "ui.list"]
 
 [ui.history]
@@ -380,7 +380,7 @@ shared = ["light"]
 label = "form"
 synonyms = ["field", "textbox", "checkbox", "slider", "spinbox", "combobox", "control", "entry"]
 
-[ui.notify]
+[ui.notification]
 label = "notification"
 synonyms = ["notify", "toast", "banner", "badge", "statusbar", "snackbar"]
 
@@ -526,7 +526,7 @@ shared = ["bucket"]
 label = "test"
 synonyms = ["testing", "tested", "spec", "verify", "verifying", "verification", "check", "checking"]
 narrower = ["test.assert", "test.fixture", "test.mock", "test.unit", "test.integration", "test.coverage",
-            "test.mutation", "test.snapshot", "test.fuzz", "test.bench", "test.flaky", "test.regression",
+            "test.mutation", "test.snapshot", "test.fuzz", "test.benchmark", "test.flaky", "test.regression",
             "test.runner"]
 
 [test.assert]
@@ -570,7 +570,7 @@ shared = ["snapshot"]
 label = "fuzz"
 synonyms = ["fuzzing", "fuzzer", "property", "proptest", "quickcheck", "hypothesis", "randomized", "generative"]
 
-[test.bench]
+[test.benchmark]
 label = "benchmark"
 synonyms = ["bench", "benchmarking", "criterion", "performance", "perf", "speed", "latency"]
 
@@ -887,7 +887,7 @@ synonyms = ["concurrent", "parallel", "parallelism", "async", "asynchronous", "m
 shared = ["parallel"]
 narrower = ["concurrency.thread", "concurrency.lock", "concurrency.future", "concurrency.channel",
             "concurrency.atomic", "concurrency.race", "concurrency.deadlock", "concurrency.pool",
-            "concurrency.cancel", "concurrency.barrier", "concurrency.wait", "concurrency.event",
+            "concurrency.cancel", "concurrency.synchronize", "concurrency.wait", "concurrency.event",
             "concurrency.shard"]
 
 [concurrency.thread]
@@ -930,7 +930,7 @@ synonyms = ["pooling", "executor", "scheduler", "workqueue", "fanout", "slot", "
 label = "cancel"
 synonyms = ["cancellation", "cancelled", "canceled", "interrupt", "interrupted", "stop", "stopping", "halt"]
 
-[concurrency.barrier]
+[concurrency.synchronize]
 label = "synchronize"
 synonyms = ["synchronization", "synchronous", "barrier", "rendezvous", "latch", "join"]
 shared = ["join"]
@@ -1328,7 +1328,7 @@ synonyms = ["modules", "workspace", "project", "component", "subsystem", "layer"
 label = "memory"
 synonyms = ["ram", "heap", "mem"]
 narrower = ["memory.alloc", "memory.buffer", "memory.pointer", "memory.leak", "memory.gc", "memory.copy",
-            "memory.arena", "memory.mmap", "memory.size", "memory.stack", "memory.align", "memory.intern",
+            "memory.arena", "memory.size", "memory.stack", "memory.align", "memory.intern",
             "memory.swap"]
 
 [memory.alloc]
@@ -1365,11 +1365,6 @@ label = "arena"
 synonyms = ["bump", "slab", "freelist", "pool"]
 shared = ["pool"]
 
-[memory.mmap]
-label = "pagefile"
-synonyms = ["mmap", "mapped", "page", "pages"]
-shared = ["mmap", "mapped", "page"]
-
 [memory.size]
 label = "size"
 synonyms = ["sizeof", "footprint", "capacity", "bytesize", "len", "length", "count"]
@@ -1390,7 +1385,7 @@ synonyms = ["interning", "interned", "symboltable", "atom"]
 
 [memory.swap]
 label = "swap"
-synonyms = ["swapping", "paging", "virtual", "commitcharge", "memcap"]
+synonyms = ["swapping", "paging", "virtual", "commitcharge", "memcap", "pagefile"]
 shared = ["paging"]
 
 # ---------------------------------------------------------------- audio
