@@ -9,8 +9,9 @@ One table per concept, its id the stable dotted path of the table header:
     narrower = []          # ids one level more specific; the only parent-to-child edge
     shared = []            # terms this concept also holds although another concept owns them
 
-A category is a top-level id. Every term (label or synonym) must be one search word as index_api.words makes it
-(the one tokenizer: lower case, stop words out, a plural `s` cut), so "roll back" or "new" is refused, not lost.
+A category is a top-level id. Terms (label and synonyms) are kept as written; each must normalize through
+index_api.words (the one tokenizer: lower case, stop words out, singular) to exactly one stable word, its search
+word, which the term lookup and expand use. So "roll back" or "new" is refused, not lost.
 Validation refuses, naming the ids: a duplicate table (the TOML error, naming the file), a table with no label or
 an unknown key, an id segment outside [a-z][a-z0-9_]*, a term held by two concepts unless every holder but one
 lists it in `shared`, a `shared` term no other concept holds, a narrower id that does not exist, a cycle, a concept
@@ -67,8 +68,9 @@ PRECEDENCE = tuple(Via)  # at equal weight the earlier way wins
 class Concept:
     id: str
     label: str
-    synonyms: tuple[str, ...]  # sorted, the label excluded
+    synonyms: tuple[str, ...]  # as written, sorted, the label excluded
     narrower: tuple[str, ...]  # sorted ids
+    words: tuple[str, ...]  # the terms' search words (index_api.words): the label's, then the rest sorted
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -78,7 +80,7 @@ class Concept:
 @dataclass(frozen=True)
 class Vocabulary:
     concepts: Mapping[str, Concept]
-    by_term: Mapping[str, tuple[str, ...]]  # term -> sorted ids of the concepts holding it
+    by_term: Mapping[str, tuple[str, ...]]  # search word -> sorted ids of the concepts holding it
     broader: Mapping[str, tuple[str, ...]]  # id -> sorted ids listing it as narrower
     hash: str
 
@@ -175,18 +177,19 @@ def _concepts(raws: Mapping[str, _Raw], problems: list[str]) -> tuple[dict[str, 
             problems.append(f"{cid}: no label")
             continue
         label = _word(cid, r.label, problems)
-        syns = {w for t in r.synonyms if (w := _word(cid, t, problems))}
+        found = [w for t in r.synonyms if (w := _word(cid, t, problems))]
         shared[cid] = {w for t in r.shared if (w := _word(cid, t, problems))}
         if label:
-            syns.discard(label)
-            concepts[cid] = Concept(cid, label, tuple(sorted(syns)), tuple(sorted(set(r.narrower))))
+            syns = tuple(sorted(set(r.synonyms) - {r.label}))
+            words = (label, *sorted(set(found) - {label}))
+            concepts[cid] = Concept(cid, r.label, syns, tuple(sorted(set(r.narrower))), words)
     return concepts, shared
 
 
 def _check_terms(concepts: Mapping[str, Concept], shared: Mapping[str, set[str]], problems: list[str]) -> dict:
     by_term: dict[str, list[str]] = {}
     for c in concepts.values():
-        for t in c.terms:
+        for t in c.words:
             by_term.setdefault(t, []).append(c.id)
     for t, ids in sorted(by_term.items()):
         owners = [cid for cid in ids if t not in shared.get(cid, ())]
@@ -194,7 +197,7 @@ def _check_terms(concepts: Mapping[str, Concept], shared: Mapping[str, set[str]]
             problems.append(f"term {t!r} is held by {', '.join(ids)}: every holder but one lists it in shared")
     for cid, terms in sorted(shared.items()):
         for t in sorted(terms):
-            if cid in concepts and (t not in concepts[cid].terms or len(by_term.get(t, ())) < 2):
+            if cid in concepts and (t not in concepts[cid].words or len(by_term.get(t, ())) < 2):
                 problems.append(f"{cid}: shared term {t!r} is not a term both it and another concept hold")
     return {t: tuple(sorted(ids)) for t, ids in by_term.items()}
 
@@ -233,7 +236,7 @@ def _check_graph(concepts: Mapping[str, Concept], problems: list[str]) -> dict[s
 
 
 def _digest(concepts: Mapping[str, Concept]) -> str:
-    rows = [[c.id, c.label, list(c.synonyms), list(c.narrower)] for _, c in sorted(concepts.items())]
+    rows = [[c.id, c.label, list(c.synonyms), list(c.narrower), list(c.words)] for _, c in sorted(concepts.items())]
     return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -296,11 +299,11 @@ def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
         if not ids:
             gaps.append(w)
         for cid in ids:
-            for t in v.concepts[cid].terms:
+            for t in v.concepts[cid].words:
                 put(t, Via.SYNONYM, cid)
             for way, others in ((Via.NARROWER, v.concepts[cid].narrower), (Via.BROADER, v.broader[cid])):
                 for o in others:
-                    for t in v.concepts[o].terms:
+                    for t in v.concepts[o].words:
                         put(t, way, o)
     return Expansion(MappingProxyType(hits), tuple(gaps))
 
@@ -311,7 +314,7 @@ def main(argv: list[str]) -> int:
     except VocabError as e:
         print(e)
         return 1
-    print(f"vocabulary ok: {len(v.categories)} categories, {len(v.concepts)} concepts, {len(v.by_term)} terms, "
+    print(f"vocabulary ok: {len(v.categories)} categories, {len(v.concepts)} concepts, {len(v.by_term)} search words, "
           f"hash {v.hash[:12]}")
     return 0
 

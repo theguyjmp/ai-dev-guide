@@ -14,6 +14,15 @@ the caller names, over a range's added lines, new file names and commit messages
 reads them (`ere`); a named list that is missing, blank or unreadable refuses; with no list named the verdict line says
 only the generic and credential shapes ran. A hit names shape, source and place, never the matched text.
 
+## A controlled vocabulary for synonym search, and words() keeps singulars whole, 2026-12-17
+vocab.py (function-tags TG3) is the one owner of search terms and query expansion. It reads vocabulary.toml (24
+categories, 337 concepts) plus a project's optional spec/vocabulary.toml, which may add but never rename. It refuses
+a term that is not one search word, a term two concepts hold unless shared, a missing narrower id, a cycle and a
+concept no category reaches. expand(words, vocabulary) reaches synonyms at 1.0, narrower at 0.7 and broader at 0.4,
+and returns unknown words as gaps. Terms are kept as written; index_api.words normalizes them for the lookup.
+index_api.singular is now the one plural rule: `calculus`, `analysis`, `axis` and `canvas` stay whole, `queries`
+meets `query`, `aliases` meets `alias`, and a cut never lands on a stop word (`refs` stays `refs`).
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the
@@ -752,7 +761,6 @@ plan-fix + integrator flow done by hand that day fixed 9 functions in ~6 min.
   in other files of its own module; the briefs say so, drive.py refuses any other change there before review
   (visibility_only on the `git diff -U0`) and the review checks it.
 - tests: test_harness_c4.py; the TestBudgets timeout test has an 18 s timeout and 30 s kill waits under load.
-
 
 ## Rust plan and land path, 2026-11-08
 - rust_src.py (new): a stdlib Rust lexer (comments dropped, literals as one token) with fn spans, #[test] flags,
