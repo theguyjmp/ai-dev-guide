@@ -243,6 +243,33 @@ class Fn:
         return self.deps if self.needs is None else self.needs
 
 
+# SEAM(TG13p): an entry becomes write_guard.RepoPath (`<repo>:<path>`, 8a) when TG13p lands; until then the
+# repo-relative path every write limit already holds.
+RowPath = str
+HANDOFF_FILE = "HANDOFF-build-{row}.md"  # a row's hand-back note at the repo root: lanegit `add` and `wip` take it
+
+
+@dataclass(frozen=True)
+class RowLimits:
+    """One row's limits for one job (8a, 8e): what its session may read, write, and edit only for visibility.
+    drive.row_limits is its one maker; limit_writes and `drive.py row-limits` (cloud's task publish and its
+    landing) both read it, so a local pass and a cloud session get the same limits."""
+    row: str
+    job: str
+    read: tuple[RowPath, ...]
+    allowed: tuple[RowPath, ...]
+    visibility: tuple[RowPath, ...]
+
+    def write_limits(self) -> dict:
+        """The three keys write_guard.py reads from the worktree's limits file (remote.set_limits)."""
+        return {"job": f"{self.job} {self.row}", "allowed": list(self.allowed), "visibility": list(self.visibility)}
+
+    def to_json(self) -> dict:
+        """`row-limits --json`: the read, allowed and visibility lists a task file's Read and Allowed lines carry."""
+        return {"row": self.row, "job": self.job, "read": list(self.read), "allowed": list(self.allowed),
+                "visibility": list(self.visibility)}
+
+
 @dataclass
 class Job:
     fn: str
@@ -913,11 +940,9 @@ class Driver(mainred.MainRed):
         return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
     # ---- setup ----
-    def load(self) -> None:
-        if not (self.scripts / "land.py").is_file():
-            raise DriveError(f"land.py not found in {self.scripts}")
-        for d in ("wt", "briefs", "reviews", "runs"):
-            (self.ov / d).mkdir(parents=True, exist_ok=True)
+    def read_plan(self) -> list[Fn]:
+        """The plan on main: its rows (deferred ones apart), their order and ARCHITECTURE.md. Writes nothing, so
+        `row-limits` reads a row's limits beside a running drive."""
         rel, arch = self.cfg["paths"]["functions"], self.cfg["paths"]["architecture"]
         text = self.read_main(rel)
         if text is None:
@@ -935,6 +960,15 @@ class Driver(mainred.MainRed):
         self.order = sorted(fns, key=phase_key)
         self.fns = {f.id: f for f in fns}
         self.arch = self.read_main(arch) or ""
+        return fns
+
+    def load(self) -> None:
+        if not (self.scripts / "land.py").is_file():
+            raise DriveError(f"land.py not found in {self.scripts}")
+        for d in ("wt", "briefs", "reviews", "runs"):
+            (self.ov / d).mkdir(parents=True, exist_ok=True)
+        fns = self.read_plan()
+        rel, arch = self.cfg["paths"]["functions"], self.cfg["paths"]["architecture"]
         self.on_main = set(git(self.repo, "ls-tree", "-r", "--name-only", self.main).splitlines())
         prot = {"tests/acceptance/", "overhaul.toml", rel, arch}
         prot |= {f"{Path(p).parent.as_posix()}/" for p in [rel, arch] + [anchors.test_file(a) for f in fns for a in f.acceptance]}
@@ -3713,13 +3747,22 @@ class Driver(mainred.MainRed):
         remote.lint_hook(wt, self.scripts / "lint_hook.py", self.scripts / "write_guard.py")
         return wt
 
-    def limit_writes(self, wt: Path, f: Fn, job: str) -> None:
-        """This pass's write limits for write_guard.py: f's claim and unit-test dirs, plus the files where only a
-        visibility edit is allowed (the rest of its module and the modules it depends on)."""
+    def packet_files(self, f: Fn) -> tuple[RowPath, ...]:
+        """The files f's work packet names, which its session may read (8a's read roots)."""
+        return ()  # SEAM(AT1): feasibility's frozen Packet's files; none until AT1 lands
+
+    def row_limits(self, f: Fn, job: str) -> RowLimits:
+        """f's limits for a job, the one owner of them: its packet files as read; its claim, unit-test dirs and
+        hand-back note as allowed; the rest of its module and the modules it depends on as visibility-only."""
         paths, tests = self.allowed_lists(f)
         own, deps = self.vis_lists(f, paths)
-        remote.set_limits(wt, {"job": f"{job} {f.id}", "allowed": [*paths, *tests],
-                               "visibility": list(dict.fromkeys(own + deps))})
+        return RowLimits(row=f.id, job=job, read=tuple(dict.fromkeys(self.packet_files(f))),
+                         allowed=tuple(dict.fromkeys([*paths, *tests, HANDOFF_FILE.format(row=f.id)])),
+                         visibility=tuple(dict.fromkeys(own + deps)))
+
+    def limit_writes(self, wt: Path, f: Fn, job: str) -> None:
+        """This pass's write limits for write_guard.py, from row_limits."""
+        remote.set_limits(wt, self.row_limits(f, job).write_limits())
 
 
     # ---- outcomes ----
@@ -4172,8 +4215,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="the owner's stop: kill the running supervise/drive and every builder it started, then exit")
     ap.add_argument("--keep-builders", action="store_true",
                     help="with --stop: leave detached builders running for the next drive to re-adopt (a restart)")
+    sub = ap.add_subparsers(dest="cmd")
+    lim = sub.add_parser("row-limits", help="print a row's read, allowed and visibility limits (read-only)")
+    lim.add_argument("row", help="the row id, as in spec/FUNCTIONS.md")
+    lim.add_argument("--job", default="build", help="the job the limits are for (default: build)")
+    lim.add_argument("--json", action="store_true", help="print them as one JSON object")
     args = ap.parse_args(argv)
     repo = Path(os.path.abspath(args.repo))
+    if args.cmd == "row-limits":
+        return main_row_limits(repo, args.row, args.job, args.json)
     if args.stop:
         print(f"drive: {stop(repo, args.keep_builders)}", flush=True)
         return 0
@@ -4215,6 +4265,27 @@ def main(argv: list[str] | None = None) -> int:
         if held == "taken":
             drivelock.release(repo)
     return 1
+
+
+def main_row_limits(repo: Path, row: str, job: str, as_json: bool) -> int:
+    """`drive.py row-limits <row>`: the row's limits from the plan on main, beside any running drive (no lock,
+    no state written). An unknown row is refused naming the plan file."""
+    try:
+        drv = Driver(repo, load_config(repo))
+        drv.read_plan()
+        drv.st = drv.disk_state()  # files_extra: the claim's growth since planning
+        if row not in drv.fns:
+            raise DriveError(f"{row} is not in {drv.cfg['paths']['functions']}")
+        limits = drv.row_limits(drv.fns[row], job)
+    except DriveError as e:
+        print(f"drive row-limits: error: {e}", flush=True)
+        return 1
+    if as_json:
+        print(json.dumps(limits.to_json()), flush=True)
+    else:
+        print(f"job: {limits.job} {limits.row}", *(f"{k}: {', '.join(v)}" for k, v in (
+            ("read", limits.read), ("allowed", limits.allowed), ("visibility", limits.visibility))), sep="\n")
+    return 0
 
 
 def stop(repo: Path, keep_builders: bool = False) -> str:

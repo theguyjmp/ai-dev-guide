@@ -4,6 +4,8 @@ Run from the scripts dir:  py -3 -m unittest
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -1762,3 +1764,62 @@ class TestDiskGuard(Toy):
         drv = self.driver(repo, dirs, 0.0)
         self.assertTrue(drv.disk_guard("cycle"))
         self.assertTrue(all(d.exists() for d in dirs))
+
+
+class TestRowLimits(Toy):
+    """TG15b: drive.row_limits is the one owner of a row's limits; limit_writes and `row-limits --json` read it."""
+    F1_ALLOWED = ("src/alpha/f1.py", "src/alpha/__init__.py", "src/alpha/grown.py", "tests/unit/",
+                  "HANDOFF-build-F1.md")
+
+    def repo(self) -> Path:
+        repo = self.make_repo(functions=FILES4.format(f4="src/alpha/"))
+        put(repo / ".overhaul" / "state.json", json.dumps({"functions": {"F1": {
+            "status": "planned", "attempts": 0, "files_extra": ["src/alpha/grown.py"]}}}))
+        self.repo_path = repo
+        return repo
+
+    def test_limit_writes_writes_the_same_three_keys_as_before(self):
+        repo = self.repo()
+        drv = drive.Driver(repo, drive.load_config(repo))
+        drv.load()
+        with mock.patch.object(remote, "set_limits") as set_limits:
+            drv.limit_writes(self.root, drv.fns["F1"], "conflict pass")
+        # replayed: the keys and values of before, the row's hand-back file the one new allowed entry
+        set_limits.assert_called_once_with(self.root, {"job": "conflict pass F1", "allowed": list(self.F1_ALLOWED),
+                                                       "visibility": ["src/alpha/"]})
+
+    def row_limits_cli(self, *args: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with mock.patch.object(drive.Driver, "packet_files", lambda _drv, f: (f"spec/packets/{f.id}.md",)), \
+                contextlib.redirect_stdout(out):
+            code = drive.main(["--repo", str(self.repo_path), "row-limits", *args])
+        return code, out.getvalue()
+
+    def test_row_limits_json_holds_read_allowed_and_visibility(self):
+        self.repo()
+        code, out = self.row_limits_cli("F1", "--json")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out), {"row": "F1", "job": "build", "read": ["spec/packets/F1.md"],
+                                           "allowed": list(self.F1_ALLOWED), "visibility": ["src/alpha/"]})
+        self.assertFalse((self.repo_path / ".overhaul" / "wt").exists())  # read-only: no drive setup ran
+
+    def test_row_limits_names_its_job_and_prints_lines_without_json(self):
+        self.repo()
+        code, out = self.row_limits_cli("F1", "--job", "fix")
+        self.assertEqual(code, 0, out)
+        self.assertIn("job: fix F1", out)
+        self.assertIn("read: spec/packets/F1.md", out)
+        self.assertIn("allowed: " + ", ".join(self.F1_ALLOWED), out)
+
+    def test_row_limits_refuses_an_unknown_or_missing_row(self):
+        self.repo()
+        for args in (("F9", "--json"), ("../F1", "--json")):
+            code, out = self.row_limits_cli(*args)
+            self.assertEqual(code, 1, args)
+            self.assertIn(f"drive row-limits: error: {args[0]} is not in spec/FUNCTIONS.md", out)
+            self.assertNotIn("{", out)
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as no_row, contextlib.redirect_stderr(err):
+            self.row_limits_cli("--json")  # argparse refuses a missing row before any read
+        self.assertEqual(no_row.exception.code, 2)
+        self.assertIn("required: row", err.getvalue())
