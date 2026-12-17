@@ -163,6 +163,15 @@ class Rules(Tree):
         self.assertEqual(got.rows["G1"], Pick.DIRECT)
         self.assertNotIn("tests/acceptance/test_g1.py", got.nodes)
 
+    def test_a_row_whose_files_cell_names_a_changed_path_runs(self):  # fleet-train's owner_tests rule (M5c)
+        lines = ["| id | module | acceptance | status | files |", "|---|---|---|---|---|"]
+        lines += [f"| {i} | {m} | {a} | {s} | {'src/alpha/a.py; x' if i == 'G1' else '-'} |" for i, m, a, s in ROWS]
+        text = "\n".join(lines) + "\n"
+        got = self.change({"spec/FUNCTIONS.md": text, "src/alpha/a.py": "A = 2\n"})
+        self.assertEqual(got.rows.get("G1"), Pick.FILES)
+        self.assertEqual(got.nodes.get("tests/acceptance/test_g1.py::test_g1"), Pick.FILES)
+        self.assertNotIn("P1", got.rows)
+
     def test_held_rows_run_only_when_passed(self):
         got = self.change({"src/gamma/g.py": "G = 2\n"}, held=("H1",))
         self.assertEqual(got.rows["H1"], Pick.HELD)
@@ -236,6 +245,16 @@ class Settings(Tree):
         self.assertEqual(got.nodes.get("tests/acceptance/test_pin.py"), Pick.PIN)
         self.assertEqual(got.nodes.get("tests/acceptance/test_dirpin.py"), Pick.PIN)
         self.assertNotIn("tests/acceptance/test_a1.py", got.nodes)
+
+    def test_pin_suffixes_admit_a_quoting_file_of_no_test_kind(self):
+        js = {"tests/acceptance/pin.test.js": 'const SRC = "src/gamma/g.py";\n', "src/gamma/g.py": "G = 2\n"}
+        s = affected.Settings(pin_dirs=("tests/acceptance",), pin_roots=("src",), pin_suffixes=(".js",))
+        self.assertEqual(self.change(js, settings=s).nodes.get("tests/acceptance/pin.test.js"), Pick.PIN)
+
+    def test_without_pin_suffixes_a_file_of_no_test_kind_is_no_pin(self):
+        js = {"tests/acceptance/pin.test.js": 'const SRC = "src/gamma/g.py";\n', "src/gamma/g.py": "G = 2\n"}
+        s = affected.Settings(pin_dirs=("tests/acceptance",), pin_roots=("src",))
+        self.assertNotIn("tests/acceptance/pin.test.js", self.change(js, settings=s).nodes)
 
     def test_no_pin_dirs_no_pins(self):
         got = self.change({"src/gamma/g.py": "G = 2\n"})

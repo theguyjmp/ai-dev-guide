@@ -64,13 +64,18 @@ with tempfile.TemporaryDirectory() as d:
     g(repo, "checkout", "-q", "-b", "lane")
     g(repo, "mv", "crates/geo/src/old.rs", "crates/geo/src/new.rs")
     commit(repo, {"crates/geo/src/lib.rs": "l2"})
-    files = f.changed(repo, "main")
+    files = [c.path for c in f.affected.changed(repo, "main", "HEAD", f.anchors.Tree(repo, "HEAD"))]
     check("changed files include a moved file's old path", "crates/geo/src/old.rs" in files and "crates/geo/src/new.rs" in files, files)
-    pins = f.pinned_tests(repo, files)
+    sel = f.selection(repo, "main")
+    pins = list(sel.tests)
     check("pins: the moved file's path pin and both source scans of the touched crate, nothing else",
           pins == ["tests/acceptance/moved_pin.rs", "tests/acceptance/scan_crate.rs", "tests/acceptance/scan_dir.rs"], pins)
+    check("no ARCHITECTURE: every path is outside every module, so the scope is the whole workspace", sel.pkgs is None, sel)
+    arch = f.archmap.read("## Module geo\nPaths: crates/geo/\n\n## Module app\nPaths: src/, tests/acceptance/\n\n"
+                          "## Module text\nPaths: spec/\n\n## Module any\nPaths: crates/*/src/\n")
     check("crates scope: one -p per touched crate, the root package for src/ and tests/",
-          f.scope_pkgs(["crates/geo/src/a.rs", "tests/acceptance/x.rs", "spec/FUNCTIONS.md"]) == "-p app -p app-geo")
+          f.packages({"geo", "app", "text"}, arch) == "-p app -p app-geo", f.packages({"geo", "app", "text"}, arch))
+    check("crates scope: a module path naming no one crate scopes the whole workspace", f.packages({"any"}, arch) is None)
 
     # ---- the push's size and rule limits, judged by main's own
     check("limits: no limits file, nothing judged", f.limits_problems(repo, "main") == "")

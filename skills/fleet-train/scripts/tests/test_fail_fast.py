@@ -249,8 +249,8 @@ def test_pick_accept():
         ran.append(tests)
         return {"fails": [t for t in tests if "p1" in t], "log": "p1 failed", "send_secs": 1}
     v = h.pick_accept_check(x, main, run=run)
-    check("accept: the owner tier is the changed file's proven owner only (never a planned row's test)",
-          ran == [["tests/p1.rs::t"]], ran)
+    check("accept: the changed file's proven owner runs, never a planned row's test (affected's superset, M5c)",
+          len(ran) == 1 and "tests/p1.rs::t" in ran[0] and "tests/x.rs::t" not in ran[0], ran)
     check("accept: red on the desk", v and not v["ok"] and v["fails"] == ["tests/p1.rs::t"], v)
     h.save(h.PICK_ACCEPT, {x["sha"]: v})
     check("accept: with the switch off no verdict rejects", h.pick_accept_red(x["sha"], main) == "")
