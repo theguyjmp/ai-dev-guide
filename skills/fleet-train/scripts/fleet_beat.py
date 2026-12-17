@@ -24,9 +24,7 @@ def run(cmd, timeout=120, **kw):
 cs = beat_alarms.cloud_status(run)
 ev = h.read_events()
 now = time.time()
-landed1 = sum(len(e.get("rows", [])) for e in ev if e.get("event") == "land" and now - e.get("ts", 0) < 3600)
 plans = run(["git", "ls-remote", "origin", "refs/heads/plan/cloud-*"], cwd=str(h.REPO)).stdout.count("\n")
-landed2 = sum(len(e.get("rows", [])) for e in ev if e.get("event") == "land" and now - e.get("ts", 0) < 7200)
 queue = h.load("queue.json", [])
 alarms = []
 lg = h.ST / "last-gate.txt"
@@ -37,26 +35,22 @@ try:
 except Exception:
     base = []
 if base:
-    alarms.append(f"MAIN-RED {len(base)} unit tests red on main (unit-baseline.json): brief a fix agent (clean-start/clean-submit)")
+    alarms.append(f"MAIN-RED {len(base)} unit tests red on main (unit-baseline.json): brief a fix agent (clean-start, push.sh)")
 alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
 _tev = h.ST / "trunk-events.jsonl"  # trunk.py's push and verified events (merge-first projects)
-if _tev.exists():
-    alarms += beat_alarms.scaling([json.loads(x) for x in _tev.read_text(encoding="utf-8").splitlines() if x.strip()],
-                                  int(cs.get("claimed", 0) or 0), now)
+tev = [json.loads(x) for x in _tev.read_text(encoding="utf-8").splitlines() if x.strip()] if _tev.exists() else []
+# landed = pushes the verifier moved `verified` over (trunk.py's verified event)
+landed1 = sum(e.get("pushes", 0) for e in tev if e.get("event") == "verified" and now - e.get("t", 0) < 3600)
+if tev:
+    alarms += beat_alarms.scaling(tev, int(cs.get("claimed", 0) or 0), now)
 try:  # open fix requests nobody works on
     import alarm_handlers
     alarms += beat_alarms.open_requests(h, time.time(), lambda rel: alarm_handlers.request_lane(h, rel))
 except (OSError, ValueError, RuntimeError) as e:  # a broken check is an alarm
     alarms.append(f"REQUEST-ERROR {type(e).__name__}: {str(e)[:120]}")
-rj = [e for e in ev if e.get("event") == "reject" and now - e["ts"] < 7200]
-if len(rj) >= 6 and len(rj) > 2 * landed2:
-    alarms.append(f"REJECTS {len(rj)} rejects vs {landed2} landed in 2h: read the reasons, fix the shared cause")
-count = {}
-for e in ev:
-    if e.get("event") == "reject":
-        count[e["row"]] = count.get(e["row"], 0) + 1
-loopers = [r for r, n in count.items() if n >= 4 and r in {q["row"] for q in queue}]
+# state/rejects.json: every give-back of a row (harness.py release)
+loopers = [r for r, rs in h.load("rejects.json", {}).items() if len(rs) >= 4 and r in {q["row"] for q in queue}]
 if loopers:
     alarms.append(f"REWORK rows rejected 4+ times still queued: {loopers[:5]} (needs a ruling, not another pass)")
 # 2026-11-13: builders ran 2 min and quit with NO ROW for hours: 4 assignable rows, the rest waiting on 106 queued
@@ -70,16 +64,6 @@ if stale:
     alarms.append(f"STALE-CLAIMS {stale[:6]} held over 3h: release them")
 if queue and now - min(q["ts"] for q in queue) > 4 * 3600:
     alarms.append(f"OLD-QUEUE oldest queued row waited {round((now - min(q['ts'] for q in queue)) / 3600, 1)} h")
-# a stacked row held at pick (harness.carried_rows) whose carried row is neither queued, absorbed by a queued
-# integration row (harness.lands_rows) nor claimed waits forever: name each one and what it waits for
-_live = h.landing_ids(queue) | {c["row"] for c in h.load("claims.json", {}).values()}
-_orph = {r: [d for d in ds if d not in _live] for r, ds in h.load("pick-held.json", {}).items() if set(ds) - _live}
-if _orph:
-    alarms.append(f"STACK-ORPHAN {len(_orph)} queued rows carry commits of rows neither queued, absorbed nor claimed: "
-                  + "; ".join(f"{r} needs {m}" for r, m in sorted(_orph.items())[:10])
-                  + (f"; +{len(_orph) - 10} more" if len(_orph) > 10 else "")
-                  + ": rebase each onto main without them, requeue the carried rows, or, for an integration row that "
-                  "absorbs them on purpose, clean-submit --absorbs")
 free = shutil.disk_usage(h.ST).free / 1e9
 if free < 60:
     alarms.append(f"DISK {round(free)} GB free: clear old target dirs and stale worktrees")
