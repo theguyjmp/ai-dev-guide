@@ -54,6 +54,7 @@ from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import affected  # noqa: E402  beside this script: the one affected-test selector (footprints)
 import anchors  # noqa: E402  beside this script: the one split of a test item
 import archmap  # noqa: E402  beside this script: the one ARCHITECTURE reader
 import codewatch  # noqa: E402  beside this script: the code this drive loaded, recorded in its drive lock
@@ -219,6 +220,10 @@ ARCH_FID, SWEEP_FID, SWEEP_VERIFY = "arch-audit", "arch-sweep", "arch-verify"
 
 class DriveError(Exception):
     """A config, setup or git failure: drive exits 1."""
+
+
+# A footprint selection that cannot be made: a row missing at the branch head, a FUNCTIONS problem or a git failure.
+SELECT_ERRORS = (affected.AffectedError, anchors.AnchorsGitError, fntable.FnTableError, DriveError)
 
 
 @dataclass
@@ -687,6 +692,7 @@ def load_config(repo: Path) -> dict:
     cfg["acceptance"] = land_mod.acceptance_template(raw_cmds)
     cfg["extra"] = [(n, land_mod.fill(c)) for n, c in land_mod.extra_cmds(raw_cmds)]
     cfg["tiers"] = land_mod.tier_globs(raw)  # [tiers]: proven tests that rerun only inside a footprint, as at land
+    cfg["affected"] = affected.Settings.from_conf(raw)  # what a footprint selects, as land and plan_land select
     cfg["plan"] = raw.get("plan") if isinstance(raw.get("plan"), dict) else {}  # plan_validate's keys, read-only
     cfg["periodic"] = periodic.config(raw)  # [gates.periodic]: slow gates on main in the background (X2, X13)
     return cfg
@@ -726,6 +732,8 @@ class Driver(mainred.MainRed):
         self.fix_retries = max(0, int(lim.get("fix_retries", FIX_RETRIES)))
         self.verify_model = str(har.get("verify_model") or self.review_model)  # a cheap model is fine
         self.verify_meta: dict[str, dict] = {}  # fid -> the findings a verifier is checking, and their context
+        self.selections: dict[tuple[str, str, str], affected.Affected] = {}  # (fid, base, head) -> branch_selection
+        self.select_errors: dict[str, str] = {}  # fid -> the last branch_selection error land_footprint logged
         self.polish_queue: list[tuple[str, list[dict]]] = []  # (module, issues) fix passes waiting for a slot
         self.polish_lands: list[str] = []
         self.polish_meta: dict[str, tuple[str, str]] = {}  # fix fid -> (module(s), issues text)
@@ -1631,36 +1639,42 @@ class Driver(mainred.MainRed):
         lines += [f"- {name}: `{cmd}`" for name, cmd in self.cfg.get("extra", [])]
         return "\n".join(lines) or "(overhaul.toml has no [commands])"
 
-    def proven_ids(self) -> set[str]:
-        recs = (getattr(self, "st", None) or {}).get("functions", {})
-        return {r for r, g in self.fns.items() if g.status == "proven" or recs.get(r, {}).get("status") == "proven"}
+    def planned_selection(self, f: Fn) -> affected.Affected:
+        """What a change to f's allowed paths can break, read on main: its build brief's footprint."""
+        return affected.affected(self.repo, self.main, self.main, [f.id], self.cfg["affected"],
+                                 paths=self.allowed_lists(f)[0])
 
-    def proven_footprint(self, fid: str, touched: list[str]) -> list[tuple[str, str]]:
-        """[(row id, test id)]: the proven acceptance tests a change to `touched` (paths or path patterns) can
-        break, picked as land.py picks a regate's (land.footprint_rows over footprint_modules: fid's module and the
-        modules whose Paths hold a touched path): rows of those modules, of every module depending on one, and of modules
-        ARCHITECTURE.md does not list. A [tiers] test is in only when its row's module is touched itself, as land
-        runs it. fid's own tests are left out: the build runs those anyway."""
-        f = self.fns[fid]
-        mods = self.footprint_modules(fid, touched)
-        proven = self.proven_ids()
-        rows = {r: {"status": "proven" if r in proven else "", "module": g.module} for r, g in self.fns.items()}
-        ids, own, tiers, out = land_mod.footprint_rows(self.arch, rows, mods, fid), set(f.acceptance), \
-            self.cfg.get("tiers", []), {}
-        for g in self.order:
-            for node in g.acceptance if g.id in ids else ():
-                if node not in own and node not in out and (g.module in mods or not land_mod.under(anchors.test_file(node),
-                                                                                                  tiers)):
-                    out[node] = g.id
-        return [(rid, node) for node, rid in out.items()]
+    def branch_selection(self, fid: str) -> affected.Affected:
+        """What fid's branch can break: affected over what it changes itself (span()), read at its head, which has
+        main merged before review and land. Kept per (base, head) commit pair: pump_land asks on every pass."""
+        span = self.span(f"fn/{fid}")
+        base, head = span if len(span) == 2 else (self.main, f"fn/{fid}")
+        base = git(self.repo, "merge-base", base, head).strip()
+        key = (fid, base, git(self.repo, "rev-parse", head).strip())
+        if key not in self.selections:
+            self.selections[key] = affected.affected(self.repo, base, key[2], [fid], self.cfg["affected"])
+        return self.selections[key]
+
+    def footprint_pairs(self, fid: str, sel: affected.Affected) -> list[tuple[str, str]]:
+        """[(row id, test id)] of sel's tests, fid's own left out (the build runs those anyway). A test is named
+        by the first selected row in plan order whose acceptance holds it, else by the rule that picked it."""
+        rows = [g for g in self.order if g.id in sel.rows and sel.rows[g.id] is not affected.Pick.OWN]
+        owner, own = {n: g.id for g in reversed(rows) for n in g.acceptance}, set(self.fns[fid].acceptance)
+        # a node's pick follows plan order, so an own test another row shares may carry that row's pick
+        return [(owner.get(n, f"({why})"), n) for n, why in sel.nodes.items()
+                if why is not affected.Pick.OWN and n not in own]
 
     def footprint_text(self, f: Fn) -> str:
-        """The build brief's footprint section: the batched commands of proven_footprint() over the allowed paths."""
+        """The build brief's footprint section: the batched commands of planned_selection()'s tests."""
         tmpl = self.cfg.get("acceptance") or self.cfg["commands"].get("acceptance")
-        pairs = self.proven_footprint(f.id, self.allowed_lists(f)[0]) if tmpl else []
+        try:
+            pairs = self.footprint_pairs(f.id, self.planned_selection(f)) if tmpl else []
+        except SELECT_ERRORS as e:
+            self.log(f.id, "footprint_error", str(e))
+            return f"Not computed ({e}): land runs the footprint of your branch."
         if not pairs:
             return "None yet: no proven row's acceptance test is in this function's footprint."
-        rows = ", ".join(dict.fromkeys(r for r, _ in pairs))
+        rows = ", ".join(dict.fromkeys(r for r, _ in pairs if r in self.fns))
         return f"{len(pairs)} tests of proven rows {rows}:\n\n" + "\n".join(
             f"- `{cmd}`" for _, cmd in land_mod.batch_cmds(tmpl, [n for _, n in pairs]))
 
@@ -1737,7 +1751,7 @@ class Driver(mainred.MainRed):
         return "\n".join(lines)
 
     def footprint_problem(self, wt: Path, fid: str) -> str:
-        """The proven tests in the branch's real footprint (proven_footprint() over its changed files), run before
+        """The proven tests in the branch's real footprint (branch_selection()), run before
         review in the worktree on fid's slot, batched as land runs them: a regression costs a retry with the test
         named, not a review and a land slot. A failed [tiers] test reruns alone like at land; a test that also fails on
         clean main is land's main-flake case and does not fail the attempt; a timeout is left to land. ''
@@ -1745,8 +1759,11 @@ class Driver(mainred.MainRed):
         tmpl = self.cfg.get("acceptance") or self.cfg["commands"].get("acceptance")
         if fid not in self.fns or not tmpl or not self.cfg["harness"].get("pre_review_footprint", True):
             return ""
-        changed = [p for p in git(self.repo, "diff", "--name-only", *self.span(f"fn/{fid}")).splitlines() if p]
-        pairs = self.proven_footprint(fid, changed)
+        try:
+            pairs = self.footprint_pairs(fid, self.branch_selection(fid))
+        except SELECT_ERRORS as e:
+            self.log(fid, "footprint_error", str(e))  # a plan or git error, not the builder's: land fails on it too
+            return ""
         if not pairs:
             return ""
         owner = {n: r for r, n in pairs}
@@ -2551,17 +2568,18 @@ class Driver(mainred.MainRed):
         changed = run(["git", "diff", "--name-only", *self.span(f"fn/{fid}")], self.repo).stdout.split()
         return [*self.claims(self.fns[fid]), *changed]
 
-    def footprint_modules(self, fid: str, files: list[str]) -> set[str]:
-        """The land's modules: the function's own plus every module whose ARCHITECTURE Paths hold one of files."""
-        mods = {self.fns[fid].module} if fid in self.fns else set()
-        for m in dict.fromkeys(f.module for f in self.order):
-            if m not in mods and paths_overlap(files, list(archmap.read(self.arch).module(m).paths)):
-                mods.add(m)
-        return mods - {""}
-
     def land_footprint(self, fid: str) -> tuple[list[str], set[str]]:
-        files = self.footprint(fid)
-        return files, self.footprint_modules(fid, files)
+        """(files, modules) a land can collide on: footprint()'s files and branch_selection()'s modules; every
+        module, the plan's too, when the selection is full or fails (such a land waits for the others)."""
+        files, every = self.footprint(fid), {g.module for g in self.order} - {""}
+        try:
+            sel = self.branch_selection(fid)
+        except SELECT_ERRORS as e:
+            if self.select_errors.get(fid) != str(e):  # pump_land asks on every pass: logged once per error
+                self.select_errors[fid] = str(e)
+                self.log(fid, "footprint_error", str(e))
+            return files, set(archmap.read(self.arch).modules) | every
+        return files, set(sel.modules) | (every if sel.full else set())
 
     def pump_land(self) -> bool:
         """Start the next land (land.py --parallel): it gates on main outside the lock in its own worktree and

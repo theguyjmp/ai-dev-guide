@@ -221,12 +221,15 @@ def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:
 
 
 def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings,
-             held: Iterable[str] = ()) -> Affected:
+             held: Iterable[str] = (), paths: Sequence[str] | None = None) -> Affected:
     """What base..head in the repo `tree` can break, read at head (rows, ARCHITECTURE, test files) with base's
     FUNCTIONS for `newly`. `rows`: the subject's own rows (a landing's members); `held`: the held rows the caller
-    found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError."""
+    found ready. `paths`, when given, is a planned change (files, dirs or globs, as a build brief's allowed paths)
+    taking the place of base..head's changed paths. A git failure raises anchors.AnchorsGitError, a FUNCTIONS
+    problem fntable.FnTableError."""
     at, was = anchors.Tree(tree, head), anchors.Tree(tree, base)
-    changes = changed(tree, base, head, at)
+    changes = (changed(tree, base, head, at) if paths is None
+               else [Changed(p, p in at.files) for p in dict.fromkeys(paths)])
     paths = [c.path for c in changes]
     full_why = []
     if settings.full_on_public_api and paths:

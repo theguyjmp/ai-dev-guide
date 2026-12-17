@@ -859,7 +859,7 @@ def regate_rows(repo, old, new, fpath, apath, rows_now, fid):
 def footprint_rows(arch, rows, mods, fid=""):
     """The proven rows (fid aside) a change to modules `mods` can break: rows of those modules or of a module
     depending on one (ARCHITECTURE.md `Depends on:`), and every row whose module it does not list. regate_rows and
-    drive.py pick a footprint this way."""
+    plan_land pick a footprint this way (M5e, M5f move them onto affected)."""
     listed, affected = archmap.read(arch).modules, dependents(arch, mods)
     return {r for r, row in rows.items() if row["status"] == "proven" and r != fid
             and (row.get("module", "") in affected or row.get("module", "") not in listed)}

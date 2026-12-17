@@ -249,16 +249,28 @@ class DriveThroughputTest(Toy):
         self.assertIn("--parallel", argv)
         self.assertNotIn("--stack", argv)
 
+    @staticmethod
+    def branch(repo, fid: str, path: str) -> None:
+        """fn/<fid> off main changing `path` (M5g: a land's modules come from affected over its branch)."""
+        git(repo, "checkout", "-q", "-b", f"fn/{fid}", "main")
+        write(repo, {path: "x = 1\n"})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"{fid}: build")
+        git(repo, "checkout", "-q", "main")
+
     def test_one_module_is_one_footprint_even_with_disjoint_files(self):
         drv = drive.Driver(self.make_repo(functions=FILES4.format(f4="src/alpha/f4.py")),
                            drive.load_config(self.root / "repo"))
         drv.load()
-        self.assertEqual(drv.footprint_modules("F1", ["src/alpha/f1.py"]), {"alpha"})
-        self.assertEqual(drv.footprint_modules("F3", ["src/alpha/f3.py"]), {"alpha"})  # disjoint files, one module
+        self.branch(drv.repo, "F1", "src/alpha/f1.py")
+        self.branch(drv.repo, "F3", "src/alpha/f3.py")
+        self.assertEqual(drv.land_footprint("F1")[1], {"alpha"})
+        self.assertEqual(drv.land_footprint("F3")[1], {"alpha"})  # disjoint files, one module
         repo = self.make_repo()  # F1 alpha, F2 beta
         drv = drive.Driver(repo, drive.load_config(repo))
         drv.load()
-        self.assertEqual(drv.footprint_modules("F1", ["src/beta/x.py"]), {"alpha", "beta"})
+        self.branch(repo, "F1", "src/beta/x.py")
+        self.assertEqual(drv.land_footprint("F1")[1], {"alpha", "beta"})
         self.assertFalse(drive.paths_overlap(["src/alpha/f1.py"], ["src/alpha/f3.py"]))  # only the module joins them
 
     def test_first_land_timeout_is_requeued_uncharged(self):
