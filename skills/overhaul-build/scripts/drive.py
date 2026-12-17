@@ -4057,7 +4057,7 @@ class Driver(mainred.MainRed):
         try:
             # --no-lint: the whole-tree clippy timed out at 300 s under build load and refused phases 11-12 (pilot
             # 2026-11-10 08:16, 08:33); lint gates every land and every plan land already
-            r = run([sys.executable, str(pv), "--repo", where, "--no-lint"], self.repo, timeout=300)
+            r = run([sys.executable, str(pv), "--repo", where, "--no-lint", "--base", self.main], self.repo, timeout=300)
         except subprocess.TimeoutExpired:
             return "plan_validate timed out after 300s"
         line = next((ln.strip() for ln in r.stdout.splitlines() if ln.startswith("PLAN ")), "")

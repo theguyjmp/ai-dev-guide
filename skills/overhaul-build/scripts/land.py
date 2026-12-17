@@ -61,7 +61,7 @@ import sys
 import threading
 import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import PurePosixPath
 
@@ -456,9 +456,11 @@ class RowState:
 
 @dataclass(frozen=True)
 class RowLanding:
-    """One row's landing: the judge's verdict and whether its proof tests ran and passed, by id."""
+    """One row's landing: the judge's verdict, whether its proof tests ran and passed, by id, and the stub markers
+    keyed to it in the landed tree (`path:line`, write_proven attaches them: parallel-build term 1, PB12)."""
     call: anchors.JudgeCall
     ran: anchors.RanCall
+    marks: tuple[str, ...] = ()
 
     @property
     def row(self) -> str:
@@ -466,15 +468,16 @@ class RowLanding:
 
     @property
     def state(self) -> RowState:
-        """The one rule (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is proven;
-        NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held INPUTS; UNCHANGED but not PASSED is held NO_VERDICT."""
+        """The one rule (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is proven, or
+        held STUB while markers keyed to the row remain (N48); NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held
+        INPUTS; UNCHANGED but not PASSED is held NO_VERDICT."""
         verdict = self.call.verdict
         if verdict is anchors.Judge.NO_PROOF_TEST:
             return RowState(PLANNED)
         if verdict in (anchors.Judge.INPUT_CHANGE, anchors.Judge.UNKNOWN):
             return RowState(HELD, anchors.HeldWhy.INPUTS, tuple(sorted(self.call.inputs)))
         if self.ran.verdict is anchors.Ran.PASSED:
-            return RowState(PROVEN)
+            return RowState(HELD, anchors.HeldWhy.STUB, self.marks) if self.marks else RowState(PROVEN)
         return RowState(HELD, anchors.HeldWhy.NO_VERDICT,
                         tuple(f"{i}: {why.value if why else 'fail'}" for i, why in self.ran.ids))
 
@@ -590,27 +593,37 @@ def refuse_red(proof, results, own=""):
                            f"regression: held {rid} {bad[0]} fails")
 
 
-def stub_gate(repo, wt, base, rows, own, landed, touched) -> None:
-    """Parallel-build term 1 (PB12) on the tree checked out in wt, before any outcome: a row of `own` is refused while
-    any file of the tree holds a stub marker keyed to it (rust_tests.stub_rows, the lister's one pass), and a change
-    that adds a marker keyed to a `landed` row (proven, held or stacked) is refused as a regression, never a demotion.
-    Added: more of that row's markers in the changed Rust files `touched` than they hold at `base`, so a marker a
-    table carries from before the term refuses no landing (PB18's settle demotes its row). LandFail = refused."""
+def marker_names(markers) -> tuple[str, ...]:
+    """`path:line` of each stub marker, an unkeyed one told how to key it: the names a refusal and HeldWhy.STUB give."""
+    return tuple(f"{m.path}:{m.line}" + ("" if m.row else " (unkeyed: lead its message with its row id)")
+                 for m in markers)
+
+
+def stub_refusal(rid, names) -> LandFail:
+    return LandFail(f"{rid} still holds stub markers: " + ", ".join(names[:5]))
+
+
+def stub_gate(repo, wt, base, rows, own, touched) -> None:
+    """Parallel-build term 1 (PB12) on the tree checked out in wt, before the gates: the row of `own` (the landing's
+    builder; none for a polish) is refused while any file of the tree holds a stub marker keyed to it, whatever its
+    outcome would be (it never lands, RULES 15), and a change that adds a marker keyed to a proven row is refused as a
+    regression, never a demotion (a held row is no regression, N48). Added: more of that row's markers in the changed
+    Rust files `touched` than they hold at `base`, so a marker a table carries from before the term refuses no landing
+    (PB18's settle demotes its row). write_proven holds the term for every row a landing would prove. LandFail."""
     owners = {r: row["files"] for r, row in rows.items()}
     now = rust_tests.stub_rows(wt, owners)
     for rid in own:
         if ms := now.get(rid):
-            raise LandFail(f"{rid} still holds stub markers: " + ", ".join(
-                f"{m.path}:{m.line}" + ("" if m.row else " (unkeyed: lead its message with its row id)") for m in ms[:5]))
+            raise stub_refusal(rid, marker_names(ms))
     rs = sorted({f for f in touched if f.endswith(".rs")})
     try:
         was = rust_tests.keyed_rows(((f, t) for f in rs if (t := anchors.show_at(repo, base, f)) is not None), owners)
     except anchors.AnchorsGitError as e:
         raise LandFail(f"stub markers at {base[:12]} unreadable: {e}") from e
-    for rid in sorted(set(landed) - set(own)):
+    for rid in sorted(r for r, row in rows.items() if row["status"] == PROVEN and r not in own):
         ms = [m for m in now.get(rid, ()) if m.path in rs]
         if len(ms) > len(was.get(rid, ())):
-            raise LandFail(f"regression: adds a stub marker keyed to landed {rid}: "
+            raise LandFail(f"regression: adds a stub marker keyed to proven {rid}: "
                            + ", ".join(f"{m.path}:{m.line}" for m in ms[:5]))
 
 
@@ -628,18 +641,30 @@ def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
     return head + (f"; proven {' '.join(others)}" if others else "")
 
 
-def write_proven(wt, fpath, rows: tuple[RowLanding, ...]) -> list[str]:
-    """The proven cells of a landing, written in the land commit's tree: one per row whose state is PROVEN."""
-    proven = [r.row for r in rows if r.state.status == PROVEN]
+def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> tuple[RowLanding, ...]:
+    """The one proven writer: a landing's proven cells, written in the land commit's tree, one per row whose state is
+    PROVEN once the stub markers keyed to it in that tree are attached (parallel-build term 1, PB12: rust_tests.
+    stub_rows, the lister's one pass). A row they keep from proven, whatever its prior state, refuses a landing or a
+    polish (LandFail, to its builder); with `hold_marked` (--reprove) it stays held STUB and the rest prove (N48).
+    Returns the rows as landed: the outcome's, so state.json and the subject agree with the cells."""
     fp = os.path.join(wt, fpath)
     with open(fp, encoding="utf-8", newline="") as f:
         text = f.read()
-    for rid in proven:
+    marks = rust_tests.stub_rows(wt, {r: row["files"] for r, row in parse_functions(text).items()})
+    rows = tuple(replace(r, marks=marker_names(marks.get(r.row, ()))) for r in rows)
+    stuck = [r for r in rows if r.state.held_why is anchors.HeldWhy.STUB]
+    if stuck and not hold_marked:
+        raise stub_refusal(stuck[0].row, stuck[0].state.names)
+    for rid in proven_ids(rows):
         text = set_status(text, parse_functions(text)[rid], PROVEN)
     with open(fp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     git(wt, "add", "--", fpath)
-    return proven
+    return rows
+
+
+def proven_ids(rows: tuple[RowLanding, ...]) -> list[str]:
+    return [r.row for r in rows if r.state.status == PROVEN]
 
 
 def proven_cells(wt, fpath) -> int:
@@ -1217,9 +1242,8 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
     then every proven row (and every stacked row in `extra`) still passes. With `only` (a re-gate after main
     moved) just those proven rows rerun, with `near_add` modules added to the [tiers] footprint."""
     wt, out_path, commands, fid = ctx["wt"], ctx["out_path"], ctx["commands"], ctx["fid"]
-    landed = {rid for rid, row in rows.items() if row["status"] == PROVEN} | set(extra) | set(ctx["held"])
     base = ctx.get("main_now") or ctx["main_sha"]  # main_now: the main a regate merged
-    stub_gate(ctx["repo"], wt, base, rows, [fid], landed, ctx["touched"])
+    stub_gate(ctx["repo"], wt, base, rows, [fid], ctx["touched"])
     for name, cmd in gate_cmds(commands):
         cmd = fill(cmd)
         code, tail = run(cmd, wt, out_path, timeout)
@@ -1461,8 +1485,8 @@ def commit_land(repo, ctx, main, timeout):
 
     # The land commit: the outcome's proven cells (none for a held row), then main and the branch fast-forward to it
     main_sha, fn_sha = ctx["main_sha"], ctx["fn_sha"]
-    rows = landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)], ctx["proof"], ctx["bar"], ctx["results"])
-    write_proven(wt, fpath, rows)
+    rows = write_proven(wt, fpath, landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)], ctx["proof"],
+                                               ctx["bar"], ctx["results"]))
     stage_index(wt, ctx.get("apath", "spec/ARCHITECTURE.md"))
     git(wt, "commit", "-q", "--allow-empty", "-m", landing_subject(fid, rows))
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
@@ -1559,11 +1583,10 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     if merged.returncode != 0:
         git(wt, "merge", "--abort", check=False)
         raise LandFail(f"merge conflict merging {main} into {branch}")
-    landed = {r for r, row in rows.items() if row["status"] == PROVEN} | set(held)
-    stub_gate(repo, wt, main_sha, rows, (), landed, touched)
+    stub_gate(repo, wt, main_sha, rows, (), touched)
     proof, results = gate_merged(repo, wt, rows, held, commands, os.path.join(ovh, "land.out"), timeout)
-    out = landed_rows(held, proof, bar, results)
-    proven = write_proven(wt, fpath, out)
+    out = write_proven(wt, fpath, landed_rows(held, proof, bar, results))
+    proven = proven_ids(out)
     if stage_index(wt, arch_path(conf)) or proven:
         git(wt, "commit", "-q", "-m", f"polish {fid}: regenerate INDEX" + (f"; proven {' '.join(proven)}" if proven
                                                                            else ""))
@@ -1599,11 +1622,10 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     wt = os.path.join(repo, ".overhaul", "wt", "land")
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", main_sha)
-    stub_gate(repo, wt, main_sha, rows, targets, (), ())
     proof, results = run_proofs(repo, wt, rows, targets, commands, os.path.join(repo, ".overhaul", "land.out"),
                                 timeout)
-    out = landed_rows(targets, proof, frozenset(), results)
-    proven = write_proven(wt, fpath, out)
+    out = write_proven(wt, fpath, landed_rows(targets, proof, frozenset(), results), hold_marked=True)
+    proven = proven_ids(out)
     if not proven:
         return LandOutcome(main_sha, out, proven_cells(wt, fpath))
     why = f" (evidence {evidence})" if evidence else ""

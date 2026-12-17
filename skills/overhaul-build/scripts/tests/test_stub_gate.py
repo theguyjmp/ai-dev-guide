@@ -1,7 +1,8 @@
 """Parallel-build term 1, PB12 commit 2: land.py refuses a landing to its builder while any file of the merged tree
 holds a stub marker keyed to its row (rust_tests.stub_rows, the lister's one pass), and a landing that adds a marker
-keyed to a landed row (a regression, never a demotion); reprove never proves a row holding one. plan_validate reads
-the rows a plan adds (added_ids) from the rev it lands on (--base, which plan_land.py passes).
+keyed to a proven row (a regression, never a demotion). N48: the one proven writer (write_proven) refuses a landing
+or polish that would prove any marked row, and --reprove keeps a marked row held STUB while the rest prove.
+plan_validate reads the rows a plan adds (added_ids) from the rev it lands on (--base: plan_land.py and drive pass main).
 Run from the scripts dir:  py -3 -m unittest tests.test_stub_gate
 """
 import subprocess
@@ -14,6 +15,8 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+import anchors  # noqa: E402
+import drive  # noqa: E402
 import land  # noqa: E402
 import plan_land  # noqa: E402
 import plan_validate as pv  # noqa: E402
@@ -24,6 +27,7 @@ HEAD = tl.FUNCTIONS.split("| F1 |")[0]
 F1 = "| F1 | 1 | toy | - | toy.py | toy.py{f1} | `tests/acceptance/test_add.py::test_add` | proven |\n"
 F2 = "| F2 | 1 | toy | F1 | toy.py | toy.py{f2} | `tests/acceptance/test_mul.py::test_mul` | planned |\n"
 F3 = "| F3 | 1 | toy | F2 | toy.py | src/shared.rs | `tests/acceptance/test_sub.py::test_sub` | planned |\n"
+SUB = "def test_sub():\n    assert True\n"
 
 
 def rs(*markers):
@@ -65,7 +69,7 @@ class StubGateLandTest(unittest.TestCase):
     def test_adding_a_marker_keyed_to_a_proven_row_is_a_regression_not_a_demotion(self):
         repo = self.planned({}, branch={"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F1: redo add")')},
                             f2=", src/f2.rs")
-        self.refused(repo, "regression: adds a stub marker keyed to landed F1: src/f2.rs:2")
+        self.refused(repo, "regression: adds a stub marker keyed to proven F1: src/f2.rs:2")
         self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F1 \|.*\| proven *\|$")
 
     def test_a_marker_main_already_holds_for_a_proven_row_refuses_no_one(self):
@@ -85,12 +89,55 @@ class StubGateLandTest(unittest.TestCase):
         drv = SimpleNamespace(stacked=False, st={"functions": {"F3": {"status": "planned"}}})  # stacked_starts = false
         self.assertTrue(stack.deps_ok(drv, SimpleNamespace(id="F3", blocking=["F2"]), proven))
 
-    def test_reprove_never_proves_a_row_holding_a_keyed_marker(self):
+    def held_f3(self, main_files, branch=None, f2=""):
+        """planned with F3, its proof test green on any tree, then F3 landed held on main (a held subject)."""
+        repo = self.planned({"tests/acceptance/test_sub.py": SUB, **main_files}, branch=branch, f2=f2, f3=True)
+        tl.git(repo, "commit", "-q", "--allow-empty", "-m", "land F3: held (inputs)")
+        return repo
+
+    def test_a_landing_that_would_prove_a_marked_held_row_is_refused(self):  # N48: the writer covers every row
+        repo = self.held_f3({"src/shared.rs": rs('todo!("F3: index")')})
+        self.assertIn("src/shared.rs:2", self.refused(repo, "F3 still holds stub markers: "))
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F3 \|.*\| planned *\|$")
+
+    def test_a_polish_that_would_prove_a_marked_held_row_is_refused(self):
+        repo = self.held_f3({"src/shared.rs": rs('todo!("F3: index")')})
+        tl.git(repo, "checkout", "-q", "-b", "fn/P1")
+        tl.write(repo, {"toy.py": tl.toy(extra="# polished\n")})  # a row file: no judge input, so F3 would prove
+        tl.git(repo, "commit", "-q", "-am", "polish P1")
+        tl.git(repo, "checkout", "-q", "main")
+        before = tl.git(repo, "rev-parse", "main")
+        with self.assertRaisesRegex(land.LandFail, r"^F3 still holds stub markers: src/shared.rs:2$"):
+            land.land_polish(repo, "P1", "main", 120)
+        self.assertEqual(tl.git(repo, "rev-parse", "main"), before)
+
+    def test_reprove_keeps_a_marked_row_held_and_proves_the_rest(self):  # N48: never refuses the sweep for one row
+        repo = self.held_f3({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs")
+        tl.git(repo, "commit", "-q", "--allow-empty", "-m", "land F2: held (inputs)")
+        out = land.reprove(repo, "main", 120)
+        states = {r.row: r.state for r in out.rows}
+        self.assertEqual(states["F2"], land.RowState(land.HELD, anchors.HeldWhy.STUB, ("src/f2.rs:2",)))
+        self.assertEqual(states["F3"], land.RowState(land.PROVEN))
+        self.assertEqual(tl.git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F3")
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| planned *\|$")
+        state = land.apply_outcome({"functions": {}, "proven_history": []}, out)
+        self.assertEqual((state["functions"]["F2"]["held_why"], state["functions"]["F2"]["held_names"]),
+                         ("stub", ["src/f2.rs:2"]))
+
+    def test_reprove_of_one_marked_row_holds_it_and_moves_nothing(self):
         repo = self.planned({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs")
         before = tl.git(repo, "rev-parse", "main")
-        with self.assertRaisesRegex(land.LandFail, r"^F2 still holds stub markers: src/f2.rs:2"):
-            land.reprove(repo, "main", 120, fids=["F2"])
-        self.assertEqual(tl.git(repo, "rev-parse", "main"), before)
+        out = land.reprove(repo, "main", 120, fids=["F2"])
+        self.assertEqual([(r.row, r.state.held_why) for r in out.rows], [("F2", anchors.HeldWhy.STUB)])
+        self.assertEqual((out.sha, tl.git(repo, "rev-parse", "main")), (before, before))
+
+    def test_drive_validates_its_plan_against_main(self):  # N48: no plan_validate caller runs baseless
+        done = subprocess.CompletedProcess([], 0, "PLAN OK 3 functions\n", "")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(drive, "run", return_value=done) as run, \
+                mock.patch.object(drive.land_mod, "checked_out_at", return_value=d):
+            me = SimpleNamespace(scripts=Path(d), repo=Path(d), main="trunk")
+            self.assertEqual(drive.Driver.validate_static(me), "")
+        self.assertEqual(run.call_args.args[0][-2:], ["--base", "trunk"])
 
 
 class AddedRowsTest(unittest.TestCase):
