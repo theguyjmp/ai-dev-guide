@@ -12,7 +12,6 @@ Why new: four writers kept their own shapes (drive `Driver.log`, land.py's two l
 On disk a record is one JSON line: `t` (local ISO time) and `ts` (epoch seconds) from `start`, `event` (the name
 today's readers key on), then each set typed field under its own name, then `extra` (a legacy record's other keys,
 such as drive's fn, detail, seconds and tokens). A key is written once: `extra` never repeats a set typed field.
-Readers that read the raw lines (dash, verdict, watchdog, router, fleet_beat) see the keys they saw before.
 """
 from __future__ import annotations
 
@@ -43,15 +42,18 @@ class Kind(StrEnum):
     CHECK = "check"
     VERDICT = "verdict"
     LAND = "land"
+    VERIFIED = "verified"  # a land's verification: drive's proven mark, trunk's verified move, the integ verifier
     REVERT = "revert"
     REFUSE = "refuse"
     HELD = "held"
     DEFER = "defer"
     OVERRULE = "overrule"
+    NOTE = "note"  # a free-text line a person or agent leaves in the trace (harness `note`)
     DEFECT = "defect"  # a loop top level's uncaught exception (plan section 3; T4 for the harness)
 
 
 NEEDS_WHY = frozenset({Kind.REFUSE, Kind.HELD})  # name the rule and the inputs it read (plan section 3)
+NEEDS_KEY = frozenset({Kind.VERIFIED})  # keyed by the verified commit's sha and the change's patch_id
 
 # Legacy record names whose meaning is one kind. Only names that mean exactly the kind; never refuse or held, whose
 # legacy records name no rule. T5's report and each emit step extend it here, the one table.
@@ -77,7 +79,8 @@ class TraceEvent:
     (the kind's value when not given). `start` and `end` are epoch seconds. `rule` names a RULES.md number, a ruling
     id or a typed refusal's name; `inputs` what it read. A refuse or held event without both is refused. `patch_id`
     ties a refusal to a later land of the same change (T5's false refusals): claim, build, check, verdict, land and
-    revert events of a change set it; a set one that is not a patch-id is refused."""
+    revert events of a change set it; a set one that is not a patch-id is refused. A verified event is keyed by both
+    its sha and its patch_id (a land is counted at its verification, never at the land)."""
     kind: Kind | None
     row: str | None = None
     sha: str | None = None
@@ -109,6 +112,8 @@ class TraceEvent:
             raise TraceRefused(f"{self.name}: patch_id {self.patch_id!r} is not a git patch-id")
         if self.kind in NEEDS_WHY and not (self.rule and inputs):
             raise TraceRefused(f"a {self.kind} event names its rule and the inputs it read (row {self.row})")
+        if self.kind in NEEDS_KEY and not (self.sha and self.patch_id):
+            raise TraceRefused(f"a {self.kind} event is keyed by its sha and patch_id (row {self.row})")
         object.__setattr__(self, "extra", _frozen(self.extra))
         clash = [k for k in self.extra if k in _STAMPS or k in self._set()]
         if clash:
@@ -168,6 +173,8 @@ def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> Tra
         kind = LEGACY_KINDS.get(name)
     if kind in NEEDS_WHY and not (typed.get("rule") and typed.get("inputs")):
         rest["kind"], kind = kind.value, None  # an old refuse or held line without its why: kept, never typed
+    if kind in NEEDS_KEY and not (typed.get("sha") and typed.get("patch_id")):
+        rest["kind"], kind = kind.value, None  # an old verified line without its key: kept, never typed
     start = at if at is not None else _when(rec)
     return TraceEvent(kind, start=time.time() if start is None else start, name=name, extra=rest, **typed)
 

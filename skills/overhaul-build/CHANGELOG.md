@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## Kind gains verified and note, 2026-12-17
+RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's
+verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old
+line without them loads untyped). `Kind.NOTE` is a free-text line. `defect` and `typed()` are T2's and T4's, one
+definition. The docstring line that raw-line readers stay is gone: they move in T1r.
+
 ## One trace writer and reader: tracelog.py, 2026-12-17
 tracelog.py owns a project's trace (RELEASE-harness-next section 3, T1): the frozen `TraceEvent`, its ten `Kind`s, `emit`
 (the one append to .overhaul/log.jsonl and fleet-train's state/events.jsonl) and `read` (old and new records as typed
