@@ -847,8 +847,9 @@ class Driver(mainred.MainRed):
 
     def absorb(self, disk: dict) -> None:
         """Adopt the proven and held marks, the history and `--reprove`'s main sha that land.py or verdict.py wrote."""
-        if "reproved" in disk:  # land.py is its one writer; a drive save never drops it (N39)
-            self.st["reproved"] = disk["reproved"]
+        for key in ("reproved", "regated"):  # land.py is their one writer; a drive save never drops them (N39)
+            if key in disk:
+                self.st[key] = disk[key]
         for fid, rec in disk["functions"].items():
             mine = self.st["functions"].get(fid)
             if mine is None or mine["status"] == land_mod.PROVEN or \
@@ -1153,6 +1154,8 @@ class Driver(mainred.MainRed):
                     self.save()  # a write that had to wait for land.py's lock
                 if not self.busy() and self.reprove_step():
                     continue  # a held row proven: launch again
+                if not self.busy() and self.regate_step():
+                    continue  # the final regate sent a red row back: launch again
                 if not self.busy() or self.red_done():
                     return self.finish()
                 self.dash_due = self.dash_due or changed
@@ -1188,6 +1191,42 @@ class Driver(mainred.MainRed):
         if proven:
             self.record_proven()
         return bool(proven)
+
+    def regate_step(self) -> bool:
+        """PB11: after the last batch (nothing in flight, every row proven), land.py --regate runs one full regate of
+        main, once per main sha (land.py writes state["regated"]). Green: finish, Exit 0 as before. A red row goes
+        back to its builder with the gate's reason and log through fail (charged, routed) and the drive launches
+        again (True); a whole-tree red stops the drive with exit 3 and its reason, on every run at that main.
+        tags: test.regression, test.runner, process.spawn, process.worker, cli.exit, time.timeout, storage.record,
+        error.report, concurrency.wait"""
+        recs = self.st["functions"]
+        if self.red_stop_reason or any(recs[fid]["status"] != land_mod.PROVEN for fid in self.fns):
+            return False
+        main_sha = git(self.repo, "rev-parse", self.main).strip()
+        done = land_mod.Regated.read(self.st.get("regated"))
+        if done is None or done.sha != main_sha:
+            if not self.save(LOCK_WAIT_S):
+                return False
+            cmd = [sys.executable, str(self.scripts / "land.py"), "--repo", str(self.repo), "--main", self.main,
+                   "--regate", "--wait", str(LOCK_WAIT_S)]
+            try:
+                p = run(cmd, self.repo, timeout=max(2 * self.land_timeout_s + 600, 2 * self.timeout_s))
+            except subprocess.TimeoutExpired:
+                self.red_stop("final regate: land.py --regate timed out")
+                return False
+            # read, not saved: a save before fail would write the sent-back row's old `proven` over land.py's record
+            done = land_mod.Regated.read(self.disk_state().get("regated"))
+            if done is None or done.sha != main_sha:  # it refused before gating (lock, setup): its own line says why
+                self.red_stop(f"final regate: {last_line(p.stdout) or f'land.py exit {p.returncode}'}")
+                return False
+        if done.green:
+            return False
+        if not done.row or done.row not in self.fns:
+            self.red_stop(f"final regate: {done.reason} (log {done.log})")
+            return False
+        self.fail(done.row, f"final regate: {done.reason} (log {done.log})")  # its save adopts `regated`
+        self.record_proven()
+        return True
 
     def busy(self) -> set[str]:
         """In flight: jobs, the land queue, lands, and functions waiting at landing on a main-flake fix."""

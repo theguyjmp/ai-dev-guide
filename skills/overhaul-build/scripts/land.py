@@ -61,7 +61,7 @@ import sys
 import threading
 import time
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
 from pathlib import PurePosixPath
 
@@ -94,6 +94,17 @@ GREEN_BEFORE = "acceptance already green before change"
 
 class LandFail(Exception):
     """One reason line; the land stops and main stays untouched."""
+
+
+class Regression(LandFail):
+    """A proven row's acceptance id is red on the gated tree: the reason line, plus the row and the id, so a caller
+    that sends the row back (the final regate, PB11) never parses the line.
+    tags: error.raise, error.result, error.report, error.context, test.regression, test.assert, test.runner,
+    test.integration"""
+
+    def __init__(self, reason: str, row: str, node: str):
+        super().__init__(reason)
+        self.row, self.node = row, node
 
 
 class MissingTarget(LandFail):
@@ -1551,7 +1562,7 @@ def gate_merged(repo, wt, rows, held, commands, out_path, timeout):
     hit = regression(rows, [r for r, row in rows.items() if row["status"] == "proven"], commands, wt, out_path,
                      timeout)
     if hit:
-        raise LandFail(hit[2])
+        raise Regression(hit[2], hit[0], hit[1])
     return proof, results
 
 
@@ -1659,6 +1670,109 @@ def main_reprove(repo, a):
         log_line(repo, a.fid, "reprove", detail, start)
         print(detail)
         return 1 if held else 0
+    finally:
+        release_lock(repo)
+
+
+# ---- the final regate (parallel-build PB11): after drive's last batch, one full regate of main before Exit 0 -------
+
+REGATE_SUBJECT = "regate: planned {row}"  # the commit that sends a red row back: its cell `planned` on main
+
+
+@dataclass(frozen=True)
+class Regated:
+    """The final regate's outcome, state.json's `regated` record (land.py its one writer, drive.py its reader): the
+    main sha it gated, green when `reason` is empty. A red names the proven `row` sent back to planned, or none when a
+    whole-tree command failed (no row to send back: the drive stops), and `log`, the gate's output file.
+    tags: storage.record, io.serialize, parse.json, parse.validate, test.regression, test.runner, error.result,
+    error.report"""
+    sha: str
+    row: str = ""
+    reason: str = ""
+    log: str = ""
+
+    @property
+    def green(self) -> bool:
+        return not self.reason
+
+    @classmethod
+    def read(cls, rec) -> "Regated | None":
+        """The record as state.json holds it; None for none or a malformed one (the drive regates again).
+        tags: parse.json, parse.validate, io.serialize, io.file.load, storage.record, error.result, test.regression,
+        config.default"""
+        if not isinstance(rec, dict) or not isinstance(rec.get("sha"), str) or not rec["sha"]:
+            return None
+        return cls(rec["sha"], str(rec.get("row", "")), str(rec.get("reason", "")), str(rec.get("log", "")))
+
+
+def mark_status(text: str, ids, status: str) -> str:
+    """SEAM(PB18-2): the one status writer is stack.mark (build-PB18-1), which also settles the proven dependants of a
+    row moved off proven. Until PB18-2 routes land.py's writes through it, this body is land.py's writer today
+    (set_status per id, no settle); the swap is this body alone: `stack.mark(text, ids, status).text`.
+    tags: storage.record, storage.transaction, text.replace, text.format, parse.markdown, vcs.commit,
+    test.regression, build.dependency"""
+    for rid in ids:
+        text = set_status(text, parse_functions(text)[rid], status)
+    return text
+
+
+def final_regate(repo, main, timeout) -> Regated:
+    """PB11: one full regate of main after drive's last batch: gate_merged's whole-tree commands, then every proven
+    row's acceptance at main (no footprint selection: the last landings' partial regates are not trusted for Exit
+    0). Green changes nothing. A proven row's red id sends that row back: its cell written `planned` through the
+    status writer in one commit `regate: planned <id>` (the reason in its body), main fast-forwarded to it. A
+    whole-tree command's red names no row and moves nothing. The caller holds the lock. LandFail on a setup error.
+    tags: test.regression, test.runner, test.integration, vcs.commit, vcs.branch, storage.record, error.report,
+    process.worker, concurrency.lock"""
+    main_sha = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
+    conf = main_conf(repo, main_sha)
+    fpath, commands = conf.get("paths", {}).get("functions", "spec/FUNCTIONS.md"), load_commands(conf)
+    if not commands.get("acceptance"):
+        raise LandFail("overhaul.toml has no [commands] acceptance")
+    rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
+    ovh = os.path.join(repo, ".overhaul")
+    wt, out_path = os.path.join(ovh, "wt", "land"), os.path.join(ovh, "regate.out")
+    prepare_worktree(repo, wt)
+    git(wt, "checkout", "-q", "--detach", main_sha)
+    try:
+        gate_merged(repo, wt, rows, (), commands, out_path, timeout)
+    except Regression as e:
+        fp = os.path.join(wt, fpath)
+        with open(fp, encoding="utf-8", newline="") as f:
+            text = mark_status(f.read(), [e.row], PLANNED)
+        with open(fp, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        git(wt, "commit", "-q", "-m", REGATE_SUBJECT.format(row=e.row), "-m", str(e), "--", fpath)
+        advance(repo, main, git(wt, "rev-parse", "HEAD").stdout.strip(), main_sha)
+        return Regated(main_sha, e.row, str(e), out_path)
+    except LandFail as e:
+        return Regated(main_sha, "", str(e), out_path)
+    return Regated(main_sha)
+
+
+def main_regate(repo, a):
+    """--regate under the lock: final_regate's outcome into state.json's `regated` record, one log line; exit 0 when
+    green, 1 with the reason (a red row's id first).
+    tags: cli.args, cli.exit, concurrency.lock, storage.record, logging.journal, test.regression, test.runner,
+    error.report"""
+    start = time.monotonic()
+    try:
+        spath = state_path(repo)
+        try:
+            out = final_regate(repo, a.main, a.timeout)
+            state = read_state(spath)
+        except (LandFail, OSError, ValueError) as e:
+            log_line(repo, "", "regate_fail", str(e), start)
+            print(e)
+            return 1
+        state["regated"] = asdict(out)
+        if out.row:  # its record follows its cell: drive adopts a `proven` record over its own, never a `planned` one
+            state["functions"].setdefault(out.row, {"attempts": 0})["status"] = PLANNED
+        write_state(spath, state)
+        detail = f"green at {out.sha[:12]}" if out.green else f"{out.row or 'whole tree'}: {out.reason}"
+        log_line(repo, out.row, "regate", detail, start)
+        print(detail)
+        return 0 if out.green else 1
     finally:
         release_lock(repo)
 
@@ -1774,6 +1888,8 @@ def main(argv=None):
     ap.add_argument("--repo", required=True)
     ap.add_argument("--fn", default="", dest="fid")
     ap.add_argument("--reprove", action="store_true", help="prove held rows (or --fn's one row) on main by a run")
+    ap.add_argument("--regate", action="store_true", help="the final full regate of main (drive.py, after its last "
+                    "batch): a red proven row is sent back to planned")
     ap.add_argument("--evidence", default="", help="with --reprove --fn: the evidence file named in the subject")
     ap.add_argument("--main", default="main")
     ap.add_argument("--wait", type=float, default=30.0, help="seconds to wait for .overhaul/lock")
@@ -1787,8 +1903,8 @@ def main(argv=None):
                     "take the lock only to commit; if main moved meanwhile, re-merge and rerun only the tests the "
                     "newly landed footprints affect (drive.py runs up to [harness] land_parallel of these)")
     a = ap.parse_args(argv)
-    if not (a.fid or a.reprove):
-        ap.error("--fn is required (but for --reprove)")
+    if not (a.fid or a.reprove or a.regate):
+        ap.error("--fn is required (but for --reprove and --regate)")
     repo = os.path.abspath(a.repo)
     if why := codewatch.not_now(repo, [SCRIPTS_DIR]):  # an old drive must not land with new code
         print(why, flush=True)
@@ -1808,6 +1924,8 @@ def main(argv=None):
         return 1
     if a.reprove:
         return main_reprove(repo, a)
+    if a.regate:
+        return main_regate(repo, a)
     if a.polish:
         try:
             return main_polish(repo, a.fid, a.main, a.timeout)

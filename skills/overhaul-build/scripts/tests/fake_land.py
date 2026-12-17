@@ -10,7 +10,9 @@ from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--repo", required=True)
-ap.add_argument("--fn", required=True)
+ap.add_argument("--fn", default="")
+ap.add_argument("--regate", action="store_true")
+ap.add_argument("--wait", default="")
 ap.add_argument("--main", default="main")
 ap.add_argument("--polish", action="store_true")
 ap.add_argument("--stack", default="")
@@ -19,10 +21,12 @@ ap.add_argument("--target-dir", default="")
 a = ap.parse_args()
 repo = Path(a.repo)
 (repo / ".overhaul").mkdir(parents=True, exist_ok=True)
-(repo / ".overhaul" / "land-argv.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
+if not a.regate:  # the last land's argv
+    (repo / ".overhaul" / "land-argv.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 scenario = json.loads((Path(__file__).resolve().parent.parent / "scenario.json").read_text(encoding="utf-8"))
-seq = scenario.get(a.fn, {}).get("land") or ["ok"]  # the Nth land of a function uses entry N, the last repeats
-counter = repo / ".overhaul" / f"land-count-{a.fn}.txt"
+# the Nth land of a function uses entry N, the last repeats; the Nth --regate entry N of scenario["regate"]
+seq = (scenario.get("regate") if a.regate else scenario.get(a.fn, {}).get("land")) or ["ok"]
+counter = repo / ".overhaul" / f"land-count-{a.fn or 'regate'}.txt"
 calls = int(counter.read_text(encoding="utf-8")) + 1 if counter.exists() else 1
 counter.write_text(str(calls), encoding="utf-8")
 mode = seq[min(calls, len(seq)) - 1]
@@ -53,7 +57,41 @@ def git_out(*args):
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
 
+def state_json():
+    """(path, record) of state.json, as land.py reads it."""
+    sp = repo / ".overhaul" / "state.json"
+    return sp, json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {"cycle": 0, "functions": {}, "proven_history": []}
+
+
+def regated(rec):
+    """land.py --regate's state.json `regated` record (land.Regated's fields), and a sent-back row's record planned."""
+    sp, st = state_json()
+    st["regated"] = rec
+    if rec["row"]:
+        st["functions"].setdefault(rec["row"], {})["status"] = "planned"
+    sp.write_text(json.dumps(st), encoding="utf-8")
+
+
 try:
+    if a.regate:  # "ok"; "red <id>": that row's acceptance red, its cell planned on main; "tree": the test command red
+        sha, log_path = git_out("rev-parse", a.main), str(repo / ".overhaul" / "regate.out")
+        if mode == "ok":
+            regated({"sha": sha, "row": "", "reason": "", "log": ""})
+            log("regate", f"green at {sha[:12]}")
+            print(f"green at {sha[:12]}")
+            sys.exit(0)
+        row = mode.split()[1] if mode.startswith("red ") else ""
+        why = (f"regression: proven {row} tests/acceptance/test_{row.lower()}.py::test_x fail (exit 1): boom" if row
+               else "test failed (exit 1) on merged tree: boom")
+        if row:
+            spec = repo / "spec" / "FUNCTIONS.md"
+            spec.write_text(re.sub(r"^(\| " + re.escape(row) + r" \|.*)\| proven \|[ \t]*$", r"\1| planned |",
+                                   spec.read_text(encoding="utf-8"), flags=re.M), encoding="utf-8", newline="\n")
+            git("commit", "-q", "-m", f"regate: planned {row}", "--", "spec/FUNCTIONS.md")
+        regated({"sha": sha, "row": row, "reason": why, "log": log_path})
+        log("regate", f"{row or 'whole tree'}: {why}")
+        print(f"{row or 'whole tree'}: {why}")
+        sys.exit(1)
     if mode == "green_before":
         log("land_fail", "acceptance already green before change")
         print(a.fn + ": acceptance already green before change")
@@ -95,8 +133,7 @@ try:
     new = git_out("commit-tree", git_out("write-tree"), "-p", old, "-m", f"land {a.fn}: proven")
     subprocess.run(["git", "update-ref", "refs/heads/main", new, old], cwd=repo, check=True, capture_output=True,
                    env={**os.environ, "OVERHAUL_LAND_WRITE": new})
-    sp = repo / ".overhaul" / "state.json"
-    st = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {"cycle": 0, "functions": {}, "proven_history": []}
+    sp, st = state_json()
     st["functions"].setdefault(a.fn, {})["status"] = "proven"
     st["proven_history"].append(["now", sum(v.get("status") == "proven" for v in st["functions"].values())])
     sp.write_text(json.dumps(st), encoding="utf-8")

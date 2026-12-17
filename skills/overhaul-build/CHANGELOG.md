@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## One full regate of main before Exit 0, 2026-12-17
+drive.regate_step (PB11): after the last batch, with every row proven and nothing in flight, drive runs land.py
+--regate once per main sha. land.final_regate gates main whole (gate_merged's whole-tree commands, then every proven
+row's acceptance, no footprint selection) and writes the typed `regated` record in state.json. Green: Exit 0 as
+before. A proven row's red id (gate_merged's typed Regression) sends that row back: its cell `planned` in one
+`regate: planned <id>` commit, and drive.fail charges it with the reason and the log. A whole-tree red stops the
+drive (exit 3). The cell write is land.mark_status, SEAM(PB18-2) for stack.mark. Sharding as gate jobs follows PB17c.
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the
