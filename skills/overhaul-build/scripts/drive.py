@@ -6,7 +6,8 @@ its own) gets a worktree at .overhaul/wt/<id> on fn/<id> from main, a brief from
 builder. A dep marked `stub` in the FUNCTIONS.md `needs` column does not block: the plan commit landed its interface
 stub, so the dependent builds against that contract at once. A finished build merges main into its branch and reruns
 the gate in its worktree (a conflict there goes to the conflict-fix pass), then gets a blind reviewer; a PASS goes to
-land.py. Up to [harness] land_parallel lands whose footprints (files, owning and touched modules) do not overlap run at once
+land.py. Up to [harness] land_parallel lands whose footprints (files, owning and touched modules) do not overlap run at once,
+each a candidate of up to [harness] land_batch rows gated once (land.py --batch)
 (land.py --parallel: each gates on main outside the lock, commits under it, and re-gates only what newly landed work
 affects). A land over [harness] land_timeout_min is requeued once uncharged, then fails. A failure retries from main
 with its reason in the brief, then parks the function as needs-plan for the manager. A land.py
@@ -51,6 +52,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -262,6 +264,27 @@ class Job:
     idle: str = ""  # why the no-event watchdog killed it
     host: str = ""  # a build on a [harness.remote] slot: the host's name; "" = this machine
     calls: int = 0  # its --max-turns when not builder_max_calls (a build from a feasibility work packet)
+    batch: tuple[str, ...] = ()  # a land candidate of more than one row (land.py --batch, PB8): its members, fn first
+
+    def rows(self) -> tuple[str, ...]:
+        """The rows this job holds: a batch land's members, else its one function."""
+        return self.batch or (self.fn,)
+
+
+# SEAM(PB7): land.py --batch is PB7's (one candidate from stack.base, one gate, each member's state written by
+# stack.mark). drive reads its command line here only; a member's outcome is its own state.json record (after_batch).
+BATCH_FLAG = "--batch"
+
+
+def batch_land_cmd(scripts: Path, repo: Path, main: str, fids: list[str]) -> list[str]:
+    """land.py's command for one candidate of several rows; a single row keeps today's `--fn` land."""
+    rows = ["--fn", fids[0]] if len(fids) == 1 else [BATCH_FLAG, ",".join(fids)]
+    return [sys.executable, str(scripts / "land.py"), "--repo", str(repo), *rows, "--main", main, "--parallel"]
+
+
+def batch_member_reason(rec: dict, reason: str) -> str:
+    """Why a batch member did not land: the reason land.py --batch wrote on its record, else the candidate's."""
+    return str(rec.get("land_reason") or reason)
 
 
 def now_iso() -> str:
@@ -751,6 +774,8 @@ class Driver(mainred.MainRed):
         self.max_parallel = max(1, int(har.get("max_parallel") or lim.get("max_parallel") or 6))
         # [harness] land_parallel (the older max_lands): lands at once; overlapping footprints never
         self.max_lands = max(1, int(har.get("land_parallel") or har.get("max_lands") or 3))
+        # [harness] land_batch (PB8): reviewed rows per land candidate, one gate each; land_parallel counts candidates
+        self.land_batch = max(1, int(har.get("land_batch") or 1))
         # [harness] gate_parallel: pre-review merges + gates (whole-tree checks, own acceptance, footprint) run in
         # worker threads, so the main loop keeps reaping, reviewing and landing while they run (pilot 2026-11-10:
         # run serially in the loop at ~3.5 min each, 11 built rows queued for review and no land started for 35 min)
@@ -1194,7 +1219,7 @@ class Driver(mainred.MainRed):
         waiting = {fid for fid, r in self.st["functions"].items()
                    if (r["status"] == "landing" and r.get("blocked_on")) or r.get("blocked_on") == mainred.MAIN_RED}
         gates = ({"periodic"} if self.periodic.busy() else set()) | self.feas.busy()  # a feasibility check runs
-        return (set(self.jobs) | set(self.gating) | set(self.land_queue) | {j.fn for j in self.land_jobs()} | waiting
+        return (set(self.jobs) | set(self.gating) | set(self.land_queue) | {f for j in self.land_jobs() for f in j.rows()} | waiting
                 | gates)
 
     def land_jobs(self) -> list[Job]:
@@ -1355,7 +1380,7 @@ class Driver(mainred.MainRed):
                     self.land_job = None
                 else:
                     del self.side_lands[job.fn]
-                self.after_land(job)
+                (self.after_batch if job.batch else self.after_land)(job)
             else:
                 del self.jobs[job.fn]
                 self.job_ended(job)
@@ -2613,9 +2638,10 @@ class Driver(mainred.MainRed):
         return files, self.footprint_modules(fid, files)
 
     def pump_land(self) -> bool:
-        """Start the next land (land.py --parallel): it gates on main outside the lock in its own worktree and
-        target dir, and takes the lock only to commit. Beside lands in flight (up to [harness] land_parallel) only
-        the first queued function whose footprint (files and modules) overlaps none of theirs starts; when it
+        """Start the next land candidate (land.py --parallel): it gates on main outside the lock in its own worktree
+        and target dir, and takes the lock only to commit. A candidate is up to [harness] land_batch queued rows, one
+        gate (land.py --batch, PB7); a single row is today's land. Beside candidates in flight (up to [harness]
+        land_parallel) only queued rows whose footprint (files and modules) overlaps none of theirs join; when it
         commits after them it re-merges main and reruns only what their landed footprints affect."""
         router.hold_lands(self)  # rows that rerun a test failing on clean main wait off the queue for its fix
         self.land_queue.sort(key=self.rank)  # critical path first, as builds start (stable within a rank)
@@ -2624,23 +2650,20 @@ class Driver(mainred.MainRed):
                 or self.st.get("main_red") or self.code_stale):
             return False
         queue = [q for q in self.land_queue if stack.landable(self, q)]  # a stacked row after its deps
-        if not queue:
-            return False
-        fid = queue[0]
-        if flying:
-            taken = [self.land_footprint(j.fn) for j in flying]
+        taken = [self.land_footprint(f) for j in flying for f in j.rows()]
 
-            def clear(q: str) -> bool:
-                files, mods = self.land_footprint(q)
-                return not any(paths_overlap(files, tf) or mods & tm for tf, tm in taken)
-            fid = next((q for q in queue if clear(q)), "")
-            if not fid:
-                return False
-        self.land_queue.remove(fid)
+        def clear(q: str) -> bool:
+            files, mods = self.land_footprint(q)
+            return not any(paths_overlap(files, tf) or mods & tm for tf, tm in taken)
+        fids = list(islice((q for q in queue if not taken or clear(q)), self.land_batch))  # lazy: footprints cost git
+        if not fids:
+            return False
+        for fid in fids:
+            self.land_queue.remove(fid)
+        fid = fids[0]
         out = self.ov / "runs" / f"{fid}-a{self.st['functions'][fid]['attempts'] + 1}-land.out"
         # land.py takes .overhaul/lock itself (a stacked land only to commit), so drive.py holds nothing meanwhile.
-        cmd = [sys.executable, str(self.scripts / "land.py"), "--repo", str(self.repo), "--fn", fid,
-               "--main", self.main, "--parallel"]
+        cmd = batch_land_cmd(self.scripts, self.repo, self.main, fids)
         used = {j.slot for j in flying}
         k = next(i for i in range(len(used) + 1) if i not in used)
         cmd += ["--target-dir", str(self.ov / "target" / f"land-{k}")]  # one per concurrent land, reused
@@ -2649,7 +2672,8 @@ class Driver(mainred.MainRed):
         start = time.monotonic()
         # land.py stops itself at land_timeout_min (lock waits excluded); this is the backstop for a hung land
         limit = max(2 * self.timeout_s, 2 * self.land_timeout_s + 600)
-        job = Job(fid, "land", spawn(cmd, self.repo, out), out, start, start + limit, 0, log_at=log_at, slot=k)
+        job = Job(fid, "land", spawn(cmd, self.repo, out), out, start, start + limit, 0, log_at=log_at, slot=k,
+                  batch=tuple(fids) if len(fids) > 1 else ())
         if flying:
             self.side_lands[fid] = job
             self.log(fid, "land_parallel", f"beside {', '.join(j.fn for j in flying)}")
@@ -2661,24 +2685,57 @@ class Driver(mainred.MainRed):
         fid, secs = job.fn, time.monotonic() - job.started
         out, err = read_text(job.out), read_text(job.out.with_suffix(".err"))
         if job.proc.returncode == 0 and not job.timed_out:  # land.py's outcome is in state.json: adopt it, never assume
-            rec = (self.disk_state().get("functions") or {}).get(fid) or {}
-            if rec.get("status") == land_mod.PROVEN:
-                self.set(fid, status=rec["status"], last_reason="")  # land.py's apply_outcome wrote it
-                self.say(f"landed {fid}")
-                self.record_proven()
-            else:  # landed, not proven: never rebuilt, not proven for any count
-                self.set(fid, status=land_mod.HELD, held_why=rec.get("held_why") or "unknown",
-                         held_names=rec.get("held_names") or [], last_reason="")
-                self.say(f"landed {fid} held ({rec.get('held_why') or 'unknown'})")
-            self.periodic.landed()
-            stack.landed(self, fid)  # rows stacked on it merge the new main
-            self.cycle_due = f"landed {fid}"  # run after launch(): dependents start before verdict and dash
+            self.adopt_land(fid, (self.disk_state().get("functions") or {}).get(fid) or {})
+            self.landed_after([fid])
             return
         if job.proc.returncode == drivelock.NOT_NOW and not job.timed_out:
             return self.land_not_now(fid, last_line(out) or "NOT NOW")
-        reason = "land.py timed out" if job.timed_out else (
+        self.land_failed(fid, self.land_reason(job, out, err), secs, job.log_at)
+
+    def after_batch(self, job: Job) -> None:
+        """A land candidate of several rows ended (land.py --batch, PB7). Each member's outcome is its own state.json
+        record, adopted as a single land's is: a landed member (proven or held) is adopted, any other goes back
+        alone through the single land's failure route with its own reason, else the candidate's."""
+        secs = time.monotonic() - job.started
+        out, err = read_text(job.out), read_text(job.out.with_suffix(".err"))
+        if job.proc.returncode == drivelock.NOT_NOW and not job.timed_out:
+            for fid in job.batch:
+                self.land_not_now(fid, last_line(out) or "NOT NOW")
+            return
+        reason, recs = self.land_reason(job, out, err), self.disk_state().get("functions") or {}
+        landed = [fid for fid in job.batch if (recs.get(fid) or {}).get("status") in (land_mod.PROVEN, land_mod.HELD)]
+        for fid in job.batch:
+            if fid in landed:
+                self.adopt_land(fid, recs[fid])
+            else:
+                self.land_failed(fid, batch_member_reason(recs.get(fid) or {}, reason), secs, job.log_at)
+        if landed:
+            self.landed_after(landed)
+
+    def land_reason(self, job: Job, out: str, err: str) -> str:
+        return "land.py timed out" if job.timed_out else (
             last_line(out) or last_line(err) or f"land.py exit {job.proc.returncode}")
-        if not self.land_logged(fid, job.log_at):  # killed or crashed before land.py wrote its own land_fail line
+
+    def adopt_land(self, fid: str, rec: dict) -> None:
+        """A landed row: land.py's state.json record (its apply_outcome wrote it) proven, else held."""
+        if rec.get("status") == land_mod.PROVEN:
+            self.set(fid, status=rec["status"], last_reason="")
+            self.say(f"landed {fid}")
+            self.record_proven()
+        else:  # landed, not proven: never rebuilt, not proven for any count
+            self.set(fid, status=land_mod.HELD, held_why=rec.get("held_why") or "unknown",
+                     held_names=rec.get("held_names") or [], last_reason="")
+            self.say(f"landed {fid} held ({rec.get('held_why') or 'unknown'})")
+
+    def landed_after(self, fids: list[str]) -> None:
+        self.periodic.landed()
+        for fid in fids:
+            stack.landed(self, fid)  # rows stacked on it merge the new main
+        self.cycle_due = f"landed {', '.join(fids)}"  # run after launch(): dependents start before verdict and dash
+
+    def land_failed(self, fid: str, reason: str, secs: float, log_at: int) -> None:
+        """A row that did not land: a main flake, a timeout, a conflict or a park, else a charged attempt."""
+        if not self.land_logged(fid, log_at):  # killed or crashed before land.py wrote its own land_fail line
             self.log(fid, "land_fail", reason, secs)
         if reason.startswith(land_mod.MAIN_FLAKE) and self.main_flake(fid, reason):
             return  # a test that fails on clean main too: its owner gets a fix, the function lands after it
@@ -3592,7 +3649,7 @@ class Driver(mainred.MainRed):
             return False
         started = self.pump_polish_land()
         pst, recs = self.probe_state(), self.st["functions"]
-        held = set(self.jobs) | set(self.polish_lands) | ({self.land_job.fn} if self.land_job else set())
+        held = set(self.jobs) | set(self.polish_lands) | set(self.land_job.rows() if self.land_job else ())
         for fid, module in self.probe_modules().items():
             if pst.get(module, {}).get("status") in PROBE_DONE or fid in held:
                 continue
@@ -3840,7 +3897,7 @@ class Driver(mainred.MainRed):
         for job in jobs:
             kill_tree(job.proc)
             drivelock.drop_job(self.ov, job.fn)
-        for fid in [*(j.fn for j in jobs), *self.land_queue]:
+        for fid in [*(f for j in jobs for f in j.rows()), *self.land_queue]:
             rec = self.st["functions"].get(fid)
             if rec and rec["status"] in IN_FLIGHT:
                 rec["resume"], rec["status"] = rec["status"], "planned"
