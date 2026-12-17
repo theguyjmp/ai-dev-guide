@@ -232,10 +232,9 @@ def save(name, obj):
 
 
 def event(name, /, *, started: float | None = None, **kw):
-    """One line in fleet-train's trace (state/events.jsonl), at `started` (epoch seconds; default now). A `kind` key
-    types it (tracelog.Kind; a refuse or held one names `rule` and `inputs`, or it is refused, never written untyped)."""
+    """One trace line at `started` (default now); a refuse or held `kind` without rule and inputs is refused."""
     ev = tracelog.legacy(name, kw, now() if started is None else started)
-    if kw.get("kind") in tracelog.NEEDS_WHY and ev.kind is None:  # any other `kind` key reads as T1's legacy does
+    if kw.get("kind") in tracelog.NEEDS_WHY and ev.kind is None:
         raise tracelog.TraceRefused(f"{name}: a {kw['kind']} event names its rule and the inputs it read")
     tracelog.emit(ST / "events.jsonl", ev)
 
@@ -2039,7 +2038,7 @@ def cmd_train(a):
             did = train_once()
         except Exception as e:  # noqa: BLE001 - never let one bad train stop the loop
             deferred = isinstance(e, desk.Unavailable)
-            if deferred:  # the desk (its lease, link or kit) refused the batch: the train waits for it
+            if deferred:
                 event("desk_deferred", kind="defer", rule="desk.Unavailable", inputs=[f"desk {desk.HOST}"],
                       error=str(e)[-800:])
             else:

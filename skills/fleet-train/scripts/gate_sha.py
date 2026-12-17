@@ -74,8 +74,6 @@ def main(argv: list) -> int:
             code, fails = judge(argv[0], base)
     except Exception as e:  # noqa: BLE001  exit 1 would read as red
         code, fails = NO_VERDICT, [f"{type(e).__name__}: {str(e)[-300:]}"]
-    # one check event per gated sha, start to end (trunk.py's round event spans the gates of one round); "pass" is
-    # the trace's passing outcome (the run report's red share counts any other)
     h.event("verifier_gate", started=start, kind="check", step="verifier_gate", sha=argv[0], end=time.time(),
             outcome=["pass", "red", "no verdict"][code], fails=fails[:20])
     print(["GREEN", "RED", "NO VERDICT"][code], argv[0][:12], " ".join(fails[:10]))

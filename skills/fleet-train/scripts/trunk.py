@@ -6,10 +6,7 @@
     py -3 trunk.py unhold --why "<fix>"
     py -3 trunk.py wait-revert   waits out a revert; exit 3 when held
     py -3 trunk.py mirror        each remote of harness.toml [trunk] mirrors gets its refs (default: origin, all three)
-
-Every push outcome, hold, revert, unhold and verifier round is one event in the project's trace (tracelog.py, release
-plan section 3), `--trace`, by default <home>/state/events.jsonl beside fleet-train's other events. receipts.jsonl stays
-this module's typed state ledger (`Receipt`): an event carries only its key (sha, patch_id), never a copy of a field.
+Each push outcome, hold, revert, unhold and round is a trace event (tracelog.py, `--trace`); receipts.jsonl is state.
 """
 from __future__ import annotations
 
@@ -31,24 +28,23 @@ PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECH
 MAX_PUSHES = 32
 REVERT_TRIES, REVERT_STALE = 5, 900  # swap attempts; seconds before a revert marker is dead
 REVERT_POLL = float(os.environ.get("HARNESS_REVERT_POLL", "15"))  # seconds between looks at a revert
-# A push's exit code as its trace kind: RACE and RECHECK are deferrals (the writer rebases or reruns and pushes again).
 PUSH_KINDS = {PUSHED: Kind.LAND, REFUSED: Kind.REFUSE, HELD: Kind.HELD, RECHECK: Kind.DEFER, RACE: Kind.DEFER}
 _TYPED = frozenset(f.name for f in fields(TraceEvent)) - {"kind", "name", "start", "extra"}
 
 
 class Rule(StrEnum):
     """Why trunk refused, held or deferred: each event's `rule`, one name per decision in this module."""
-    HOLD = "trunk.hold"  # hold.txt is set: the manager clears it (unhold)
-    REVERTING = "trunk.reverting"  # a revert is in progress (reverting.json)
-    CHECK_LOG = "trunk.check_log"  # the log does not start `CHECKED <sha> <patch-id>` and end `GATES OK`
-    TRUNK_MOVED = "trunk.trunk_moved"  # base is not the trunk's head
-    NOT_LINEAR = "trunk.not_linear"  # not a linear descendant of the trunk
-    PATCH_CHANGED = "trunk.patch_changed"  # the patch changed since its checks ran
-    LOST_SWAP = "trunk.lost_swap"  # the compare-and-swap lost to another push
-    MAIN_DIVERGED = "trunk.main_diverged"  # main is no ancestor of the trunk
-    REVERT_FAILED = "trunk.revert_failed"  # the revert could not be made
-    REVERT_LOST = "trunk.revert_lost"  # the revert lost its swap REVERT_TRIES times
-    UNHOLD = "trunk.unhold"  # the manager cleared a hold
+    HOLD = "trunk.hold"
+    REVERTING = "trunk.reverting"
+    CHECK_LOG = "trunk.check_log"
+    TRUNK_MOVED = "trunk.trunk_moved"
+    NOT_LINEAR = "trunk.not_linear"
+    PATCH_CHANGED = "trunk.patch_changed"
+    LOST_SWAP = "trunk.lost_swap"
+    MAIN_DIVERGED = "trunk.main_diverged"
+    REVERT_FAILED = "trunk.revert_failed"
+    REVERT_LOST = "trunk.revert_lost"
+    UNHOLD = "trunk.unhold"
 
 
 @dataclass(frozen=True)
@@ -78,8 +74,6 @@ class Round:
 
 class Trunk:
     def __init__(self, repo: str | Path, state: str | Path, trace: str | Path | None = None):
-        """trace: the project's trace file; by default events.jsonl beside the state folder (state/trunk ->
-        state/events.jsonl, where fleet-train keeps its trace)."""
         self.repo, self.state = Path(repo), Path(state)
         self.trace = Path(trace) if trace else self.state.parent / "events.jsonl"
         self.state.mkdir(parents=True, exist_ok=True)
@@ -139,14 +133,12 @@ class Trunk:
         (self.state / "hold.txt").unlink(missing_ok=True)
         self._event("unhold", Kind.OVERRULE, rule=Rule.UNHOLD, inputs=("hold.txt", f"why: {why}"), outcome=held or None)
 
-    def _hold(self, why: str, rule: Rule, inputs: tuple, sha: str | None = None) -> None:
-        """The one writer of hold.txt: the hold and its held event."""
+    def _hold(self, why: str, rule: Rule, inputs: tuple, sha: str | None = None) -> None:  # hold.txt's one writer
         (self.state / "hold.txt").write_text(why + "\n", encoding="utf-8")
         self._event("hold", Kind.HELD, rule=rule, inputs=inputs, sha=sha, outcome=why)
 
     def _event(self, name: str, kind: Kind, start: float | None = None, **kw) -> TraceEvent:
-        """Writes one trace event: kw naming a TraceEvent field fills it, the rest goes to `extra`; a patch_id that is
-        no git patch-id (trunk's "empty", an unrecorded receipt's "") is left out. Returns the event."""
+        """One trace event: kw naming a TraceEvent field fills it, the rest is `extra`; a non-patch-id is dropped."""
         typed = {k: kw.pop(k) for k in list(kw) if k in _TYPED}
         if typed.get("patch_id") is not None and not tracelog.PATCH_ID.fullmatch(typed["patch_id"]):
             typed["patch_id"] = None
@@ -185,11 +177,10 @@ class Trunk:
 
     def push(self, sha: str, base: str, log: str, kind: str = "lane", name: str = "", rows: tuple = (),
              reverts: tuple = (), selection: str = "") -> tuple:
-        """(code, message). The log's first line is `CHECKED <sha> <patch-id>` and its last `GATES OK`. Every
-        outcome is one trace event (PUSH_KINDS): a land, or a refuse, held or defer naming its Rule and inputs."""
+        """(code, message). The log's first line is `CHECKED <sha> <patch-id>` and its last `GATES OK`."""
         start = time.time()
         code, msg, rule, inputs, pid = self._push(sha, base, log, kind, name, rows, reverts, selection)
-        if pid is None:  # decided before the patch-id was needed: computed for the trace's join (T5's false refusals)
+        if pid is None:
             pid = self.patch_id(base, sha) if self.rev(base) and self.rev(sha) else None
         self._event("push", PUSH_KINDS[code], start, end=time.time(), sha=sha, patch_id=pid, rule=rule, inputs=inputs,
                     outcome=PUSH_CODES[code])
@@ -197,7 +188,6 @@ class Trunk:
 
     def _push(self, sha: str, base: str, log: str, kind: str, name: str, rows: tuple, reverts: tuple,
               selection: str) -> tuple:
-        """push's decision: (code, message, Rule or None, inputs read, patch-id or None when not computed)."""
         if (why := self.hold()) and kind == "lane":
             return HELD, why, Rule.HOLD, ("hold.txt",), None
         if kind == "lane" and (busy := self.reverting()):
@@ -296,8 +286,7 @@ class Trunk:
 
     def verify(self, gate: Callable[[str], bool | None], max_pushes: int = MAX_PUSHES) -> Round:
         """Reverts unrecorded commits first; then gates closed prefixes n, n/2 ... longest first: `verified` takes the
-        longest green, a red single push is reverted. gate(sha): True, False or None (no verdict). A round that gated
-        is one verdict event from its start to its end (the verifier round time); a hold is a held event."""
+        longest green, a red single push is reverted. gate(sha): True, False or None (no verdict)."""
         if why := self.hold():
             self._event("verify", Kind.HELD, rule=Rule.HOLD, inputs=("hold.txt",), outcome=why)
             return Round(held=why)
@@ -320,7 +309,7 @@ class Trunk:
                 break
             if verdict:
                 out.verified = sha
-                if self.move_verified(sha):  # the round's event; beat_alarms.scaling reads its pushes
+                if self.move_verified(sha):
                     self._event("verified", sha=sha, pushes=size, waiting=len(pushes), kind=Kind.VERDICT, start=start,
                                 end=time.time(), outcome="verified")
                     return out
@@ -328,7 +317,7 @@ class Trunk:
             if size == 1 and r.kind == "lane":
                 out.culprit = sha
                 self.revert([f"{r.base}..{sha}"], "red at the verifier's full gate")
-        if sha:  # gated, `verified` not moved
+        if sha:
             outcome = "no verdict" if out.no_verdict else "not moved" if out.verified else "red"
             self._event("round", Kind.VERDICT, start, end=time.time(), sha=sha, outcome=outcome, waiting=len(pushes))
         return out
