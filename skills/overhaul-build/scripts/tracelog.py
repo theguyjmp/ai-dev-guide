@@ -5,6 +5,7 @@ sys.path (fleet-train, the harness's skillmods).
 A project's trace stays where it is kept today: drive's .overhaul/log.jsonl and fleet-train's state/events.jsonl. Every
 record in either is a `TraceEvent`; `emit` is the only code that appends to them (skill_lint's trace-writer check
 refuses any other append) and `read` loads both today's records and new ones as typed events.
+`report` (T5) is the run report over `read`'s events, every join on patch_id (N65); `tracelog.py report` prints it.
 
 Why new: four writers kept their own shapes (drive `Driver.log`, land.py's two lines, watchdog, verdict; fleet-train
 `harness.event`) and no reader joined them. Their bodies are here now; they call `log_event` or `emit`.
@@ -18,21 +19,26 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import socket
+import statistics
 import subprocess
+import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, fields
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 
+import anchors  # beside this script: HeldWhy, the one held-reason type (N1a)
 import drivelock  # beside this script: the skill's one exclusive-file lock
+import fntable  # beside this script: the one FUNCTIONS reader
 
 # The two files a project keeps today; skill_lint refuses an append to either outside this module.
 TRACE_FILES = ("log.jsonl", "events.jsonl")
@@ -564,15 +570,269 @@ def backfill_lands(trace: Path | str, repo: Path | str, ref: str, lane: str, bef
     return out
 
 
+# ---- the run report (plan section 3, T5): one pure function over the typed events, one CLI --------------------------
+# Every join between events is on patch_id, never row (N65: trunk pushes carry no row); a row is only an output label
+# and the FUNCTIONS key. Extension seam: a new number is a Report field filled by its own `_<number>` function and named
+# in `lines`; readers (verdict.py's rate, the harness's throughput and devping card) read Report, never a trace file.
+MIN_HOURS = 0.25  # a window shorter than this would swing the rate (verdict.py's floor)
+SLOWEST = 10
+
+
+class Outcome(StrEnum):
+    """The outcomes the report decides on; a held event's outcome is an anchors.HeldWhy value instead."""
+    PASS = "pass"  # a check that passed; any other check outcome is red
+    ADMIT = "admit"  # a `defer admit`: the deferred change is let through
+
+
+@dataclass(frozen=True)
+class StepRed:
+    step: str  # "-" for a check event with no step
+    red: int
+    runs: int
+
+    @property
+    def share(self) -> float:
+        return self.red / self.runs
+
+
+@dataclass(frozen=True)
+class Slow:
+    kind: Kind | None
+    step: str | None
+    row: str | None
+    run: str | None
+    seconds: float
+
+
+@dataclass(frozen=True)
+class Held:
+    """A change that waits unverified: its row, the row's FUNCTIONS status cell ("" when FUNCTIONS has no such row),
+    why (None for a reason HeldWhy does not name: fail closed, shown as unknown) and the rule and inputs of the
+    change's last refuse or held event."""
+    row: str | None
+    status: str
+    why: anchors.HeldWhy | None
+    rule: str | None
+    inputs: tuple[str, ...]
+    at: float  # epoch seconds
+
+
+@dataclass(frozen=True)
+class FalseRefusal:
+    """A refusal whose change (the same patch_id: no code change) later landed after `because`: an OVERRULE, a DEFER
+    admit or a CHECK, the refused step passing on the same change."""
+    row: str | None
+    step: str | None
+    rule: str | None
+    patch_id: str
+    at: float
+    because: Kind
+
+
+@dataclass(frozen=True)
+class Report:
+    since: float | None  # epoch seconds, as TraceEvent's start and end
+    until: float | None
+    hours: float | None  # the window, at least MIN_HOURS; None with no events
+    proven: tuple[str, ...]  # rows whose change has a land and a verified event, by verification time (N57)
+    red: tuple[StepRed, ...]  # per check step, worst share first
+    round_median: float | None  # verifier round seconds, from verified events with an end
+    round_p90: float | None
+    slowest: tuple[Slow, ...]  # the SLOWEST longest events with an end
+    held: tuple[Held, ...]  # by row
+    refusals: int
+    false_refusals: tuple[FalseRefusal, ...]
+    defects: int
+
+    @property
+    def proven_per_h(self) -> float:
+        return len(self.proven) / self.hours if self.hours else 0.0
+
+    @property
+    def red_share(self) -> float | None:
+        """Red check runs over all check runs, every step; None with no check."""
+        runs = sum(s.runs for s in self.red)
+        return sum(s.red for s in self.red) / runs if runs else None
+
+    def to_json(self) -> dict:
+        return json.loads(json.dumps(asdict(self)))
+
+    def lines(self) -> list[str]:
+        def sec(s: float | None) -> str:
+            return "-" if s is None else f"{s / 60:.1f}m"
+        out = [f"proven/h {self.proven_per_h:.2f} ({len(self.proven)} rows in {self.hours or 0:.2f} h)",
+               "red share " + (f"{self.red_share:.0%}; " + ", ".join(f"{s.step} {s.red}/{s.runs}" for s in self.red)
+                               if self.red else "none"),
+               f"verifier round median {sec(self.round_median)} p90 {sec(self.round_p90)}",
+               "slowest " + (", ".join(f"{s.kind or '-'}:{s.step} {s.row or '-'} {sec(s.seconds)}"
+                                       for s in self.slowest) or "none")]
+        out += [f"held {h.row or '-'} [{h.status or 'not in FUNCTIONS'}] {h.why or 'unknown'}: {h.rule} "
+                f"({', '.join(h.inputs)})" for h in self.held]
+        out.append(f"false refusals {len(self.false_refusals)} of {self.refusals}" +
+                   "".join(f"; {f.row or '-'} {f.step} {f.rule} after {f.because}" for f in self.false_refusals))
+        out.append(f"defects {self.defects}")
+        return out
+
+
+class _Changes:
+    """The events joined on patch_id: the one join of the report (N65). A change's row is the first row any of its
+    events names (a trunk push names none; its land or claim does)."""
+
+    def __init__(self, events: list[TraceEvent]) -> None:
+        self.of: dict[str, list[TraceEvent]] = {}
+        for e in events:
+            if e.patch_id:
+                self.of.setdefault(e.patch_id, []).append(e)
+
+    def row(self, e: TraceEvent) -> str | None:
+        return e.row or next((o.row for o in self.of.get(e.patch_id or "", ()) if o.row), None)
+
+    def landed(self, patch_id: str) -> bool:
+        return any(o.kind is Kind.LAND for o in self.of.get(patch_id, ()))
+
+
+def _ended(e: TraceEvent) -> float:
+    return e.end or e.start
+
+
+def _seconds(e: TraceEvent) -> float | None:
+    return e.end - e.start if e.end is not None else None
+
+
+def _proven(win: list[TraceEvent], changes: _Changes) -> tuple[str, ...]:
+    """Rows of the changes verified in the window that also landed, in verification order."""
+    return tuple(dict.fromkeys(row for e in win if e.kind is Kind.VERIFIED and e.patch_id
+                               and changes.landed(e.patch_id) and (row := changes.row(e))))
+
+
+def _red(win: list[TraceEvent]) -> tuple[StepRed, ...]:
+    runs: dict[str, list[bool]] = {}
+    for e in win:
+        if e.kind is Kind.CHECK:
+            runs.setdefault(e.step or "-", []).append(e.outcome != Outcome.PASS)
+    return tuple(sorted((StepRed(s, sum(r), len(r)) for s, r in runs.items()), key=lambda s: (-s.share, s.step)))
+
+
+def _rounds(win: list[TraceEvent]) -> tuple[float | None, float | None]:
+    secs = sorted(s for e in win if e.kind is Kind.VERIFIED and (s := _seconds(e)) is not None)
+    if not secs:
+        return None, None
+    return statistics.median(secs), secs[math.ceil(0.9 * len(secs)) - 1]  # p90: the nearest rank
+
+
+def _slowest(win: list[TraceEvent], changes: _Changes) -> tuple[Slow, ...]:
+    timed = [Slow(e.kind, e.step, changes.row(e), e.run, s) for e in win if (s := _seconds(e)) is not None]
+    return tuple(sorted(timed, key=lambda s: -s.seconds)[:SLOWEST])
+
+
+def _why(outcome: str | None) -> anchors.HeldWhy | None:
+    try:
+        return anchors.HeldWhy(outcome)
+    except ValueError:
+        return None
+
+
+def _held(evs: list[TraceEvent], changes: _Changes, cells: Mapping[str, fntable.FnRow]) -> tuple[Held, ...]:
+    """Each row's last held change that no later verified event of the same change follows, unless FUNCTIONS, the
+    committed truth, says the row is proven. A held event with no patch_id never clears from the trace."""
+    waiting: dict[object, TraceEvent] = {}
+    said: dict[object, TraceEvent] = {}  # the last refuse or held event per change
+    for e in evs:
+        key = e.patch_id or id(e)
+        if e.kind is Kind.HELD:
+            waiting[key] = e
+        elif e.kind is Kind.VERIFIED:
+            waiting.pop(key, None)
+        if e.kind in (Kind.HELD, Kind.REFUSE):
+            said[key] = e
+    by_row: dict[str | None, Held] = {}
+    for key, e in sorted(waiting.items(), key=lambda held: held[1].start):  # a row's later hold overwrites
+        row = changes.row(e)
+        status = cells[row].status if row in cells else ""
+        if status != "proven":
+            last = said[key]
+            by_row[row] = Held(row, status, _why(e.outcome), last.rule, last.inputs, last.start)
+    return tuple(by_row[r] for r in sorted(by_row, key=lambda r: (r is None, r or "")))
+
+
+def _excuse(refused: TraceEvent, between: Iterable[TraceEvent]) -> Kind | None:
+    """The first event of the refused change in `between` that lets it through unchanged."""
+    for e in between:
+        if e.kind is Kind.OVERRULE or (e.kind is Kind.DEFER and e.outcome == Outcome.ADMIT) or (
+                e.kind is Kind.CHECK and e.step == refused.step and e.outcome == Outcome.PASS):
+            return e.kind
+    return None
+
+
+def _false_refusals(evs: list[TraceEvent], changes: _Changes, since: float | None) -> tuple[FalseRefusal, ...]:
+    """The refusals from `since` on whose change later landed after an excuse; what followed each is read from every
+    later event of the same patch_id. A refusal with no patch_id has no change to follow: never counted false."""
+    out = []
+    for r in evs:
+        if r.kind is not Kind.REFUSE or not r.patch_id or (since is not None and r.start < since):
+            continue
+        change = changes.of[r.patch_id]
+        later = change[next(i for i, e in enumerate(change) if e is r) + 1:]
+        land = next((i for i, e in enumerate(later) if e.kind is Kind.LAND), None)
+        because = None if land is None else _excuse(r, later[:land])
+        if because is not None:
+            out.append(FalseRefusal(changes.row(r), r.step, r.rule, r.patch_id, r.start, because))
+    return tuple(out)
+
+
+def report(events: Iterable[TraceEvent], cells: Mapping[str, fntable.FnRow], since: float | None = None, *,
+           until: float | None = None) -> Report:
+    """The run report of `events` (whole traces, as `read` returns them; several files' events may be mixed): the
+    rates, red shares, rounds, slowest steps, refusals and defects of the events starting at or after `since` up to
+    `until` (default: the last one's end), both epoch seconds; why each held change waits and what followed a refusal
+    read every event. `cells`: the FUNCTIONS rows by id (fntable.FnTable.by_id)."""
+    evs = sorted(events, key=lambda e: e.start)  # stable: one file's events with one start keep their order
+    changes = _Changes(evs)
+    win = [e for e in evs if since is None or e.start >= since]  # the rates' window; held and landings read all
+    if not win:
+        return Report(since, until, None, (), (), None, None, (), _held(evs, changes, cells), 0, (), 0)
+    until = until or max(_ended(e) for e in win)
+    hours = max((until - (win[0].start if since is None else since)) / 3600, MIN_HOURS)
+    median, p90 = _rounds(win)
+    return Report(since, until, hours, _proven(win, changes), _red(win), median, p90, _slowest(win, changes),
+                  _held(evs, changes, cells), sum(e.kind is Kind.REFUSE for e in win),
+                  _false_refusals(evs, changes, since), sum(e.kind is Kind.DEFECT for e in win))
+
+
+def _report_cli(a) -> int:
+    """`report`: every trace file named (default the project's drive log), read whole with its archives."""
+    repo = Path(a.repo)
+    traces = [Path(t) for t in a.trace or [repo / ".overhaul" / "log.jsonl"]]
+    try:
+        missing = [str(t) for t in traces if not t.is_file()]
+        if missing:  # fail closed: a mistyped path is no empty report
+            raise FileNotFoundError(f"no trace file {', '.join(missing)}")
+        cells = fntable.read(Path(a.functions or repo / anchors.FUNCTIONS_DEFAULT).read_text(encoding="utf-8")).by_id()
+        rep = report([e for t in traces for e in read(t, archived=True).events], cells, a.since)
+    except (OSError, fntable.FnTableError) as err:  # fail closed: no report from an unreadable trace or FUNCTIONS
+        print(f"tracelog.py report: {err}", file=sys.stderr)
+        return 2
+    print(json.dumps(rep.to_json(), indent=1) if a.json else "\n".join(rep.lines()))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """py -3 tracelog.py land --trace T --repo R --base B --head H --lane L [--row BRANCH]
        py -3 tracelog.py backfill-lands --trace T --repo R --ref origin/harness-next --lane harness-next --before origin/main
-    Prints the land events written, one line each."""
+    Prints the land events written, one line each.
+       py -3 tracelog.py report [--trace T]... [--repo R] [--functions F] [--since ISO] [--json]
+    Prints the run report (exit 2, no report, on a missing trace or an unreadable FUNCTIONS)."""
     import argparse  # noqa: PLC0415
-    ap = argparse.ArgumentParser(description="trace land events (RELEASE-harness-next section 3, land order)")
+    ap = argparse.ArgumentParser(description="trace land events and the run report (RELEASE-harness-next section 3)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     one = sub.add_parser("land")
     many = sub.add_parser("backfill-lands")
+    rep = sub.add_parser("report", help="the run report over the project's trace files")
+    rep.add_argument("--trace", action="append", help="a trace file, once each (default <repo>/.overhaul/log.jsonl)")
+    rep.add_argument("--repo", default=".")
+    rep.add_argument("--functions", help=f"FUNCTIONS (default <repo>/{anchors.FUNCTIONS_DEFAULT})")
+    rep.add_argument("--since", type=lambda s: datetime.fromisoformat(s).timestamp(), help="ISO time")
+    rep.add_argument("--json", action="store_true")
     for p in (one, many):
         p.add_argument("--trace", required=True)
         p.add_argument("--repo", required=True)
@@ -583,6 +843,8 @@ def main(argv: list[str] | None = None) -> int:
     many.add_argument("--ref", required=True)
     many.add_argument("--before", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "report":
+        return _report_cli(a)
     if a.cmd == "land":
         evs = [land_event(a.repo, a.base, a.head, a.lane, a.row)]
         emit(a.trace, evs[0])
@@ -594,5 +856,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    import sys  # noqa: PLC0415
     sys.exit(main())

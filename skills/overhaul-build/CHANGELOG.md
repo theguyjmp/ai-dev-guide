@@ -1,5 +1,14 @@
 # overhaul-build changelog
 
+## The run report, 2026-12-17
+RELEASE-harness-next section 3, T5 (N65). `tracelog.report(events, cells, since)` over `read`'s typed events: rows
+proven per hour (a change with a land and a verified event, counted at its verification, N57), push red share overall
+and per check step, verifier round median and p90 (verified events with an end), the ten slowest steps, why each held
+change waits (HeldWhy from its held event; FUNCTIONS' proven cell clears it), false refusals and defects. Every join
+is on patch_id, never row: a row is only a label and the FUNCTIONS key, so a trunk push with no row still joins.
+`tracelog.py report [--trace T]... [--since ISO] [--json]` reads every trace named, archives included; a missing
+trace or an unreadable FUNCTIONS is exit 2, never an empty report.
+
 ## Drive keys every land record by its change and writes the verified mark (T5's report reads it), 2026-12-17
 RELEASE-harness-next section 3, N65. T5's run report joins on patch_id and counts a land at its verification; drive
 wrote no verified event and its check, held and some refuse and land records no patch_id, so it read 0 rows an hour.
