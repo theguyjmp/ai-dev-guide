@@ -527,8 +527,7 @@ def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUN
 
 def prop_of(row, fid) -> str:
     """The row's property file under the kind its first acceptance item names ("" for none)."""
-    kind = anchors.kind_of_item(anchors.test_file(row["acceptance"][0])) if row["acceptance"] else None
-    return anchors.property_file(fid, kind) if kind else ""
+    return anchors.row_property(fid, row["acceptance"])
 
 
 def row_proof(rows, fid, read) -> frozenset[str]:

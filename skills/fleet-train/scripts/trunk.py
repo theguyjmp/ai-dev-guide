@@ -1,6 +1,6 @@
 """Trunk refs of the landing cycle (CYCLE.md "What ships and what you build"): receipts, the CAS push, `verified`.
 
-    py -3 trunk.py push --sha S --base B --log CHECK.log --name N [--rows R ...] [--kind lane]
+    py -3 trunk.py push --sha S --base B --log CHECK.log --name N [--rows R ...] [--kind lane|plan|...]
     py -3 trunk.py verify --gate-cmd "<cmd; {sha} is replaced; exit 0 green, 1 red, other no verdict>"
     py -3 trunk.py status
     py -3 trunk.py unhold --why "<fix>"
@@ -11,17 +11,34 @@ from __future__ import annotations
 
 import argparse, json, os, shlex, subprocess, sys, tempfile, time
 from dataclasses import asdict, dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import Callable
 
 from keepalive import alive
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap
+import anchors, fntable  # noqa: E401,E402
+
 TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
 PUSHED, REFUSED, HELD, RECHECK, RACE = 0, 1, 3, 4, 5
 PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECHECK", RACE: "RACE"}
 MAX_PUSHES = 32
+FUNCTIONS = "spec/FUNCTIONS.md"
 REVERT_TRIES, REVERT_STALE = 5, 900  # swap attempts; seconds before a revert marker is dead
 REVERT_POLL = float(os.environ.get("HARNESS_REVERT_POLL", "15"))  # seconds between looks at a revert
+
+
+class PushKind(StrEnum):
+    """J2's values; PLAN is its plan lane."""
+    LANE = "lane"
+    PLAN = "plan"
+    REVERT = "revert"
+    VERIFIER = "verifier"
+    UNRECORDED = "unrecorded"
+
+
+GATED = frozenset({PushKind.LANE, PushKind.PLAN})  # held, patch-id checked, reverted alone
 
 
 @dataclass(frozen=True)
@@ -29,7 +46,7 @@ class Receipt:
     id: str
     base: str
     sha: str
-    kind: str  # lane | revert | verifier
+    kind: PushKind
     name: str = ""
     rows: tuple = ()
     patch_id: str = ""
@@ -37,6 +54,9 @@ class Receipt:
     reverts: tuple = ()
     t: float = 0.0
     rebased_from: str = ""
+
+    def __post_init__(self):
+        object.__setattr__(self, "kind", PushKind(self.kind))
 
 
 @dataclass
@@ -137,17 +157,21 @@ class Trunk:
             sleep(poll)
         return not self.hold()
 
-    def push(self, sha: str, base: str, log: str, kind: str = "lane", name: str = "", rows: tuple = (),
+    def push(self, sha: str, base: str, log: str, kind: PushKind = PushKind.LANE, name: str = "", rows: tuple = (),
              reverts: tuple = (), selection: str = "") -> tuple:
-        """(code, message). The log's first line is `CHECKED <sha> <patch-id>` and its last `GATES OK`."""
-        if (why := self.hold()) and kind == "lane":
+        """(code, message). The log's first line is `CHECKED <sha> <patch-id>` and its last `GATES OK`; a plan's
+        also holds PLAN LAND OK."""
+        kind = PushKind(kind)
+        if (why := self.hold()) and kind in GATED:
             return HELD, why
-        if kind == "lane" and (busy := self.reverting()):
+        if kind in GATED and (busy := self.reverting()):
             return HELD, f"a revert of {busy['specs']} is in progress: push again once it lands"
         lines = [l for l in log.splitlines() if l.strip()]
         head = lines[0].split() if lines else []
         if len(head) != 3 or head[0] != "CHECKED" or lines[-1].strip() != "GATES OK":
             return REFUSED, "the check log must start `CHECKED <sha> <patch-id>` and end `GATES OK`"
+        if kind is PushKind.PLAN and not any(l.startswith(anchors.PLAN_RECEIPT) for l in lines[1:-1]):
+            return REFUSED, f"a plan push needs plan_land.py's `{anchors.PLAN_RECEIPT}` line in its check log"
         trunk = self.rev(TRUNK)
         if base != trunk:
             return RACE, f"the trunk moved to {trunk[:12]}: rebase onto it and push again"
@@ -156,6 +180,13 @@ class Trunk:
         pid = self.patch_id(base, sha)
         if head[1] != sha and head[2] != pid:
             return RECHECK, "the patch changed since its checks ran: run the checks again"
+        if kind is PushKind.PLAN:
+            try:
+                frozen = self.frozen_tests(kind, base, sha)
+            except (anchors.AnchorsGitError, anchors.ListerError, fntable.FnTableError) as e:
+                return REFUSED, f"cannot judge: {e}"
+            if frozen:
+                return REFUSED, f"changes proven rows' proof tests (a TestEdit): {', '.join(frozen)}"
         r = Receipt(f"{kind}@{sha[:12]}", base, sha, kind, name, tuple(rows), pid, selection, tuple(reverts),
                     time.time(), head[1] if head[1] != sha else "")
         self._record(r)  # before the swap: a trunk commit without a receipt is reverted as unrecorded
@@ -165,20 +196,30 @@ class Trunk:
         self._event("push", id=r.id, sha=sha)
         return PUSHED, r.id
 
+    def frozen_tests(self, kind: PushKind, base: str, sha: str) -> tuple[str, ...]:
+        """Proof tests `sha` changes that `kind` may not: a plan push only a proven row's (J3). Fails closed."""
+        text = anchors.show_at(self.repo, base, FUNCTIONS)
+        rows = fntable.read(text).by_id() if text is not None else {}
+        frozen = {fid: r for fid, r in rows.items() if kind is not PushKind.PLAN or r.status == "proven"}
+        cells = {fid: (ids, anchors.row_property(fid, ids)) for fid, r in frozen.items()
+                 for ids in [[i for i in anchors.acceptance_items(r.cell("acceptance")) if i != "-"]]}
+        return anchors.proof_test_changes(self.repo, base, sha, cells)
+
     def pushes(self) -> tuple:
         """([(sha, Receipt)] after `verified`, [unrecorded shas])."""
         v, head = self.rev(VERIFIED), self.rev(TRUNK)
         shas = self.git("rev-list", "--first-parent", "--reverse", f"{v}..{head}" if v else head).split() if head else []
         recs, out, bad, pending = self.receipts(), [], [], []
         base = self.rev(f"{shas[0]}^") if shas else ""
-        undone = {x.split("..")[-1] for s in shas if (r := recs.get(s)) and r.kind == "revert" for x in r.reverts}
+        undone = {x.split("..")[-1] for s in shas if (r := recs.get(s)) and r.kind is PushKind.REVERT
+                  for x in r.reverts}
         for s in shas:
             r = recs.get(s)
             if r is None:
                 pending.append(s)
                 continue
-            if r.base == base and (r.kind != "lane" or self.patch_id(r.base, s) == r.patch_id) and (
-                    r.kind != "unrecorded" or s in undone):
+            if r.base == base and (r.kind not in GATED or self.patch_id(r.base, s) == r.patch_id) and (
+                    r.kind is not PushKind.UNRECORDED or s in undone):
                 out.append((s, r))
             else:
                 bad += [*pending, s]
@@ -223,7 +264,8 @@ class Trunk:
             finally:
                 self.git("worktree", "remove", "--force", str(wt), check=False)
         pid = self.patch_id(head, new)
-        self._record(Receipt(f"revert@{new[:12]}", head, new, "revert", reason, (), pid, "", tuple(specs), time.time()))
+        self._record(Receipt(f"revert@{new[:12]}", head, new, PushKind.REVERT, reason, (), pid, "", tuple(specs),
+                             time.time()))
         if not self.cas(TRUNK, new, head):
             return None
         self.follow_main()
@@ -240,7 +282,7 @@ class Trunk:
         out = Round([s for s, _ in pushes], unrecorded=bad)
         if bad:
             for s in bad:  # recorded as `unrecorded` so the chain stays whole; the revert undoes them
-                self._record(Receipt(f"unrecorded@{s[:12]}", self.rev(f"{s}^"), s, "unrecorded", t=time.time()))
+                self._record(Receipt(f"unrecorded@{s[:12]}", self.rev(f"{s}^"), s, PushKind.UNRECORDED, t=time.time()))
             self.revert(bad, "unrecorded push")
             return out
         n = min(len(pushes), max_pushes)
@@ -257,7 +299,7 @@ class Trunk:
                     self._event("verified", sha=sha, pushes=size, waiting=len(pushes))  # beat_alarms.scaling reads it
                 out.verified = sha
                 return out
-            if size == 1 and r.kind == "lane":
+            if size == 1 and r.kind in GATED:
                 out.culprit = sha
                 self.revert([f"{r.base}..{sha}"], "red at the verifier's full gate")
         return out
@@ -265,7 +307,7 @@ class Trunk:
 
 def closed(pushes: list, size: int) -> bool:
     """False when a push in the first `size` is undone by a revert after them."""
-    undone = {spec.split("..")[-1] for _, r in pushes[size:] if r.kind == "revert" for spec in r.reverts}
+    undone = {spec.split("..")[-1] for _, r in pushes[size:] if r.kind is PushKind.REVERT for spec in r.reverts}
     return not undone & {s for s, _ in pushes[:size]}
 
 
@@ -296,7 +338,7 @@ def main(argv=None) -> int:
     for a in ("--sha", "--base", "--log", "--name"):
         p.add_argument(a, required=True)
     p.add_argument("--rows", nargs="*", default=[])
-    p.add_argument("--kind", default="lane")
+    p.add_argument("--kind", type=PushKind, choices=list(PushKind), default=PushKind.LANE)
     sp.add_parser("verify").add_argument("--gate-cmd", required=True)
     sp.add_parser("status")
     sp.add_parser("unhold").add_argument("--why", required=True)

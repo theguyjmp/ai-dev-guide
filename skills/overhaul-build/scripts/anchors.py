@@ -423,6 +423,16 @@ def kind_of_row(row, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     return found.pop() if len(found) == 1 and None not in found and next(iter(found)).name in BUILTIN else None
 
 
+def row_property(fid, ids) -> str:
+    """A row's property file under the kind its first test-list id names ("" for none): the one rule, land's and
+    trunk's."""
+    kind = kind_of_item(test_file(ids[0])) if ids else None
+    return property_file(fid, kind) if kind else ""
+
+
+PLAN_RECEIPT = "PLAN LAND OK"  # plan_land.py's green line; trunk.py's `--kind plan` door reads it in the push's receipt
+
+
 def property_file(fid, kind: Kind | str = BUILTIN[PYTHON]):
     """The plan's property file for function `fid` under `kind`: <property_dir>/<property_name with {id} = slug>
     <suffix>, slug lower-case with other runs `_` (F01 -> tests/property/test_f01.py; cargo .rs). A `str` is read as

@@ -46,7 +46,7 @@ import land  # noqa: E402
 import memcap  # noqa: E402
 
 STATIC_GATES = ("dup", "literals")
-OK, RED = "PLAN LAND OK", "PLAN LAND RED"
+OK, RED = anchors.PLAN_RECEIPT, "PLAN LAND RED"
 
 
 LOCK_NAME = "plan_land.lock"
