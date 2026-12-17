@@ -663,7 +663,7 @@ def content_hash(item, text):
     not. Neither the repo, the name nor `#n` is hashed, so a record re-attaches after a rename and a twin inserted
     above an item does not re-tag it."""
     body = re.sub(rf"(?<![\w$]){re.escape(item['name'])}(?![\w$])", "\0", span(item, text))
-    return hashlib.sha256(f"{owner_label(item)}\n{' '.join(body.split())}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{owner_label(item)}\n{' '.join(body.split())}".encode()).hexdigest()
 
 
 def line_of(item):
@@ -1080,9 +1080,11 @@ def base_key_problem(repo, base):
     """key_change of overhaul.toml's `[index] repo` from commit `base` to the working tree, or why it cannot be read
     (the CLI's `--check --base`)."""
     import anchors  # the CLI only: the one TOML reader at a rev (index_api stays a leaf for its importers)
-    path = os.path.join(repo, "overhaul.toml")
+    path, head = os.path.join(repo, "overhaul.toml"), None
     try:
-        head = open(path, encoding="utf-8").read() if os.path.isfile(path) else None
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                head = fh.read()
         old = (anchors.toml_at(repo, base, "overhaul.toml").get("index") or {}).get("repo")
         new = (anchors.parse_toml(head, "overhaul.toml").get("index") or {}).get("repo")
     except (OSError, anchors.AnchorsGitError, anchors.JudgeConfigError) as e:
