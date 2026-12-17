@@ -920,9 +920,11 @@ class Driver(mainred.MainRed):
                    outcome=outcome, end=time.time(), sha=job.head or None, patch_id=pid)
 
     def log_why(self, kind: tracelog.Kind, fn: str | None, event: str, detail: str, rule: str,
-                inputs: tuple[str, ...], **typed: object) -> None:
-        """A refusal, hold or defer drive decides (T2): its line with the kind, the rule and the inputs it read."""
-        tracelog.emit_why(self.ov / "log.jsonl", kind, rule, inputs, fn, event, detail, **typed)
+                inputs: tuple[str, ...], *, patch_id: str | None, **typed: object) -> None:
+        """A refusal, hold or defer drive decides (T2): its line with the kind, the rule and the inputs it read, and the
+        change it decided on (T5 joins on it); each caller names it, None for a decision on no change (a reload, a
+        reset, a request, a revert of polish fixes)."""
+        tracelog.emit_why(self.ov / "log.jsonl", kind, rule, inputs, fn, event, detail, patch_id=patch_id, **typed)
 
     @staticmethod
     def say(msg: str) -> None:
@@ -1833,7 +1835,7 @@ class Driver(mainred.MainRed):
             res = land_mod.run_ids(tmpl, list(owner), wt, os.devnull, None, runner=runner)
         except land_mod.LandFail as e:  # a plan error, not the builder's: land fails on it the same way
             self.log_why(tracelog.Kind.DEFER, fid, "footprint_error", str(e), *land_mod.refusal_of(e, fid, self.main),
-                         step="footprint")
+                         step="footprint", patch_id=self.change(fid).get("patch_id"))
             return ""
         self.log(fid, "footprint", f"{len(owner)} proven tests of {len(set(owner.values()))} rows before review: "
                  f"{sum(1 for r in res.values() if r.outcome is not anchors.IdOutcome.PASS)} not passing")
@@ -3202,7 +3204,8 @@ class Driver(mainred.MainRed):
         except (DriveError, land_mod.LandFail) as e:
             rule, inputs = land_mod.refusal_of(e, good, head) if isinstance(e, land_mod.LandFail) else (
                 type(e).__name__, (good, head))
-            self.log_why(tracelog.Kind.REFUSE, None, "revert_refused", str(e), rule, inputs, step="revert")
+            self.log_why(tracelog.Kind.REFUSE, None, "revert_refused", str(e), rule, inputs, step="revert",
+                         patch_id=None)
             self.say(f"polish revert failed: {e}")
             return False
         finally:
@@ -3935,7 +3938,7 @@ class Driver(mainred.MainRed):
         if problem:
             self.refused_plan = head
             self.log_why(tracelog.Kind.REFUSE, None, "reload_refused", f"{head[:12]}: {problem}", "plan_validate",
-                         (f"{self.main}@{head[:12]}",), step="reload")
+                         (f"{self.main}@{head[:12]}",), step="reload", patch_id=None)
             self.say(f"plan reload refused ({head[:12]}): {problem}")
             return False
         for path in reqs:
@@ -3944,10 +3947,10 @@ class Driver(mainred.MainRed):
                 pass  # a split replaced every fixed row: the reload above was the request
             elif fid in self.fns and self.st["functions"][fid]["status"] == "proven":
                 self.log_why(tracelog.Kind.REFUSE, fid, "reset_refused", "already proven", "already-proven",
-                             (path.name, f"{self.main}@{head[:12]}"), step="reset")
+                             (path.name, f"{self.main}@{head[:12]}"), step="reset", patch_id=None)
             elif why := self.reset_problem(fid):
                 self.log_why(tracelog.Kind.REFUSE, fid, "reset_refused", why, "reset", (path.name, f"{self.main}@{head[:12]}"),
-                             step="reset")
+                             step="reset", patch_id=None)
                 self.say(f"reset {fid} refused: {why}")
             else:
                 n = int(self.st["functions"][fid].get("resets", 0)) + 1
@@ -3972,7 +3975,7 @@ class Driver(mainred.MainRed):
             why = self.harness_request(path.name)
             if why:
                 self.log_why(tracelog.Kind.REFUSE, None, "request_refused", f"{path.name}: {why}", "harness-request",
-                             (path.name,), step="request")
+                             (path.name,), step="request", patch_id=None)
             else:
                 self.log(None, "request_applied", path.name)
             if why:
@@ -4085,7 +4088,7 @@ class Driver(mainred.MainRed):
             har = load_config(self.repo)["harness"]
         except Exception as e:  # noqa: BLE001 - a bad edit must not stop the run; the old numbers stay
             self.log_why(tracelog.Kind.REFUSE, None, "slots_reload_refused", str(e)[:300], type(e).__name__,
-                         ("overhaul.toml [harness]",), step="slots_reload")
+                         ("overhaul.toml [harness]",), step="slots_reload", patch_id=None)
             return
         local = max(1, int(har.get("max_parallel") or self.max_parallel))
         rem = int((har.get("remote") or {}).get("slots", 0) or 0)
@@ -4164,7 +4167,7 @@ class Driver(mainred.MainRed):
         land_mod.apply_outcome(self.st, outcome)
         self.save()
         land_mod.trace_outcome(str(self.repo), fid, "land_ok", f"proven by a reprove run; evidence {evidence.as_posix()}",
-                               0.0, outcome)
+                               0.0, outcome, patch_id=land_mod.proving_patch(str(self.repo), outcome))
         self.record_proven()
         if self.dirty:
             self.flush()

@@ -1,5 +1,18 @@
 # overhaul-build changelog
 
+## Drive keys every land record by its change and writes the verified mark (T5's report reads it), 2026-12-17
+RELEASE-harness-next section 3, N65. T5's run report joins on patch_id and counts a land at its verification; drive
+wrote no verified event and its check, held and some refuse and land records no patch_id, so it read 0 rows an hour.
+`check_step(repo, fid, step, sha, patch_id)`: every check of a land carries the change's id (gate_branch reads it once
+through `patch_of`, ctx carries it to gate_tree). `trace_outcome(..., *, patch_id)` (required): its line, one land_ok
+per proven row the line is not the land of, one `verified` event per proven row (kind verified, keyed by the commit
+that writes the proven mark and the id) and the own row's hold carry the id; another row's hold carries none (it waits
+on its own earlier change). A polish land is keyed by its branch's change (read before it lands). A landing with no
+change of its own (a reprove, `--mark-proven`) is keyed by `proving_patch`: the patch-id of the commit that writes its
+proven cells; one that proves nothing wrote no commit and carries none. `Drive.log_why` takes `patch_id` (required):
+a footprint defer names the branch's change, a reload, reset, request, slots or polish-revert refusal None. One
+patch-id owner: tracelog.diff_patch_id; land's readers only build the diff.
+
 ## Every land decision emits, with its rule and inputs: the closure check, 2026-12-17
 RELEASE-harness-next section 3, T2. Every decision goes through tracelog's strict emitters `emit_why` (refuse, held,
 defer, defect) and `emit_defect`, defined once in tracelog with `Kind.DEFECT` (N64); T2 only calls them. land.py: `LandFail` carries `rule`, `inputs` and
