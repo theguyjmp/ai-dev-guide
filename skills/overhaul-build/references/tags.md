@@ -24,7 +24,7 @@ def save_project(project, path):
 ```
 
 - Comma-separated; a tag may be several words ("round corner"). Case and plurals do not matter; repeats count once.
-- At least 8 distinct tags. Cover, in this order: what it does (verbs), the domain, the math or algorithm, its inputs
+- 8 to 20 distinct tags. Cover, in this order: what it does (verbs), the domain, the math or algorithm, its inputs
   and outputs, and the synonyms a searcher would type (rotate: spin, turn, revolve).
 - Take terms from the vocabulary first (`overhaul-build/vocabulary.toml`, plus the project's `spec/vocabulary.toml`
   if it has one). New terms are allowed: the check lists them, and recurring ones are added to the vocabulary.
@@ -33,13 +33,13 @@ def save_project(project, path):
 
 ## The check
 
-The push check refuses a push when a new or changed public item has fewer than 8 tags, naming each item:
+The push check refuses a push when a new or changed public item has fewer than 8 or more than 20 tags, naming each item:
 
 ```
 py -3 <overhaul-build scripts>/tags.py --check-diff <base> [repo]
-src/geo.rs:12 tangent_arc: 3 tags, need 8 (add a `tags:` line to its doc comment: ...)
+src/geo.rs:12 tangent_arc: 3 tags, need 8 to 20 (its doc comment's `tags:` line: ...)
 TAGS REFUSED 1
 ```
 
-Run it yourself before you push; the push doors run the same script. Never shorten or delete a tag line to pass a
-size cap: fit the cap elsewhere.
+Run it yourself before you push; the push doors run the same script. Comment size caps skip the tag line (this check
+bounds it), so a tag line never needs trimming to fit one.
