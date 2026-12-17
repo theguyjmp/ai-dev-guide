@@ -542,7 +542,7 @@ def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUN
             out.update([fid] if rec.get("status") == HELD else [])
             continue
         span = f"{plan}..{main}" if plan else main
-        log = anchors.git_checked(repo, "log", "--format=%s", "-E", f"--grep=^land {re.escape(fid)}:", span)
+        log = anchors.git_checked(repo, "log", "--format=%s", "-F", f"--grep=land {fid}:", span)
         subjects = [s for s in map(land_subject, log.splitlines()) if s and s.fid == fid and s.kind is not LandKind.MERGE]
         out.update([fid] if subjects and subjects[0].kind is LandKind.HELD else [])
     return frozenset(out)

@@ -885,11 +885,15 @@ def show_at(repo, rev: str, path: str) -> str | None:
 
 def toml_at(repo, rev: str, path: str) -> dict:
     """A TOML file at `rev`, {} when absent; JudgeConfigError when it does not parse (never read as {})."""
-    text = show_at(repo, rev, path)
+    return parse_toml(show_at(repo, rev, path), f"{path} at {rev}")
+
+
+def parse_toml(text: str | None, where: str) -> dict:
+    """A TOML text, {} when there is none; JudgeConfigError naming `where` when it does not parse."""
     try:
         return tomllib.loads(text) if text is not None else {}
     except tomllib.TOMLDecodeError as e:
-        raise JudgeConfigError(f"{path} at {rev}: {e}") from e
+        raise JudgeConfigError(f"{where}: {e}") from e
 
 
 def functions_at(repo, rev: str) -> str:
@@ -1209,11 +1213,7 @@ class Tree:
         return self._text[path]
 
     def toml(self, path: str) -> dict:
-        text = self.read(path)
-        try:
-            return tomllib.loads(text) if text is not None else {}
-        except tomllib.TOMLDecodeError as e:
-            raise JudgeConfigError(f"{path} at {self.rev}: {e}") from e
+        return parse_toml(self.read(path), f"{path} at {self.rev}")
 
     def names(self, word: str, pathspecs) -> bool:
         """Whether any file under `pathspecs` holds `word` (git grep -F; exit 1 is none, any other failure raises)."""
@@ -1573,7 +1573,8 @@ def _entries_changed(old: dict, new: dict) -> bool:
 
 def _tests_changed(old: list, new: list) -> bool:
     canon = lambda e: json.dumps(e, sort_keys=True)  # noqa: E731
-    return not {canon(e) for e in old} <= {canon(e) for e in new} or any("harness" in e for e in [*old, *new])
+    before = {canon(e) for e in old}
+    return not before <= {canon(e) for e in new} or any("harness" in e for e in new if canon(e) not in before)
 
 
 def _profiles(cargo: dict) -> set[str]:
@@ -1637,6 +1638,7 @@ class _Ctx:
     planned: frozenset[str]
     named: frozenset[str]
     index: Callable[[], Mapping[str, str]] | None
+    functions: str = FUNCTIONS_DEFAULT  # the FUNCTIONS path at base: never a SPEC_DOC
 
     def proof_free(self, path: str) -> bool:
         d = self.ws_new.crate_of(path) or self.ws_old.crate_of(path) or ""
@@ -1673,7 +1675,7 @@ def _allowed(c: _Ctx, kind: Diff, path: str) -> PathClass | None:
     if "/" not in path and any(fnmatchcase(path, p) for p in STATUS_FILES) and \
             not any(t.names("HANDOFF", c.readers()) or t.names("HANDOFF-", c.srcs()) for t in (c.old, c.new)):
         return PathClass.STATUS_FILE
-    if path.startswith("spec/") and path != FUNCTIONS_DEFAULT and \
+    if path.startswith("spec/") and path != c.functions and \
             not any(t.names(posixpath.basename(path), c.readers() + c.srcs()) for t in (c.old, c.new)):
         return PathClass.SPEC_DOC
     return None
@@ -1739,6 +1741,13 @@ def _index_ok(c: _Ctx) -> bool:
     return have == set(want) and all(c.new.read(f) == want[f] for f in have)
 
 
+def _renamed(c: _Ctx, path: str, old: str) -> PathClass:
+    """A rename is never an allowed shape: its first off-list class by its old or its new path (ROW_TEST, then
+    SHARED_TEST, else OTHER), so moving a test file or fixture away is still a judge input."""
+    got = {_off_list(c, Diff.D, old), _off_list(c, Diff.A, path)}
+    return next((k for k in (PathClass.ROW_TEST, PathClass.SHARED_TEST) if k in got), PathClass.OTHER)
+
+
 def _off_list(c: _Ctx, kind: Diff, path: str) -> PathClass:
     if path in c.planned or (kind is Diff.A and path in c.named):
         return PathClass.ROW_TEST
@@ -1762,10 +1771,12 @@ def judge_report(repo, base: str, head: str, paths: ProofPaths, named=frozenset(
     index path closed. AnchorsGitError, JudgeConfigError: nothing is judged on a guess."""
     mb = git_checked(repo, "merge-base", base, head).strip()
     old, new = Tree(repo, mb), Tree(repo, head)
+    fpath = functions_at(repo, mb)
     c = _Ctx(old, new, workspace(old), workspace(new), paths,
-             frozenset(planned_tests(repo, mb, functions_at(repo, mb), plan)) | {test_file(i) for i in paths.ids},
-             frozenset(named), index)
-    entries = [JudgedPath(path, kind, _allowed(c, kind, path) or _off_list(c, kind, path), old=prev)
+             frozenset(planned_tests(repo, mb, fpath, plan)) | {test_file(i) for i in paths.ids},
+             frozenset(named), index, fpath)
+    entries = [JudgedPath(path, kind, _renamed(c, path, prev) if kind is Diff.R else
+                          _allowed(c, kind, path) or _off_list(c, kind, path), old=prev)
                for kind, path, prev in _diff(repo, mb, head)]
     entries += [JudgedPath(i.id.split(":", 1)[1].split("#")[0], Diff.M, PathClass.INPUT, i.id)
                 for i in protected_inputs(old, new, c.ws_old, c.ws_new)]

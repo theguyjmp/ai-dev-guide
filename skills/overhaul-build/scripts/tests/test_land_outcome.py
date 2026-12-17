@@ -56,16 +56,17 @@ class HeldRowsTest(unittest.TestCase):
             fn = Path(repo, "spec/FUNCTIONS.md")
             fn.parent.mkdir()
             fn.write_text("| id | status | acceptance |\n|---|---|---|\n| F1 | planned | t.rs::a |\n"
-                          "| F2 | planned | t.rs::b |\n| F3 | proven | t.rs::c |\n", encoding="utf-8")
+                          "| F2 | planned | t.rs::b |\n| F3 | proven | t.rs::c |\n| F-4.x | planned | t.rs::d |\n", encoding="utf-8")
             git("add", "-A")
             git("commit", "-qm", "plan: F1 F2 F3")
-            for subject in ("land F1: merge main into fn/F1", "land F1: held (inputs)", "land F2: proven"):
+            for subject in ("land F1: merge main into fn/F1", "land F1: held (inputs)", "land F2: proven",
+                            "land F-4.x: held (no_verdict)"):
                 git("commit", "-q", "--allow-empty", "-m", subject)
             rows = land.parse_functions(fn.read_text(encoding="utf-8"))
             empty = {"functions": {}, "proven_history": []}
-            self.assertEqual(land.held_rows(repo, empty, "main", rows), {"F1"})
+            self.assertEqual(land.held_rows(repo, empty, "main", rows), {"F1", "F-4.x"})
             recorded = {"functions": {"F1": {"status": "planned"}, "F2": {"status": "held"}}, "proven_history": []}
-            self.assertEqual(land.held_rows(repo, recorded, "main", rows), {"F2"})
+            self.assertEqual(land.held_rows(repo, recorded, "main", rows), {"F2", "F-4.x"})  # F-4.x: no record
 
 
 class OneTypeTest(unittest.TestCase):

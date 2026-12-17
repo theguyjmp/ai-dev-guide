@@ -269,6 +269,11 @@ class PlanCasesTest(Fixture):
                                                                    'features = ["x"] }\n')}))
         bad_kind = FILES["overhaul.toml"] + '\n[kinds.web]\nsuffix = ".x"\n'
         self.assertIn("toml:kinds", self.inputs({"overhaul.toml": bad_kind}))
+        harnessed = ROOT_TOML + "harness = false\n"
+        with self.based({"Cargo.toml": harnessed}, "plan: a harness-free target"):
+            self.assertEqual(self.inputs({"src/lib.rs": "pub fn app() { }\n"}), set())  # an unchanged entry
+        renamed = self.report({"tests/fixtures/data.txt": None, "HANDOFF-x.md": "x 1\n"})
+        self.assertEqual({e.path: e.cls for e in renamed.entries}.get("HANDOFF-x.md"), C.SHARED_TEST)
         grouped = ROOT_TOML + '\n[[test]]\nname = "more"\npath = "tests/acceptance/more.rs"\n'
         self.assertNotIn("tomlof:Cargo.toml#test", self.inputs({"Cargo.toml": grouped}))
 
