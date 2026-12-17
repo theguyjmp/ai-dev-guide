@@ -51,7 +51,8 @@ def refused(make) -> str:
 
 # ---- the typed event ----
 check("Kind is the plan's kinds, defect included", [k.value for k in K] == [
-    "claim", "build", "check", "verdict", "land", "revert", "refuse", "held", "defer", "overrule", "defect"], list(K))
+    "claim", "build", "check", "verdict", "land", "verified", "revert", "refuse", "held", "defer", "overrule", "note",
+    "defect"], list(K))
 check("TraceEvent has the plan's twelve fields first, in order",
       [f.name for f in dataclasses.fields(tl.TraceEvent)][:12] == ["kind", "row", "sha", "host", "step", "start", "end",
                                                                    "outcome", "rule", "inputs", "run", "lane"])
@@ -194,5 +195,18 @@ check("typed refuses a refuse event without its rule, where legacy would keep it
       "names its rule" in refused(lambda: tl.typed("refuse", "integ_refusal", inputs=["integ"])))
 check("typed refuses a kind outside Kind", "not a trace Kind" in refused(lambda: tl.typed("released", "x")))
 check("a loop's uncaught exception is a typed defect", tl.typed(K.DEFECT, "cloud_error", error="boom").kind is K.DEFECT)
+PID = "ab" * 20
+for kind, kw in (("verified", {"sha": "c0ffee", "patch_id": PID}), ("note", {}), ("defect", {})):
+    p = TMP / f"kind-{kind}.jsonl"
+    tl.emit(p, tl.typed(kind, f"{kind}_ev", 7.0, row="R1", **kw))
+    got = tl.read(p)
+    check(f"{kind} round-trips through emit and read", len(got) == 1 and got[0].kind is K(kind) and got[0].row == "R1"
+          and got[0].sha == kw.get("sha") and got[0].patch_id == kw.get("patch_id"), got)
+check("a verified event without its sha or patch_id is refused",
+      all("keyed by its sha and patch_id" in refused(lambda kw=kw: tl.typed("verified", "v", **kw))
+          for kw in ({}, {"sha": "c0ffee"}, {"patch_id": PID})))
+got = tl.read(write_lines(TMP / "old-verified.jsonl", [{"event": "verified", "kind": "verified", "ts": 1.0}]))
+check("an old verified line without its key still loads, untyped", len(got) == 1 and got[0].kind is None
+      and got[0].extra["kind"] == "verified", got)
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
 done()
