@@ -238,6 +238,23 @@ class PlanCache(Base):
         write(r, {"spec/F.md": "dirty\n"})  # an uncommitted edit is a different tree
         self.assertNotEqual(plan_cache.tree_id(r), key)
 
+    def test_tree_id_index_is_not_loose_in_the_temp_root(self):
+        """Pins the 12-17 main-red: a scratch index directly in a busy temp root cannot be renamed into place."""
+        r = self.repo({"spec/F.md": "a\n"})
+        seen = []
+        real = plan_cache.subprocess.run
+
+        def spy(cmd, **kw):
+            seen.append(Path(kw["env"]["GIT_INDEX_FILE"]).parent)
+            return real(cmd, **kw)
+        plan_cache.subprocess.run = spy
+        try:
+            self.assertTrue(plan_cache.tree_id(r))
+        finally:
+            plan_cache.subprocess.run = real
+        self.assertTrue(seen)
+        self.assertNotIn(Path(tempfile.gettempdir()).resolve(), [p.resolve() for p in seen])
+
 
 FN_HEAD = "| id | phase | module | deps | entry | acceptance | status | files | needs |\n" + "|---" * 9 + "|\n"
 STUB, DONE = "pub fn f() -> u32 {\n    todo!()\n}\n", "pub fn f() -> u32 {\n    1\n}\n"
