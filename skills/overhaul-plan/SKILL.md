@@ -45,10 +45,11 @@ FUNCTIONS.md table: `| id | phase | module | deps | entry | acceptance | status 
 | acceptance | `tests/acceptance/<file>.py::test_<id>_<what>`, the id in lower case so `-k` picks only it. A Rust item is a test id whole, read by the one test lister (anchors.test_fns): a listed .rs file holding a shape outside its grammar (a `mod` other than a helper module, a `#[cfg]`, an attribute macro, a `macro_rules!`) is one plan_validate line. |
 | status | Write `planned`; only land.py writes `proven`, in its land commit. |
 | files | Give each function its own file(s), such as `src/shop/cart/add.py`. Siblings build at once only when their files do not overlap. A file every function edits goes on the module's `Shared:` line, never in a files cell. Each function's files hold its stub from the plan commit (Step 5). |
-| needs | Write `stub`: the dependent builds at once against the dep's stub. Use `behaviour` only when the dependent's acceptance test needs the dep's real output. The depth limit caps the chain of `behaviour` edges. |
+| needs | `needs` orders proof, never builds: every row builds at once against its deps' stubs. `stub` (default): the row's own tests run over the dep's stub and it is proven after the dep. `behaviour`: only when its acceptance test needs the dep's real output. The depth limit caps the chain of `behaviour` edges. |
 
 A row is one function or one verb behaviour, built in about 50-150 lines in 1-3 files. Unit tests are included. Split bigger rows by sub-behaviour (`report --csv`, `report --pdf`).
-A capability a row calls must exist on main (`spec/index/<module>.md`) or in a dep row. Otherwise add that row first. Helpers, refactors and infrastructure are never rows of their own.
+A capability a row calls must exist on main (`spec/index/<module>.md`) or in a dep row. Otherwise add that row first.
+Each API item has one owner row, and a row's stub holds every item it owns, so a dependant builds against a stub per item it calls. Two rows never share an item; a shared item belongs to one row, or to the foundation. Helpers, refactors and infrastructure are never rows of their own.
 F01 is the smallest entry that proves the product starts (`shop --help` exits 0, or `GET /healthz` answers 200). F01 is the foundation: it builds the shared types, store, errors and entry dispatch.
 If that is too big, the first data behaviour (`shop product add`) carries the domain types as a second foundation. Every function reaches a foundation through deps. Old entries that do the same thing become one function.
 Map each OLD-ENTRIES.txt line with ` -> F04` (or ` -> F04,F05`), or ` -> D3` when decision D3 drops it. Repeat until `grep -vE -- '-> [FD][0-9]+(,[FD][0-9]+)*$' spec/OLD-ENTRIES.txt` prints nothing.
@@ -105,7 +106,7 @@ Entry wiring is discovered, never edited. The entry module (F01) finds each modu
 Write the shared scaffold yourself, after Steps 3, 4 and 6. It is the package skeleton (`__init__.py`, `__main__.py`, entry dispatch) and `tests/conftest.py` holding every shared fixture once (copies fail shape_check.py).
 `tests/acceptance/_entry.py` is the only door into the product. `run_cli(data, *args)` runs `sys.executable -m <pkg>`. `server(data)` starts `-m <pkg> serve --port <free port>` and yields the base URL once `/healthz` answers.
 It fails at once if the process exits. UI tests drive that URL with Playwright. Rust or JS: the same, via its binary. Then fan out ONE subagent per module, all in a SINGLE message of parallel Agent calls (model sonnet).
-Brief each from `templates/module-brief.md` (beside this file) filled with that module's rows only. Each subagent reads ARCHITECTURE and writes the module's stubs, for every function's files.
+Brief each from `templates/module-brief.md` (beside this file) filled with that module's rows only. Each subagent reads ARCHITECTURE and writes the module's stubs, for every function's files: one stub per API item a dependant calls, in its owner row's files.
 A stub has signatures, types, docstrings and a body raising NotImplementedError, and is importable. It also writes acceptance tests (`templates/acceptance-example.md`).
 It also writes 1 to 3 Hypothesis tests per function in `tests/property/test_<id>.py`. Never write them serially yourself; the fan-out targets under 10 minutes. Then run Step 7 once and fix what fails.
 An outside service a test cannot reach: assert up to the product's boundary through a public entry. Add one DECISIONS line for it. Planned tests are anchors.
@@ -136,7 +137,7 @@ Optional keys and the Rust and JS commands: `templates/overhaul-toml.md`.
 Install what is missing now (`py -3 -m pip install ruff pylint pytest`); every command but acceptance exits 0 on the skeleton.
 
 ## Step 7. Validate until PLAN OK
-Run `py -3 <overhaul-build>/scripts/plan_validate.py --repo <rebuild> --run`, fix the first reported line, repeat. Usual fixes: move a function to its dep's phase. Move what two modules need into the lower one or the foundation.
+Run `py -3 <overhaul-build>/scripts/plan_validate.py --repo <rebuild> --run`, fix the first reported line, repeat. PLAN OK includes a feasibility check of every row (one builder can build it), so an infeasible row is a reported line: split it. Usual fixes: move a function to its dep's phase. Move what two modules need into the lower one or the foundation.
 Drive through `_entry.py`. A test that passes now asserts nothing. Never loosen a check, skip or xfail a test to reach PLAN OK. Same failure three times: split or merge the function, with a DECISIONS line.
 ## Step 8. Commit and report
 Run `git add -A` and `git commit -m "plan: N functions, M modules, PLAN OK"` on main. Report three lines: the `<rebuild>` path, `PLAN OK, N functions, M modules`, and next: run overhaul-build.
@@ -145,6 +146,7 @@ One numbered line per decision, no ceremony (for example `D3: drop export-xml; n
 Write one for every dependency added after the plan and every acceptance test changed after it.
 ## Re-plan a needs-plan function (drive.py exited 3)
 Follow `templates/replan.md`. A row parked oversized comes back split, never tweaked. Every row you add keeps the row size and its work packet. Main moves only at PLAN LAND OK.
+A plan fix is a scoped, live plan push: it lands while other rows build, and it resets only the rows it touches (changed rows and rows that call their items), never the rest.
 
 A good acceptance test: `templates/acceptance-example.md`.
 ## Rules
@@ -153,6 +155,8 @@ A good acceptance test: `templates/acceptance-example.md`.
 - Deps sit in the same or an earlier phase [by plan_validate.py --run].
 - Every row is one function or verb behaviour in at most 3 files, with a work packet [by plan_validate.py].
 - Every capability a row calls exists on main or in a dep row [by plan_validate.py].
+- Each API item has one owner row, and each item a stub row calls exists [by plan_validate.py].
+- Every row passes the feasibility check as part of PLAN OK [by plan_validate.py].
 - Acceptance tests reach the product only through `_entry.py`: no product imports, mocks or fakes [by entry_lint.py].
 - The module graph is acyclic and modules import each other only through `Public:` names [by check_cycles.py].
 - Each cross-cutting policy has one owner and each domain rule one function [by plan_validate.py].
