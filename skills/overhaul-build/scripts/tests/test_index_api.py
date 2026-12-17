@@ -1,8 +1,12 @@
 """index_api.py: the capability INDEX, the semantic duplicate gate and the ranked INDEX lines in the briefs (pass E)."""
+import contextlib
+import io
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drive  # noqa: E402
 import index_api  # noqa: E402
 import land  # noqa: E402
+import vocab  # noqa: E402
 from test_drive import Toy, put  # noqa: E402
 
 ARCH = """# Architecture
@@ -686,6 +691,157 @@ class Words(unittest.TestCase):
     def test_words_is_stable(self):
         for w in index_api.words("refs calculus analyses aliases menus vertices StatusCodes parsedItems"):
             self.assertEqual(index_api.words(w), [w], w)
+
+
+# TG7: search over names, purpose words and tags, with synonym expansion and JSON (function-tags plan section 7).
+SPIN_PY = '''"""Bodies."""
+
+
+def spin_body(body, angle):
+    """Applies an angle to the body."""
+    return body
+
+
+def play_wav(path):
+    """Plays a file."""
+    return path
+'''
+LOGS_PY = '''"""Logs."""
+
+
+def rotate_logs(folder):
+    """Rotates the log files of a folder."""
+    return folder
+
+
+def zorblax_count(folder):
+    """Counts the folder's entries."""
+    return folder
+'''
+
+
+@dataclass(frozen=True)
+class FakeRecord:
+    """What search reads of a tags.TagRecord (SEAM(TG4)): the id and the three tag lists."""
+    id: index_api.ItemId
+    categories: tuple = ()
+    concepts: tuple = ()
+    words: tuple = ()
+
+
+def keyed_repo(root, key, path, text):
+    put(root / "overhaul.toml", f'[index]\nrepo = "{key}"\n')
+    put(root / path, text)
+    git(root, "init", "-q", "-b", "main")
+    index_api.write(root, {"main": [path.split("/")[0] + "/"]})
+    return str(root)
+
+
+class TestFind(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.skill = keyed_repo(Path(tmp.name) / "s", "skill", "geo/body.py", SPIN_PY)
+        self.harness = keyed_repo(Path(tmp.name) / "h", "harness", "ops/logs.py", LOGS_PY)
+        self.served = index_api.sources([self.skill, self.harness])
+        self.events = []
+        self.records = {}
+        for name, fake in (("trace", lambda kind, **f: self.events.append((kind, f))),
+                           ("tag_records", lambda root, key: self.records if key == "skill" else {})):
+            orig = getattr(index_api, name)
+            setattr(index_api, name, fake)
+            self.addCleanup(setattr, index_api, name, orig)
+
+    def found(self, text, **kw):
+        return {str(f.entry.id): f for f in index_api.search(self.served, text, **kw).found}
+
+    def cli(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = index_api.main([self.skill, self.harness, "--find", *args])
+        return code, out.getvalue()
+
+    def test_spin_body_with_no_tags_is_found_by_rotate_only_after_expansion(self):
+        spin = "skill:geo/body.py:spin_body"
+        got = self.found("rotate")
+        self.assertIn(spin, got)
+        self.assertEqual(got[spin].matched, (index_api.Match("spin", vocab.Via.SYNONYM, index_api.On.NAME),))
+        lines = index_api.index_lines(self.skill)
+        entries = index_api.entries(lines, {}, vocab.load(self.skill), "skill")
+        typed_only = vocab.expand(["rotate"], vocab.build({}))
+        self.assertEqual(index_api.rank([(typed_only, entries)]), [])  # no word of spin_body is "rotate"
+
+    def test_a_word_only_its_tags_hold_finds_a_tagged_item(self):
+        play = index_api.ItemId("skill", "geo/body.py", "play_wav")
+        self.assertNotIn(str(play), self.found("klaxon earcon"))
+        self.records[play] = FakeRecord(play, ("audio",), ("audio.chime", "no.such.concept"), ("klaxon",))
+        got = self.found("klaxon")
+        self.assertEqual(got[str(play)].matched, (index_api.Match("klaxon", vocab.Via.TYPED, index_api.On.TAG),))
+        got = self.found("earcon")  # a synonym of the record's concept audio.chime, whose label is "chime"
+        self.assertEqual(got[str(play)].matched, (index_api.Match("chime", vocab.Via.SYNONYM, index_api.On.TAG),))
+
+    def test_json_shape(self):
+        code, out = self.cli("rotate", "--json")
+        self.assertEqual(code, 0)
+        rows = json.loads(out)
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual(list(row), ["id", "path", "line", "kind", "signature", "doc", "score", "matched"])
+            self.assertEqual(str(index_api.ItemId.parse(row["id"])), row["id"])
+            self.assertIsInstance(row["line"], int)
+            self.assertIsInstance(row["score"], float)
+            for m in row["matched"]:
+                self.assertEqual(list(m), ["word", "via", "on"])
+                self.assertIn(m["via"], [v.value for v in vocab.Via])
+                self.assertIn(m["on"], [o.value for o in index_api.On])
+        spin = next(r for r in rows if r["id"] == "skill:geo/body.py:spin_body")
+        self.assertEqual((spin["path"], spin["line"], spin["kind"], spin["signature"], spin["doc"]),
+                         ("geo/body.py", 4, "fn", "(body, angle)", "Applies an angle to the body."))
+        self.assertEqual(spin["matched"], [{"word": "spin", "via": "synonym", "on": "name"}])
+        self.assertEqual(rows, sorted(rows, key=lambda r: -r["score"]))
+
+    def test_ranked_sees_tags(self):
+        items = index_api.items_of("geo/body.py", SPIN_PY)
+        play = index_api.ItemId("skill", "geo/body.py", "play_wav")
+        v = vocab.load(self.skill)
+        self.assertEqual(index_api.ranked(items, "klaxon", vocabulary=v, key="skill"), [])
+        lines = index_api.ranked(items, "klaxon", records={play: FakeRecord(play, words=("klaxon",))}, vocabulary=v,
+                                 key="skill")
+        self.assertEqual(lines, ["geo/body.py:9  pub fn play_wav(path)  // Plays a file."])
+        with self.assertRaises(ValueError):  # a concept id means nothing without the vocabulary that labels it
+            index_api.ranked(items, "klaxon", records={play: FakeRecord(play)}, key="skill")
+
+    def test_a_word_outside_the_vocabulary_is_searched_as_typed_and_reported_as_a_gap(self):
+        result = index_api.search(self.served, "rotate zorblax")
+        self.assertEqual(result.gaps, ("zorblax",))
+        got = {str(f.entry.id): f for f in result.found}
+        self.assertEqual(got["harness:ops/logs.py:zorblax_count"].matched,
+                         (index_api.Match("zorblax", vocab.Via.TYPED, index_api.On.NAME),))
+        self.assertEqual([k for k, _ in self.events], ["search", "vocab_gap"])
+        self.assertEqual(self.events[1][1], {"word": "zorblax", "query": "rotate zorblax"})
+        self.assertEqual(self.events[0][1]["repos"], ("skill", "harness"))
+
+    def test_repo_harness_returns_only_harness_ids_and_no_repo_both(self):
+        code, out = self.cli("rotate", "--repo", "harness", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual({r["id"].split(":")[0] for r in json.loads(out)}, {"harness"})
+        code, out = self.cli("rotate", "--json")
+        self.assertEqual({r["id"].split(":")[0] for r in json.loads(out)}, {"skill", "harness"})
+        code, out = self.cli("rotate", "--repo", "project")
+        self.assertEqual(code, 1)
+        self.assertIn("project", out)
+        self.assertIn("skill, harness", out)
+
+    def test_two_repos_with_one_key_and_a_keyless_repo_in_json_are_refused(self):
+        with self.assertRaises(index_api.SearchError):
+            index_api.search(index_api.sources([self.skill, self.skill]), "rotate")
+        (Path(self.harness) / "overhaul.toml").unlink()
+        code, out = self.cli("rotate", "--json")
+        self.assertEqual(code, 1)
+        self.assertIn("[index] repo", out)
+        code, out = self.cli("rotate")  # text lines need no id: a keyless repo is still searched
+        self.assertEqual(code, 0)
+        self.assertIn("rotate_logs", out)
 
 
 if __name__ == "__main__":
