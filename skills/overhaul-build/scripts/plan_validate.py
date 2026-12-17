@@ -1050,6 +1050,22 @@ def check_roadmap(repo, cfg, paths, mods, problems):
             problems.append(f"{rel}: phase {ph} has {k} rows > max_phase_size {limit}; split it into more phases")
 
 
+def roadmap_id_problems(repo, base, paths, added, flabel):
+    """B2-13: a FUNCTIONS id the plan adds that equals a ROADMAP row's id must be that row's own plan, which edits the
+    row's line (its cell says where it went); equal to a row whose line is as at `base`, it is a part of another row
+    named with that row's letter (R1232a of R1232 while R1232a waits in ROADMAP): refused."""
+    rel = paths.get("roadmap") or "spec/ROADMAP.md"
+    f = Path(repo) / rel
+    if not added or not f.is_file():
+        return []
+    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    at = {bare(r.get("id", "")): n for n, r in roadmap_rows(lines, rel, [])}
+    was = set((anchors.show_at(repo, base, rel) or "").splitlines())
+    return [f"{flabel}: {fid} is the id of ROADMAP row {rel}:{at[fid]}, which this plan does not plan (its line is "
+            "unchanged): name the part with a letter no ROADMAP row has" for fid in sorted(added)
+            if fid in at and lines[at[fid] - 1] in was]
+
+
 def policy_lists(cfg, problems):
     """[plan] policy_lists = {name = test-name regex}: more Policies id lists (`Cancellable:` -> `cancel`)."""
     raw = (cfg.get("plan") or {}).get("policy_lists")
@@ -1549,8 +1565,9 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
         except anchors.AnchorsGitError as e:
             problems.append(f"--base {base}: unreadable ({str(e)[:100]})")
             was = None
-        check_stubs(rows, repo, problems, paths["functions"], added=added_ids(rows, was) if was is not None else (),
-                    ids={bare(r["id"]) for r in every})
+        added = added_ids(rows, was) if was is not None else ()
+        check_stubs(rows, repo, problems, paths["functions"], added=added, ids={bare(r["id"]) for r in every})
+        problems += roadmap_id_problems(repo, base, paths, added, paths["functions"])
         check_property(rows, cfg, repo, problems, paths["functions"])
         check_packets(rows, packet_text(repo, arch_file, paths["packets"]), cfg, repo, problems,
                       notes if notes is not None else [], paths["functions"])
