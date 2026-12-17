@@ -230,8 +230,8 @@ def absorb(h, res: dict, head: str) -> str:
             h.record_perf_debt(h.PerfDebt(**json.loads(line)))
         except (ValueError, TypeError) as e:  # a desk on other code: named, never written untyped
             h.event("desk_perf_debt_refused", why=f"{type(e).__name__}: {e}"[:200], line=line[:200])
-    for d in filter(None, map(h.tracelog.parse, res.get("events", []))):
-        h.event("desk_" + d.name, **{k: v for k, v in d.record().items() if k not in ("t", "ts", "event")})
+    for d in filter(None, map(h.tracelog.parse, res.get("events", []))):  # re-emitted typed, under its desk_ name
+        h.tracelog.emit(h.ST / "events.jsonl", replace(d, name="desk_" + d.name))
     why = res.get("error") or ("" if res.get("head") == head else f"desk head {res.get('head')} != {head}")
     pat = h.P.get("env_fail_re")
     if not why and pat and re.search(pat, res.get("log") or ""):
