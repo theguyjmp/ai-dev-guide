@@ -975,15 +975,15 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
     thread beside the local batches, read by their own command's reporter; their output goes to <out_path>-heavy.out
     and is copied to out_path when the first id not passing is heavy. A run naming no cargo test target raises
     MissingTarget. An id this host compiles out raises NoVerdict before anything runs; a `sweep` prints it and leaves
-    it out of the result. `runner(cmd) -> (code, tail, output)` runs the local commands where the caller runs them
-    (drive's footprint, plan_validate --run); by default land's run in wt, output in out_path."""
+    it out of the result. `runner(cmd) -> (code, tail, output)` runs every id's own command where the caller runs
+    them (drive's footprint, plan_validate --run: no heavy runner, as before); by default land's run in wt."""
     ids = list(dict.fromkeys(ids))
     if off := gated(wt, ids):
         if not sweep:
             raise NoVerdict(no_verdict(off))
         print(f"{no_verdict(off)}; left out of this sweep", flush=True)
         ids = [i for i in ids if i not in off]
-    heavy = [i for i in ids if heavy_of(template, i)]
+    heavy = [] if runner else [i for i in ids if heavy_of(template, i)]
     local = [i for i in ids if i not in heavy]
 
     def execute(cmd, label):

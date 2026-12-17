@@ -519,6 +519,14 @@ class RunIdsTest(unittest.TestCase):
         self.assertEqual(res[nodes[0]], ("pass", None))
 
 
+    def test_a_callers_runner_runs_heavy_ids_too(self):  # drive's footprint, plan_validate --run: never remote
+        template = {"default": "py -3 -m pytest -q {node}", "by": [],
+                    "heavy": {"globs": ["tests/*"], "runner": "remote-runner {sha} {test}"}}
+        res, seen = self.results(template, ["tests/a.py::test_x"], [(0, "PASSED tests/a.py::test_x\n1 passed in 0.1s")])
+        self.assertEqual(seen, ["py -3 -m pytest -q tests/a.py::test_x -rA"])
+        self.assertEqual(res, {"tests/a.py::test_x": ("pass", None)})
+
+
 class FunctionsTableTest(unittest.TestCase):
     def test_set_status_keeps_the_rest_of_the_row(self):
         rows = land.parse_functions(FUNCTIONS)

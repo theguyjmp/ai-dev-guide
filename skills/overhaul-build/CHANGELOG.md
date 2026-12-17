@@ -14,7 +14,7 @@ heavy tests through the heavy runner and the same reporter, a missing cargo targ
 `batch_results`, `red_nodes` and `run_node` are gone with their exit-code passes; a regression, a tier rerun, a
 main-flake rerun and plan_validate --run count only PASS by id.
 Tests: test_judge, test_judge_report, test_land, test_land_gate, test_land_outcome, test_land_throughput,
-test_priority, test_rust, test_stacked, test_supervise, test_drive.
+test_priority, test_rust, test_stacked, test_supervise, test_drive, test_proven_moves, test_main_guard.
 
 ## Engine imports nothing from fleet-train or a harness (M3b), 2026-12-17
 skill_lint's keep-check gains the direction rule: code in overhaul-build/ may import only the stdlib, a file of

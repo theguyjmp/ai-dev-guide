@@ -1604,6 +1604,9 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
                                 + (f": {tail}" if tail else ""))
             elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.PASS:
                 problems.append(f"{where}: {r['st']}, but its acceptance {item} already PASSES (it must be red before the build)")
+            elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.NONE:
+                problems.append(f"{where}: {r['st']}, but its acceptance {item} has no verdict ({got.why}); it must "
+                                "be red before the build")
     prop = cmds.get("property") if isinstance(cmds.get("property"), str) else ""
     if run and prop:
         for r in rows:
