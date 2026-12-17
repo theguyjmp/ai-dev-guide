@@ -3,25 +3,81 @@
   py -3 finish.py --slot N --name NAME [--front] [--tests ID_OR_FILE ...]
 
 Last line: SUBMIT <rc>, GATES OK (FINISH_NO_SUBMIT=1) or NOT SUBMITTED <reason>. Logs: state/finish/<name>-<step>.txt.
+FLOOR_STAGES=precheck runs only the cheap prefix (PREFIX), never submits and ends PRECHECK OK (agent-tools plan AT3).
 """
 from __future__ import annotations
 
-import argparse, os, posixpath, subprocess, sys, time
+import argparse, os, posixpath, re, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cargo_slots  # noqa: E402
 import cargo_failures as cf  # noqa: E402
 import harness as h  # noqa: E402
+import trunk  # noqa: E402
+from tracelog import Kind, emit, typed  # noqa: E402  (harness put the engine's scripts on the path)
 
 COMPILE_STAGES = ("clippy", "unit", "quality")  # the gate's train_stage marks
 TRAIN_WAIT = int(os.environ.get("FINISH_TRAIN_WAIT", "2700"))
 HOLD_WAIT = int(os.environ.get("FINISH_HOLD_WAIT", "7200"))
 POLL = 20
+PRECHECK = "precheck"  # FLOOR_STAGES's one value: every floor's one stage variable (agent-tools plan section 2)
+PREFIX = ("ready", "self-review", "static", "limits")  # the cheap prefix a precheck runs, in order
+KEY = re.compile(r"[0-9a-f]{40}")  # a patch key; anything else (an empty patch) has no cacheable verdict
 
 
 class NotSubmitted(Exception):
-    pass
+    def __init__(self, why: str, stage: str = "") -> None:
+        super().__init__(why)
+        self.stage = stage  # the PREFIX stage that refused, "" past the prefix
+
+
+def patch_key(base: str, sha: str, cwd: Path) -> str:
+    """The freshness key of the change base..sha: a pass or a cached verdict is found by it, not by the commit.
+
+    tags: patch, key, patchid, diff, change, freshness, rebase, git, hash, precheck
+    """
+    # SEAM(AT4a): lanegit.patch_key(base, sha, cwd) replaces this body; trunk's patch_id is the owner until it lands
+    return trunk.Trunk(cwd, h.ST / "trunk").patch_id(base, sha)
+
+
+def floor_stages() -> str:
+    """FLOOR_STAGES: "" runs every stage, PRECHECK the cheap prefix; any other value is refused, never run as all.
+
+    tags: stage, floor, precheck, env, config, parse, validate, refuse, check, prefix
+    """
+    stages = os.environ.get("FLOOR_STAGES", "")
+    if stages not in ("", PRECHECK):
+        raise NotSubmitted(f"FLOOR_STAGES={stages} is not a stage: set {PRECHECK} or leave it unset")
+    return stages
+
+
+def self_review(cwd: Path) -> None:
+    """Two duplicate-capability reviews of the branch in cwd against origin/main, skipped when a PASS is cached for
+    the same patch key and base sha (a precheck then its push review once); a duplicate verdict is never cached.
+
+    tags: review, duplicate, cache, patch, key, base, verdict, precheck, refuse, reuse
+    """
+    base = h.git("rev-parse", "origin/main", cwd=cwd).stdout.strip()
+    key = patch_key(base, h.git("rev-parse", "HEAD", cwd=cwd).stdout.strip(), cwd)
+    cached = h.ST / "precheck" / f"review-{key}-{base}.pass"
+    if KEY.fullmatch(key) and cached.exists():
+        return print("self-review cached for this patch and base")
+    for i in (1, 2):
+        if dup := h.submit_dup(cwd):
+            raise NotSubmitted(f"self-review {i}: {dup[:300]}", "self-review")
+    if KEY.fullmatch(key):
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_text(f"PASS {key} {base}\n", encoding="utf-8")
+
+
+def trace_precheck(outcome: str, stages: tuple) -> None:
+    """The precheck's verdict in the trace: a check event, step precheck, outcome pass or red, inputs the stages run
+    (pass) or the failing stage (red).
+
+    tags: trace, event, check, precheck, verdict, outcome, log, record, stage, emit
+    """
+    emit(h.ST / "events.jsonl", typed(Kind.CHECK, "check", step=PRECHECK, outcome=outcome, inputs=stages))
 
 
 def train_compiling() -> str:
@@ -117,28 +173,28 @@ def limits_problems(cwd: Path, base: str) -> str:
 def ready_to_submit(cwd) -> None:
     """A clean tree that fetches main and merges with it."""
     if h.git("status", "--porcelain", cwd=cwd).stdout.strip():
-        raise NotSubmitted("dirty tree")
+        raise NotSubmitted("dirty tree", "ready")
     if h.git("fetch", "-q", "origin", "main", cwd=cwd, check=False).returncode:
-        raise NotSubmitted("fetch failed")
+        raise NotSubmitted("fetch failed", "ready")
     if h.git("merge-tree", "--write-tree", "HEAD", "origin/main", cwd=cwd, check=False).returncode:
-        raise NotSubmitted("conflicts with main")
+        raise NotSubmitted("conflicts with main", "ready")
 
 
-def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
+def finish(slot: int, name: str, tests: list, scope: str, slots, stages: str = "") -> None:
     cwd, logs = h.slot_wt(slot), h.ST / "finish"
     step = lambda s: logs / f"{name}-{s}.txt"
     tmp = h.WT / "tmp" / f"{name}-{os.getpid()}"
     tmp.mkdir(parents=True, exist_ok=True)
     os.environ.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp))
     ready_to_submit(cwd)
-    for i in (1, 2):
-        if dup := h.submit_dup(cwd):
-            raise NotSubmitted(f"self-review {i}: {dup[:300]}")
+    self_review(cwd)
     if bad := h.static_problems(cwd, "origin/main"):
-        raise NotSubmitted(f"static checks: {bad[-600:]}")
+        raise NotSubmitted(f"static checks: {bad[-600:]}", "static")
     if bad := limits_problems(cwd, "origin/main"):
-        raise NotSubmitted(f"size and rule limits: {bad[-600:]}")
+        raise NotSubmitted(f"size and rule limits: {bad[-600:]}", "limits")
     print("self-review x2, static and limits ok")
+    if stages == PRECHECK:
+        return
     files = changed(cwd, "origin/main")
     for t in sorted({t.split("::")[0] for t in tests} | set(pinned_tests(cwd, files))):
         if run(h.P["test_file"].replace("{file}", t).replace("{stem}", Path(t).stem), cwd, step(Path(t).stem), slots):
@@ -171,8 +227,14 @@ def main() -> int:
     ap.add_argument("--tests", nargs="*", default=[])
     a = ap.parse_args()
     slots = cargo_slots.CargoSlots(lambda pid, start: h.pid_alive(pid) and (not start or h.proc_start(pid) == start))
+    stages = ""
     try:
-        finish(a.slot, a.name, a.tests, os.environ.get("FINISH_SCOPE", "crates"), slots)
+        stages = floor_stages()
+        finish(a.slot, a.name, a.tests, os.environ.get("FINISH_SCOPE", "crates"), slots, stages)
+        if stages == PRECHECK:
+            trace_precheck("pass", PREFIX)
+            print("PRECHECK OK")
+            return 0
         if os.environ.get("FINISH_NO_SUBMIT") == "1":
             print("GATES OK")
             return 0
@@ -183,6 +245,8 @@ def main() -> int:
             time.sleep(120)
             waited += 120
     except NotSubmitted as e:
+        if stages == PRECHECK:
+            trace_precheck("red", (e.stage or PRECHECK,))
         print(f"NOT SUBMITTED {e}")
         return 1
     r = subprocess.run([sys.executable, str(Path(h.__file__)), "clean-submit", "--slot", str(a.slot), "--name", a.name,
