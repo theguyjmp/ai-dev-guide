@@ -10,7 +10,9 @@ land.py's `apply_outcome` is the one writer of `proven`: a row lands `proven`, o
 views read `held`; `--mark-proven` proves only by a run (N41); the guard judges every main update through land.py
 `--hand-proven` and plan_land.py refuses first. Test ids have one runner, `land.run_ids`: batched by target, read
 by id through their runner's reporter (`anchors.register_reporter`, the one seam; an unknown runner has no verdict),
-heavy tests through the heavy runner and the same reporter, a missing cargo target and a compiled-out id its errors.
+heavy tests through the heavy runner and the same reporter, a missing cargo target and a compiled-out id its errors;
+a crashed batch (`anchors.crashed`) reruns each id alone, and each result keeps its own run (`anchors.IdRun`), whose
+exit code and tail a regression names (N44).
 `batch_results`, `red_nodes` and `run_node` are gone with their exit-code passes; a regression, a tier rerun, a
 main-flake rerun and plan_validate --run count only PASS by id.
 Tests: test_judge, test_judge_report, test_land, test_land_gate, test_land_outcome, test_land_throughput,
