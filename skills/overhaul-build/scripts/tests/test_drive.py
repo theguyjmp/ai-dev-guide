@@ -1465,9 +1465,6 @@ class TestFixRetry(Toy):
         self.assertEqual(self.state(repo)["probe"]["alpha"]["status"], "fix_failed")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestProbe(Toy):
     """v3: after a module is proven, mutate.py runs; below [probe] mutation_floor ONE fix pass per module lands."""
@@ -1762,3 +1759,7 @@ class TestDiskGuard(Toy):
         drv = self.driver(repo, dirs, 0.0)
         self.assertTrue(drv.disk_guard("cycle"))
         self.assertTrue(all(d.exists() for d in dirs))
+
+
+if __name__ == "__main__":
+    unittest.main()
