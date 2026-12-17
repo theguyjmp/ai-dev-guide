@@ -1,6 +1,7 @@
 """Machine-wide cap on cargo-building agents, shared by every fleet on this PC.
 Holders {pid, start, fleet, tag, t} live in FLEET_CARGO_SLOTS (~/.claude/fleet-cargo-slots.json); a holder whose process
-(pid + start) is gone is dropped on read. Cap FLEET_CARGO_CAP (3). Writes run under an O_EXCL lock file."""
+(pid + start) is gone is dropped on read. Cap FLEET_CARGO_CAP (3). Writes run under an O_EXCL lock file.
+Setting `write(path, text)`: how the holders file is written; a project with a durable writer (fsync) passes its own."""
 from __future__ import annotations
 
 import json, os, time
@@ -14,13 +15,32 @@ LOCK_STALE = 120
 REPLACE_WAIT = 5
 
 
+def write_replace(path: Path, text: str) -> None:
+    """The default writer: temp file, then os.replace, retried REPLACE_WAIT seconds while a Windows reader holds the target."""
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    t0 = time.time()
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if time.time() - t0 > REPLACE_WAIT:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.1)
+REPLACE_WAIT = 5
+
+
 class Full(Exception):
     pass
 
 
 class CargoSlots:
-    def __init__(self, alive: Callable[[int, str], bool], path: Path | None = None, cap: int | None = None):
+    def __init__(self, alive: Callable[[int, str], bool], path: Path | None = None, cap: int | None = None,
+                 write: Callable[[Path, str], None] = write_replace):
         self.alive = alive
+        self.write = write
         self.path = Path(path or os.environ.get("FLEET_CARGO_SLOTS") or DEFAULT_PATH)
         self.cap = int(cap if cap is not None else os.environ.get("FLEET_CARGO_CAP") or DEFAULT_CAP)
 
@@ -49,18 +69,7 @@ class CargoSlots:
         return data
 
     def _write(self, holders: list[dict]) -> None:
-        tmp = self.path.with_name(self.path.name + f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(holders, indent=1), encoding="utf-8")
-        t0 = time.time()
-        while True:  # Windows: a reader holds the file open
-            try:
-                os.replace(tmp, self.path)
-                return
-            except PermissionError:
-                if time.time() - t0 > REPLACE_WAIT:
-                    tmp.unlink(missing_ok=True)
-                    raise
-                time.sleep(0.1)
+        self.write(self.path, json.dumps(holders, indent=1))
 
     @contextmanager
     def _locked(self, wait: float = 30):

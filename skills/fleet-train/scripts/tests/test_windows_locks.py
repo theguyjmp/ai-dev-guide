@@ -9,7 +9,7 @@ failing tests' names (a 6000-char tail had cut them off). Temp state only.
 """
 from __future__ import annotations
 
-import os, subprocess, sys, tempfile, time
+import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 from unittest import mock
 
@@ -135,6 +135,33 @@ def test_cargo_replace_retry():
     check("os.replace retried until the reader lets go", len(calls) == 2 and (TMP / "slots.json").exists())
 
 
+def test_cargo_replace_gives_up():
+    """The default writer's REPLACE_WAIT: past it the PermissionError is raised and no temp file is left."""
+    d = TMP / "gives-up"
+    d.mkdir()
+    slots = cargo_slots.CargoSlots(lambda pid, start: True, path=d / "slots.json")
+    with mock.patch.object(cargo_slots, "REPLACE_WAIT", 0), mock.patch.object(
+            cargo_slots.os, "replace", side_effect=PermissionError(13, "held")):
+        try:
+            slots._write([{"pid": 1}])
+            raised = False
+        except PermissionError:
+            raised = True
+    check("past REPLACE_WAIT the default writer raises and leaves no temp", raised and list(d.iterdir()) == [])
+
+
+def test_cargo_write_setting():
+    """The `write` setting: a project's own writer gets (path, JSON text) and is the only thing that writes."""
+    got = []
+    d = TMP / "write-setting"
+    d.mkdir()
+    slots = cargo_slots.CargoSlots(lambda pid, start: True, path=d / "slots.json", write=lambda p, t: got.append((p, t)))
+    pid, _ = slots.claim("f", "t", lambda: (11, "s"))
+    check("a given writer receives the holders file and its JSON, and nothing else is written",
+          pid == 11 and len(got) == 1 and got[0][0] == d / "slots.json" and json.loads(got[0][1])[0]["pid"] == 11
+          and not any(d.glob("slots.json*")))
+
+
 def test_unit_red_log_names_tests():
     out = "x" * 9000 + "\nnot ok 3 - kit loads its manifest\n  ---\n  error: boom\n" + "y" * 7000
     r = h.unit_red_log(out)
@@ -144,6 +171,7 @@ def test_unit_red_log_names_tests():
 
 for t in (test_release_only_own, test_timeout_names_holder, test_dead_holder_breaks_at_once, test_unknown_holder_stays_held,
           test_permission_error_is_contention, test_failed_taker_leaves_no_lock, test_beat_marks_progress,
-          test_cargo_replace_retry, test_unit_red_log_names_tests):
+          test_cargo_replace_retry, test_cargo_replace_gives_up, test_cargo_write_setting,
+          test_unit_red_log_names_tests):
     t()
 done()
