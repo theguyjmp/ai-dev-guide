@@ -613,6 +613,25 @@ class RustPlanTest(unittest.TestCase):
         self.assertIn("spec/FUNCTIONS.md:5 F01: tests/acceptance/add.rs has no #[test] fn adds_three",
                       self.problems(root))
 
+    def test_a_row_listing_an_ignored_fn_is_refused(self):  # A11 (A4-9, R7-5): an own test runs on every host
+        ignored = {"always": ADD.replace("#[test]\n", '#[test]\n#[ignore = "slow"]\n'),
+                   "off_host": ADD.replace("#[test]\n", '#[test]\n#[cfg_attr(not(windows), ignore = "windows only")]\n')}
+        for when, text in ignored.items():
+            for status in ("planned", "proven"):
+                root = self.make(table(R1.replace("| planned |", f"| {status} |"), R2), tests__acceptance__add_DOT_rs=text)
+                self.assertIn(f"spec/FUNCTIONS.md:5 F01: tests/acceptance/add.rs::adds_two is ignored ({when}): a row's "
+                              "own test runs on every host (R7-5); drop the ignore, or defer the row", self.problems(root))
+        root = self.make(table(R1.replace("| planned |", "| deferred |"), R2), tests__acceptance__add_DOT_rs=ignored["always"])
+        self.assertFalse([p for p in self.problems(root) if "is ignored" in p])
+
+    def test_a_planned_rows_property_file_holding_an_ignored_fn_is_refused(self):  # A11 (A4-9): listed or not
+        later = PROP_F01 + '\n#[test]\n#[ignore = "slow"]\nfn later() {}\n'
+        root = self.make(tests__property__test_f01_DOT_rs=later)
+        self.assertIn("spec/FUNCTIONS.md:5 F01: tests/property/test_f01.rs holds the ignored fn later (always): a row's "
+                      "property tests run on every host (A4-9); drop the ignore, or defer the row", self.problems(root))
+        root = self.make(table(R1.replace("| planned |", "| proven |"), R2), tests__property__test_f01_DOT_rs=later)
+        self.assertFalse([p for p in self.problems(root) if "holds the ignored fn" in p])
+
     def test_stub_without_todo(self):
         root = self.make(crates__core__src__lib_DOT_rs="/// Sum.\npub fn add(a: i64, b: i64) -> i64 {\n    a + b // todo!()\n}\n")
         self.assertIn("spec/FUNCTIONS.md:5 F01: no stub in crates/core/src/lib.rs: no body calls todo!() or "

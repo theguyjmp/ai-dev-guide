@@ -306,6 +306,16 @@ def proptest_tests(repo, rel):
     return sum(f.proptest for f in rust_test_fns(repo, rel))
 
 
+def ignored(fn):
+    """The lister says `fn` is skipped on some host or every one; a row's own test runs on every host (R7-5, A11)."""
+    return fn.ignore.when is not anchors.IgnoreWhen.NEVER
+
+
+def ignored_own(where, item, fn):
+    return [f"{where}: {item} is ignored ({fn.ignore.when}): a row's own test runs on every host (R7-5); drop the "
+            "ignore, or defer the row"] if ignored(fn) else []
+
+
 def refused(problems, err):
     """pv's grammar rule: a listed test file the lister refuses is one problem line, `str(err)`, never a traceback."""
     if str(err) not in problems:
@@ -355,8 +365,7 @@ def check_rows(rows, mods, repo, problems, flabel):
         r["tests"] = []
         if r["ph"] is None:
             problems.append(f"{where}: malformed phase {r['phase']!r} (want an integer from 1)")
-        status = bare(r["status"])
-        r["st"] = status
+        r["st"] = status = bare(r["status"])
         if status not in STATUSES:
             problems.append(f"{where}: malformed status {r['status']!r} (want one of {', '.join(sorted(STATUSES))})")
         module = bare(r["module"])
@@ -414,6 +423,7 @@ def check_rows(rows, mods, repo, problems, flabel):
                 fn = next((f for f in fns if f.id == item), None)
                 if fn:
                     r["tests"].append((item, fn.path if rel.endswith(".rs") else py_name(rest)))
+                    problems += ignored_own(where, item, fn)
                 elif rel.endswith(".rs"):
                     problems.append(f"{where}: {rel} has no #[test] fn {rest}")
                 else:
@@ -1356,9 +1366,12 @@ def check_property_rust(rows, repo, problems, flabel):
         rel, where = anchors.property_file(r["rid"], anchors.BUILTIN[anchors.CARGO]), f"{flabel}:{r['line']} {r['rid']}"
         try:
             n = proptest_tests(repo, rel) if (repo / rel).is_file() else None
+            skipped = [f for f in rust_test_fns(repo, rel) if ignored(f)] if n is not None and r["st"] != "proven" else []
         except anchors.ListerError as e:
             refused(problems, e)
             continue
+        problems += [f"{where}: {rel} holds the ignored fn {f.path} ({f.ignore.when}): a row's property tests run on "
+                     "every host (A4-9); drop the ignore, or defer the row" for f in skipped]  # listed or not
         if n is None:
             problems.append(f"{where}: no property tests: write {rel} with 1 to 3 #[test] fns inside proptest!")
         elif not 1 <= n <= 3:
