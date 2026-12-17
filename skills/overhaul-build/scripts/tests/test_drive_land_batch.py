@@ -1,7 +1,7 @@
 """PB8: drive.pump_land takes up to [harness] land_batch reviewed rows per candidate (one land.py --batch job, PB7);
 [harness] land_parallel counts candidates. land.py --batch is PB7's: faked here through drive's one SEAM(PB7).
 
-Run from the scripts dir:  py -3 -m unittest tests.test_land_batch
+Run from the scripts dir:  py -3 -m unittest tests.test_drive_land_batch
 """
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ class TestBatchOutcome(LandBatch):
         job = self.started(drv, ["F1", "F2", "F3"], out="BATCH LANDED 2 of 3\n")
         tries = drv.st["functions"]["F2"]["attempts"]
         self.disk(drv, F1={"status": land_mod.PROVEN}, F3={"status": land_mod.HELD, "held_why": "DEPS"},
-                  F2={"land_reason": "acceptance FAIL: tests/acceptance/test_f1.py::test_add"})
+                  F2={"last_reason": "acceptance FAIL: tests/acceptance/test_f1.py::test_add"})
         with mock.patch.object(drive.router, "on_failure", return_value=False):
             drv.after_batch(job)
         recs = drv.st["functions"]

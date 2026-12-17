@@ -283,8 +283,8 @@ def batch_land_cmd(scripts: Path, repo: Path, main: str, fids: list[str]) -> lis
 
 
 def batch_member_reason(rec: dict, reason: str) -> str:
-    """Why a batch member did not land: the reason land.py --batch wrote on its record, else the candidate's."""
-    return str(rec.get("land_reason") or reason)
+    """Why a batch member did not land: the last_reason land.py --batch wrote on its record, else the candidate's."""
+    return str(rec.get("last_reason") or reason)
 
 
 def now_iso() -> str:
