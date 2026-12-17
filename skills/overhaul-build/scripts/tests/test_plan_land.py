@@ -239,6 +239,7 @@ class FastForward(unittest.TestCase):
             self.git(*args)
         self.put("src/a.py", "a = 1\n")
         self.put("notes.txt", "n\n")
+        self.put(".gitignore", ".overhaul/\n")  # as every project's (SKILL.md): a refusal's trace line lands there (T2)
         self.git("add", "-A")
         self.git("commit", "-qm", "base")
         self.git("checkout", "-qb", "plan/x")

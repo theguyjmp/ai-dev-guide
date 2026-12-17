@@ -274,6 +274,12 @@ def read(path: Path | str, since: float | None = None) -> list[TraceEvent]:
     return out
 
 
+def events(path: Path | str, *names: str) -> list[TraceEvent]:
+    """The trace file's events whose record name (`event`) is one of `names`, in file order: the one reader for code
+    that reads only its own records (a land's end, say) of a file every step writes to (N69)."""
+    return [e for e in read(path) if e.name in names]
+
+
 def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
     """The stable patch-id of a diff (`git patch-id --stable`): equal for the same change on any base, whitespace in
     context aside. None for an empty diff, which has no id."""

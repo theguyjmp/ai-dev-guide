@@ -38,7 +38,17 @@ trace writer) and tests/ folders, an append to log.jsonl or events.jsonl: `open`
 "a" mode, or `os.open` with O_APPEND, whose path holds a literal whose last part is one of tracelog.TRACE_FILES, or a
 local bound to one in the same or an enclosing scope. Not seen: a path passed in as a parameter or kept in an
 attribute, and a write through another library.
-  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (all three checks)
+
+The closure check (`refusal_sites`, RELEASE-harness-next section 3, T2) reads the files in CLOSED (each emit step adds
+its own) and refuses a function that decides a refusal or hold and does not emit it: it handles a refusal type (a
+class in REFUSAL_TYPES or one derived from it in those files) without re-raising, returns a refused outcome (`False`
+with a reason, or a reason starting "refused"), names a `<x>_refused` event, or writes row states through a
+HELD_WRITERS function. A raise is closed by its handler, so each refusal is recorded once, where it is decided. It
+also refuses a LOOP_TOPS function (drive, supervise, the land worker) with no `except Exception` or `BaseException`
+handler that emits a defect, and a listed function that is gone. To emit is to call tracelog.emit_why or emit_defect,
+or a function in these files that calls one. Not seen: a refusal returned in another shape, an emitter reached through a second
+call, a same-named function elsewhere counted as an emitter, and a handler that emits on some paths only.
+  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (all four checks)
 """
 from __future__ import annotations
 
@@ -495,10 +505,122 @@ def trace_writers(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
     return found
 
 
+_SCR = f"{SHARED}/scripts"
+CLOSED = tuple(f"{_SCR}/{f}" for f in ("drive.py", "land.py", "plan_land.py", "verdict.py"))  # T2; later steps add
+REFUSAL_TYPES = ("LandFail",)  # a land refused, one reason line; classes derived from it in CLOSED count too
+HELD_WRITERS = ("apply_outcome",)  # land.py's one writer of row states (proven, held) into state.json
+LOOP_TOPS: Mapping[str, tuple[str, ...]] = MappingProxyType({  # plan fix AUD-release-1 P0-5: a crash is a defect event
+    f"{_SCR}/drive.py": ("Driver.run",),
+    f"{_SCR}/supervise.py": ("Supervisor.supervise",),
+    f"{_SCR}/land.py": ("finish", "main_polish"),  # the land worker's two tops: a function land and a polish land
+})
+EMITS = ("emit_why", "emit_defect")  # tracelog's emitters of a refusal, hold, defer or defect
+_REFUSED_EVENT = re.compile(r"[a-z][a-z_]*_refused")
+
+
+def _functions(tree: ast.AST, prefix: str = ""):
+    """(qualified name, node) of every function in tree, methods as `Class.name`, nested ones as `outer.inner`."""
+    for n in ast.iter_child_nodes(tree):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield prefix + n.name, n
+            yield from _functions(n, f"{prefix}{n.name}.")
+        elif isinstance(n, ast.ClassDef):
+            yield from _functions(n, f"{prefix}{n.name}.")
+        elif not isinstance(n, ast.Lambda):
+            yield from _functions(n, prefix)
+
+
+def _called(n: ast.AST) -> str:
+    """The last name of a call's callee: `f`, `self.f` and `mod.f` are all `f`."""
+    f = n.func if isinstance(n, ast.Call) else None
+    return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _type_names(node: ast.AST | None) -> set[str]:
+    return {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(node) if isinstance(n, (ast.Name, ast.Attribute))
+            } if node is not None else set()
+
+
+def _text_starts(node: ast.AST, word: str) -> bool:
+    """A string literal or f-string whose first literal text starts with `word`."""
+    if isinstance(node, ast.JoinedStr) and node.values:
+        node = node.values[0]
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.lower().startswith(word)
+
+
+def _refused_return(n: ast.AST) -> bool:
+    if not isinstance(n, ast.Return) or n.value is None:
+        return False
+    v = n.value
+    if isinstance(v, ast.Tuple) and len(v.elts) == 2 and isinstance(v.elts[0], ast.Constant) and v.elts[0].value is False \
+            and isinstance(v.elts[1], (ast.Constant, ast.JoinedStr, ast.BinOp)):
+        return True
+    return any(_text_starts(x, "refused") for x in ast.walk(v))
+
+
+def _decides(fn: ast.AST, refusals: set[str]):
+    """What in fn's own body decides a refusal or hold: (line, what) of each."""
+    for n in _own_nodes(fn):
+        if isinstance(n, ast.ExceptHandler) and _type_names(n.type) & refusals \
+                and not any(isinstance(x, ast.Raise) for b in n.body for x in [b, *_own_nodes(b)]):
+            yield n.lineno, f"handles {'/'.join(sorted(_type_names(n.type) & refusals))} without re-raising"
+        elif _refused_return(n):
+            yield n.lineno, "returns a refused outcome"
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str) and _REFUSED_EVENT.fullmatch(n.value):
+            yield n.lineno, f"names the event {n.value}"
+        elif isinstance(n, ast.Call) and _called(n) in HELD_WRITERS:
+            yield n.lineno, f"writes row states through {_called(n)}"
+
+
+def _defect_handler(fn: ast.AST, emitters: set[str]) -> bool:
+    for n in _own_nodes(fn):
+        if isinstance(n, ast.ExceptHandler) and (n.type is None or _type_names(n.type) & {"Exception", "BaseException"}) \
+                and any(_called(x) in emitters for b in n.body for x in [b, *_own_nodes(b)]):
+            return True
+    return False
+
+
+def refusal_sites(root: Path, closed: tuple[str, ...] = CLOSED, tops: Mapping[str, tuple[str, ...]] = LOOP_TOPS,
+                  refusal_types: tuple[str, ...] = REFUSAL_TYPES) -> list[Finding]:
+    """Every refusal or hold decided in `closed` that does not emit, and every loop top in `tops` without a defect
+    handler (see the module docstring). A file in either that is missing or does not parse is a finding."""
+    root, trees, found = Path(root), {}, []
+    for rel in dict.fromkeys((*closed, *tops)):
+        try:
+            trees[rel] = ast.parse((root / rel).read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError) as e:
+            found.append(Finding(rel, 0, "closure", f"unreadable: {type(e).__name__}"))
+    refusals, grew = set(refusal_types), True
+    while grew:  # a class derived from a refusal type is one
+        grew = False
+        for c in (n for t in trees.values() for n in ast.walk(t) if isinstance(n, ast.ClassDef)):
+            if c.name not in refusals and _type_names(ast.Tuple(elts=c.bases)) & refusals:
+                refusals.add(c.name)
+                grew = True
+    fns = {rel: list(_functions(t)) for rel, t in trees.items()}
+    emitters = set(EMITS) | {q.rsplit(".", 1)[-1] for rel in fns for q, fn in fns[rel]
+                               if any(_called(n) in EMITS for n in _own_nodes(fn))}
+    for rel in closed:
+        for q, fn in fns.get(rel, []):
+            if any(_called(n) in emitters for n in _own_nodes(fn)):
+                continue
+            found += [Finding(rel, line, "closure", f"{q} {what} and emits no trace event: call tracelog.emit_why "
+                              "with its rule and inputs") for line, what in _decides(fn, refusals)]
+    for rel, names in tops.items():
+        have = dict(fns.get(rel, []))
+        for q in names:
+            if q not in have:
+                found.append(Finding(rel, 0, "closure", f"loop top {q} is gone: LOOP_TOPS names it"))
+            elif not _defect_handler(have[q], emitters):
+                found.append(Finding(rel, have[q].lineno, "closure", f"loop top {q}: an uncaught exception emits no "
+                                     "defect event (an except Exception handler calling tracelog.emit_why)"))
+    return sorted(found, key=lambda f: (f.path, f.line, f.text))
+
+
 def main():
     if sys.argv[1:2] == ["--code"]:
         root = Path(sys.argv[2])
-        bad = [str(f) for f in keep_check(root) + dep_walks(root) + trace_writers(root)]
+        bad = [str(f) for f in keep_check(root) + dep_walks(root) + trace_writers(root) + refusal_sites(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")

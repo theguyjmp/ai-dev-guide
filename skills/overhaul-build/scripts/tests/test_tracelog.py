@@ -215,6 +215,13 @@ check("a verified event without its sha or patch_id is refused",
 got = tl.read(write_lines(TMP / "old-verified.jsonl", [{"event": "verified", "kind": "verified", "ts": 1.0}]))
 check("an old verified line without its key still loads, untyped", len(got) == 1 and got[0].kind is None
       and got[0].extra["kind"] == "verified", got)
+EV = TMP / "events" / "log.jsonl"
+for name in ("check", "land_ok", "check", "land_fail", "watchdog"):
+    tl.log_event(EV, "F1", name)
+check("events reads only the named records, in file order (N69)",
+      [e.name for e in tl.events(EV, "land_ok", "land_fail")] == ["land_ok", "land_fail"] and tl.events(EV) == []
+      and tl.events(TMP / "missing.jsonl", "land_ok") == [], [e.name for e in tl.events(EV, "land_ok", "land_fail")])
+
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
 # ---- emit_why and emit_defect: the strict emitters of a decision (T2) ----
 WHY = TMP / "why" / "log.jsonl"

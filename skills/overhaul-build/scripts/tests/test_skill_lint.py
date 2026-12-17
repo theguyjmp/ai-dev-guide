@@ -187,6 +187,110 @@ with tempfile.TemporaryDirectory() as d:
 bad = [str(f) for f in skill_lint.trace_writers(SKILLS)]
 check("this checkout's skills folder appends its trace files through tracelog.emit alone", not bad, bad)
 
+# The closure check (T2): every refusal or hold decided in CLOSED emits through tracelog.emit_why, once.
+_S = f"{SHARED}/scripts"
+CLOSURE = {  # file: text. A function named bad_* is refused, one named ok_* is not.
+    f"{_S}/land.py": """import tracelog
+class LandFail(Exception):
+    pass
+class LandTimeout(LandFail):
+    pass
+def say(path, e):
+    tracelog.emit_why(path, tracelog.Kind.REFUSE, type(e).__name__, ("x",))
+def bad_swallow(repo):
+    try:
+        gate(repo)
+    except LandFail as e:
+        return str(e)
+def bad_sub(repo):
+    try:
+        gate(repo)
+    except (OSError, LandTimeout):
+        pass
+def ok_reraise(repo):
+    try:
+        gate(repo)
+    except LandFail as e:
+        e.step = "judge"
+        raise
+def ok_direct(repo):
+    try:
+        gate(repo)
+    except LandFail as e:
+        tracelog.emit_why(repo, tracelog.Kind.REFUSE, "r", ("i",))
+def ok_wrapper(repo):
+    try:
+        gate(repo)
+    except LandFail as e:
+        say(repo, e)
+def ok_raise(repo):
+    raise LandFail("a raise is closed by its handler")
+def bad_held(state, outcome):
+    apply_outcome(state, outcome)
+def ok_other(repo):
+    try:
+        gate(repo)
+    except ValueError:
+        return ""
+def finish(repo):
+    try:
+        gate(repo)
+    except Exception as e:
+        tracelog.emit_defect(repo, e, "land")
+def main_polish(repo):
+    try:
+        gate(repo)
+    except Exception as e:
+        say(repo, e)
+""",
+    f"{_S}/plan_land.py": """def bad_ff(repo):
+    return False, f"{repo} is not ahead"
+def bad_word(repo):
+    return 1, "refused, main unchanged"
+def ok_green(repo):
+    return True, "main moved"
+""",
+    f"{_S}/drive.py": """class Driver:
+    def bad_event(self):
+        self.log(None, "reset_refused", "already proven")
+    def ok_event(self):
+        self.log(None, "reset_applied", "done")
+    def run(self):
+        try:
+            loop()
+        except BaseException:
+            self.abort()
+            raise
+""",
+    f"{_S}/verdict.py": "def ok_nothing():\n    return 0\n",
+    f"{_S}/supervise.py": "def other():\n    return 0\n",
+}
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d) / "skills"
+    for name, text in CLOSURE.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    found = skill_lint.refusal_sites(root)
+    got = {f.text.split(" ", 1)[0] for f in found}
+    want = {"bad_swallow", "bad_sub", "bad_held", "bad_ff", "bad_word", "Driver.bad_event", "loop"}
+    check("a silent refusal is refused: a swallowed refusal type (a derived one too), a refused return, a *_refused "
+          "event, a held write; an emitting, wrapping or re-raising handler and a bare raise are not", got == want,
+          {"wrong": got ^ want, "found": [str(f) for f in found]})
+    tops = sorted(f.text for f in found if f.text.startswith("loop top"))
+    check("a loop top without a defect handler is refused and a gone one is named (Driver.run, Supervisor.supervise)",
+          len(tops) == 2 and "Driver.run: an uncaught" in tops[0] and "Supervisor.supervise is gone" in tops[1], tops)
+    one = next((f for f in found if f.text.startswith("bad_swallow")), None)
+    check("the finding names the file, the line of the handler, what it decides and the emitter", one is not None
+          and one.path == f"{_S}/land.py" and one.line == 11 and one.kind == "closure"
+          and "handles LandFail" in one.text and "tracelog.emit_why" in one.text, str(one))
+    run = subprocess.run([sys.executable, str(SCRIPTS / "skill_lint.py"), "--code", str(root)], capture_output=True,
+                         text=True)
+    check("skill_lint --code fails on a planted silent refusal", run.returncode == 1 and "closure" in run.stdout,
+          run.stdout[-400:])
+bad = [str(f) for f in skill_lint.refusal_sites(SKILLS)]
+check("this checkout's drive, land, plan_land and verdict emit every refusal and hold, and every loop top its "
+      "defect: the recorded list is empty", not bad, bad)
+
 check("the allow-list only shrinks: every entry was there when it landed", skill_lint.ALLOW <= TODAY, skill_lint.ALLOW - TODAY)
 req = skill_lint.requires(SKILLS / "devping")
 check("requires() reads a SKILL.md Requires: line", req.skills == ("overhaul-build",) and "fntable" in req.modules

@@ -70,6 +70,7 @@ import drivelock  # noqa: E402  one drive per repo
 import drive  # noqa: E402
 import memcap  # noqa: E402
 import plan_land  # noqa: E402  fast_forward: the one way main moves
+import tracelog  # noqa: E402  a crash of the loop is a defect event (T2)
 import router  # noqa: E402
 import watchdog  # noqa: E402  5-minute invariants beside the loop
 import worker  # noqa: E402
@@ -217,6 +218,9 @@ class Supervisor:
         except Stop as e:
             self.log(f"stop: error: {e}")
             return 1
+        except Exception as e:  # noqa: BLE001 - recorded, then raised as before
+            tracelog.emit_defect(self.ov / "log.jsonl", e, "supervise")
+            raise
         finally:
             if dog:
                 dog.set()
