@@ -831,7 +831,11 @@ class Driver(mainred.MainRed):
         self.width_since: float | None = None  # monotonic time ready rows first fell under free slots
         self.last_width = float("-inf")
         self.wait_cache: tuple[object, dict[str, int]] = (None, {})
-        self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
+        try:
+            self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
+        except remote.HostError as e:
+            self.refuse_hosts("hosts_refused", e)
+            raise DriveError(f"{e} ({e.reason.value})") from None
         self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
@@ -900,6 +904,21 @@ class Driver(mainred.MainRed):
     def log(self, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
             tokens: int | None = None) -> None:
         tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens)
+
+    def refuse_hosts(self, event: str, e: remote.HostError) -> None:
+        """A host config the seam refused, as a refuse trace event naming its typed reason and the hosts it read."""
+        tracelog.emit(self.ov / "log.jsonl", tracelog.TraceEvent(
+            tracelog.Kind.REFUSE, host=self.hub.id, rule=e.reason.value, inputs=e.inputs or ("overhaul.toml",),
+            name=event, extra={"detail": str(e)[:300]}))
+
+    @property
+    def hub(self) -> remote.Host:
+        """This machine, where drive runs, as the host seam's record: its id is the trace's host id."""
+        try:
+            os_ = anchors.host_os()
+        except ValueError:  # a platform no cfg value is known for: it takes no platform-gated job
+            os_ = ""
+        return remote.hub(tracelog.host_id(), os_, self.max_parallel)
 
     @staticmethod
     def say(msg: str) -> None:
@@ -4045,8 +4064,8 @@ class Driver(mainred.MainRed):
         local = max(1, int(har.get("max_parallel") or self.max_parallel))
         try:
             rem = self.remote.lanes_in(har) if self.remote else 0
-        except ValueError as e:  # remote.HostError: a refused host entry; the old numbers stay
-            self.log(None, "slots_reload_refused", str(e)[:300])
+        except remote.HostError as e:  # a refused host config: the old numbers stay
+            self.refuse_hosts("slots_reload_refused", e)
             return
         lands = max(1, int(har.get("land_parallel") or har.get("max_lands") or self.max_lands))
         before = (self.max_parallel, self.remote.slots if self.remote else 0, self.max_lands)

@@ -23,7 +23,9 @@ drive's deadline for a remote build instead of builder_timeout_min; the host sha
 Hosts: each host is one `Host` record (id, kind ssh or cloud, os, lanes, desktops), loaded by `host_of` from
 [harness.remote] (one ssh host, lanes = slots), from each [[harness.hosts]] table (its own keys name, host, kind, os,
 lanes, desktops and target; the rest are its transport's, the [harness.remote] keys above for ssh) and from a JSON
-host list (`hosts_from_json`). `place` puts a job (build, review or gate) on a host that meets its needs.
+host list (`hosts_from_json`). `place` puts a job (build, review or gate) on a host that meets its needs. The hub,
+where drive runs, is a Host of kind hub (`hub`), never configured. Drive builds on one ssh host (`build_host`) until
+PB17c: a second is a HostError whose typed `reason` and `inputs` a refuse trace event names (N60).
 
 Host log and heartbeat: the host program appends its notes and one line per builder event to <work>/logs/<id>.log,
 writes <work>/logs/<id>.hb every heartbeat_s and prints a `remote-hb` line on stderr; the builder's events go to stdout
@@ -389,9 +391,14 @@ def probe(host: str, work=".", drives=(), caps: Mapping[str, Callable[[], int]] 
 # ---- hosts: the one host record, its one loader, and where a job may run (laptop side) -------------------------------
 
 class HostKind(str, Enum):
-    """How the hub reaches a host: ssh (this file's host program) or a cloud session."""
+    """How the hub reaches a host: ssh (this file's host program) or a cloud session. HUB is the hub itself, where
+    drive runs (`hub`): never a configured entry, so never placed."""
     SSH = "ssh"
     CLOUD = "cloud"
+    HUB = "hub"
+
+
+CONFIGURED_KINDS = (HostKind.SSH, HostKind.CLOUD)  # the kinds a host entry may name
 
 
 class JobKind(str, Enum):
@@ -402,8 +409,19 @@ class JobKind(str, Enum):
     GATE = "gate"
 
 
+class HostRefusal(str, Enum):
+    """Why the host seam refuses a config: the rule a refuse trace event names."""
+    ENTRY = "host_entry"  # an entry or source the loader cannot read as a Host
+    DUPLICATE = "host_duplicate"  # two entries with one id
+    ONE_BUILD_HOST = "one_build_host"  # N60: drive builds on one ssh host until PB17c places jobs over hosts
+
+
 class HostError(ValueError):
-    """A host entry or source the loader refuses, with the entry's id and why."""
+    """A host config the seam refuses: its typed `reason`, the ids of the hosts it read (`inputs`) and why."""
+
+    def __init__(self, reason: HostRefusal, why: str, inputs: tuple[str, ...] = ()):
+        super().__init__(why)
+        self.reason, self.inputs = reason, inputs
 
 
 HOST_KEYS = frozenset({"name", "host", "kind", "os", "lanes", "desktops", "target"})  # Host's fields; the rest: conf
@@ -433,25 +451,24 @@ class Host:
 def count_key(entry: Mapping, key: str, default: int, hid: str) -> int:
     v = entry.get(key, default)
     if isinstance(v, bool) or not isinstance(v, int) or v < 0:
-        raise HostError(f"host {hid}: {key} must be a whole number >= 0, not {v!r}")
+        raise HostError(HostRefusal.ENTRY, f"host {hid}: {key} must be a whole number >= 0, not {v!r}", (hid,))
     return v
 
 
 def host_of(entry: object, defaults: Mapping = MappingProxyType({})) -> Host:
     """One source entry (defaults under it) as a Host; HostError names a refused entry."""
     if not isinstance(entry, Mapping):
-        raise HostError(f"a host entry must be a table, not {entry!r}")
+        raise HostError(HostRefusal.ENTRY, f"a host entry must be a table, not {entry!r}")
     e = {**defaults, **entry}
     address = str(e.get("host") or "")
     hid = str(e.get("name") or address)
     if not hid:
-        raise HostError("a host entry needs a name or a host")
-    try:
-        kind = HostKind(str(e.get("kind") or HostKind.SSH.value))
-    except ValueError:
-        raise HostError(f"host {hid}: kind must be ssh or cloud, not {e.get('kind')!r}") from None
+        raise HostError(HostRefusal.ENTRY, "a host entry needs a name or a host")
+    kind = next((k for k in CONFIGURED_KINDS if k.value == str(e.get("kind") or HostKind.SSH.value)), None)
+    if kind is None:
+        raise HostError(HostRefusal.ENTRY, f"host {hid}: kind must be ssh or cloud, not {e.get('kind')!r}", (hid,))
     if kind is HostKind.SSH and not address:
-        raise HostError(f"host {hid}: an ssh host needs its host (the ssh destination)")
+        raise HostError(HostRefusal.ENTRY, f"host {hid}: an ssh host needs its host (the ssh destination)", (hid,))
     return Host(hid, kind, str(e.get("os") or "").lower(), count_key(e, "lanes", 1, hid),
                 count_key(e, "desktops", 0, hid), address, str(e.get("target") or ""),
                 MappingProxyType({k: v for k, v in e.items() if k not in HOST_KEYS}))
@@ -461,15 +478,20 @@ def unique_hosts(hosts: list[Host]) -> list[Host]:
     seen = set()
     for h in hosts:
         if h.id in seen:
-            raise HostError(f"host {h.id} is configured twice (a host's id is its name, or its host)")
+            raise HostError(HostRefusal.DUPLICATE, f"host {h.id} is configured twice (a host's id is its name, or its "
+                            "host)", (h.id,))
         seen.add(h.id)
     return hosts
 
 
 def remote_entry(conf: Mapping) -> dict:
     """[harness.remote] as a host entry: an ssh host whose lanes are its slots (read as Pool always read them)."""
-    return {**{k: v for k, v in conf.items() if k != "slots"}, "kind": HostKind.SSH.value,
-            "lanes": max(0, int(conf.get("slots", 1)))}
+    try:
+        lanes = max(0, int(conf.get("slots", 1)))
+    except (TypeError, ValueError):
+        raise HostError(HostRefusal.ENTRY, f"[harness.remote] slots must be a whole number, not "
+                        f"{conf.get('slots')!r}") from None
+    return {**{k: v for k, v in conf.items() if k != "slots"}, "kind": HostKind.SSH.value, "lanes": lanes}
 
 
 def load_hosts(har: Mapping) -> list[Host]:
@@ -479,7 +501,7 @@ def load_hosts(har: Mapping) -> list[Host]:
     entries: list = [remote_entry(rem)] if isinstance(rem, dict) and rem.get("host") else []
     listed = har.get("hosts", [])
     if not isinstance(listed, list):
-        raise HostError("[harness] hosts must be an array of tables ([[harness.hosts]])")
+        raise HostError(HostRefusal.ENTRY, "[harness] hosts must be an array of tables ([[harness.hosts]])")
     return unique_hosts([host_of(e) for e in [*entries, *listed]])
 
 
@@ -490,8 +512,27 @@ def hosts_from_json(path, key: str | None = None, defaults: Mapping = MappingPro
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     items = data.get(key) if key is not None and isinstance(data, dict) else data
     if not isinstance(items, list):
-        raise HostError(f"{Path(path).name}: no host list{f' under {key!r}' if key else ''}")
+        raise HostError(HostRefusal.ENTRY, f"{Path(path).name}: no host list{f' under {key!r}' if key else ''}")
     return unique_hosts([host_of(e, defaults) for e in items])
+
+
+def build_host(har: Mapping) -> Host | None:
+    """The one ssh host drive builds on (a repo to push to and a lane), or None. HostError ONE_BUILD_HOST for more
+    than one (N60): drive gives builds to one host until PB17c places jobs over hosts. Its start and its reload of
+    the lanes both read it here."""
+    builders = [h for h in load_hosts(har) if h.kind is HostKind.SSH and h.conf.get("repo") and h.lanes > 0]
+    if len(builders) > 1:
+        ids = tuple(h.id for h in builders)
+        raise HostError(HostRefusal.ONE_BUILD_HOST, f"drive builds on one ssh host until PB17c, not {len(ids)}: "
+                        f"{', '.join(ids)}", ids)
+    return builders[0] if builders else None
+
+
+def hub(id: str, os: str, lanes: int, desktops: int = 0) -> Host:
+    """The hub, where drive runs, as a Host. Its caller composes it from what it owns: the trace's host id
+    (tracelog.host_id), the hub's target_os (anchors.host_os) and its lanes (drive's max_parallel); this file imports
+    neither, since it ships itself to ssh hosts (host_program)."""
+    return Host(id, HostKind.HUB, os, lanes, desktops)
 
 
 class Platform(Protocol):
@@ -598,12 +639,9 @@ class Pool:
 
     @classmethod
     def from_harness(cls, har, log=None, say_=None):
-        """The pool of the one ssh host that builds (a repo to push to and a lane; load_hosts' hosts), or None.
-        HostError for more than one: drive's start path gives builds to one host until it places jobs over hosts."""
-        builders = [h for h in load_hosts(har) if h.kind is HostKind.SSH and h.conf.get("repo") and h.lanes > 0]
-        if len(builders) > 1:
-            raise HostError(f"drive builds on one ssh host, not {len(builders)}: {', '.join(h.id for h in builders)}")
-        return cls(builders[0], log, say_) if builders else None
+        """The pool of the one ssh host that builds (build_host), or None; HostError as build_host refuses."""
+        spec = build_host(har)
+        return cls(spec, log, say_) if spec else None
 
     @property
     def slots(self) -> int:
@@ -615,8 +653,10 @@ class Pool:
         self.spec = replace(self.spec, lanes=max(0, int(n)))
 
     def lanes_in(self, har) -> int:
-        """Its host's lanes as `har` configures them now (0 when it is gone), for drive's reload of the slot counts."""
-        return next((h.lanes for h in load_hosts(har) if h.id == self.name), 0)
+        """Its host's lanes as `har` configures them now (0 when it is no longer the build host), for drive's reload
+        of the slot counts; HostError as build_host refuses."""
+        spec = build_host(har)
+        return spec.lanes if spec and spec.id == self.name else 0
 
     @property
     def load(self) -> Load:

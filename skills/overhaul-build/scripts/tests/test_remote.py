@@ -18,7 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import tests  # noqa: E402,F401  tests/__init__.py drops an inherited GIT_DIR & co (git hook, rebase -x, bisect run)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import anchors  # noqa: E402
+import drive  # noqa: E402
 import remote  # noqa: E402
+import tracelog  # noqa: E402
 from test_drive import THREE, Toy, git, pid_alive, put, wait_dead  # noqa: E402
 
 FAKE_SSH = '''
@@ -97,6 +100,40 @@ class TestRemoteDrive(RemoteToy):
         self.assertIn("unreachable", offline[0]["detail"])
         starts = [e["detail"] for e in self.events(repo) if e["event"] == "build_start" and e["fn"] == "F2"]
         self.assertTrue(starts[0].endswith("host=desk") and "host=" not in starts[-1], starts)
+
+
+class TestOneBuildHost(RemoteToy):
+    """N60: drive builds on one ssh host until PB17c places jobs over hosts; a second one is a typed refusal."""
+    SECOND = "\n[[harness.hosts]]\nname = \"w2\"\nhost = \"w2.lan\"\nrepo = \"E:/r.git\"\n"
+
+    def refusals(self, repo: Path) -> list:
+        return [e for e in tracelog.read(repo / ".overhaul" / "log.jsonl") if e.kind is tracelog.Kind.REFUSE]
+
+    def test_two_ssh_build_hosts_refuse_drive_start_with_a_typed_reason_and_a_trace_event(self):
+        repo = self.make_remote()
+        with (repo / "overhaul.toml").open("a", encoding="utf-8") as fh:
+            fh.write(self.SECOND)
+        with self.assertRaisesRegex(drive.DriveError, "one_build_host"):
+            drive.Driver(repo, drive.load_config(repo))
+        (ev,) = self.refusals(repo)
+        self.assertEqual((ev.rule, ev.inputs, ev.host, ev.name),
+                         (remote.HostRefusal.ONE_BUILD_HOST.value, ("desk", "w2"), tracelog.host_id(), "hosts_refused"))
+
+    def test_a_reload_that_adds_a_second_build_host_is_refused_and_keeps_the_old_lanes(self):
+        repo = self.make_remote(slots=2)
+        drv = drive.Driver(repo, drive.load_config(repo))
+        with (repo / "overhaul.toml").open("a", encoding="utf-8") as fh:
+            fh.write(self.SECOND)
+        drv.reload_slots()
+        self.assertEqual(drv.remote.slots, 2)
+        (ev,) = self.refusals(repo)
+        self.assertEqual((ev.rule, ev.inputs, ev.name), ("one_build_host", ("desk", "w2"), "slots_reload_refused"))
+
+    def test_the_hub_is_a_host_whose_id_is_the_trace_host_id(self):
+        repo = self.make_remote(max_parallel=3)
+        hub = drive.Driver(repo, drive.load_config(repo)).hub
+        self.assertEqual((hub.id, hub.kind, hub.lanes, hub.address), (tracelog.host_id(), remote.HostKind.HUB, 3, ""))
+        self.assertEqual(hub.os, anchors.host_os())
 
 
 class TestHostProgram(unittest.TestCase):
@@ -372,7 +409,7 @@ class TestHosts(unittest.TestCase):
         pool.busy[0] = "F1"
         self.assertEqual(pool.load, remote.Load(1, 0))
         self.assertEqual(pool.lanes_in({"remote": {**self.REMOTE, "slots": 5}}), 5)
-        self.assertEqual(pool.lanes_in({"hosts": [{"name": "desk", "host": "h2", "lanes": 4}]}), 4)
+        self.assertEqual(pool.lanes_in({"hosts": [{"name": "desk", "host": "h2", "repo": "r", "lanes": 4}]}), 4)
         self.assertEqual(pool.lanes_in({}), 0)
 
     def test_a_hosts_table_gives_the_build_pool_its_target_and_two_build_hosts_are_refused(self):
@@ -381,6 +418,23 @@ class TestHosts(unittest.TestCase):
         self.assertEqual((pool.name, pool.slots, pool.spec.os, pool.target), ("w1", 3, "windows", "X:/t/w1"))
         with self.assertRaises(remote.HostError):
             remote.Pool.from_harness({"remote": self.REMOTE, "hosts": [one]})
+
+    def test_each_refusal_names_its_typed_reason_and_the_hosts_it_read(self):
+        one = {"name": "w1", "host": "w1.lan", "repo": "E:/r.git"}
+        cases = [({"remote": self.REMOTE, "hosts": [one]}, remote.HostRefusal.ONE_BUILD_HOST, ("desk", "w1")),
+                 ({"hosts": [one, {**one, "host": "x"}]}, remote.HostRefusal.DUPLICATE, ("w1",)),
+                 ({"hosts": [{"name": "h", "host": "h", "kind": "hub"}]}, remote.HostRefusal.ENTRY, ("h",)),
+                 ({"hosts": [{}]}, remote.HostRefusal.ENTRY, ()),
+                 ({"remote": {**self.REMOTE, "slots": "two"}}, remote.HostRefusal.ENTRY, ())]
+        for har, reason, inputs in cases:
+            with self.subTest(reason=reason, inputs=inputs), self.assertRaises(remote.HostError) as cm:
+                remote.Pool.from_harness(har)
+            self.assertEqual((cm.exception.reason, cm.exception.inputs), (reason, inputs))
+        with self.assertRaises(remote.HostError) as cm:
+            remote.Pool.from_harness({"remote": self.REMOTE}).lanes_in({"remote": self.REMOTE, "hosts": [one]})
+        self.assertIs(cm.exception.reason, remote.HostRefusal.ONE_BUILD_HOST)  # a reload refuses as a start does
+        no_repo, cloud = {"name": "w3", "host": "w3.lan"}, {"name": "c1", "kind": "cloud"}
+        self.assertEqual(remote.Pool.from_harness({"remote": self.REMOTE, "hosts": [no_repo, cloud]}).name, "desk")
 
     def test_a_windows_gated_gate_job_never_goes_to_a_non_windows_host(self):
         linux, unknown, win = self.host("lin", "linux", 8), self.host("odd", "", 8), self.host("win", "windows", 1)
