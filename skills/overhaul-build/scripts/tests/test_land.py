@@ -179,8 +179,8 @@ class LandTest(unittest.TestCase):
         self.assertEqual(st["functions"]["F2"]["status"], "proven")
         self.assertEqual(st["functions"]["F2"]["branch"], "fn/F2")
         self.assertEqual(st["proven_history"][-1][1], 2)
-        last = self.log(repo)[-1]
-        self.assertEqual((last["event"], last["tokens"]), ("land_ok", None))
+        last, verified = self.log(repo)[-2:]  # the land's line, then its row's verified record (T5)
+        self.assertEqual((last["event"], last["tokens"], verified["event"]), ("land_ok", None, "verified"))
         self.assertFalse(os.path.exists(os.path.join(repo, ".overhaul", "lock")))
 
     def test_polish_lands_a_green_change_with_no_row_and_no_state_entry(self):

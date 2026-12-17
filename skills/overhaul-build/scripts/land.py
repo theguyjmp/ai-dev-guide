@@ -1181,6 +1181,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
     if fn.returncode != 0:
         raise LandFail(f"no branch {branch}")
     fn_sha = fn.stdout.strip()
+    pid = patch_of(repo, main, fn_sha)  # every check of this land names its change (T5 joins on it)
 
     toml_src = git(repo, "show", f"{main_sha}:overhaul.toml", check=False)
     if toml_src.returncode != 0:
@@ -1208,7 +1209,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
     mine = acceptance_cmds(acc, rows[fid]["acceptance"])
 
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn_sha}").stdout.splitlines()
-    with check_step(repo, fid, "judge", fn_sha):
+    with check_step(repo, fid, "judge", fn_sha, pid):
         bar = judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, fid, arch_path(conf))
     held = landed_held(repo, main_sha, rows, fpath) - {fid}
     if dup := semantic_dup(repo, conf, main_sha, fn_sha, touched):
@@ -1218,7 +1219,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
 
     # RED BEFORE, on main's tree: only an id reported FAIL is red (a NONE is not)
     git(wt, "checkout", "-q", "--detach", main_sha)
-    with check_step(repo, fid, "red_before", fn_sha):
+    with check_step(repo, fid, "red_before", fn_sha, pid):
         before = run_ids(acc, rows[fid]["acceptance"], wt, out_path, timeout)
         if not any(r.outcome is anchors.IdOutcome.FAIL for r in before.values()):
             raise LandFail(GREEN_BEFORE, rule="red-before", inputs=tuple(rows[fid]["acceptance"]))
@@ -1239,7 +1240,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
             git(wt, "checkout", "-q", "--detach", plain)
             stacked = []
             break
-    ctx = dict(repo=repo, fid=fid, wt=wt, out_path=out_path, branch=branch, main_sha=main_sha, fn_sha=fn_sha,
+    ctx = dict(repo=repo, fid=fid, wt=wt, out_path=out_path, branch=branch, main_sha=main_sha, fn_sha=fn_sha, pid=pid,
                commands=commands, fpath=fpath, apath=arch_path(conf), rows=rows, mine=mine, stacked=stacked,
                touched=touched, bar=bar, held=held,
                tiers=tier_globs(conf), near=footprint_modules(repo, main_sha, conf, touched))
@@ -1254,10 +1255,10 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
     moved) just those proven rows rerun, with `near_add` modules added to the [tiers] footprint."""
     wt, out_path, commands, fid = ctx["wt"], ctx["out_path"], ctx["commands"], ctx["fid"]
     base = ctx.get("main_now") or ctx["main_sha"]  # main_now: the main a regate merged
-    repo, sha = ctx["repo"], ctx.get("fn_sha")
-    with check_step(repo, fid, "stub", sha):
+    repo, sha, pid = ctx["repo"], ctx["fn_sha"], ctx["pid"]
+    with check_step(repo, fid, "stub", sha, pid):
         stub_gate(repo, wt, base, rows, [fid], ctx["touched"])
-    with check_step(repo, fid, "gate", sha):
+    with check_step(repo, fid, "gate", sha, pid):
         for name, cmd in gate_cmds(commands):
             cmd = fill(cmd)
             code, tail = run(cmd, wt, out_path, timeout)
@@ -1271,7 +1272,7 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
 
     # GREEN AFTER by id over the own row's and every held row's whole proof set, then no regression of proven rows
     acc = acceptance_template(commands)
-    with check_step(repo, fid, "own_proof", sha):
+    with check_step(repo, fid, "own_proof", sha, pid):
         proof, results = run_proofs(repo, wt, rows, [fid, *sorted(ctx["held"] & rows.keys())], commands, out_path,
                                     timeout)
         refuse_red(proof, results, fid)
@@ -1280,7 +1281,7 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
             and (only is None or rid in only or rid in extra)]
     near = (set(ctx.get("near", ())) | {rows[fid].get("module", "")} | {rows[r].get("module", "") for r in extra}
             | set(near_add))
-    with check_step(repo, fid, "affected", sha):
+    with check_step(repo, fid, "affected", sha, pid):
         _affected(ctx, rows, keep, near, extra, timeout, acc)
 
 
@@ -1670,7 +1671,7 @@ def main_reprove(repo, a):
         except (LandFail, OSError, ValueError) as e:
             rule, inputs = refusal_of(e, a.main) if isinstance(e, LandFail) else (type(e).__name__, (a.main,))
             tracelog.emit_why(trace_path(repo), tracelog.Kind.REFUSE, rule, inputs, a.fid or None, "reprove_fail", str(e),
-                              time.monotonic() - start, step="reprove")
+                              time.monotonic() - start, step="reprove", patch_id=None)  # nothing landed: no change
             print(e)
             return 1
         if not a.fid or all(r.state.status == PROVEN for r in outcome.rows):
@@ -1682,7 +1683,7 @@ def main_reprove(repo, a):
         proven = [r.row for r in outcome.rows if r.state.status == PROVEN]
         detail = "; ".join(([f"proven {' '.join(proven)}"] if proven else []) + held) or "nothing held"
         trace_outcome(repo, a.fid, "reprove", detail, time.monotonic() - start, outcome, kind=tracelog.Kind.VERDICT,
-                      step_of="reprove")
+                      step_of="reprove", patch_id=proving_patch(repo, outcome))
         print(detail)
         return 1 if held else 0
     finally:
@@ -1722,15 +1723,25 @@ def patch_of(repo, main, sha) -> str | None:
     return tracelog.diff_patch_id(git(repo, "diff", f"refs/heads/{main}...{sha}", check=False).stdout, repo)
 
 
+def proving_patch(repo, outcome: LandOutcome) -> str | None:
+    """The id of a landing with no change of its own (a reprove, drive's --mark-proven): the patch-id of the commit
+    that wrote its proven cells (`sha^..sha`), stable for that commit and shared by its land and verified records.
+    None when it proved nothing: it wrote no commit, so no change exists to name."""
+    if not any(r.state.status == PROVEN for r in outcome.rows):
+        return None
+    return tracelog.diff_patch_id(git(repo, "diff", f"{outcome.sha}^", outcome.sha, check=False).stdout, repo)
+
+
 def refusal_of(e: LandFail, *read: str | None) -> tuple[str, tuple[str, ...]]:
     """The rule and inputs a refusal names: its own, else its type's name and the refs the land read."""
     return e.rule or type(e).__name__, e.inputs or tuple(r for r in read if r)
 
 
 @contextlib.contextmanager
-def check_step(repo, fid, step, sha=None):
+def check_step(repo, fid, step, sha, patch_id):
     """One check step of a land (judge, red_before, stub, gate, own_proof, affected; T2): a check event with its
-    start, end and outcome (pass, else red); a LandFail out of it names the step for the refusal's record."""
+    start, end and outcome (pass, else red), on the branch's sha and its change's patch-id; a LandFail out of it
+    names the step for the refusal's record."""
     t0, outcome = time.time(), "red"
     try:
         yield
@@ -1741,26 +1752,35 @@ def check_step(repo, fid, step, sha=None):
     finally:
         end = time.time()
         trace(trace_path(repo), tracelog.Kind.CHECK, fid, "check", step, end - t0, at=t0, step=step, outcome=outcome,
-              end=end, sha=sha)
+              end=end, sha=sha, patch_id=patch_id)
 
 
-def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, kind=tracelog.Kind.LAND, patch_id=None,
-                  step_of="land", **more):
-    """A landing's records (T2): its line (`event`, kind land, the new main sha, outcome proven when its own row is),
-    one land event (land_ok, step `step_of`) per other row it proves (a reprove's or a polish land's: drive's readers
-    count each row's land_ok) and one held event per row it leaves held, naming the HeldWhy and the names behind it
-    (the landed sha when none)."""
+def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, *, patch_id: str | None,
+                  kind=tracelog.Kind.LAND, step_of="land", **more):
+    """A landing's records (T2), every one keyed by `patch_id`, the landing's change (its branch's, read before the
+    land; proving_patch's for a landing with none): its line (`event`, kind `kind`, the new main sha, outcome proven
+    when its own row is); one land event (land_ok, step `step_of`) per row it proves that the line is not the land of
+    (drive's readers count each row's land_ok); one verified event per row it proves, on the commit that writes the
+    proven mark (T5 counts a land at its verification); one held event per row it leaves held, naming the HeldWhy and
+    the names behind it (the landed sha when none). Only the landing's own row's hold carries its id: another row it
+    leaves held waits on its own earlier change, not this one (T5 keys a hold on its id: two holds on one id would
+    collapse, and a sibling row's verified would clear them). A proven row with no id gets no verified event."""
     path = trace_path(repo)
     own = next((r.state for r in outcome.rows if r.row == fid), None)
     trace(path, kind, fid, event, detail, seconds, sha=outcome.sha, outcome=own.status if own else "landed",
           patch_id=patch_id, **more)
     for r in outcome.rows:
-        if r.row != fid and r.state.status == PROVEN:
-            trace(path, tracelog.Kind.LAND, r.row, "land_ok", f"proven by {event} {outcome.sha[:12]}", step=step_of,
-                  sha=outcome.sha, outcome=PROVEN)
+        if r.state.status == PROVEN:
+            if r.row != fid or kind is not tracelog.Kind.LAND:
+                trace(path, tracelog.Kind.LAND, r.row, "land_ok", f"proven by {event} {outcome.sha[:12]}",
+                      step=step_of, sha=outcome.sha, outcome=PROVEN, patch_id=patch_id)
+            if patch_id:
+                trace(path, tracelog.Kind.VERIFIED, r.row, "verified", f"proven mark at {outcome.sha[:12]}",
+                      step=step_of, sha=outcome.sha, patch_id=patch_id)
         if (rs := r.state).status == HELD:
             tracelog.emit_why(path, tracelog.Kind.HELD, f"HeldWhy.{rs.held_why.name}", rs.names or (outcome.sha,),
-                              r.row, "held", ", ".join(rs.names)[:300], outcome=rs.held_why.value, sha=outcome.sha)
+                              r.row, "held", ", ".join(rs.names)[:300], outcome=rs.held_why.value, sha=outcome.sha,
+                              patch_id=patch_id if r.row == fid else None)
 
 
 def log_line(repo, fid, event, detail, start):
@@ -1770,6 +1790,7 @@ def log_line(repo, fid, event, detail, start):
 def main_polish(repo, fid, main, timeout):
     """--polish under the lock: the held rows' outcome into state.json through apply_outcome, one log line."""
     start = time.monotonic()
+    sha, pid = change_of(repo, main, f"fn/{fid}")  # before the land: after it the diff is empty
     try:
         outcome = land_polish(repo, fid, main, timeout)
         if outcome.rows:  # held rows re-evaluated; a polish with none writes no state entry
@@ -1780,13 +1801,14 @@ def main_polish(repo, fid, main, timeout):
     except LandFail as e:
         ok, detail = False, str(e)
         tracelog.emit_why(trace_path(repo), tracelog.Kind.REFUSE, *refusal_of(e, fid, main), fid, "polish_land_fail",
-                          detail, time.monotonic() - start, step=e.step or None)
+                          detail, time.monotonic() - start, step=e.step or None, sha=sha, patch_id=pid)
     except Exception as e:  # noqa: BLE001 - any crash is one reason line, main untouched
         ok, detail = False, f"land error: {type(e).__name__}: {e}"
         tracelog.emit_defect(trace_path(repo), e, f"polish land {fid}", fid, "polish_land_fail", detail,
-                             time.monotonic() - start)
+                             time.monotonic() - start, sha=sha, patch_id=pid)
     if ok:
-        trace_outcome(repo, fid, "polish_land_ok", detail, time.monotonic() - start, outcome, step_of="polish")
+        trace_outcome(repo, fid, "polish_land_ok", detail, time.monotonic() - start, outcome, step_of="polish",
+                      patch_id=pid)
     print(f"landed {fid}: {detail}" if ok else detail)
     return 0 if ok else 1
 

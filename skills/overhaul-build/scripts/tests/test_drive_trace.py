@@ -80,6 +80,13 @@ class DriveTraceTest(test_drive.Toy):
         self.assertEqual(len(lands), 1, lands)  # one writer: land's outcome, never drive's copy beside it
         self.assertEqual((lands[0]["kind"], lands[0]["step"], lands[0]["outcome"], lands[0]["sha"]),
                          ("land", "reprove", "proven", sha))
+        diff = test_drive.subprocess.run(["git", "-C", str(repo), "diff", f"{sha}^", sha], capture_output=True,
+                                         check=True).stdout
+        pid = test_drive.subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True,
+                                        check=True).stdout.decode().split()[0]  # the proving commit's id
+        self.assertEqual(lands[0]["patch_id"], pid)
+        ver = [(e["row"], e["sha"], e["patch_id"]) for e in self.of(repo, "verified") if e["row"] == "F1"]
+        self.assertEqual(ver, [("F1", sha, pid)])
 
 
 if __name__ == "__main__":
