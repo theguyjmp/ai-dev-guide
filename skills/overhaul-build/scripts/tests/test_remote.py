@@ -499,5 +499,148 @@ class TestHosts(unittest.TestCase):
         self.assertEqual(h.probed(roomy).lanes, 4)  # the probe's 13 lanes never lift the configured cap
 
 
+class TestResultRule(unittest.TestCase):
+    """remote.accept_result, the one result rule: a host's result counts only on its spec's head and test ids, and a
+    host's failure re-runs at the hub before any blame."""
+    SPEC = remote.JobSpec(host_seam.Job(host_seam.JobKind.GATE, "F1"), "a" * 40, ("t.rs::b", "t.rs::a"))
+
+    def result(self, **kw):
+        return remote.JobResult(**{"host": "w1", "head": "a" * 40, "tests": ("t.rs::a", "t.rs::b"), **kw})
+
+    def test_a_matching_green_result_counts_with_nothing_to_rerun(self):
+        acc = remote.accept_result(self.SPEC, self.result())
+        self.assertEqual((acc.counted, acc.rerun, acc.refusal, acc.green), (True, (), None, True))
+
+    def test_a_mismatched_head_or_test_list_is_refused_and_every_id_reruns_at_the_hub(self):
+        every = ("t.rs::a", "t.rs::b")
+        for res, rule in ((self.result(head="b" * 40), remote.ResultRefusal.HEAD),
+                          (self.result(tests=("t.rs::a",)), remote.ResultRefusal.TESTS),
+                          (self.result(tests=("t.rs::a", "t.rs::b", "t.rs::c")), remote.ResultRefusal.TESTS),
+                          (self.result(tests=("t.rs::a", "t.rs::b", "t.rs::b")), remote.ResultRefusal.TESTS),
+                          (self.result(fails=("t.rs::z",)), remote.ResultRefusal.FAILS)):
+            acc = remote.accept_result(self.SPEC, res)
+            self.assertEqual((acc.counted, acc.rerun, acc.refusal, acc.green), (False, every, rule, False), res)
+            self.assertIn("w1", acc.why)
+
+    def test_a_host_failure_reruns_at_the_hub_before_any_blame(self):
+        acc = remote.accept_result(self.SPEC, self.result(head="", tests=(), error="ssh dropped"))
+        self.assertEqual((acc.counted, acc.refusal, acc.rerun), (False, remote.ResultRefusal.HOST_ERROR,
+                                                                 ("t.rs::a", "t.rs::b")))
+        red = remote.accept_result(self.SPEC, self.result(fails=("t.rs::b",)))
+        self.assertEqual((red.counted, red.rerun, red.green), (True, ("t.rs::b",), False))  # never a verdict alone
+
+    def test_no_transport_is_configured_until_pb17b(self):
+        self.assertIsNone(remote.transport_for({"hosts": [{"name": "w1", "host": "w1.lan"}]}))
+
+
+class FakeTransport:
+    """PB17b's ref transport, faked: answers every spec through `answer(host, spec)`."""
+
+    def __init__(self, answer):
+        self.answer, self.ran, self.started = answer, [], []
+
+    def run(self, host, spec, wt):
+        self.ran.append((host.id, spec))
+        return self.answer(host, spec)
+
+    def start(self, host, spec, cmd, wt, out):
+        self.started.append((host.id, spec))
+        return subprocess.Popen([sys.executable, "-c", "pass"])
+
+    def result(self, host, spec):
+        return self.answer(host, spec)
+
+
+class TestOffHubJobs(Toy):
+    """drive's start path: review and gate jobs go to a host that meets their needs; with none, the hub as today."""
+    HOSTS = """
+[[harness.hosts]]
+name = "lin"
+host = "lin.lan"
+os = "linux"
+lanes = 2
+"""
+
+    def driver(self, hosts=HOSTS, answer=None):
+        repo = self.make_repo(harness_extra=hosts)
+        put(repo / "tests" / "a.rs", RUST_PLATFORMS)
+        drv = drive.Driver(repo, drive.load_config(repo))
+        self.head = git(repo, "rev-parse", "HEAD").strip()
+        if answer is not None:
+            drv.transport = FakeTransport(answer)
+        drv.gate_problem = mock.Mock(return_value="HUB RAN")
+        return drv, repo
+
+    def gate(self, drv, repo, *names):
+        with mock.patch.dict(drv.fns, {"F1": mock.Mock(acceptance=[f"tests/a.rs::{n}" for n in names])}):
+            return drv.host_gate(repo, "F1")
+
+    def refusals(self, repo):
+        return [e.rule for e in tracelog.read(repo / ".overhaul" / "log.jsonl") if e.kind is tracelog.Kind.REFUSE]
+
+    def ok(self, host, spec, **kw):
+        return remote.JobResult(host.id, spec.head, spec.tests, **kw)
+
+    def test_with_no_hosts_or_no_transport_every_gate_and_review_runs_on_the_hub(self):
+        drv, repo = self.driver(hosts="")
+        self.assertIsNone(drv.transport)
+        self.assertEqual(self.gate(drv, repo, "anywhere"), "HUB RAN")
+        drv2, repo2 = self.driver()  # hosts configured, but no transport yet (SEAM PB17b)
+        self.assertEqual(self.gate(drv2, repo2, "anywhere"), "HUB RAN")
+        self.assertIsNone(drv2.place_job(host_seam.JobKind.REVIEW, host_seam.Needs()))
+        drv3, repo3 = self.driver(hosts="", answer=self.ok)
+        self.assertEqual(self.gate(drv3, repo3, "anywhere"), "HUB RAN")
+        self.assertEqual(drv3.transport.ran, [])
+
+    def test_a_gate_green_on_a_fitting_host_counts_without_a_hub_run(self):
+        drv, repo = self.driver(answer=self.ok)
+        self.assertEqual(self.gate(drv, repo, "anywhere", "on_unix"), "")
+        (hid, spec), = drv.transport.ran
+        self.assertEqual((hid, spec.head, spec.tests, spec.job.kind), ("lin", self.head, ("tests/a.rs::anywhere",
+                         "tests/a.rs::on_unix"), host_seam.JobKind.GATE))
+        drv.gate_problem.assert_not_called()
+        self.assertEqual(drv.off_hub, {})
+
+    def test_a_mismatched_head_or_test_list_is_refused_traced_and_run_at_the_hub(self):
+        for answer, rule in ((lambda h, s: self.ok(h, remote.JobSpec(s.job, "0" * 40, s.tests)), "result_head"),
+                             (lambda h, s: remote.JobResult(h.id, s.head, ()), "result_tests")):
+            drv, repo = self.driver(answer=answer)
+            self.assertEqual(self.gate(drv, repo, "anywhere"), "HUB RAN")
+            self.assertEqual(self.refusals(repo), [rule])
+
+    def test_a_host_failure_reruns_at_the_hub_before_any_blame(self):
+        def down(host, spec):
+            raise OSError("connection reset")
+        for answer in (lambda h, s: self.ok(h, s, fails=s.tests), lambda h, s: remote.JobResult(h.id, "", error="x"),
+                       down):
+            drv, repo = self.driver(answer=answer)
+            self.assertEqual(self.gate(drv, repo, "anywhere"), "HUB RAN")  # the hub's verdict, never the host's
+            self.assertEqual(len(drv.transport.ran), 1)
+
+    def test_a_windows_gated_gate_never_goes_to_a_linux_host(self):
+        drv, repo = self.driver(answer=self.ok)
+        self.assertEqual(self.gate(drv, repo, "on_win"), "HUB RAN")
+        self.assertEqual(drv.transport.ran, [])
+        win = self.HOSTS + '\n[[harness.hosts]]\nname = "win"\nhost = "win.lan"\nos = "windows"\n'
+        drv, repo = self.driver(hosts=win, answer=self.ok)
+        self.assertEqual(self.gate(drv, repo, "on_win", "anywhere"), "")
+        self.assertEqual([h for h, _ in drv.transport.ran], ["win"])
+
+    def test_a_review_goes_to_a_host_and_a_refused_result_reruns_it_at_the_hub(self):
+        drv, repo = self.driver(answer=lambda h, s: remote.JobResult(h.id, "f" * 40))
+        brief = repo / ".overhaul" / "briefs" / "review-F1.md"
+        put(brief, "review")
+        with mock.patch.object(drv, "custom_cmd", return_value=[sys.executable, "-c", "pass"]):
+            drv.start_job("F1", "review", 1, brief, repo, head=self.head)
+        job = drv.jobs["F1"]
+        job.proc.wait(timeout=30)
+        self.assertEqual((job.host, job.head, drv.transport.started[0][0]), ("lin", self.head, "lin"))
+        with mock.patch.object(drv, "start_job") as again:
+            drv.after_review(job)
+        again.assert_called_once()
+        self.assertTrue(again.call_args.kwargs["hub_only"])
+        self.assertEqual(self.refusals(repo), ["result_head"])
+
+
 if __name__ == "__main__":
     unittest.main()

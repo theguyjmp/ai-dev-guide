@@ -33,6 +33,7 @@ A reload-<round> request (every fixed row was replaced by new ones) only reloads
 from __future__ import annotations
 
 import argparse
+import collections
 import fnmatch
 import json
 import os
@@ -44,6 +45,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import traceback
@@ -262,7 +264,7 @@ class Job:
     slot: int = -1  # a land: k of its CARGO_TARGET_DIR .overhaul/target/land-<k>
     stream: worker.Stream | None = None  # a stream-json worker's live events (worker.py)
     idle: str = ""  # why the no-event watchdog killed it
-    host: str = ""  # a build on a [harness.remote] slot: the host's name; "" = this machine
+    host: str = ""  # the host id a build (a [harness.remote] slot) or a review runs on; "" = this machine
     calls: int = 0  # its --max-turns when not builder_max_calls (a build from a feasibility work packet)
 
 
@@ -837,6 +839,10 @@ class Driver(mainred.MainRed):
         except host_seam.HostError as e:
             self.refuse_hosts("hosts_refused", e)
             raise DriveError(f"{e} ({e.reason.value})") from None
+        self.hosts = host_seam.load_hosts(har)  # read through the pool above, so a refused config never gets here
+        self.transport = remote.transport_for(har)  # review and gate jobs off the hub; None: all on the hub
+        self.off_hub: dict[str, str] = {}  # fid -> host id of a gate running on a host (gate threads)
+        self.host_lock = threading.Lock()  # placing and reserving a host is one step across gate threads
         self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
@@ -1456,14 +1462,19 @@ class Driver(mainred.MainRed):
         return cmd + (["--model", model] if model else [])
 
     def start_job(self, fid: str, kind: str, attempt: int, brief: Path, cwd: Path, tag: str = "",
-                  rslot: int | None = None, max_calls: int | None = None) -> None:
+                  rslot: int | None = None, max_calls: int | None = None, head: str = "",
+                  hub_only: bool = False) -> None:
         out = self.ov / "runs" / f"{fid}-a{attempt}-{tag or kind}.json"
         base = self.worker_cmd(kind)
         if max_calls and "--max-turns" in base[:-1]:  # a build from a work packet: its own, smaller budget
             base[base.index("--max-turns") + 1] = str(max_calls)
         cmd = [*base, f"Read and do {brief.as_posix()}"]
+        on = self.place_job(host_seam.JobKind.REVIEW, host_seam.Needs()) if kind == "review" and head and not hub_only \
+            else None
         try:
-            if rslot is not None and self.remote:  # remote.py: push, build on the host, fetch fn/<id> back
+            if on is not None and self.transport is not None:  # PB17b's transport brings the review file back
+                proc = self.transport.start(on, self.review_spec(fid, head), cmd, cwd, out)
+            elif rslot is not None and self.remote:  # remote.py: push, build on the host, fetch fn/<id> back
                 env = {k: v for k, v in os.environ.items() if k != "OVERHAUL_HARNESS"}
                 proc = self.remote.start(rslot, fid, attempt, base, bool(self.custom_cmd(kind)), brief, cwd,
                                          self.repo, self.main, self.ov / "runs", self.scripts, STANDARD.parent,
@@ -1479,8 +1490,8 @@ class Driver(mainred.MainRed):
         start = time.monotonic()
         remote_job = rslot is not None and self.remote
         limit = self.remote.timeout_s if remote_job else self.timeout_s  # [harness.remote] timeout_min (45)
-        job = Job(fid, kind, proc, out, start, start + limit, attempt, model=model, calls=max_calls or 0,
-                  host=self.remote.name if remote_job else "")
+        job = Job(fid, kind, proc, out, start, start + limit, attempt, head=head, model=model,
+                  calls=max_calls or 0, host=on.id if on is not None else self.remote.name if remote_job else "")
         # a remote build streams its events (remote.py) and has its own idle check (remote_idle_min): no local watch
         self.jobs[fid] = job if job.host else self.watch(job, cmd)
 
@@ -1543,7 +1554,7 @@ class Driver(mainred.MainRed):
         """Stop a job dropped from self.jobs (a stack reset): its process tree, and its remote slot."""
         kill_tree(job.proc)
         drivelock.drop_job(self.ov, job.fn)
-        if job.host and self.remote:
+        if self.pooled(job):
             self.remote.after(job.fn, -1, True, job.out.with_suffix(".err"))
 
     def prepare_worktree(self, fid: str) -> Path:
@@ -2112,6 +2123,81 @@ class Driver(mainred.MainRed):
         if p.returncode != 0:
             run(["git", "merge", "--abort"], wt)
             return CONFLICT_SYNC
+        return self.host_gate(wt, fid)
+
+    # ---- hosts: review and gate jobs off the hub (host_seam.place; remote.accept_result is the one result rule) ----
+    def pooled(self, job: Job) -> bool:
+        """A build on the [harness.remote] pool's slot (remote.Pool owns its slot and offline window)."""
+        return bool(job.host) and self.remote is not None and job.kind == "build"
+
+    def place_job(self, kind: host_seam.JobKind, needs: host_seam.Needs | None) -> host_seam.Host | None:
+        """The host a review or gate runs on, or None: it runs on the hub as today (no transport, no host, needs
+        unknown, or every fitting host busy: the hub never waits for a host)."""
+        if self.transport is None or needs is None or not self.hosts:
+            return None
+        busy = collections.Counter([*(j.host for j in list(self.jobs.values()) if j.host), *self.off_hub.values()])
+        used = {hid: host_seam.Load(lanes=n) for hid, n in busy.items()}
+        return host_seam.place(host_seam.Job(kind, "", needs), self.hosts, used).host
+
+    def review_spec(self, fid: str, head: str) -> remote.JobSpec:
+        return remote.JobSpec(host_seam.Job(host_seam.JobKind.REVIEW, fid), head)
+
+    def hub_counts(self, job: Job) -> bool:
+        """An off-hub review's result counts (accept_result); else it is refused, traced, and re-run at the hub."""
+        host = next((h for h in self.hosts if h.id == job.host), None)
+        spec = self.review_spec(job.fn, job.head)
+        acc = remote.accept_result(spec, self.transport.result(host, spec)) if host and self.transport else \
+            remote.Acceptance(False, (), remote.ResultRefusal.HOST_ERROR, f"host {job.host} is no longer configured")
+        return acc.counted or self.refused_result(job.fn, job.host, acc)
+
+    def refused_result(self, fid: str, host: str, acc: remote.Acceptance) -> bool:
+        """A host result that does not count: a refuse trace event naming its rule; False (the hub runs it)."""
+        if acc.refusal is not None:
+            tracelog.emit(self.ov / "log.jsonl", tracelog.TraceEvent(
+                tracelog.Kind.REFUSE, row=fid, host=host, rule=acc.refusal.value, inputs=(host,),
+                name="host_result_refused", extra={"detail": acc.why}))
+        self.log(fid, "hub_rerun", f"{host}: {acc.why or f'{len(acc.rerun)} failing ids'}; the hub runs it")
+        return False
+
+    def gate_needs(self, wt: Path, tests: tuple[str, ...]) -> host_seam.Needs | None:
+        """The platforms the row's acceptance tests are gated on (anchors TestFn.platform); None when a test file
+        cannot be read or listed, so the gate stays on the hub."""
+        read = lambda rel: read_text(wt / rel) or None  # noqa: E731  a helper module's text, as the lister asks
+        platforms = []
+        for node in tests:
+            file, _ = anchors.split_item(node)
+            try:
+                fns = anchors.test_fns(file, (wt / file).read_text(encoding="utf-8"), read)
+            except (OSError, anchors.ListerError):
+                return None
+            platforms += [f.platform for f in fns if f.id == node and f.platform is not None]
+        return host_seam.Needs(tuple(platforms))
+
+    def host_gate(self, wt: Path, fid: str) -> str:
+        """The pre-review gate on a host that meets its needs; anything but a green counted result (remote.
+        accept_result) runs the gate at the hub, so a host's failure never blames a row."""
+        tests = tuple(self.fns[fid].acceptance) if fid in self.fns else ()
+        needs = self.gate_needs(wt, tests) if self.transport is not None else None
+        with self.host_lock:
+            host = self.place_job(host_seam.JobKind.GATE, needs)
+            if host is not None:
+                self.off_hub[fid] = host.id
+        if host is None or self.transport is None or needs is None:
+            return self.gate_problem(wt, fid)
+        spec = remote.JobSpec(host_seam.Job(host_seam.JobKind.GATE, fid, needs), git(wt, "rev-parse", "HEAD").strip(),
+                              tests)
+        try:
+            res = self.transport.run(host, spec, wt)
+        except OSError as e:  # the host could not be reached: a host failure, never the row's
+            res = remote.JobResult(host.id, "", error=f"{type(e).__name__}: {e}")
+        finally:
+            with self.host_lock:
+                self.off_hub.pop(fid, None)
+        acc = remote.accept_result(spec, res)
+        if acc.green:
+            self.log(fid, "gate_host", f"{len(tests)} tests green on {host.id} at {spec.head[:12]}")
+            return ""
+        self.refused_result(fid, host.id, acc)
         return self.gate_problem(wt, fid)
 
     def slot(self, fid: str) -> int:
@@ -2442,8 +2528,7 @@ class Driver(mainred.MainRed):
         path = self.ov / "briefs" / f"review-{fid}.md"
         path.write_text(brief, encoding="utf-8")
         head = git(self.repo, "rev-parse", branch).strip()
-        self.start_job(fid, "review", attempt, path, self.ov / "wt" / fid)
-        self.jobs[fid].head = head
+        self.start_job(fid, "review", attempt, path, self.ov / "wt" / fid, head=head)
         self.set(fid, status="review")
 
     def reset_wt(self, fid: str, head: str) -> None:
@@ -2473,6 +2558,10 @@ class Driver(mainred.MainRed):
 
     def after_review(self, job: Job) -> None:
         fid, secs = job.fn, time.monotonic() - job.started
+        if job.host and not self.hub_counts(job):
+            self.start_job(fid, "review", job.attempt, self.ov / "briefs" / f"review-{fid}.md",
+                           self.ov / "wt" / fid, head=job.head, tag="review-hub", hub_only=True)  # no blame
+            return
         tokens, _, _ = read_result(job.out)
         self.reset_wt(fid, job.head)
         raw = read_json(self.ov / "reviews" / f"{fid}.json")
@@ -4065,9 +4154,11 @@ class Driver(mainred.MainRed):
         local = max(1, int(har.get("max_parallel") or self.max_parallel))
         try:
             rem = self.remote.lanes_in(har) if self.remote else 0
+            hosts = host_seam.load_hosts(har)  # the review and gate hosts, through the same loader
         except host_seam.HostError as e:  # a refused host config: the old numbers stay
             self.refuse_hosts("slots_reload_refused", e)
             return
+        self.hosts = hosts
         lands = max(1, int(har.get("land_parallel") or har.get("max_lands") or self.max_lands))
         before = (self.max_parallel, self.remote.slots if self.remote else 0, self.max_lands)
         self.max_parallel, self.max_lands = local, lands

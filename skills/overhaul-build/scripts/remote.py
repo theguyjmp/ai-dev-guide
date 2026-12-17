@@ -35,8 +35,10 @@ import threading
 import time
 import zipfile
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from enum import Enum
 from pathlib import Path
+from typing import Protocol
 
 import host_seam  # beside this script, stdlib only, shipped ahead of it in the host program: the host record, its keys
 
@@ -299,6 +301,84 @@ def host_main(job):
             print(f"no host log {job['log']}: {e}")
         return 0
     return host_build(job)
+
+
+# ---- off-hub jobs: the one result rule and the transport seam ---------------------------------------------------
+
+@dataclass(frozen=True)
+class JobSpec:
+    """What a host is asked to run: a placed job, the commit it runs on and the test ids it must run."""
+    job: host_seam.Job
+    head: str
+    tests: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class JobResult:
+    """What a host answered. `error`: the host could not run the job (no verdict)."""
+    host: str
+    head: str
+    tests: tuple[str, ...] = ()
+    fails: tuple[str, ...] = ()
+    error: str = ""
+
+
+class ResultRefusal(str, Enum):
+    """Why a host's result is not counted: a refuse trace event's rule."""
+    HOST_ERROR = "result_host_error"
+    HEAD = "result_head"
+    TESTS = "result_tests"
+    FAILS = "result_fails"  # a failing id the spec never asked for
+
+
+@dataclass(frozen=True)
+class Acceptance:
+    """accept_result's answer. `rerun`: the ids the hub runs before any blame (every id when not counted)."""
+    counted: bool
+    rerun: tuple[str, ...] = ()
+    refusal: ResultRefusal | None = None
+    why: str = ""
+
+    @property
+    def green(self) -> bool:
+        """A counted result the hub need not run again: its verdict is the host's."""
+        return self.counted and not self.rerun
+
+
+def accept_result(spec: JobSpec, result: JobResult) -> Acceptance:
+    """The one result rule: a host's result counts only when its head and test ids are the spec's; a host's
+    failure (an error or a failing id) re-runs at the hub before any blame, so a host never blames a row."""
+    every = tuple(sorted(set(spec.tests)))
+    if result.error:
+        return Acceptance(False, every, ResultRefusal.HOST_ERROR, f"{result.host}: {result.error}"[:300])
+    if result.head != spec.head:
+        return Acceptance(False, every, ResultRefusal.HEAD, f"{result.host} ran on {result.head[:12]}, "
+                          f"the spec is {spec.head[:12]}")
+    if sorted(result.tests) != sorted(spec.tests):  # an id run twice or not at all is no answer for the spec
+        return Acceptance(False, every, ResultRefusal.TESTS, f"{result.host} ran {len(result.tests)} tests on "
+                          f"{result.head[:12]}, the spec is {len(spec.tests)} on {spec.head[:12]}")
+    if stray := sorted(set(result.fails) - set(every)):
+        return Acceptance(False, every, ResultRefusal.FAILS, f"{result.host} failed {len(stray)} ids the spec "
+                          f"never asked for: {', '.join(stray[:3])}")
+    return Acceptance(True, tuple(sorted(set(result.fails))))
+
+
+class JobTransport(Protocol):
+    """How the hub runs a spec on a host (PB17b's ref transport): `run` a gate to its result; `start` a worker
+    whose output streams to `out` and whose files come back into `wt`, then read its `result`."""
+
+    def run(self, host: host_seam.Host, spec: JobSpec, wt: Path) -> JobResult: ...
+
+    def start(self, host: host_seam.Host, spec: JobSpec, cmd: list[str], wt: Path,
+              out: Path) -> subprocess.Popen: ...
+
+    def result(self, host: host_seam.Host, spec: JobSpec) -> JobResult: ...
+
+
+def transport_for(har: Mapping) -> JobTransport | None:
+    """The transport review and gate jobs travel on; None keeps them on the hub."""
+    # SEAM(PB17b): the ref transport (job file, claim ref, result ref) moves into this file; until then none.
+    return None
 
 
 # ---- laptop side ----------------------------------------------------------------------------------------------------

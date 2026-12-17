@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## Reviews and gates off the hub: remote.accept_result, 2026-12-17
+remote.py owns the one result rule (PB17c), `accept_result(spec, result)` over typed `JobSpec` and `JobResult`: a
+host's result counts only when its head and test ids are the spec's (refused with a typed `ResultRefusal`, traced as a
+refuse event), and a host's failure re-runs at the hub before any blame. drive's start path places review jobs and the
+pre-review gate on a host that meets their needs (`host_seam.place`) when a `JobTransport` is configured; with none
+(`transport_for`, the PB17b seam) or no fitting host, every review and gate runs on the hub as before.
+
 ## One host seam: host_seam.Host, 2026-12-17
 host_seam.py owns the one host record (PB17a; split out of remote.py, N73, stdlib only and shipped ahead of it in the
 host program, with PB0's `probe` and the watchdog's holds): a typed `Host` (id, kind ssh or cloud, os, lanes, desktops)
