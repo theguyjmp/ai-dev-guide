@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## A red inside a stacked stub dep's stub item is the required red (PB16, part 1), 2026-12-17
+anchors.red_kind is the one rule of which red is the required red (parallel-build-hosts 2.2, ruling a): by panic-site
+span, a failure whose every panic lies in a stub item of a dep the row stacked on is a StubRed, anything else a Fail (a
+row's own `todo!("Fdep")` included). id_results reports a StubRed id NONE STUB_RED when its caller passes the stub
+lookup; with none, every result is as before. Reporter gains `failure` (libtest's per-test block). router.STUB's marker
+half is the lister's grammar (rust_tests.MARKER_TEXT); stack.brief_note names stub deps. The drive, plan_validate and
+land callers follow PB3's items_by_row and PB4s's stub base.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new

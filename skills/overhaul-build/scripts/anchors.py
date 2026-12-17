@@ -988,6 +988,7 @@ class IdWhy(StrEnum):
     NO_REPORT = "no_report"  # no reporter for the runner, or no summary line with exit 0
     ABSENT = "absent"  # the report holds no line for the id
     IGNORED = "ignored"
+    STUB_RED = "stub_red"  # it failed only inside a stub item of a dep the row stacked on (red_kind, ruling a)
 
 
 class IdRun(NamedTuple):
@@ -1072,13 +1073,15 @@ class Reporter:
     """One test runner's per-id report: `used_by` finds its commands, `report` makes a command name every test,
     `read` maps a run's output to {reported name: IdFact}, `summary` is the line a finished run prints, `name_of`
     the reported name of a test id (the one derivation the command builder's selector shares). A runner is one
-    entry of REPORTERS (the extension seam)."""
+    entry of REPORTERS (the extension seam). `failure` gives the output a reported name failed with, red_kind's text;
+    a runner that cannot split it gives "", so its reds stay FAIL."""
     name: str
     used_by: re.Pattern
     report: Callable[[str], str]
     read: Callable[[str], dict[str, IdFact]]
     summary: re.Pattern
     name_of: Callable[[str], str]
+    failure: Callable[[str, str], str] = lambda output, name: ""
 
 
 def selector_name(item: str) -> str:
@@ -1086,8 +1089,14 @@ def selector_name(item: str) -> str:
     return split_item(item)[1] or item
 
 
+def libtest_failure(output: str, name: str) -> str:
+    """The `---- <name> stdout ----` block of a libtest run, up to the next block or the `failures:` list."""
+    m = re.search(rf"^---- {re.escape(name)} stdout ----\r?\n(.*?)(?=^---- |^failures:|\Z)", output, re.M | re.S)
+    return m.group(1) if m else ""
+
+
 LIBTEST = Reporter("libtest", re.compile(r"\bcargo\s+(?:\+\S+\s+)?test\b"), libtest_report, libtest_read,
-                   re.compile(r"^test result: ", re.M), selector_name)
+                   re.compile(r"^test result: ", re.M), selector_name, libtest_failure)
 PYTEST = Reporter("pytest", re.compile(r"(?:-m\s+pytest|\bpytest(?:\.exe)?)(?![\w.])"), lambda cmd: f"{cmd} -rA",
                   pytest_read, re.compile(r"\b\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed)\b.* in [\d.]+s", re.M),
                   lambda item: item)
@@ -1121,11 +1130,56 @@ def crashed(reporter: Reporter | None, output: str, code: int) -> bool:
     return not reporter.summary.search(output) or IdFact.FAILED not in reporter.read(output).values()
 
 
-def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRun | None = None) -> dict[str, IdResult]:
+class PanicSite(NamedTuple):
+    """Where a failed test panicked: the repo-relative posix path and 1-based line Rust prints."""
+    path: str
+    line: int
+
+
+# Rust 1.73+ prints `panicked at <file>:<line>:<col>:`, older ones `panicked at '<msg>', <file>:<line>:<col>`.
+PANIC_AT = re.compile(r"panicked at (?:'(?:[^'\\]|\\.)*', )?([^\s'][^\r\n]*?\.rs):(\d+):\d+")
+# The stacked deps' stub items: (path, line) -> the dep whose stub item holds that line, None outside every one. The
+# caller builds it from index_api.items_by_row (PB3) over the deps the row stacked on as stubs (stack.bases).
+StubOf = Callable[[str, int], str | None]
+
+
+def panic_sites(text: str) -> list[PanicSite]:
+    return [PanicSite(p.replace("\\", "/").removeprefix("./"), int(n)) for p, n in PANIC_AT.findall(text)]
+
+
+@dataclass(frozen=True)
+class StubRed:
+    """A red that is the row's required red: every panic of `node` lies in a stub item of the stacked dep `dep`."""
+    node: str
+    dep: str
+    site: PanicSite
+
+
+@dataclass(frozen=True)
+class Fail:
+    """Any other red: the row's own failure (its own `todo!` included), charged and routed as today."""
+    node: str
+
+
+Red = StubRed | Fail
+
+
+def red_kind(node: str, text: str, stub_of: StubOf | None) -> Red:
+    """The one rule of which red is the required red (ruling a, by span, never by marker text): `text`, the output
+    `node` failed with, is a StubRed when it names a panic site and every site lies in a stacked dep's stub item
+    (`stub_of`), the first site's dep named; else Fail. No `stub_of` (the row stacked on no stub) is always Fail."""
+    sites = panic_sites(text) if stub_of else []
+    deps = [stub_of(s.path, s.line) for s in sites] if stub_of else []
+    return StubRed(node, deps[0], sites[0]) if deps and all(deps) else Fail(node)
+
+
+def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRun | None = None,
+               stub_of: StubOf | None = None) -> dict[str, IdResult]:
     """{id: IdResult} for every id of one run, total, first rule deciding (verdict A1's facts table): a timeout or a
-    crash FAILs all; an id reported FAILED FAILs; with no summary line (exit 0) it is NONE NO_REPORT; IGNORED is NONE
-    IGNORED; no line is NONE ABSENT; OK passes with exit 0 or when some reported test FAILED (the exit's cause), else
-    FAILs. No reporter is NONE NO_REPORT for every id (never a count inference). Every result carries `run`."""
+    crash FAILs all; an id reported FAILED FAILs, or is NONE STUB_RED when red_kind finds its failure a StubRed of
+    `stub_of`; with no summary line (exit 0) it is NONE NO_REPORT; IGNORED is NONE IGNORED; no line is NONE ABSENT;
+    OK passes with exit 0 or when some reported test FAILED (the exit's cause), else FAILs. No reporter is NONE
+    NO_REPORT for every id (never a count inference). Every result carries `run`."""
     ids = list(dict.fromkeys(ids))
     if reporter is None:
         return {i: IdResult(IdOutcome.NONE, IdWhy.NO_REPORT, run) for i in ids}
@@ -1135,8 +1189,11 @@ def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRu
     failed = IdFact.FAILED in facts.values()
     out = {}
     for i in ids:
-        fact = facts.get(reporter.name_of(i))
-        out[i] = IdResult(IdOutcome.FAIL, run=run) if fact is IdFact.FAILED else \
+        name = reporter.name_of(i)
+        fact = facts.get(name)
+        out[i] = (IdResult(IdOutcome.NONE, IdWhy.STUB_RED, run) if isinstance(
+            red_kind(i, reporter.failure(output, name), stub_of), StubRed) else IdResult(IdOutcome.FAIL, run=run)) \
+            if fact is IdFact.FAILED else \
             IdResult(IdOutcome.NONE, IdWhy.NO_REPORT, run) if not summary else \
             IdResult(IdOutcome.NONE, IdWhy.IGNORED, run) if fact is IdFact.IGNORED else \
             IdResult(IdOutcome.NONE, IdWhy.ABSENT, run) if fact is None else \
