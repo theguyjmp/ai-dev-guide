@@ -234,9 +234,10 @@ class TagsLandTest(unittest.TestCase):
     def tagged_repo(self):
         repo = self.make_repo({"toy.py": toy(mul="a * b", extra=self.TIMES)})
         write(repo, {"spec/ARCHITECTURE.md": "# Architecture\n\n## Module toy\n\nPaths: toy.py\n",
-                     "overhaul.toml": TOML + '[tags]\ngate = "on"\n'})
+                     "overhaul.toml": TOML + '[tags]\ngate = "on"\n',
+                     "spec/tags/fake.jsonl": '{"id": "skill:toy.py:main"}\n'})  # main's items already tagged
         git(repo, "add", "-A")
-        git(repo, "commit", "-q", "-m", "plan: index toy.py, tag gate on")
+        git(repo, "commit", "-q", "-m", "plan: index and tag toy.py, tag gate on")
         return repo
 
     def test_an_untagged_new_fn_is_held_then_tagged_and_landed(self):
@@ -245,12 +246,13 @@ class TagsLandTest(unittest.TestCase):
         with mock.patch.object(index_api, "tagging", lambda: FakeTagging(tags=False)):
             with self.assertRaises(land.LandFail) as e:
                 land.land(repo, "F2", "main", 120)
-        self.assertIn("toy.py::times", str(e.exception))
+        self.assertIn("skill:toy.py:times", str(e.exception))
+        self.assertEqual(land.why_fields(e.exception), {"rule": "tags-gate", "inputs": ["skill:toy.py:times"]})
         self.assertEqual(git(repo, "rev-parse", "main"), before)
         with mock.patch.object(index_api, "tagging", lambda: FakeTagging()):
             land.land(repo, "F2", "main", 120)
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F2: proven")
-        self.assertIn('"toy.py::times"', git(repo, "show", "main:spec/tags/fake.jsonl"))
+        self.assertIn('"skill:toy.py:times"', git(repo, "show", "main:spec/tags/fake.jsonl"))
         self.assertIn("spec/tags/fake.jsonl", git(repo, "diff", "--name-only", "main~1", "main"))
 
     def test_land_runs_switch_ratchet_with_every_switch_off(self):

@@ -96,6 +96,23 @@ class LandFail(Exception):
     """One reason line; the land stops and main stays untouched."""
 
 
+class TagsHeld(LandFail):
+    """The tag gate held the land (index_api.regenerate, plan function-tags section 4): rule tags-gate, its inputs
+    the failing ids, or the overhaul.toml key it read."""
+    RULE = "tags-gate"
+
+    def __init__(self, why: str, inputs: tuple[str, ...]):
+        super().__init__(why)
+        self.inputs = inputs
+
+
+def why_fields(e: LandFail) -> dict:
+    """The rule and inputs a land_fail line names: a TagsHeld's, else none."""
+    # SEAM(T1): on stack/T1-2 these go to tracelog.emit_why(log, Kind.REFUSE, rule, inputs, ...) in finish, this
+    # function's one caller.
+    return {"rule": e.RULE, "inputs": list(e.inputs)} if isinstance(e, TagsHeld) else {}
+
+
 class MissingTarget(LandFail):
     """cargo was asked for a `--test` target that does not exist: an error, never the required red and never a pass
     (proof-integrity-core ruling 10; resolving a grouped file's target is studio-seams-core B1's)."""
@@ -540,16 +557,19 @@ def index_writer(repo, rev, apath):
     """judge_report's index writer for the tree at rev: index_api's generation from its ARCHITECTURE modules, or None
     (every index path judged OTHER, fail closed) when rev has no ARCHITECTURE file."""
     arch = anchors.show_at(repo, rev, apath)
-    return (lambda: index_api.generated(repo, module_paths(arch), rev)) if arch is not None else None
+    return (lambda: index_api.rendered(repo, module_paths(arch), rev)) if arch is not None else None
 
 
 def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
                apath="spec/ARCHITECTURE.md") -> frozenset[str]:
     """The landing's judge (judge-files J1 part 5): an edit of the FUNCTIONS file and a change of any row's proof test
     (its cell ids at main and at the merge base, unioned, and its property fns) refuse; any other judge input lands
-    the row unproven. Returns the bar: gate_bar of the push's report's input_change. Fails closed (LandFail)."""
+    the row unproven; a switch turned from on to off (switch_ratchet, every land and polish) refuses. Returns the bar:
+    gate_bar of the push's report's input_change. Fails closed (LandFail)."""
     if fpath in touched:
         raise LandFail(f"{branch} edits {fpath}")
+    if why := switch_ratchet(repo, main_sha, fn_sha):
+        raise LandFail(why)
     try:
         mb = anchors.git_checked(repo, "merge-base", main_sha, fn_sha).strip()
         base = parse_functions(anchors.show_at(repo, mb, fpath) or "")
@@ -1300,15 +1320,30 @@ def semantic_dup(repo, conf, main_sha, fn_sha, touched):
     return index_api.semantic_problem(repo, main_sha, fn_sha, touched, mods, thr)
 
 
+def switch_ratchet(repo, base, head) -> str:
+    """Why head turns an overhaul.toml switch ([tags] gate, [tags] recall, [guard] fence) from on to off against base
+    with no notes/rulings `switch-off:` line, or "". Run on every land, whatever the switches say."""
+    # SEAM(TG4): call anchors.switch_ratchet, the one owner of the ratchet, once TG4 lands. Until then every switch
+    # is off by default and only TG11's commit turns one on, so no flip can reach a land.
+    return ""
+
+
 def stage_index(wt, apath):
-    """Regenerate the capability INDEX files on the merged tree in wt and stage them (S28: generated, never edited
-    by hand). True when they changed."""
+    """Regenerate the capability INDEX files (and, with [tags] gate on, the tag sidecars) on the merged tree in wt and
+    stage every generated path (S28: generated, never edited by hand). True when they changed. LandFail when the tag
+    gate holds the land, naming the ids."""
     arch = os.path.join(wt, apath)
     if not os.path.isfile(arch):
         return False
     with open(arch, encoding="utf-8") as f:
-        index_api.regen_and_stage(wt, module_paths(f.read()))
-    return git(wt, "diff", "--cached", "--quiet", "--", index_api.INDEX_DIR, index_api.SUMMARY,
+        mods = module_paths(f.read())
+    try:
+        index_api.regen_and_stage(wt, mods)
+    except index_api.RegenError as e:
+        raise TagsHeld(f"tags: {e}", e.ids or ("overhaul.toml [tags] max_items_per_land",)) from e
+    except index_api.TagConfError as e:
+        raise TagsHeld(f"tags: {e}", ("overhaul.toml [tags]",)) from e
+    return git(wt, "diff", "--cached", "--quiet", "--", *(g.prefix for g in index_api.GENERATED),
                check=False).returncode != 0
 
 
@@ -1317,7 +1352,7 @@ def commit_index(wt, apath, msg):
     branch. True when it committed."""
     if not stage_index(wt, apath):
         return False
-    git(wt, "commit", "-q", "-m", msg, "--", index_api.INDEX_DIR, index_api.SUMMARY)
+    git(wt, "commit", "-q", "-m", msg, "--", *index_api.generated_specs(wt))
     return True
 
 
@@ -1473,7 +1508,7 @@ def commit_land(repo, ctx, main, timeout):
             git(wt, "merge", "--abort", check=False)
             raise LandFail(f"merge conflict merging {main} into {branch}")
         same = ok and git(wt, "diff", "--quiet", ctx["gated"], "HEAD", "--", ".", f":(exclude){fpath}",
-                                f":(exclude){index_api.INDEX_DIR}", f":(exclude){index_api.SUMMARY}",
+                                *(f":(exclude){g.prefix}" for g in index_api.GENERATED),
                                 check=False).returncode == 0
         ctx["regated"] = not same
         if not same:  # main moved by something the gate did not see: judge and gate the real tree, under the lock
@@ -1876,7 +1911,7 @@ def finish(repo, a, start, step):
         except (OSError, ValueError) as e:
             print(f"state.json unreadable: {e}")
             return 1
-        event = "land_fail"
+        event, why = "land_fail", {}
         try:
             outcome, *note = step()
             own = next((r.state for r in outcome.rows if r.row == a.fid), None)
@@ -1885,7 +1920,7 @@ def finish(repo, a, start, step):
         except LandTimeout as e:
             ok, detail, event = False, str(e), "land_timeout"
         except LandFail as e:
-            ok, detail = False, str(e)
+            ok, detail, why = False, str(e), why_fields(e)
         except Exception as e:  # noqa: BLE001 - any crash is one reason line, main untouched
             ok, detail = False, f"land error: {type(e).__name__}: {e}"
         entry = state["functions"].setdefault(a.fid, {"status": "planned", "attempts": 0})
@@ -1895,7 +1930,7 @@ def finish(repo, a, start, step):
             apply_outcome(state, outcome)
         write_state(spath, state)
         line = {"t": now_iso(), "fn": a.fid, "event": "land_ok" if ok else event, "detail": detail,
-                "seconds": round(time.monotonic() - start, 1), "tokens": None}
+                "seconds": round(time.monotonic() - start, 1), "tokens": None, **why}
         if event == "land_timeout":
             line["slowest"], secs = slowest()
             line["slowest_s"] = round(secs, 1)

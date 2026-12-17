@@ -415,7 +415,7 @@ class FakeTagging:
 
     @staticmethod
     def key(item):
-        return f"{item['path']}::{index_api.label(item)}"
+        return str(index_api.ItemId.of("skill", item))
 
     def _have(self, repo):
         p = Path(repo) / index_api.TAGS_DIR / "fake.jsonl"
@@ -446,7 +446,8 @@ def tags_conf(repo, gate, cap=200):
 
 
 class TestRegenerate(Repo):
-    """TG8a: one typed list of generated spec paths and one regenerate, the tagger run inside it when [tags] gate is on."""
+    """TG8a: one typed list of generated spec paths and one regenerate, which runs the tagger when [tags] gate
+    is on."""
 
     def test_generated_paths_are_one_typed_list(self):
         judged = {p: (g.judge if (g := index_api.generated(p)) else None) for p in
@@ -496,7 +497,7 @@ class TestRegenerate(Repo):
         with mock.patch.object(index_api, "tagging", lambda: FakeTagging(tags=False)):
             with self.assertRaises(index_api.RegenError) as e:
                 index_api.regenerate(str(self.repo), self.mods)
-        self.assertIn("tools/extra.py::brand_new", str(e.exception))
+        self.assertIn("skill:tools/extra.py:brand_new", str(e.exception))
 
     def test_a_switch_other_than_on_or_off_is_refused(self):
         tags_conf(self.repo, "yes")
