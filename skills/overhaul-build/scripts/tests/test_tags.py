@@ -108,6 +108,17 @@ class TestCheck(Repo):
         self.commit()
         self.assertEqual(self.faults(), [])
 
+    def test_more_than_max_tags_refused_max_passes(self):
+        many = lambda n: "tags: " + ", ".join(f"tag{chr(97 + i)}" for i in range(n))  # noqa: E731
+        self.add_rs(f"/// Tangent arc.\n/// {many(tags.MAX_TAGS + 1)}\npub fn tangent_arc() {{}}\n")
+        self.commit()
+        f = self.faults()
+        self.assertEqual(len(f), 1, f)
+        self.assertIn(f"{tags.MAX_TAGS + 1} tags, need {tags.MIN_TAGS} to {tags.MAX_TAGS}", f[0])
+        self.add_rs(f"/// Tangent arc.\n/// {many(tags.MAX_TAGS)}\npub fn tangent_arc() {{}}\n")
+        self.commit()
+        self.assertEqual(self.faults(), [])
+
     def test_changed_body_of_an_untagged_pub_fn_is_refused(self):
         self.put("src/geo.rs", BASE_RS.replace("r * r * 3.14", "r * r * std::f64::consts::PI"))
         self.commit()
