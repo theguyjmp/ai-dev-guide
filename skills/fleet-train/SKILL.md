@@ -146,75 +146,10 @@ A gate sharing the machine runs above the lanes (`priority_keeper.ps1`).
 Briefs also say temp dirs come from one test-kit helper (a new empty dir, never named by pid).
 
 ## Cloud fleet
-- Never run local builders on a gate machine; cloud routines run the writers (prompt: "read and do tools/cloud/BUILDER.md").
-
-Scale with routines on staggered minutes, never by firing runs by hand.
-`cloud.py assign --n N` claims frontier rows under slots 1000+ and publishes `assign/<row>.json` on branch `harness-cloud`.
-Sessions claim, hand off and resume as CYCLE.md "Cloud writers" says.
-
-- `collect` (every 5 min) expires claims silent for HARNESS_CLOUD_TTL (2 h); never stop it while sessions work.
-
-It also tops assignments up to HARNESS_CLOUD_TARGET (40).
-
-- Agent count is capped by the frontier and the verifier's throughput, not slots; run planners to grow the frontier.
-
-| Kind | Detail |
-|---|---|
-| Planners | `PLANNER.md`; add a plan Lane to `cloud.LANES` (the shipped one lists only fix) |
-| Fixers | `FIXER.md` |
-| Planners and fixers | claim with `claim_task.sh <kind>` |
-| Rebaser | `REBASER.md`, retired with the train: a conflicting push goes back to its writer |
-
-- If sessions cannot reach the real repo, hand rows out on a private mirror carrying the real tree.
-
-Move each finished branch over as a patch (`git diff base..branch` applied with `git apply --cached --3way`).
-Then push it as any writer does.
-The wrapper is not in cloud.py and stays thin: it only moves branches.
-
-- Setup: copy `cloud/` to `<repo>/tools/cloud/`, fill setup.sh's "extra system deps" hook and probe one session (setup prints SETUP OK).
-
-Then step 20 -> 50 -> 100 sessions while reverts and send-backs stay rare.
+Routines, `cloud.py assign`/`collect`, planners, fixers, the private-mirror hand-off and cloud setup: references/cloud-fleet.md (read it before starting cloud sessions).
 
 ## Manager loop
-- A 15-minute heartbeat (CronCreate, set on every manager start) runs `py -3 scripts/fleet_beat.py` and prints `FIRE n`.
-
-Only the manager chat can start cloud sessions.
-`fleet_beat` compares rows waiting with sessions running.
-These are fixed in that same beat, never watched: `verified` not moving, a hold, an unavailable review.
-A worker idle while work waits is fixed the same way.
-
-- The project keeps `notes/MANAGER-PLAN.md`: the owner's goal, the open items in order and the land queue.
-
-Every beat reads it first and moves the top open item one step, recorded there with the clock time.
-
-- The heartbeat is a health check, not a liveness check; every alarm has a handler in `scripts/alarm_handlers.py`.
-- Background collectors alarm on their own stale output and on stale `index.lock` files; a silent failure is a beat check.
-
-| Alarm rule | Detail |
-|---|---|
-| `scripts/alarm_dispatch.py` | runs the handlers every 10 min: an idempotent auto-fix, or one headless `claude -p` per alarm from `scripts/alarm_briefs/` (at most 2 at once) |
-| 2 failed attempts | ESCALATE, which the manager fixes |
-| A failure mode found by hand | gets a new check in fleet_beat.py |
-| TRAIN-* alarms | belong to the retired train |
-| state/health.json alarms | show only while `ts` is under 20 min old |
-| 3 h with nothing reaching `verified` while pushes wait | RED |
-
-- Blocked supply is split by class across manager agents (CYCLE.md "Hourly batches").
-- The owner's card (devping) is one message edited in place with owner-important events only.
-
-`fleet_beat` sends ESCALATE items through it when HARNESS_PROJECT is set.
-
-- Restart or stop a process only by request file between approval runs (specified: CYCLE.md "Operations").
-
-| Operating rule | Detail |
-|---|---|
-| Webhooks | NEVER attach a GitHub push webhook to a builder routine |
-| Pause flag (state/dispatch-off, ...) | names its reason and is lifted when it ends; list the ones present on every start |
-| Headless `claude -p` runs | use the account the cloud is bound to |
-| Unit runs | the gate caps test threads (4); the writer floor reads the same host baseline as the verifier |
-| `index.lock` older than 10 min | workers and the verifier remove it when no git runs in that repo (specified) |
-| A new config field | expand then contract: the reader first (missing field = today's behaviour), then the data, then its user; older shas stay readable |
-| A document's random id | never enters its content hash |
+The heartbeat, `MANAGER-PLAN.md`, alarms and their handlers, the manager's card and the operating rules: references/manager-loop.md (read it before starting a manager chat).
 
 ## Run
 Needs: Python 3.10+, git 2.38+, the stack's toolchain and a planned repo (spec/FUNCTIONS.md, spec/ARCHITECTURE.md).
