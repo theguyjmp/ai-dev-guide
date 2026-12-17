@@ -97,9 +97,8 @@ class Trunk:
         return r.returncode == 0
 
     def patch_id(self, base: str, sha: str) -> str:
-        diff = self.git("diff", "--binary", base, sha)
-        out = self.git("patch-id", "--stable", input=diff + "\n") if diff else ""
-        return out.split()[0] if out else "empty"
+        """The change base..sha's id: tracelog.diff_patch_id's (the one owner); "empty" for no change."""
+        return tracelog.diff_patch_id(self.git("diff", "--binary", base, sha) + "\n", cwd=self.repo) or "empty"
 
     def receipts(self) -> dict:
         p = self.state / "receipts.jsonl"
@@ -308,8 +307,7 @@ class Trunk:
             if verdict:
                 out.verified = sha
                 if self.move_verified(sha):
-                    self._event("verified", sha=sha, pushes=size, waiting=len(pushes), kind=Kind.VERDICT, start=start,
-                                end=time.time(), outcome="verified")
+                    self._verified(pushes[:size], start, waiting=len(pushes))
                     return out
                 break
             if size == 1 and r.kind == "lane":
@@ -320,6 +318,21 @@ class Trunk:
             self._event("round", Kind.VERDICT, start, end=time.time(), sha=sha, outcome=outcome, waiting=len(pushes))
         return out
 
+
+    def _verified(self, moved: list, start: float, waiting: int) -> None:
+        """`verified` moved over the pushes `moved`: one verified event per row of each (one with no row for a push
+        that names none), keyed by the push's sha and patch-id, stamped at the move (T5 counts a land at its
+        verification). The push `verified` moved to carries the round, once: its start, end and pushes (T5's
+        verifier round, the scaling alarm). A push with no patch-id (an empty change) has no key and no event."""
+        end, last = time.time(), len(moved) - 1
+        for i, (sha, r) in enumerate(moved):
+            if not tracelog.PATCH_ID.fullmatch(r.patch_id):
+                continue
+            for j, row in enumerate(r.rows or (None,)):
+                timed = i == last and j == 0
+                more = dict(end=end, pushes=len(moved), waiting=waiting) if timed else {}
+                self._event("verified", Kind.VERIFIED, start if timed else end, sha=sha, patch_id=r.patch_id, row=row,
+                            **more)
 
 def closed(pushes: list, size: int) -> bool:
     """False when a push in the first `size` is undone by a revert after them."""
@@ -361,8 +374,14 @@ def main(argv=None) -> int:
     sp.add_parser("unhold").add_argument("--why", required=True)
     sp.add_parser("wait-revert")
     sp.add_parser("mirror")
+    p = sp.add_parser("patch-id", help="the change base..sha's patch-id (push.sh's CHECKED line), 'empty' for none")
+    p.add_argument("--base", required=True)
+    p.add_argument("--sha", required=True)
     a = ap.parse_args(argv)
     t = Trunk(a.repo, a.state, a.trace)
+    if a.cmd == "patch-id":
+        print(t.patch_id(a.base, a.sha))
+        return 0
     if a.cmd == "mirror":
         bad = t.mirror(mirror_plan(Path(os.environ.get("HARNESS_HOME", "."))))
         print("\n".join(f"MIRROR LAG {b}" for b in bad) or "MIRRORED")
