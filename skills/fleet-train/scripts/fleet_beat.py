@@ -35,10 +35,8 @@ if base:
     alarms.append(f"MAIN-RED {len(base)} unit tests red on main (unit-baseline.json): brief a fix agent (clean-start, push.sh)")
 alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
-_tev = h.ST / "trunk-events.jsonl"
-tev = [json.loads(x) for x in _tev.read_text(encoding="utf-8").splitlines() if x.strip()] if _tev.exists() else []
-# landed: pushes `verified` moved over
-landed1 = sum(e.get("pushes", 0) for e in tev if e.get("event") == "verified" and now - e.get("t", 0) < 3600)
+tev = h.trunk_events()
+landed1 = h.landed_pushes(tev, 3600, now)
 if tev:
     alarms += beat_alarms.scaling(tev, int(cs.get("claimed", 0) or 0), now)
 try:  # open fix requests

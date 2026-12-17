@@ -472,23 +472,6 @@ def pick(us: list, todo: list, machine: str, desk_up: bool = True, here: bool = 
     return (own or [k for k in sorted(todo) if k in plan.back][-1:])[:1]
 
 
-PICK = "desk-pick.json"  # {"pid", "start", "rid"} of harness.pick_accept_queue's desk run
-
-
-def pick_stop(h) -> None:
-    """The gate takes the desk: kill the pick pass (same pid + start only), then its desk run."""
-    cur = h.load(PICK, None)
-    if not cur:
-        return
-    (h.ST / PICK).unlink(missing_ok=True)
-    if not cur.get("start") or h.proc_start(cur["pid"]) != cur["start"]:
-        pass  # reused pid or no identity
-    else:
-        h.kill_tree(cur["pid"], sig=15)
-    ssh(h, f"{KIT}\\stop.cmd {cur['rid']}", timeout=120)
-    h.event("pick_accept_preempted", rid=cur["rid"])
-
-
 def remote(h, rid: str, sha: str, spec: dict, limit: float, alive=lambda: True, poll_secs: float = POLL_SECS) -> dict:
     """`spec` at `sha` on the desk, its result absorbed; Unavailable when late or not alive()."""
     t0 = time.time()
@@ -527,7 +510,6 @@ def job(h, op: str, limit: float, **spec) -> dict:
     rid = f"{op}-{sha[:12]}-{int(time.time()) % 1000000}"
     h.save(HELD, {"pid": os.getpid(), "rid": rid})
     try:
-        pick_stop(h)  # after HELD
         res = remote(h, rid, sha, {"op": op, **spec}, limit + LATE[1])
     except Unavailable as e:
         h.event("desk_error", op=op, rid=rid, reason=str(e)[-300:])
@@ -554,7 +536,6 @@ class Desk:
         self.why = self.setup()
 
     def setup(self) -> str:
-        pick_stop(self.h)
         if ssh(self.h, "echo ok", timeout=60).stdout.strip() != "ok":
             return f"{HOST} unreachable"
         return lease_refusal(self.h) or send(self.h, self.sha) or kit(self.h)

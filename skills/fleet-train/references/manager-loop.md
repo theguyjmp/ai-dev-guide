@@ -19,7 +19,7 @@ Every beat reads it first and moves the top open item one step, recorded there w
 | `scripts/alarm_dispatch.py` | runs the handlers every 10 min: an idempotent auto-fix, or one headless `claude -p` per alarm from `scripts/alarm_briefs/` (at most 2 at once) |
 | 2 failed attempts | ESCALATE, which the manager fixes |
 | A failure mode found by hand | gets a new check in fleet_beat.py |
-| TRAIN-* alarms | belong to the retired train |
+| TRAIN-* alarms | deleted with the train (PB18d); a beat count reads only the landing cycle's events |
 | state/health.json alarms | show only while `ts` is under 20 min old |
 | 3 h with nothing reaching `verified` while pushes wait | RED |
 

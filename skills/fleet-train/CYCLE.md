@@ -8,7 +8,7 @@ The batch land train (`harness.py train --loop`) is deleted. Each check runs at 
 Each recurring defect type gets ONE gate first: a lint, structural test, shrink-only ratchet or shared owner.
 A gate's baseline is the whole-codebase count from a grep of every file, not the instances an audit named.
 Ratchets have one counting owner (SKILL.md "Gate rules"): a count above its entry is new; lists never grow.
-After green the verifier tightens lists (`[profile] shrink_cmd`, `tighten_shrink_lists`); a counter at 0 everywhere becomes a hard ban.
+The writer floor runs `[profile] shrink_cmd` (finish.py's ratchets step); nothing lowers a list after green until the verifier's bookkeeping push (PB18v); a counter at 0 everywhere becomes a hard ban.
 Slow tests are a class: gate them with a per-test time budget; fix the test, never raise a cap.
 Sweeps: one packet per class per module group, none two on one module, each after the gate packet.
 The loader holds a row with no valid class or undelivered gate, or a second open packet per class-group.

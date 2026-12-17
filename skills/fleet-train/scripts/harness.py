@@ -1579,15 +1579,28 @@ def read_events() -> list:
     return out
 
 
+TRUNK_EVENTS = "trunk-events.jsonl"  # trunk.py's log in ST; its `verified` events count the pushes that landed
+
+
+def trunk_events() -> list:
+    p = ST / TRUNK_EVENTS
+    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
+
+
+def landed_pushes(tev: list, secs: float, t: float) -> int:
+    """Pushes `verified` moved over in the last secs: the landing cycle's landed count."""
+    return sum(e.get("pushes", 0) for e in tev if e.get("event") == "verified" and t - e.get("t", 0) < secs)
+
+
 def cmd_status(a):
-    ev = read_events()
+    ev, tev = read_events(), trunk_events()
     t = now()
-    landed = lambda h: len({r for e in ev if e["event"] == "land" and t - e["ts"] < h * 3600 for r in e["rows"]})
+    landed = lambda h: landed_pushes(tev, h * 3600, t)
     rows = main_spec()
     proven = sum(1 for r in rows.values() if r["status"] == "proven")
     print(json.dumps({"landed_1h": landed(1), "landed_3h": landed(3), "proven": proven, "total": len(rows),
                       "claimed": len(load("claims.json", {})), "queued": len(load("queue.json", [])),
-                      "rejects_1h": sum(1 for e in ev if e["event"] == "reject" and t - e["ts"] < 3600)}))
+                      "rejects_1h": sum(1 for e in ev if e["event"] == "release" and t - e["ts"] < 3600)}))
 
 
 LOG_DIR = Path(os.environ.get("HARNESS_LOG_DIR", str(HOME / "notes" / "log")))
