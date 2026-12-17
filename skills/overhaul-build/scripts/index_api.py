@@ -3,7 +3,10 @@
 One INDEX file per ARCHITECTURE.md module (spec/index/<module>.md) lists every item the module defines, public and
 private helpers alike, plus spec/index/tests.md for the test files no module claims (their helpers), one line each:
 
-    path:line  kind name(signature) -> ret  // first doc line
+    path:line  kind name(signature) -> ret  // first doc line  [tags: a, b]
+
+the tags part only when a public item's doc comment holds a `tags: a, b` line (concept ids of vocabulary.toml, or
+free words); `--find` reaches a tag through vocab.py's synonym expansion and weighs it above a name or doc word.
 
 plus spec/INDEX.md, the module -> item count summary. Rust is read with rust_src's lexer, Python with ast, JS/TS with
 regexes; no other dependency. Output is deterministic (sorted by path, then line). The files are generated (S28):
@@ -27,6 +30,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from typing import NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_src  # noqa: E402
@@ -202,8 +206,34 @@ def _split_params(toks):
     return out
 
 
+TAG_LINE = re.compile(r"tags:\s*(.*)\Z")  # the tags format: `tags: a, b, c`, concept ids or free words
+
+
+def split_tags(text):
+    """The tags of a `a, b, c` list (a doc comment's tags line, an INDEX line's tags part), blanks out."""
+    return [t.strip() for t in (text or "").split(",") if t.strip()]
+
+
+def doc_parts(doc):
+    """(first doc line, doc paragraph, tags) of a doc comment's lines, comment markers stripped: the one reader of a
+    doc comment. The paragraph runs to the first blank or `#` line; a `tags: a, b` line anywhere in the comment holds
+    the item's tags (each once, in order) and is never doc text."""
+    text, tags = [], []
+    for d in (d.strip() for d in doc):
+        if m := TAG_LINE.match(d):
+            tags += split_tags(m[1])
+        else:
+            text.append(d)
+    para = []
+    for d in text:
+        if not d or d.startswith("#"):
+            break
+        para.append(d)
+    return (para[0] if para else ""), " ".join(para), tuple(dict.fromkeys(tags))
+
+
 def _doc(lines, line):
-    """(first doc line, doc paragraph) of the `///` (or `#` / `//` / `*`) comment just above 1-based line."""
+    """doc_parts of the `///` (or `#` / `//` / `*`) comment just above 1-based line."""
     i, doc = line - 2, []
     while i >= 0:
         s = lines[i].strip()
@@ -219,12 +249,7 @@ def _doc(lines, line):
             break
         i -= 1
     doc.reverse()
-    para = []
-    for d in doc:
-        if not d or d.startswith("#"):
-            break
-        para.append(d)
-    return (para[0] if para else ""), " ".join(para)
+    return doc_parts(doc)
 
 
 def _spans(toks, fns):
@@ -300,9 +325,10 @@ def rust_items(text, path):
         owner, trait = (box[3], box[4]) if box else ("", "")
         if box and box[2] == "impl" and trait and not is_fn:
             continue  # `type Item = ..` of a trait impl
-        first, para = _doc(lines, ln)
+        first, para, tags = _doc(lines, ln)
         name = toks[i + 2][1] if is_macro else nxt[1]
         item = {"path": path, "line": ln, "name": name, "owner": owner, "trait": trait, "doc": first, "para": para,
+                "tags": tags,
                 "vis": _vis(toks, i) or ("pub" if trait or (box and box[2] == "trait") else ""),
                 "params": [], "ret": "", "sig": "", "body": set(), "self": False}
         if is_macro:
@@ -363,24 +389,22 @@ def python_items(text, path):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if n.name.startswith("test_"):
                     continue
-                doc = (ast.get_docstring(n) or "").strip()
-                para = doc.split("\n\n")[0].replace("\n", " ")
+                first, para, tags = doc_parts((ast.get_docstring(n) or "").strip().splitlines())
                 a = n.args
                 params = [(x.arg, ann(x.annotation)) for x in a.posonlyargs + a.args + a.kwonlyargs]
                 body = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)} | \
                        {x.attr for x in ast.walk(n) if isinstance(x, ast.Attribute)}
                 out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
-                            "kind": "method" if owner else "fn", "doc": doc.splitlines()[0] if doc else "",
-                            "para": para, "vis": "" if n.name.startswith("_") else "pub",
+                            "kind": "method" if owner else "fn", "doc": first, "para": para, "tags": tags,
+                            "vis": "" if n.name.startswith("_") else "pub",
                             "params": [(p, t) for p, t in params if p not in ("self", "cls")],
                             "self": bool(owner) and bool(params) and params[0][0] in ("self", "cls"),
                             "sig": "(" + ", ".join(f"{p}: {t}" if t else p for p, t in params) + ")",
                             "ret": ann(n.returns), "body": body})
             elif isinstance(n, ast.ClassDef):
-                doc = (ast.get_docstring(n) or "").strip()
+                first, para, tags = doc_parts((ast.get_docstring(n) or "").strip().splitlines())
                 out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
-                            "kind": "class", "doc": doc.splitlines()[0] if doc else "",
-                            "para": doc.split("\n\n")[0].replace("\n", " "),
+                            "kind": "class", "doc": first, "para": para, "tags": tags,
                             "vis": "" if n.name.startswith("_") else "pub", "params": [], "self": False,
                             "sig": "", "ret": "", "body": set()})
                 if not owner:
@@ -415,15 +439,16 @@ def js_items(text, path):
             if p:
                 n, _, ty = p.partition(":")
                 params.append((n.strip().lstrip(".").rstrip("?").split("=")[0].strip(), ty.split("=")[0].strip()))
-        doc = ""
+        doc = []
         i = ln - 2
         while i >= 0 and lines[i].strip().startswith(("*", "/**", "*/", "//", "@")):
             s = lines[i].strip().lstrip("/*").strip()
             if s and not s.startswith("@"):
-                doc = s
+                doc.append(s)
             i -= 1
-        out.append({"path": path, "line": ln, "name": name, "owner": "", "trait": "", "kind": kind, "doc": doc,
-                    "para": doc, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
+        first, para, tags = doc_parts(reversed(doc))
+        out.append({"path": path, "line": ln, "name": name, "owner": "", "trait": "", "kind": kind, "doc": first,
+                    "para": para, "tags": tags, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
                     "sig": f"({', '.join(f'{n}: {t}' if t else n for n, t in params)})" if kind == "fn" else "",
                     "ret": ((m.group("fret") or m.group("aret") or "").strip()), "body": set()})
     return out
@@ -445,12 +470,13 @@ def label(item):
 
 
 def line_of(item):
-    """`path:line  kind name(signature) -> ret  // first doc line`."""
+    """`path:line  kind name(signature) -> ret  // first doc line  [tags: a, b]` (the tags part only when tagged)."""
     vis = "pub " if item["vis"] else ""
     sig = item["sig"] if item["kind"] in ("fn", "method", "trait fn") else (item["sig"] or "")
     ret = f" -> {item['ret']}" if item["ret"] else ""
     doc = f"  // {item['doc']}" if item["doc"] else ""
-    return f"{item['path']}:{item['line']}  {vis}{item['kind']} {label(item)}{sig}{ret}{doc}"
+    tags = f"  [tags: {', '.join(item['tags'])}]" if item["tags"] else ""
+    return f"{item['path']}:{item['line']}  {vis}{item['kind']} {label(item)}{sig}{ret}{doc}{tags}"
 
 
 def items_of(path, text):
@@ -458,9 +484,13 @@ def items_of(path, text):
     if not lang:
         return []
     try:
-        return PARSERS[lang](text, path)
+        items = PARSERS[lang](text, path)
     except RecursionError:
         return []
+    for it in items:  # the tags format reads a public item's tags; a private helper's are not read
+        if not it["vis"]:
+            it["tags"] = ()
+    return items
 
 
 def _under(path, pats):
@@ -808,29 +838,45 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
 
 
 # ---- ranking for the briefs and for --find ----
-def rank(entries, text, top=40):
-    """The lines of entries ([(line, token set, name token set)]) most related to text, by IDF-weighted overlap of
-    tokens, a word of the item's own name counting twice; ties keep entry order. Only entries sharing at least one
-    word are listed."""
+NAME_WEIGHT = 2  # a query word in the item's own name; one in its signature or doc counts 1
+TAG_WEIGHT = 3  # a tag the query reaches outweighs a word of the name or doc (times the reach, vocab.WEIGHT)
+
+
+class Entry(NamedTuple):
+    """One rankable line: its words (signature and doc), its name words, and its tags as written."""
+    line: str
+    words: frozenset
+    name: frozenset
+    tags: tuple = ()
+
+
+def rank(entries, text, top=40, reach=None):
+    """The lines of entries (Entry) most related to text, ties in entry order; only entries text reaches are listed.
+    A typed query word scores its IDF in the line's words, NAME_WEIGHT times in its name. A tag scores TAG_WEIGHT
+    times its IDF among the entries' tags times reach(tag), the 0..1 strength the query reaches it with (find passes
+    the vocabulary's synonym expansion); without reach no tag is matched."""
     want = set(words(text))
     n = max(1, len(entries))
-    df = Counter(w for _, ws, _ in entries for w in ws)
+    df = Counter(w for e in entries for w in e.words)
+    tdf = Counter(t for e in entries for t in e.tags)
     scored = []
-    for k, (line, ws, name) in enumerate(entries):
-        s = sum(math.log(1 + n / (1 + df[w])) * (2 if w in name else 1) for w in ws & want)
+    for k, e in enumerate(entries):
+        s = sum(math.log(1 + n / (1 + df[w])) * (NAME_WEIGHT if w in e.name else 1) for w in e.words & want)
+        if reach:
+            s += sum(math.log(1 + n / (1 + tdf[t])) * TAG_WEIGHT * reach(t) for t in e.tags)
         if s > 0:
-            scored.append((-s, k, line))
+            scored.append((-s, k, e.line))
     scored.sort(key=lambda x: (x[0], x[1]))
     return [line for _, _, line in scored[:top]]
 
 
 def ranked(items, text, top=40):
     """The INDEX lines of items most related to text (a row and its acceptance test), by their purpose tokens."""
-    return rank([(line_of(it), set(purpose(it)), set(words(label(it)))) for it in items], text, top)
+    return rank([Entry(line_of(it), frozenset(purpose(it)), frozenset(words(label(it)))) for it in items], text, top)
 
 
 INDEX_LINE = re.compile(r"^(?P<path>\S+):(?P<line>\d+)  (?P<vis>pub )?(?P<kind>trait fn|\w+) (?P<label>[\w:]+)"
-                        r"(?P<rest>.*)$")  # line_of
+                        r"(?P<rest>.*?)(?:  \[tags: (?P<tags>[^\]]*)\])?$")  # line_of
 
 
 def index_lines(repo):
@@ -844,9 +890,15 @@ def index_lines(repo):
 
 def find(repo, text, top=25):
     """The committed INDEX lines most related to text. Reads the generated files, not the source (a full parse takes
-    about 30 s on a large tree), so a line's tokens are those of its name, signature and first doc line."""
-    entries = [(ln, set(words(m["rest"])), set(words(m["label"]))) for ln, m in index_lines(repo)]
-    return rank(entries, text, top)
+    about 30 s on a large tree), so a line's tokens are those of its name, signature and first doc line, and its
+    tags are matched through the repo's vocabulary (vocab.load: synonyms, narrower and broader concepts)."""
+    import vocab  # here, not at the top: vocab imports index_api
+
+    v = vocab.load(repo)
+    exp = vocab.expand(words(text), v)
+    entries = [Entry(ln, frozenset(words(m["rest"])), frozenset(words(m["label"])), tuple(split_tags(m["tags"])))
+               for ln, m in index_lines(repo)]
+    return rank(entries, text, top, lambda t: vocab.reach(t, exp, v))
 
 
 def main(argv=None):

@@ -308,6 +308,15 @@ def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
     return Expansion(MappingProxyType(hits), tuple(gaps))
 
 
+def reach(tag: str, e: Expansion, v: Vocabulary) -> float:
+    """How strongly an expanded query reaches an item's tag, 0.0 to 1.0: a concept id by its best hit on that concept,
+    any other tag (a free word) by the hit on its search word; 0.0 when the query does not reach it."""
+    if tag in v.concepts:
+        return max((h.weight for h in e.hits.values() if h.concept == tag), default=0.0)
+    got = index_api.words(tag)
+    return e.hits[got[0]].weight if len(got) == 1 and got[0] in e.hits else 0.0
+
+
 def main(argv: list[str]) -> int:
     try:
         v = load(argv[0] if argv else None)

@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## --find reaches a public item's doc-comment tags through vocabulary synonyms, 2026-12-17
+A public item's doc comment may hold a `tags: a, b` line (concept ids of vocabulary.toml, or free words).
+index_api.doc_parts is now the one doc-comment reader of the Rust, Python and JS parsers: it keeps the tags line out
+of the doc text and the INDEX line carries it as `  [tags: a, b]` (untagged lines unchanged; INDEX_LINE reads it as
+its own group, so `rest` and helper_copies are untouched). `--find` expands the query through vocab.expand and
+scores a tag by vocab.reach (synonym 1.0, narrower 0.7, broader 0.4) times its IDF times TAG_WEIGHT 3, above a name
+word (2) or a doc word (1); rank takes typed Entry rows. A query of only a synonym finds the tagged item.
+
 ## A controlled vocabulary for synonym search, and words() keeps singulars whole, 2026-12-17
 vocab.py (function-tags TG3) is the one owner of search terms and query expansion. It reads vocabulary.toml (24
 categories, 337 concepts) plus a project's optional spec/vocabulary.toml, which may add but never rename. It refuses
