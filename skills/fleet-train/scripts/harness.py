@@ -2766,9 +2766,10 @@ def land_batch(batch: list, rows: dict, t0: float) -> bool:
     return True
 
 
-def read_events() -> list:
-    """events.jsonl and its archives as each record's keys (tracelog.read, the one reader)."""
-    return [e.record() for e in tracelog.read(ST / "events.jsonl", archived=True).events]
+def read_events(archived: bool = False) -> list:
+    """events.jsonl (the 48 h a rotation keeps live; `archived` adds the archives) as each record's keys: tracelog.read,
+    the one reader. Polling loops read the live file only."""
+    return [e.record() for e in tracelog.read(ST / "events.jsonl", archived=archived).events]
 
 
 def cmd_status(a):

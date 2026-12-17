@@ -220,7 +220,10 @@ def emit(path: Path | str, ev: TraceEvent) -> None:
         try:
             with path.open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(line)
-            rotate(path, now=ev.start)
+            try:
+                rotate(path, now=ev.start)
+            except OSError:  # Windows: another handle has the file open; the line stands, the next emit retries
+                pass
         finally:
             drivelock.drop(held)
 
