@@ -22,14 +22,14 @@ receipt="${HARNESS_HOME:-.}/state/trunk/push-$name.receipt"
 mkdir -p "$(dirname "$receipt")"
 [ "${PUSH_CHECKED:-0}" = 1 ] && [ "${PUSH_CHECK_ONLY:-0}" != 1 ] && [ "$(tail -1 "$receipt" 2>/dev/null | tr -d '\r')" = "GATES OK" ] || rm -f "$receipt"
 for _ in 1 2 3 4 5 6; do
-  git rebase -q integ || { git rebase --abort; echo "REFUSED conflict with integ: rebase, resolve, push again"; exit 1; }
+  $PY "$S/trunk.py" --repo . rebase || exit 1  # lanegit's rebase; a conflict is aborted and REFUSED by trunk.py
   base=$(git rev-parse integ); sha=$(git rev-parse HEAD)
   if [ ! -s "$receipt" ]; then
     log=$(mktemp)
     FINISH_NO_SUBMIT=1 $PY "$S/finish.py" --slot "$slot" --name "$name" > "$log" 2>&1
     [ "$(tail -1 "$log" | tr -d '\r')" = "GATES OK" ] || { tail -5 "$log"; rm -f "$log"; echo "REFUSED the writer checks"; exit 1; }
-    pid=$(git diff --binary "$base" "$sha" | git patch-id --stable | cut -d' ' -f1)
-    { echo "CHECKED $sha ${pid:-empty}"; cat "$log"; } > "$receipt"
+    pid=$($PY "$S/trunk.py" --repo . patch-key --base "$base" --sha "$sha") || { rm -f "$log"; echo "REFUSED no patch key"; exit 1; }
+    { echo "CHECKED $sha $pid"; cat "$log"; } > "$receipt"
     rm -f "$log"
   fi
   [ "${PUSH_CHECK_ONLY:-0}" = 1 ] && { echo "CHECKED $name $sha"; exit 0; }

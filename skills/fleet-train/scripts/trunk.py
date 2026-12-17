@@ -6,13 +6,15 @@
     py -3 trunk.py unhold --why "<fix>"
     py -3 trunk.py wait-revert   waits out a revert; exit 3 when held
     py -3 trunk.py mirror        each remote of harness.toml [trunk] mirrors gets its refs (default: origin, all three)
+    py -3 trunk.py rebase        exit 1 on a conflict
+    py -3 trunk.py patch-key --base B --sha S
 """
 from __future__ import annotations
 
 import argparse, json, os, shlex, subprocess, sys, tempfile, time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Protocol, Sequence
 
 from keepalive import alive
 
@@ -49,9 +51,58 @@ class Round:
     held: str = ""  # a hold stops the round: nothing gated, moved or reverted
 
 
+class Conflicted(Protocol):
+    @property
+    def path(self) -> str: ...
+
+
+class Rebased(Protocol):
+    @property
+    def outcome(self) -> str: ...
+
+    @property
+    def conflicts(self) -> Sequence[Conflicted]: ...
+
+
+class LaneGit(Protocol):
+    """AT4a's lanegit.py (None: no patch)."""
+
+    def patch_key(self, base: str, sha: str, cwd: str | Path) -> str | None: ...
+
+    def rebase(self, cwd: str | Path, target: str, pin: str | None, action: str = "start") -> Rebased: ...
+
+
+@dataclass(frozen=True)
+class _Rebased:
+    outcome: str
+    conflicts: tuple = ()
+
+
+class _PreLaneGit:
+    """SEAM(AT4a): deleted with _Rebased."""
+
+    def patch_key(self, base: str, sha: str, cwd: str | Path) -> str | None:
+        g = ["git", "-C", str(cwd)]
+        diff = subprocess.run([*g, "diff", "--binary", base, sha], capture_output=True, text=True, check=True).stdout
+        out = subprocess.run([*g, "patch-id", "--stable"], input=diff + "\n", capture_output=True, text=True,
+                             check=True).stdout.split() if diff else []
+        return out[0] if out else None
+
+    def rebase(self, cwd: str | Path, target: str, pin: str | None, action: str = "start") -> _Rebased:
+        args = ["--abort"] if action == "abort" else ["-q", target]
+        r = subprocess.run(["git", "-C", str(cwd), "rebase", *args], capture_output=True, text=True)
+        return _Rebased("aborted" if action == "abort" else "conflict" if r.returncode else "clean")
+
+
+def engine() -> LaneGit:
+    """Tags: lanegit, engine, seam, git, rebase, patch-key, trunk, push."""
+    return _PreLaneGit()  # SEAM(AT4a): import lanegit; return lanegit
+
+
 class Trunk:
-    def __init__(self, repo: str | Path, state: str | Path):
+    def __init__(self, repo: str | Path, state: str | Path, lane: LaneGit | None = None):
         self.repo, self.state = Path(repo), Path(state)
+        self.lane = lane or engine()
         self.state.mkdir(parents=True, exist_ok=True)
 
     def git(self, *args: str, check: bool = True, input: str | None = None) -> str:
@@ -73,9 +124,19 @@ class Trunk:
         return r.returncode == 0
 
     def patch_id(self, base: str, sha: str) -> str:
-        diff = self.git("diff", "--binary", base, sha)
-        out = self.git("patch-id", "--stable", input=diff + "\n") if diff else ""
-        return out.split()[0] if out else "empty"
+        """Tags: patch-id, patch-key, receipt, diff, fingerprint, freshness, lanegit, recheck."""
+        return self.lane.patch_key(base, sha, self.repo) or "empty"
+
+    def rebase(self) -> tuple:
+        """(code, message); a conflict aborts. Tags: rebase, conflict, abort, trunk, worktree, lanegit, push, refuse."""
+        r = self.lane.rebase(self.repo, TRUNK, None)  # unfenced: no pin
+        if r.outcome == "clean":
+            return PUSHED, f"rebased onto {TRUNK}"
+        if r.outcome != "conflict":
+            return REFUSED, f"rebase onto {TRUNK} {r.outcome}"
+        self.lane.rebase(self.repo, TRUNK, None, "abort")
+        paths = " ".join(c.path for c in r.conflicts)
+        return REFUSED, f"conflict with {TRUNK}{' in ' + paths if paths else ''}: rebase, resolve, push again"
 
     def receipts(self) -> dict:
         p = self.state / "receipts.jsonl"
@@ -302,8 +363,20 @@ def main(argv=None) -> int:
     sp.add_parser("unhold").add_argument("--why", required=True)
     sp.add_parser("wait-revert")
     sp.add_parser("mirror")
+    sp.add_parser("rebase")
+    p = sp.add_parser("patch-key")
+    for a in ("--base", "--sha"):
+        p.add_argument(a, required=True)
     a = ap.parse_args(argv)
     t = Trunk(a.repo, a.state)
+    if a.cmd == "patch-key":
+        print(t.patch_id(a.base, a.sha))
+        return 0
+    if a.cmd == "rebase":
+        code, msg = t.rebase()
+        if code:
+            print(f"{PUSH_CODES[code]} {msg}")
+        return code
     if a.cmd == "mirror":
         bad = t.mirror(mirror_plan(Path(os.environ.get("HARNESS_HOME", "."))))
         print("\n".join(f"MIRROR LAG {b}" for b in bad) or "MIRRORED")
