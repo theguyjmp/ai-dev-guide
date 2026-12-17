@@ -25,7 +25,13 @@ It fails on:
     whose target is not a literal name or a path built from `__file__` alone is refused as unresolvable.
 ALLOW holds path-finders still to delete, keyed by (file, exact expression) (N40); it only shrinks, and an entry
 that matches nothing fails.
-  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding
+
+The dep-walk check (`dep_walks`, parallel-build-core section 3, PB4) refuses, outside stack.py (the one dep-state
+owner), any `for` statement, comprehension, generator or `any`/`all` whose iterable is a row's dep list: an attribute,
+key or call named `deps`, `blocking`, `needs` or `_deps`, whatever its test. DEP_ALLOW lists each walk that reads no dep
+state, keyed by (file, exact walk) with its reason; it only shrinks. The harness runs it over its own tree. Not yet
+seen: a dep list first bound to a local name, then walked.
+  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (both checks)
 """
 from __future__ import annotations
 
@@ -33,8 +39,10 @@ import ast
 import os
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 MECH = re.compile(r"\[by [^\]]+\]")
 DATE = re.compile(r"owner 20\d\d-|\(20\d\d-\d\d-\d\d")
@@ -294,9 +302,77 @@ def keep_check(root: Path) -> list[Finding]:
     return kept + [Finding(p, 0, "stale-allow", f"ALLOW entry ({p}, {e}) matches nothing: delete it") for p, e in sorted(unused)]
 
 
+DEP_NAMES = frozenset({"deps", "blocking", "needs", "_deps"})  # a row's dep list, as an attribute, key or call
+DEP_OWNER = f"{SHARED}/scripts/stack.py"  # the one dep-state owner (PB4): it alone walks a dep list for its state
+WALK_CALLS = ("any", "all")
+# (file, exact walk) -> why it reads no dep state. Each entry absorbs one walk; an adapter step deletes its entries.
+_FT, _OB = "fleet-train/scripts", f"{SHARED}/scripts"
+DEP_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
+    (f"{_FT}/harness.py", "for d in r['deps']"): "blockers: the reverse index of the rows each row unblocks",
+    (f"{_FT}/harness.py", "(1 for d in rows[i]['deps'] if d in queued)"): "ready_rows' rank: counts queued deps, admits no row",
+    (f"{_FT}/task_loader.py", "(d in plan.gate_packets for d in fp.deps)"): "a cloud task's footprint over delivered packets (M6-task_loader)",
+    (f"{_FT}/task_loader.py", "(d for d in fp.deps if d not in done)"): "a cloud task's footprint over done tasks (M6-task_loader)",
+    (f"{_OB}/check_cycles.py", "for (dep, n) in mod['deps']"): "a module's Depends on: list, not a row's deps",
+    (f"{_OB}/check_cycles.py", "{d for d, _ in v['deps'] if d in mods and d != m}"): "a module's Depends on: list, not a row's deps",
+    (f"{_OB}/drive.py", "for d in f.blocking"): "waiters: the reverse index of the rows a dep unblocks (its proven read is RS1's)",
+    (f"{_OB}/drive.py", "[d for d in f.deps if d in self.deferred]"): "plan_problem: a deferred dep is a plan error, not a state",
+    (f"{_OB}/drive.py", "[d for d in f.deps if d not in self.fns]"): "plan_problem: an unknown dep is a plan error, not a state",
+    (f"{_OB}/plan_validate.py", "for d in m['deps']"): "the ARCHITECTURE module graph's structure check, not a row's deps",
+})
+
+
+def _dep_list(node: ast.AST) -> bool:
+    if isinstance(node, ast.Attribute):
+        name = node.attr
+    elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+        name = node.slice.value
+    elif isinstance(node, ast.Call):
+        name = _call_name(node)
+    else:
+        return False
+    return name in DEP_NAMES
+
+
+def _walks(tree: ast.AST):
+    """(line, exact text) of each walk over a dep list: a `for` header, a comprehension or generator whole, or an
+    any/all call over the list itself (directly or through map/filter)."""
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.For, ast.AsyncFor)) and _dep_list(n.iter):
+            yield n.lineno, f"for {ast.unparse(n.target)} in {ast.unparse(n.iter)}"
+        elif isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) \
+                and any(_dep_list(g.iter) for g in n.generators):
+            yield n.lineno, ast.unparse(n)
+        elif isinstance(n, ast.Call) and _call_name(n) in WALK_CALLS and n.args and (
+                _dep_list(n.args[0]) or isinstance(n.args[0], ast.Call) and _call_name(n.args[0]) in ("map", "filter")
+                and any(_dep_list(a) for a in n.args[0].args)):
+            yield n.lineno, ast.unparse(n)
+
+
+def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owner: str = DEP_OWNER) -> list[Finding]:
+    """Every walk over a row's dep list in the .py files under root, outside `owner`, `allow` applied (a stale entry
+    is itself a finding). The skill passes its skills folder; the harness its tree and its own list."""
+    root, found, unused = Path(root), [], set(allow)
+    for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
+        rel = f.relative_to(root).as_posix()
+        if rel == owner:
+            continue
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as e:
+            found.append(Finding(rel, 0, "parse", str(e)))
+            continue
+        for line, text in _walks(tree):
+            if (rel, text) in unused:
+                unused.discard((rel, text))
+            else:
+                found.append(Finding(rel, line, "dep-walk", f"{text}: a row's dep list is walked through stack.py"))
+    return found + [Finding(p, 0, "stale-allow", f"DEP_ALLOW entry ({p}, {e}) matches nothing: delete it")
+                    for p, e in sorted(unused)]
+
+
 def main():
     if sys.argv[1:2] == ["--code"]:
-        bad = [str(f) for f in keep_check(Path(sys.argv[2]))]
+        bad = [str(f) for f in keep_check(Path(sys.argv[2])) + dep_walks(Path(sys.argv[2]))]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")
