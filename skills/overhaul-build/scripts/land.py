@@ -1419,18 +1419,16 @@ def commit_land(repo, ctx, main, timeout):
     cur = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
     if cur != ctx["main_sha"] or ctx["stacked"]:
         now = parse_functions(git(repo, "show", f"{cur}:{fpath}").stdout)
-        before = {r for r, row in ctx["rows"].items() if row["status"] == "proven"}
-        after = {r for r, row in now.items() if row["status"] == "proven"}
-        if fid in after:
+        if now.get(fid, {}).get("status") == PROVEN:
             raise LandFail(f"function {fid} already proven")
-        stack_ok = bool(ctx["stacked"]) and after - before == set(ctx["stacked"])
-        git(wt, "checkout", "-q", "--detach", ctx["gated"] if stack_ok else ctx["fn_sha"])
+        ok = stack_ok(ctx["rows"], now, ctx["stacked"])
+        git(wt, "checkout", "-q", "--detach", ctx["gated"] if ok else ctx["fn_sha"])
         merged = git(wt, "merge", "-q", "--no-edit", "-m", f"land {fid}: merge {main} into {branch}", cur,
                      check=False)
         if merged.returncode != 0:
             git(wt, "merge", "--abort", check=False)
             raise LandFail(f"merge conflict merging {main} into {branch}")
-        same = stack_ok and git(wt, "diff", "--quiet", ctx["gated"], "HEAD", "--", ".", f":(exclude){fpath}",
+        same = ok and git(wt, "diff", "--quiet", ctx["gated"], "HEAD", "--", ".", f":(exclude){fpath}",
                                 f":(exclude){index_api.INDEX_DIR}", f":(exclude){index_api.SUMMARY}",
                                 check=False).returncode == 0
         ctx["regated"] = not same
@@ -1454,6 +1452,14 @@ def commit_land(repo, ctx, main, timeout):
     except LandFail:
         pass  # main has landed; a busy builder worktree keeps its branch where it is
     return LandOutcome(new, rows, proven_cells(wt, fpath))
+
+
+def stack_ok(before: dict, after: dict, stacked) -> bool:
+    """The gated stacked tree stands (no second gate) only when every stacked row landed `proven` and nothing else
+    did: a held lower (its cell stays planned) makes it false, so the upper regates on the new main (judge4 P2-2)."""
+    newly = {r for r, row in after.items() if row["status"] == PROVEN} - \
+        {r for r, row in before.items() if row["status"] == PROVEN}
+    return bool(stacked) and newly == set(stacked)
 
 
 def landed_held(repo, main_sha, rows, fpath) -> frozenset[str]:
@@ -1656,11 +1662,13 @@ def state_path(repo):
     return os.path.join(repo, rel or ".overhaul/state.json")
 
 
-def wait_stack(repo, main, fpath, stack, log_at, timeout):
-    """Wait, without the lock, until every stacked function is proven on main or has a land_fail logged since
-    byte `log_at` of log.jsonl. commit_land checks the outcome; this only avoids taking the lock too early."""
-    end, log = time.monotonic() + timeout, os.path.join(repo, ".overhaul", "log.jsonl")
-    while stack and time.monotonic() < end:
+def wait_stack(repo, main, fpath, stack, log_at, timeout, clock=time.monotonic, sleep=time.sleep):
+    """Wait, without the lock, until every stacked function landed on main (proven, or `held` by held_rows, the one
+    reader: a held lower ends the wait at once, judge4 P2-2) or has a land_fail logged since byte `log_at` of
+    log.jsonl. commit_land checks the outcome (stack_ok); this only avoids taking the lock too early. Tests inject
+    `clock` and `sleep`."""
+    end, log = clock() + timeout, os.path.join(repo, ".overhaul", "log.jsonl")
+    while stack and clock() < end:
         rows = parse_functions(git(repo, "show", f"{main}:{fpath}", check=False).stdout)
         failed = set()
         try:
@@ -1675,9 +1683,13 @@ def wait_stack(repo, main, fpath, stack, log_at, timeout):
                         failed.add(rec.get("fn"))
         except OSError:
             pass
-        if all(s in failed or rows.get(s, {}).get("status") == "proven" for s in stack):
+        try:
+            held = landed_held(repo, main, rows, fpath)
+        except LandFail:  # unreadable: keep waiting; commit_land refuses fail closed under the lock
+            held = frozenset()
+        if all(s in failed or s in held or rows.get(s, {}).get("status") == PROVEN for s in stack):
             return
-        time.sleep(0.5)
+        sleep(0.5)
 
 
 def target_dir(repo, given, stacked_fid=""):

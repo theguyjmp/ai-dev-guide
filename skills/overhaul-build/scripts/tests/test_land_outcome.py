@@ -69,6 +69,49 @@ class HeldRowsTest(unittest.TestCase):
             self.assertEqual(land.held_rows(repo, recorded, "main", rows), {"F2", "F-4.x"})  # F-4.x: no record
 
 
+class FakeClock:
+    """wait_stack's injected clock: sleep advances it, so a wait is counted in polls, never timed on the wall."""
+    def __init__(self):
+        self.now, self.sleeps = 0.0, 0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, secs):
+        self.now, self.sleeps = self.now + secs, self.sleeps + 1
+
+
+class StackedLandTest(unittest.TestCase):
+    """judge4 P2-2: a held lower ends the upper's wait at once and never lets it skip its regate."""
+    def test_a_held_lower_ends_the_wait_at_once_a_planned_one_waits_the_timeout(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True,  # noqa: E731
+                                            check=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@e.x")
+            git("config", "user.name", "t")
+            fn = Path(repo, "spec/FUNCTIONS.md")
+            fn.parent.mkdir()
+            fn.write_text("| id | status | acceptance |\n|---|---|---|\n| F1 | planned | t.rs::a |\n"
+                          "| F2 | planned | t.rs::b |\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-qm", "plan: F1 F2")
+            git("commit", "-q", "--allow-empty", "-m", "land F1: held (inputs)")
+            for stack, sleeps in ((["F1"], 0), (["F1", "F2"], 10)):
+                clock = FakeClock()
+                land.wait_stack(repo, "main", "spec/FUNCTIONS.md", stack, 0, 5.0, clock, clock.sleep)
+                self.assertEqual(clock.sleeps, sleeps, stack)
+
+    def test_stack_ok_counts_only_the_stacked_rows_that_landed_proven(self):
+        before = {"F1": {"status": "planned"}, "F2": {"status": "planned"}, "F3": {"status": "proven"}}
+        both = {**before, "F1": {"status": "proven"}, "F2": {"status": "proven"}}
+        held = {**before, "F1": {"status": "proven"}}  # F2 landed held: its cell stays planned
+        self.assertTrue(land.stack_ok(before, both, ["F1", "F2"]))
+        self.assertFalse(land.stack_ok(before, held, ["F1", "F2"]))
+        self.assertFalse(land.stack_ok(before, {**both, "F4": {"status": "proven"}}, ["F1", "F2"]))
+        self.assertFalse(land.stack_ok(before, before, []))
+
+
 class OneTypeTest(unittest.TestCase):
     def test_land_defines_no_held_reason_body(self):
         self.assertEqual(anchors.held_reason_types((SCRIPTS / "land.py").read_text(encoding="utf-8")), [])
