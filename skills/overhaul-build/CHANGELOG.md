@@ -1,5 +1,14 @@
 # overhaul-build changelog
 
+
+## One leak check: leaks.py, 2026-12-17
+Agent-tools plan AT3, part AT3d. `leaks.py` is the one leak check every push door calls (the harness door for the public
+skill repo, lanegit.push, cloud's land): generic shapes (e-mail, private IPv4, user home paths), credential shapes (a
+private-key block, Anthropic, GitHub and AWS keys, a quoted accessToken or refreshToken field) and a private term list
+the caller names, over a range's added lines, new file names and commit messages. Term lines are read as `grep -Ei`
+reads them (`ere`); a named list that is missing, blank or unreadable refuses; with no list named the verdict line says
+only the generic and credential shapes ran. A hit names shape, source and place, never the matched text.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new
