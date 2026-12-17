@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -321,6 +322,38 @@ class ProofTestChangesTest(Fixture):
         self.assertEqual(anchors.proof_test_changes(self.repo, self.base, comment, rows), ())
         gone = self.push({"tests/acceptance/acc.rs": None})
         self.assertEqual(anchors.proof_test_changes(self.repo, self.base, gone, rows), ("tests/acceptance/acc.rs::a_r1",))
+
+
+class GeneratedPathsTest(Fixture):
+    """TG8e (function-tags 4): anchors reads the one typed list of generated spec paths (`generated`, TG8a's
+    index_api.generated); `bytes` paths are byte-compared with the index writer, `check` paths (spec/tags/) are judged
+    by the injected tags check, never regenerated."""
+    TAGS = {"spec/tags/m.jsonl": '{"id": "skill:a.py:f"}\n'}
+    INDEX = {"spec/INDEX.md": "# index\n"}
+
+    def test_spec_tags_is_judged_by_the_tags_check(self):
+        self.assertIn(C.DERIVED_TAGS, ALLOWED)
+        self.assertEqual(self.cls_of(self.TAGS, tags=lambda: True), C.DERIVED_TAGS)
+        self.assertEqual(self.cls_of(self.TAGS, tags=lambda: False), C.OTHER)
+        self.assertEqual(self.cls_of(self.TAGS), C.OTHER)  # no check given: fail closed, never SPEC_DOC
+
+    def test_the_byte_compare_reads_only_the_index_paths(self):
+        got = {e.path: e.cls for e in self.report({**self.INDEX, **self.TAGS}, index=lambda: dict(self.INDEX),
+                                                  tags=lambda: True).entries}
+        self.assertEqual(got, {"spec/INDEX.md": C.DERIVED_INDEX, "spec/tags/m.jsonl": C.DERIVED_TAGS})
+
+    def test_anchors_follows_the_one_generated_list(self):
+        fake = (anchors.GenPath("spec/extra/", anchors.Regen.BYTES), anchors.GenPath("spec/side/", anchors.Regen.CHECK))
+        with mock.patch.object(anchors, "generated", lambda p: next((g for g in fake if p.startswith(g.prefix)), None)):
+            self.assertEqual(self.cls_of({"spec/extra/a.md": "x\n"}, index=lambda: {"spec/extra/a.md": "x\n"}),
+                             C.DERIVED_INDEX)
+            self.assertEqual(self.cls_of({"spec/side/b.jsonl": "{}\n"}, tags=lambda: True), C.DERIVED_TAGS)
+            self.assertEqual(self.cls_of({"spec/side/b.jsonl": "{}\n"}, tags=lambda: False), C.OTHER)
+
+    def test_no_second_list_of_index_paths_is_left(self):
+        needle = "INDEX" + "_PATHS"  # split so this file is no hit
+        hits = subprocess.run(["git", "grep", "-n", "-e", needle], cwd=SCRIPTS, capture_output=True, text=True)
+        self.assertEqual((hits.returncode, hits.stdout), (1, ""))
 
 
 if __name__ == "__main__":
