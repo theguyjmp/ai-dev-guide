@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse, hashlib, json, os, re, statistics, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from typing import Callable
 from pathlib import Path
 
 
@@ -61,8 +62,30 @@ BUSY_LOAD = 70.0  # cold start: no unit runs here above this CPU %
 LOAD_SECS = 2.0
 RATES = "unit-rates.json"  # {machine: {kind: [[ts, wall secs / unit cost], ...]}}, newest last
 RATE_KEEP = 3  # samples kept per machine and kind (median)
-RATE_TTL = {"here": 12 * 3600.0}  # this machine's load swings; the desk's samples do not age
-MACHINES, KINDS = ("here", "desk"), ("par", "solo")
+HERE_TTL = 12 * 3600.0  # this machine's load swings: its samples age out; the desk's do not
+KINDS = ("par", "solo")
+
+
+@dataclass(frozen=True)
+class Side:
+    """A project's names for its desk runs: this machine (rates, where, `<here>_secs`), events, the log writer."""
+    here: str = "here"
+    skip: str = "desk_skip"
+    error: str = "desk_error"
+    census: str = "desk_census"
+    save_log: Callable[[object, str], None] | None = None  # (h, text); None: state/last-gate.txt
+
+    @property
+    def machines(self) -> tuple:
+        return self.here, "desk"
+
+    @property
+    def ttl(self) -> dict:
+        return {self.here: HERE_TTL}
+
+
+SIDE = Side()
+MACHINES, RATE_TTL = SIDE.machines, SIDE.ttl
 KIT_SIG = "desk-kit.json"
 LOCAL_ONLY = ("HARNESS_HOME", "HARNESS_REPO", "HARNESS_WT", "HARNESS_DESK", "HARNESS_LOG_DIR",
               "HARNESS_REMOTE_", "HARNESS_CLOUD_")  # paths or switches of this machine: never forwarded
@@ -389,20 +412,36 @@ def par_cost(tests, times: dict) -> float:
     return sum((times.get(s, 5.0) + LINK_SECS) / POOL for s in {Path(t.split("::")[0]).stem for t in tests})
 
 
+def split(tests, times: dict, n: int) -> list:
+    """By test binary into at most n shards of about equal cost."""
+    by_stem = {}
+    for t in tests:
+        by_stem.setdefault(Path(t.split("::")[0]).stem, []).append(t)
+    return [ts for _, ts in balance(by_stem, {b: times.get(b, 5.0) + LINK_SECS for b in by_stem}, n)]
+
+
 def halve(u: dict, times: dict, alone: dict) -> list:
     """A timed-out unit as two parts of about equal cost (by binary, or by test if solo); [] if smallest."""
     if u["solo"]:
-        groups, cost = {t: [t] for t in u["tests"]}, {t: float(alone.get(t, SOLO_SECS)) for t in u["tests"]}
-    else:
-        groups = {}
-        for t in u["tests"]:
-            groups.setdefault(Path(t.split("::")[0]).stem, []).append(t)
-        cost = {g: times.get(g, 5.0) + LINK_SECS for g in groups}
-    halves = balance(groups, cost, 2)
-    if len(halves) < 2:
-        return []
-    return [{"cost": c if u["solo"] else par_cost(ts, times), "tests": ts, "solo": ts if u["solo"] else [], "part": True}
-            for c, ts in halves]
+        sc = {t: float(alone.get(t, SOLO_SECS)) for t in u["tests"]}
+        halves = balance({t: [t] for t in u["tests"]}, sc, 2)
+        return [{"cost": c, "tests": ts, "solo": ts, "part": True} for c, ts in halves] if len(halves) == 2 else []
+    halves = split(u["tests"], times, 2)
+    return [{"cost": par_cost(ts, times), "tests": ts, "solo": [], "part": True}
+            for ts in halves] if len(halves) == 2 else []
+
+
+def census(want, us: list, where: dict) -> str:
+    """'' when the verdicts cover `want` exactly once ("split" counts through its parts), else why not."""
+    n = {}
+    for k, u in enumerate(us):
+        if where.get(k) not in (None, "split"):
+            for t in u["tests"]:
+                n[t] = n.get(t, 0) + 1
+    want = set(want)
+    gaps = (("missing", sorted(want - set(n))), ("run twice", sorted(t for t, c in n.items() if c > 1)),
+            ("not in the list", sorted(set(n) - want)))
+    return "; ".join(f"{what} {len(ts)}: {ts[:3]}" for what, ts in gaps if ts)
 
 
 def kind(u: dict) -> str:
@@ -420,17 +459,17 @@ def learn(hist: dict, work: dict, ts: float) -> dict:
     return out
 
 
-def rates(hist: dict, here: bool, now: float) -> dict:
+def rates(hist: dict, here: bool, now: float, side: Side = SIDE) -> dict:
     """{(machine, kind): wall secs per cost-second}: median of fresh samples (here: else its other kind's); cold: desk
     1.0, here the desk's when idle, else never."""
     def med(m, k):
-        xs = [r for ts, r in hist.get(m, {}).get(k, []) if now - ts <= RATE_TTL.get(m, float("inf"))]
+        xs = [r for ts, r in hist.get(m, {}).get(k, []) if now - ts <= side.ttl.get(m, float("inf"))]
         return statistics.median(xs) if xs else None
     out = {}
-    for m in ("desk", "here"):
+    for m in ("desk", side.here):
         for k, o in zip(KINDS, reversed(KINDS)):
             r = med(m, k)
-            r = med(m, o) if r is None and m == "here" else r
+            r = med(m, o) if r is None and m == side.here else r
             out[m, k] = r if r is not None else 1.0 if m == "desk" else out["desk", k] if here else float("inf")
     return out
 
@@ -443,28 +482,29 @@ class Plan:
     expect: tuple  # planned wall secs (here, desk)
 
 
-def place(us: list, rate: dict) -> Plan:
+def place(us: list, rate: dict, side: Side = SIDE) -> Plan:
     """Of every split (<= MAX_UNITS units), the one with the earliest later finish; ties: less here."""
     inf = float("inf")
-    t = [{m: u["cost"] * rate[m, kind(u)] if rate[m, kind(u)] != inf else inf for m in MACHINES} for u in us]
+    t = [{m: u["cost"] * rate[m, kind(u)] if rate[m, kind(u)] != inf else inf for m in side.machines} for u in us]
 
     def cost(s):
-        here = sum(t[k]["here"] for k in s)
+        here = sum(t[k][side.here] for k in s)
         return max(here, sum(x["desk"] for k, x in enumerate(t) if k not in s)), here, sorted(s)
     best = min((frozenset(k for k in range(len(us)) if b >> k & 1) for b in range(1 << len(us))), key=cost)
     _, here, _ = cost(best)
     rest = frozenset(range(len(us))) - best
-    return Plan(best, frozenset(k for k in rest if t[k]["here"] <= t[k]["desk"]),
-                frozenset(k for k in best if t[k]["desk"] <= t[k]["here"]),
+    return Plan(best, frozenset(k for k in rest if t[k][side.here] <= t[k]["desk"]),
+                frozenset(k for k in best if t[k]["desk"] <= t[k][side.here]),
                 (round(here), round(sum(t[k]["desk"] for k in rest))))
 
 
-def pick(us: list, todo: list, machine: str, desk_up: bool = True, here: bool = True, plan: Plan = None) -> list:
-    """Unit indices `machine` ("here" | "desk") runs next in one call; todo: unstarted indices; plan default: cold
+def pick(us: list, todo: list, machine: str, desk_up: bool = True, here: bool = True, plan: Plan = None,
+         side: Side = SIDE) -> list:
+    """Unit indices `machine` (side.here | "desk") runs next in one call; todo: unstarted indices; plan default: cold
     start. Own units first, then steal. Desk out: here takes every whole unit in one call, then parts one by one; the
     desk takes parts first."""
-    plan = plan or place(us, rates({}, here, 0.0))
-    if machine == "here":
+    plan = plan or place(us, rates({}, here, 0.0, side), side)
+    if machine == side.here:
         if not desk_up:
             return [k for k in sorted(todo) if not us[k].get("part")] or sorted(todo)[:1]
         return ([k for k in sorted(todo) if k in plan.here] or [k for k in sorted(todo) if k in plan.steal])[:1]
@@ -566,7 +606,9 @@ def pick_run(h, commit: str, tests: list, run_secs: float = 1200, poll_secs: flo
 
 
 class Desk:
-    """The desk for one gate, one unit at a time. why != "": not usable."""
+    """The desk for one gate, one unit at a time. why != "": not usable. Transport (a subclass's): setup, send,
+    result, stop, check."""
+    ENV = ENV_UNIT
 
     def __init__(self, h, gid: str, sha: str):
         self.h, self.gid, self.sha, self.k, self.t0, self.env = h, gid, sha, None, 0.0, set()
@@ -582,8 +624,7 @@ class Desk:
         return f"{self.gid}-{k}" + ("-env" if k in self.env else "")
 
     def start(self, k: int, unit: dict) -> bool:
-        why = start(self.h, self.rid(k), {"rid": self.rid(k), "sha": self.sha, "tests": unit["tests"],
-                                          "solo": unit["solo"]})
+        why = self.send(self.rid(k), unit)
         self.why = f"unit {k} did not start: {why}" if why else ""
         if not why:
             self.k, self.t0 = k, time.time()
@@ -591,15 +632,15 @@ class Desk:
 
     def poll(self, unit: dict):
         """None while the unit runs, else (k, result); result None = no verdict (self.why says why)."""
-        k, res = self.k, poll(self.h, self.rid(self.k))
+        k, res = self.k, self.result(self.rid(self.k))
         if res is None:
             if time.time() - self.t0 < LATE[0] * unit["cost"] + LATE[1]:
                 return None
-            ssh(self.h, f"{KIT}\\stop.cmd {self.rid(k)}", timeout=120)
+            self.stop(self.rid(k))
             self.why = f"unit {k} late ({round(time.time() - self.t0)}s)"
         else:
-            why = absorb(self.h, res, self.sha)
-            if why.startswith(ENV_UNIT) and k not in self.env:
+            why = self.check(res)
+            if why.startswith(self.ENV) and k not in self.env:
                 self.env.add(k)
                 if self.start(k, unit):
                     return None
@@ -610,28 +651,40 @@ class Desk:
         self.k = None
         return k, (None if self.why else res)
 
+    def send(self, rid: str, unit: dict) -> str:
+        return start(self.h, rid, {"rid": rid, "sha": self.sha, "tests": unit["tests"], "solo": unit["solo"]})
 
-def run(h, tests, timeout=1800):
+    def result(self, rid: str):
+        return poll(self.h, rid)
+
+    def stop(self, rid: str) -> None:
+        ssh(self.h, f"{KIT}\\stop.cmd {rid}", timeout=120)
+
+    def check(self, res: dict) -> str:
+        return absorb(self.h, res, self.sha)
+
+
+def run(h, tests, timeout=1800, desk_cls=None, side: Side = SIDE):
     """Same contract as h.run_tests(tests)."""
     if h.P["accept"] != "cargo" or len(set(tests)) < MIN_TESTS:
         return h.run_tests(tests, timeout=timeout)
-    return run_desk(h, tests, timeout)
+    return run_desk(h, tests, timeout, desk_cls or Desk, side)
 
 
-def run_desk(h, tests, timeout=1800, desk_cls=Desk):
+def run_desk(h, tests, timeout=1800, desk_cls=Desk, side: Side = SIDE):
     t0 = time.time()
     load = cpu_load()
     here = local_ok(load)
     times, alone = h.load(h.ACCEPT_TIMES, {}), h.load(h.ALONE_TIMES, {})
     us = units(tests, h.solo_tests(tests), times, alone, UNITS)
     hist = h.load(RATES, {})
-    rate = rates(hist, here, t0)
-    plan = place(us, rate)
+    rate = rates(hist, here, t0, side)
+    plan = place(us, rate, side)
     sha = h.git("rev-parse", "HEAD", cwd=h.TRAIN).stdout.strip()
     gid = f"{sha[:12]}-{int(t0) % 1000000}"
     fails, logs, where, todo = {}, {}, {}, list(range(len(us)))
-    busy, dtimes, dalone = {"here": 0.0, "desk": 0.0}, {}, {}
-    work = {m: {} for m in MACHINES}  # {machine: {kind: [wall secs, cost]}}
+    busy, dtimes, dalone = {side.here: 0.0, "desk": 0.0}, {}, {}
+    work = {m: {} for m in side.machines}  # {machine: {kind: [wall secs, cost]}}
     lg = h.ST / "last-gate.txt"
     desk, skipped, opened = None, "every unit here", False
 
@@ -650,7 +703,7 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
         desk, opened = desk_cls(h, gid, sha), True
         skipped = desk.why
         if skipped:
-            h.event("desk_skip", gate=gid, reason=skipped[-300:])
+            h.event(side.skip, gate=gid, reason=skipped[-300:])
             desk = None
 
     def take(k, f, log, machine, secs):  # first verdict of a unit wins
@@ -666,7 +719,7 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
             w[0], w[1] = w[0] + wall, w[1] + sum(us[k]["cost"] for k in ks)
 
     def give(machine, desk_up):  # pick()'s next units, taken off todo
-        ks = pick(us, todo, machine, desk_up, plan=plan)
+        ks = pick(us, todo, machine, desk_up, plan=plan, side=side)
         todo[:] = [k for k in todo if k not in ks]
         return ks
 
@@ -674,12 +727,12 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
         nonlocal plan
         if not opened:
             open_desk()
-        did("here", ks, secs)
-        busy["here"] += secs
+        did(side.here, ks, secs)
+        busy[side.here] += secs
         for k in ks:
             u = us[k]
             parts = halve(u, times, alone) if len(ks) == 1 else [dict(u, part=True)]
-            h.event("unit_timeout", gate=gid, unit=k, machine="here", secs=round(secs), n=len(u["tests"]),
+            h.event("unit_timeout", gate=gid, unit=k, machine=side.here, secs=round(secs), n=len(u["tests"]),
                     binaries=len({Path(t.split("::")[0]).stem for t in u["tests"]}), tests=u["tests"][:20],
                     parts=len(parts), desk=desk is not None)
             shared = bool(parts)  # halves: here may take them while the desk is busy
@@ -695,12 +748,12 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
             plan = replace(plan, steal=plan.steal | new) if shared else plan
 
     with ThreadPoolExecutor(1) as pool:
-        ks = give("here", True)
+        ks = give(side.here, True)
         fut = pool.submit(local, ks) if ks else None
         if len(plan.here) < len(us):
             open_desk()
         else:
-            h.event("desk_skip", gate=gid, reason=skipped)
+            h.event(side.skip, gate=gid, reason=skipped)
         while len(fails) < len(us):
             desk_first = False
             if fut is not None and fut.done():
@@ -713,12 +766,12 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
                     mine = [{t for t in f if t in set(us[k]["tests"])} for k in ks]
                     mine[0] |= set(f) - set().union(*mine)  # a name of no unit ("build") counts too
                     for i, k in enumerate(ks):
-                        take(k, sorted(mine[i]), log if i == 0 else "", "here", secs if i == 0 else 0.0)
-                    did("here", ks, secs)
+                        take(k, sorted(mine[i]), log if i == 0 else "", side.here, secs if i == 0 else 0.0)
+                    did(side.here, ks, secs)
             if desk is not None and desk.k is not None:
                 got = desk.poll(us[desk.k])
                 if got is not None and got[1] is None:
-                    h.event("desk_error", gate=gid, reason=desk.why)
+                    h.event(side.error, gate=gid, reason=desk.why)
                     desk = None
                     todo.append(got[0])
                 elif got is not None:
@@ -729,31 +782,39 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
                     dtimes.update(res.get("times", {}))
                     dalone.update(res.get("alone", {}))
             todo[:] = [k for k in todo if k not in fails]
-            for m in ("desk", "here") if desk_first else ("here", "desk"):  # a timeout's parts: the desk first
-                if m == "here" and fut is None:
-                    ks = give("here", desk is not None)
+            for m in ("desk", side.here) if desk_first else (side.here, "desk"):  # a timeout's parts: the desk first
+                if m == side.here and fut is None:
+                    ks = give(side.here, desk is not None)
                     fut = pool.submit(local, ks) if ks else None
                 if m == "desk" and desk is not None and desk.k is None:
                     ks = give("desk", True)
                     k, dt0 = (ks[0] if ks else None), time.time()
                     if k is not None and not desk.start(k, us[k]):
-                        h.event("desk_error", gate=gid, reason=desk.why)
+                        h.event(side.error, gate=gid, reason=desk.why)
                         desk = None
                         todo.append(k)
             if len(fails) < len(us) and (fut is None or not fut.done()):
                 time.sleep(POLL_SECS)
+    if gap := census(tests, us, where):
+        h.event(side.census, gate=gid, n=len(set(tests)), why=gap[-400:])
+        raise Unavailable(f"census short: {gap}")
     fill_times(h, dtimes, dalone)
     h.save(RATES, learn(hist, work, time.time()))
     work = {m: {k: [round(s), round(c)] for k, (s, c) in ks.items()} for m, ks in work.items() if ks}
     out = sorted({t for f in fails.values() for t in f})
     if out:
-        lg.write_text("\n".join(logs[k] for k in sorted(logs))[-20000:], encoding="utf-8")
+        text = "\n".join(logs[k] for k in sorted(logs))[-20000:]
+        if side.save_log:
+            side.save_log(h, text)
+        else:
+            lg.write_text(text, encoding="utf-8")
     h.event("gate_stage", stage="acceptance-desk", gate=gid, units=len(us),
             desk=sum(1 for v in where.values() if v == "desk"), desk_skip=skipped[-200:],
             solo_units=sum(1 for u in us if u["solo"]),
-            solo_here=sum(1 for k, v in where.items() if v == "here" and us[k]["solo"]),
+            solo_here=sum(1 for k, v in where.items() if v == side.here and us[k]["solo"]),
             timeouts=sum(1 for v in where.values() if v == "split"),
-            here_secs=round(busy["here"]), desk_secs=round(busy["desk"]), secs=round(time.time() - t0),
+            **{f"{side.here}_secs": round(busy[side.here])}, desk_secs=round(busy["desk"]),
+            secs=round(time.time() - t0),
             cpu_load=None if load is None else round(load), local_ok=here, n=len(set(tests)), fails=len(out),
             rates={f"{m}/{k}": round(r, 3) for (m, k), r in rate.items() if r != float("inf")},
             plan_here=sorted(plan.here), expect=list(plan.expect), work=work)

@@ -692,5 +692,104 @@ def test_unit_timeout():
     desk.cpu_load = old_load
 
 
+def test_side_settings():
+    """A project runs this desk under its own names (Side); one setting per check."""
+    desk.POLL_SECS = 0.01
+    real_load, desk.cpu_load = desk.cpu_load, (lambda secs=0: 5.0)
+    sd = desk.Side(here="laptop", skip="shard_desk_skip", error="shard_desk_error", census="shard_census")
+    check("default side: the skill's names", desk.SIDE == desk.Side() and desk.MACHINES == ("here", "desk")
+          and desk.RATE_TTL == {"here": desk.HERE_TTL})
+    us = sample_units()
+    hist = {"laptop": {"par": [[0, 9.0]]}, "here": {"par": [[0, 0.5]]}}
+    r = desk.rates(hist, True, 1.0, sd)
+    check("Side.here: rates read and age this machine's samples under its name", r["laptop", "par"] == 9.0
+          and ("here", "par") not in r and desk.rates(hist, True, desk.HERE_TTL + 10, sd)["laptop", "par"] != 9.0, r)
+    p = desk.place(us, desk.rates({}, True, 0.0, sd), sd)
+    check("Side.here: place and pick plan under it", p == desk.place(us, desk.rates({}, True, 0.0))
+          and desk.pick(us, list(range(len(us))), "laptop", plan=p, side=sd)
+          == desk.pick(us, list(range(len(us))), "here", plan=p), p)
+    h.save(h.ALONE_TIMES, {T[3]: 400})
+    calls = fake_h(par_secs=0.05)
+    out = desk.run_desk(h, T, desk_cls=FakeDesk, side=sd)
+    ev = h.read_events()[-1]
+    check("Side.here: run_desk records rates, where and secs under it",
+          out == [] and ran_once(calls, FakeDesk.last.tests)
+          and set(h.load(desk.RATES, {})) <= {"laptop", "desk"} and "laptop_secs" in ev and "here_secs" not in ev, ev)
+    fake_h()
+    FakeDesk.why0 = "another runner holds the desk"
+    desk.run_desk(h, T, desk_cls=FakeDesk, side=sd)
+    FakeDesk.why0 = ""
+    check("Side.skip: the event name", any(e["event"] == "shard_desk_skip" for e in h.read_events()[-3:]))
+    fake_h()
+    FakeDesk.script = {0: "error"}
+    desk.run_desk(h, T, desk_cls=FakeDesk, side=sd)
+    FakeDesk.script = {}
+    check("Side.error: the event name", any(e["event"] == "shard_desk_error" for e in h.read_events()[-4:]))
+    logs = []
+    fake_h(red_local=PAR[:1])
+    (h.ST / "last-gate.txt").unlink(missing_ok=True)
+    out = desk.run_desk(h, T, desk_cls=FakeDesk, side=desk.Side(save_log=lambda h_, text: logs.append(text)))
+    check("Side.save_log: the one writer of the failure log",
+          out == PAR[:1] and len(logs) == 1 and "local log" in logs[0]
+          and not (h.ST / "last-gate.txt").exists(), logs)
+    real_units = desk.units
+    desk.units = lambda *a: [dict(u, tests=u["tests"][1:]) if k == 0 else u for k, u in enumerate(real_units(*a))]
+    fake_h()
+    try:
+        desk.run_desk(h, T, desk_cls=FakeDesk, side=sd)
+        raised = False
+    except desk.Unavailable:
+        raised = True
+    desk.units = real_units
+    check("census: a short census is no verdict (Unavailable), Side.census the event", raised
+          and any(e["event"] == "shard_census" for e in h.read_events()[-2:]))
+    check("census names the gap", desk.census(T, us, {k: "here" for k in range(len(us))}) == ""
+          and desk.census(T + ["x::y"], us, {k: "desk" for k in range(1, len(us))}).startswith("missing"))
+    desk.cpu_load = real_load
+
+
+class WireDesk(desk.Desk):
+    """A project's own desk plumbing: only the transport methods are its own."""
+    sent, stopped = [], []
+
+    def setup(self):
+        return ""
+
+    def send(self, rid, unit):
+        WireDesk.sent.append((rid, unit["tests"]))
+        return ""
+
+    def result(self, rid):
+        tests = dict(WireDesk.sent)[rid]
+        return {"fails": [], "log": "", "secs": 1, "tests": tests}
+
+    def stop(self, rid):
+        WireDesk.stopped.append(rid)
+
+    def check(self, res):
+        return ""
+
+
+def test_desk_transport_seam():
+    """Desk's transport (setup, send, result, stop, check) is the subclass seam; its unit logic is the skill's."""
+    desk.POLL_SECS = 0.01
+    real_load, desk.cpu_load = desk.cpu_load, (lambda secs=0: 5.0)
+    h.save(h.ALONE_TIMES, {T[3]: 400})
+    calls = fake_h(par_secs=0.05)
+    WireDesk.sent = []
+    out = desk.run_desk(h, T, desk_cls=WireDesk)
+    desk.cpu_load = real_load
+    ran = {t for _, ts in WireDesk.sent for t in ts}
+    check("transport seam: desk units go through the subclass, every test once", out == [] and WireDesk.sent
+          and ran_once(calls, ran) and all(rid.startswith(SHA[:12]) for rid, _ in WireDesk.sent), WireDesk.sent)
+    real_p, calls, WireDesk.sent = h.P, fake_h(), []
+    h.P = dict(h.P, accept="cargo")
+    desk.cpu_load = lambda secs=0: 5.0
+    out = desk.run(h, T, desk_cls=WireDesk, side=desk.Side(here="laptop"))
+    desk.cpu_load, h.P = real_load, real_p
+    check("run passes desk_cls and side through", out == [] and WireDesk.sent
+          and "laptop_secs" in h.read_events()[-1], WireDesk.sent)
+
+
 if __name__ == "__main__":
     run_tests(globals())
