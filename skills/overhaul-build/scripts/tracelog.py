@@ -21,6 +21,7 @@ import socket
 import subprocess
 import threading
 import time
+import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
@@ -49,10 +50,11 @@ class Kind(StrEnum):
     DEFER = "defer"
     OVERRULE = "overrule"
     NOTE = "note"  # a free-text line a person or agent leaves in the trace (harness `note`)
-    DEFECT = "defect"  # a loop top level's uncaught exception (plan section 3; T4 for the harness)
+    DEFECT = "defect"  # a loop top level's uncaught exception: the type is its rule, where it ran its inputs
 
 
-NEEDS_WHY = frozenset({Kind.REFUSE, Kind.HELD})  # name the rule and the inputs it read (plan section 3)
+NEEDS_WHY = frozenset({Kind.REFUSE, Kind.HELD, Kind.DEFECT})  # name the rule and the inputs it read (plan section 3)
+WHY_KINDS = NEEDS_WHY | {Kind.DEFER}  # what emit_why writes: every decision that stops or holds a change
 NEEDS_KEY = frozenset({Kind.VERIFIED})  # keyed by the verified commit's sha and the change's patch_id
 
 # Legacy record names whose meaning is one kind. Only names that mean exactly the kind; never refuse or held, whose
@@ -214,6 +216,41 @@ def log_event(path: Path | str, fn: str | None, event: str, detail: str = "", se
     ev = legacy(event, rec, at)
     emit(path, ev)
     return ev
+
+
+def emit_why(path: Path | str, kind: Kind, rule: str, inputs: tuple[str, ...] | list[str], fn: str | None = None,
+             event: str = "", detail: str = "", seconds: float = 0.0, at: float | None = None,
+             **typed: object) -> TraceEvent:
+    """The one emitter of a refusal, hold, defer or defect (T2; skill_lint's closure check reads calls to it): drive's
+    line shape (log_event's), its kind, the rule it applied and the inputs it read. Built strictly, never through
+    `legacy`'s demotion: a kind outside WHY_KINDS, an empty rule or no inputs is refused before anything is written.
+    `event` keeps the name today's readers key on (land_fail, reset_refused); `typed` sets step, sha, outcome and
+    the other typed fields, any other key goes after drive's (slowest). `fn` is the row unless `row` is given."""
+    if kind not in WHY_KINDS:
+        raise TraceRefused(f"emit_why writes {', '.join(sorted(WHY_KINDS))}, not {kind!r}")
+    inputs = tuple(inputs)
+    if not rule or not inputs:
+        raise TraceRefused(f"a {kind} event names its rule and the inputs it read (row {fn}, event {event or kind})")
+    own = {f.name for f in fields(TraceEvent)} - {"kind", "rule", "inputs", "start", "name", "extra"}
+    fixed = {k: v for k, v in typed.items() if k in own}
+    if "row" not in fixed and fn and fn != "-":
+        fixed["row"] = fn
+    extra = {"fn": fn, "detail": detail, "seconds": round(seconds, 1), "tokens": None,
+             **{k: v for k, v in typed.items() if k not in own}}  # more of drive's keys, such as slowest
+    ev = TraceEvent(kind, rule=rule, inputs=inputs, name=event or kind.value, extra=extra,
+                    start=time.time() if at is None else at, **fixed)  # type: ignore[arg-type]
+    emit(path, ev)
+    return ev
+
+
+def emit_defect(path: Path | str, e: BaseException, where: str, fn: str | None = None, event: str = "defect",
+                detail: str = "", seconds: float = 0.0, **typed: object) -> TraceEvent:
+    """A loop top level's uncaught exception (T2): kind defect, the exception's type its rule, where it ran and the
+    frame it was raised in (`file:line`) its inputs."""
+    tb = traceback.extract_tb(e.__traceback__)
+    frame = f"{Path(tb[-1].filename).name}:{tb[-1].lineno}" if tb else "no traceback"
+    return emit_why(path, Kind.DEFECT, type(e).__name__, (where, frame), fn, event,
+                    detail or f"{type(e).__name__}: {e}", seconds, **typed)
 
 
 def read(path: Path | str, since: float | None = None) -> list[TraceEvent]:
