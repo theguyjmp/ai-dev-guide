@@ -370,6 +370,9 @@ class TestProbe(unittest.TestCase):
         self.assertFalse(any("no property tests" in x for x in case.problems(case.make())))
 
     def test_land_rejects_a_modified_planned_test_but_allows_a_new_one(self):
+        """N39: the old refusal (any planned test file changed or deleted) narrows to proof tests, and every case it
+        caught now refuses or ends held (a judge input in the bar), never landed proven: the gate is not loosened."""
+        import anchors
         import land
         root = Path(tempfile.mkdtemp(prefix="anc_"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
@@ -377,29 +380,54 @@ class TestProbe(unittest.TestCase):
         def g(*a):
             return subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, check=True).stdout
 
+        fns = ("| id | phase | module | deps | entry | files | acceptance | status |\n"
+               "|----|-------|--------|------|-------|-------|------------|--------|\n"
+               "| F1 | 1 | a | - | src.py | src.py | `tests/unit/a/test_a.py::test_a` | planned |\n")
         g("init", "-q", "-b", "main")
         g("config", "user.email", "t@e.x")
         g("config", "user.name", "t")
-        for rel in ("spec/FUNCTIONS.md", "tests/property/test_f1.py", "tests/unit/a/test_a.py"):
+        plan = {"spec/FUNCTIONS.md": fns, "src.py": "x = 1\n", "tests/property/test_f1.py": "def test_p():\n    pass\n",
+                "tests/unit/a/test_a.py": "x = 1\n\n\ndef test_a():\n    pass\n"}
+        for rel, text in plan.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text("x = 1\n", encoding="utf-8")
+            (root / rel).write_text(text, encoding="utf-8")
         g("add", "-A")
         g("commit", "-qm", "plan")
         base = g("rev-parse", "HEAD").strip()
-        g("checkout", "-qb", "fn/ok")
-        (root / "tests/property/test_extra.py").write_text("y = 2\n", encoding="utf-8")
-        g("add", "-A")
-        g("commit", "-qm", "add a test")
-        land.judge_gate(str(root), base, g("rev-parse", "HEAD").strip(), "fn/ok", "spec/FUNCTIONS.md", {}, [])
-        g("checkout", "-qb", "fn/bad", base)
-        (root / "tests/property/test_f1.py").write_text("x = 2\n", encoding="utf-8")
-        (root / "tests/unit/a/test_a.py").unlink()
-        g("add", "-A")
-        g("commit", "-qm", "weaken")
+        rows = land.parse_functions(fns)
+        proof = frozenset({"tests/unit/a/test_a.py::test_a", "tests/property/test_f1.py::test_p"})
+
+        def push(name, edit):
+            g("checkout", "-qb", name, base)
+            edit()
+            g("add", "-A")
+            g("commit", "-qm", name)
+            g("checkout", "-q", "main")
+            return g("rev-parse", name).strip()
+
+        def gate(name, sha, with_rows=True):
+            return land.judge_gate(str(root), base, sha, name, "spec/FUNCTIONS.md", rows if with_rows else {}, [], "F1")
+
+        # The narrowed refusal: a proof test changed (the property fn) or deleted (the cell's file) refuses.
+        bad = push("fn/bad", lambda: ((root / "tests/property/test_f1.py").write_text("def test_p():\n    assert 0\n"),
+                                      (root / "tests/unit/a/test_a.py").unlink()))
         with self.assertRaises(land.LandFail) as cm:
-            land.judge_gate(str(root), base, g("rev-parse", "HEAD").strip(), "fn/bad", "spec/FUNCTIONS.md", {}, [])
-        self.assertIn("tests/property/test_f1.py", str(cm.exception))
-        self.assertIn("tests/unit/a/test_a.py", str(cm.exception))
+            gate("fn/bad", bad)
+        self.assertIn("changes proof tests", str(cm.exception))
+        self.assertIn("tests/property/test_f1.py::test_p", str(cm.exception))
+        self.assertIn("tests/unit/a/test_a.py::test_a", str(cm.exception))
+        # Every case the old refusal caught ends held: refused, or a bar entry that makes F1 INPUT_CHANGE.
+        helper = push("fn/helper", lambda: (root / "tests/unit/a/test_a.py").write_text(
+            "x = 2\n\n\ndef test_a():\n    pass\n"))
+        added = push("fn/ok", lambda: (root / "tests/property/test_extra.py").write_text("y = 2\n"))
+        for name, sha, with_rows in (("fn/bad", bad, False), ("fn/helper", helper, True), ("fn/ok", added, True)):
+            with self.subTest(name=name, rows=with_rows):
+                try:
+                    bar = gate(name, sha, with_rows)
+                except land.LandFail:
+                    self.assertEqual(name, "fn/bad")  # refused: never landed; the others must reach the bar
+                    continue
+                self.assertEqual(anchors.judge_call("F1", proof, bar).verdict, anchors.Judge.INPUT_CHANGE, bar)
 
     def test_lint_hook_returns_lint_failures_with_exit_2(self):
         root = Path(tempfile.mkdtemp(prefix="lh_"))
