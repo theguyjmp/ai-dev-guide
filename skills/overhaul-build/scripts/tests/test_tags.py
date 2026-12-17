@@ -122,6 +122,12 @@ class TestCheck(Repo):
         self.commit()
         self.assertEqual(self.faults(), [])
 
+    def test_a_test_module_after_the_last_pub_fn_leaves_it_unchanged(self):
+        self.add_rs("#[cfg(test)]\nmod tests {\n    #[test]\n    fn checks() {}\n}\n")
+        self.put("tools/util.py", BASE_PY + "\n\ndef test_keep():\n    assert keep(1) == 1\n")
+        self.commit()
+        self.assertEqual(self.faults(), [])
+
     def test_tagging_an_item_does_not_make_its_neighbour_changed(self):
         self.put("src/geo.rs", BASE_RS.replace("/// Area of a disc.\n", f"/// Area of a disc.\n/// {EIGHT}\n"))
         self.commit()
