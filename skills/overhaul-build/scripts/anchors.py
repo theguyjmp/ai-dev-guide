@@ -227,7 +227,10 @@ ACCEPT_PATH = r"[\w./-]+"  # an acceptance item's path characters (plan_validate
 PREFIX = re.compile(r"[a-z][a-z0-9-]*")  # a kind's name and an entry prefix (entry_match.parse_entry's token)
 VERB_PREFIXES = ("cli", "http", "lib")  # the verb class: a row with one is code, tested by a built-in kind
 CLASSLESS_PREFIXES = ("ui", "gui")  # prefixes the grammar knows that no built-in kind tests (NoClass unless declared)
-KIND_FIELDS = ("suffix", "dirs", "property_dir", "property_name", "entries")  # exactly the data of [kinds.<name>]
+KIND_FIELDS = ("suffix", "dirs", "property_dir", "property_name", "entries")  # the required data of [kinds.<name>]
+# the optional data of [kinds.<name>], each read as empty when absent: a new field lands here first (reader), then in
+# the data, so every overhaul.toml written before it still reads as it did; any other key is refused
+OPTIONAL_KIND_FIELDS = ("projects",)
 
 
 def _under(path: str, dirs) -> bool:
@@ -249,6 +252,7 @@ class Kind:
     property_dir: str
     property_name: str
     entries: tuple[str, ...]
+    projects: tuple[str, ...] = ()  # its runner's projects (Playwright's --project); who needs one: the kind's check
 
     def is_test(self, path: str) -> bool:
         """The anchor scope: a file of the kind's suffix under its dirs or its property dir, any depth."""
@@ -281,7 +285,7 @@ CARGO, PYTHON = "cargo", "python"  # the built-in kinds' names: spelt here once,
 BUILTIN: Mapping[str, Kind] = MappingProxyType({k.name: k for k in (
     BuiltinKind(CARGO, ".rs", ("tests",), "tests/property", "test_{id}", ()),
     BuiltinKind(PYTHON, ".py", ("tests",), "tests/property", "test_{id}", (),
-                lambda name: name.startswith("test_") or name.endswith("_test.py")),
+                test_name=lambda name: name.startswith("test_") or name.endswith("_test.py")),
 )})  # verb rows reach a built-in kind through their acceptance paths (kind_of_row), so `entries` is empty
 
 
@@ -292,7 +296,7 @@ class KindError(ListerError):
 
 def kinds(conf) -> Mapping[str, Kind]:
     """{name: Kind}: BUILTIN plus each `[kinds.<name>]` of the parsed overhaul.toml `conf`, holding exactly
-    KIND_FIELDS; KindError (rel `overhaul.toml`) for a set the rules refuse."""
+    KIND_FIELDS and any of OPTIONAL_KIND_FIELDS; KindError (rel `overhaul.toml`) for a set the rules refuse."""
     out, table = dict(BUILTIN), (conf or {}).get("kinds") or {}
 
     def refuse(name, reason):
@@ -306,8 +310,12 @@ def kinds(conf) -> Mapping[str, Kind]:
             refuse(name, "a built-in kind, spelt in the skill; delete the section")
         if not PREFIX.fullmatch(name) or not isinstance(sec, dict):
             refuse(name, "want a lower-case name and a table")
-        if sorted(sec) != sorted(KIND_FIELDS):
-            refuse(name, f"want exactly the fields {', '.join(KIND_FIELDS)}")
+        if set(KIND_FIELDS) - set(sec) or set(sec) - {*KIND_FIELDS, *OPTIONAL_KIND_FIELDS}:
+            refuse(name, f"want exactly the fields {', '.join(KIND_FIELDS)}, and optionally "
+                         f"{', '.join(OPTIONAL_KIND_FIELDS)}")
+        projects = sec.get("projects", [])
+        if not isinstance(projects, list) or not all(isinstance(p, str) and p for p in projects):
+            refuse(name, "projects is a list of non-empty strings")
         suffix, dirs, pdir, pname, entries = (sec[f] for f in KIND_FIELDS)
         if not all(isinstance(v, str) for v in (suffix, pdir, pname)) or not isinstance(dirs, list) \
                 or not isinstance(entries, list) or not all(isinstance(v, str) for v in (*dirs, *entries)):
@@ -335,7 +343,7 @@ def kinds(conf) -> Mapping[str, Kind]:
             if e in owners:
                 refuse(name, f"entry prefix {e!r} is [kinds.{owners[e]}]'s")
             owners[e] = name
-        out[name] = Kind(name, suffix, dirs, pdir, pname, tuple(entries))
+        out[name] = Kind(name, suffix, dirs, pdir, pname, tuple(entries), tuple(projects))
     return MappingProxyType(out)
 
 

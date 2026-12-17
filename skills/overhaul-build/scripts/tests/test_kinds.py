@@ -90,6 +90,19 @@ class KindsTest(unittest.TestCase):
             self.assertTrue(str(cm.exception).startswith("test lister: overhaul.toml: [kinds."), str(cm.exception))
 
 
+    def test_projects_optional(self):
+        # B3a: the five-field table reads as before, `projects` () when absent; a present one is a list of non-empty
+        # strings, kept in order as a tuple; any other value or an undeclared key is a type fault of the data
+        self.assertEqual(KINDS["playwright"].projects, ())
+        self.assertEqual(BUILTIN["cargo"].projects, ())
+        self.assertEqual(kinds_with(projects=["a", "b"])["playwright"].projects, ("a", "b"))
+        for what, fields in {"a string": {"projects": "a"}, "a number": {"projects": [1]},
+                             "an empty name": {"projects": [""]}, "an undeclared key": {"browsers": ["a"]}}.items():
+            with self.subTest(what), self.assertRaises(KindError) as cm:
+                kinds_with(**fields)
+            self.assertTrue(str(cm.exception).startswith("test lister: overhaul.toml: [kinds.playwright]"))
+
+
 class ScopeTest(unittest.TestCase):
     def test_is_test(self):
         self.assertEqual([p for p in TREE if anchors.is_test(p)], TREE[:5])
