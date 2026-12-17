@@ -1,0 +1,11 @@
+[
+ ["py", "-3", "tests/test_integ.py"],
+ ["py", "-3", "C:/Users/u/.claude/skills/overhaul-build/scripts/land.py", "test", "--json"],
+ ["py", "-3", "land.py", "gate", "lint"],
+ ["py", "-3", "C:/h/harness.py", "note", "AT5 started"],
+ ["py", "-3", "feasibility.py", "packet", "notes/briefs/build-AT5-1.md", "--embed"],
+ ["py", "-3", "index_api.py", "--find", "verb registry"],
+ ["py", "-3", "-"],
+ ["py", "-3", "notes/builder_calls.py", "--since", "2026-12-16T16:55Z"],
+ ["py", "-c", "import json"]
+]
