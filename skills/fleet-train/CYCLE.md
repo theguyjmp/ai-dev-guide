@@ -31,6 +31,11 @@ It also fails a function grown into a near copy of a sibling, beyond the shrink-
 
 ## Claiming: footprint and prerequisites
 - Claimable = prerequisites landed and footprint overlapping nothing in flight or listed earlier.
+- In `stubs` mode a row whose called items are stubs on the base is claimable; its deps need not be proven.
+- Footprints overlap by item (`index_api.items_overlap`); with no item index they overlap by file.
+- Rows with disjoint items in one file are claimed together; the merge stays git's.
+- A row's test that contradicts its spec is released as `CONTRADICTS: <test>: <why>`.
+- The frontier does not offer that row again until a plan commit touches it.
 - In flight = claimed, or pushed but not yet on the published base.
 - A task whose push the base holds releases its claim at once; a revert lists it again.
 - Lease order: the gate packet, the tasks the last publish listed, then plan order.
@@ -161,7 +166,7 @@ One landing step: every push that lands, local or cloud, goes through the same l
 onto `integ`'s tip (caps and size scans, spec limits, the duplicate verdict, compiles of what integ changed under it).
 A push rebased after its check is rechecked there, never landed on the check of an older base (specified: the shipped
 `push.sh` hands the CAS straight to `trunk.py push`; the cloud collector's `review_dup` is the step to extend).
-1. Clean tree; rebase onto `integ` (a conflict refuses); refuse unformatted files.
+1. Clean tree; rebase onto `integ` (a conflict refuses); refuse unformatted files; refuse a diff that edits another row's item (`foreign_items`, naming item and owner).
 2. Selection is specified: the shipped `finish.py` runs only the `--tests` it is given and its path pins.
 3. The checks run cheapest first, against the trunk commit it rebased onto.
 4. Push: the log starts at the checked sha and ends `GATES OK`; then receipt, CAS the trunk, fast-forward `main`.
@@ -170,6 +175,7 @@ A push rebased after its check is rechecked there, never landed on the check of 
 
 | Step | Detail |
 |---|---|
+| 2 selector | one selector (`affected`) serves finish.py, pick-accept and the verifier; no path keeps its own list |
 | 2 selection | the touched packages and their reverse-dependency closure; the push's own test files; every acceptance and property test of the pushed rows' own modules, uncapped, plus other affected tests up to a fixed count; tree scans and tests naming a changed file are never capped |
 | 2 never run | tests of unbuilt rows, tests red at `verified` here for environment reasons, budget tests |
 | 3 order | shape checks of row ids, commit subjects, plan and word caps before any slow stage; the duplicate review; static quality (rules gate, size caps, owner copies, cycles, plan validation, shrink-only lists); the own test files (a filter matching nothing fails); unit tests and strict lint of the closure; the affected tests |
@@ -180,6 +186,9 @@ Known-red tests are skipped, then run alone (a pass is a heal); a check that can
 A commit subject starting with a row id is that row's build.
 After a race an unchanged patch-id keeps the receipt; a changed one is RECHECK.
 A writer never waits for the verifier. Land a check-script change only when no push is running it.
+A plan fix pushes with `PUSH_KIND=plan`: push.sh runs plan_land.py's scoped check in place of finish.py.
+Its receipt, keyed by kind, follows `PLAN LAND OK` with `GATES OK`; the push is `--kind plan`.
+A lane push never reuses a plan receipt.
 
 ## The writer's checks equal the gate's (rule, owner 12-02: "this should NEVER happen")
 A red the writer's own checks could have caught must never reach the trunk.
@@ -225,6 +234,7 @@ Specified, built per project: a content-hashed compile cache seeds each writer s
 7. A test unbuilt at the base, or a re-run killed by its time cap, is no verdict, never red.
 8. Green: move `verified` by CAS (fast-forward); bookkeeping lands as its own recorded push.
 A follow-up push never rescues an earlier red one: reland the whole change.
+The verifier is the one mover of `main` and `verified`; it reverts a plan push as it reverts a lane push.
 Pushes wait while a revert runs (`reverting.json`).
 A revert that loses its swap repeats on the new head; 5 in a row is a hold.
 

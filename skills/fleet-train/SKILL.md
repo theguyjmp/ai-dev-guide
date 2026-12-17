@@ -12,15 +12,15 @@ Replaces drive.py/supervise.py for the build phase. The builder OWNS its row (im
 exit.
 
 **Landing is the cycle in CYCLE.md, its one owner** (merge first, verify behind, release only from `verified`). The
-batch land train is retired: create `state/train.off` in every project.
+verifier is the one mover of `main` and `verified`; no other process advances either.
 
 ## Parts
 | Part | What it does |
 |---|---|
-| `scripts/harness.py` (no LLM) | `claim --slot N --wait S` hands out the highest-impact buildable row; `release`, `status`, `frontier`; `self-review --slot N` runs the duplicate reviewer; `review-prompt --dir D --base B` prints its prompt for a reviewer the harness does not start (a cloud session's fresh subagent) |
+| `scripts/harness.py` (no LLM) | `claim --slot N --wait S` hands out the highest-impact buildable row (in `stubs` mode, every row whose called items are stubs); `release`, `status`, `frontier`; `self-review --slot N` runs the duplicate reviewer; `review-prompt --dir D --base B` prints its prompt for a reviewer the harness does not start (a cloud session's fresh subagent) |
 | `scripts/trunk.py`, `gate_sha.py`, `push.sh`, `verify_loop.sh`, `task_loader.py`, `keepalive.py`, `batch.py` | the cycle |
 | `scripts/finish.py` | a lane's local check (FINISH_NO_SUBMIT=1) |
-| `workflows/builders.js` | N worker loops, each spawning a FRESH builder per row (args: {slots, max, idle, home, slot_list, push}; `push` is the project's push command with `{slot}` and `{row}`) |
+| `workflows/builders.js` | N worker loops, each spawning a FRESH builder per row, which owns only that row's items (args: {slots, max, idle, home, slot_list, push}; `push` is the project's push command with `{slot}` and `{row}`) |
 | `workflows/cleanup.js` | one agent per disjoint module group (`args.groups`), each landed through the push command |
 | `scripts/remote.py --slot 100` | a second PC |
 | `scripts/cloud.py` + `cloud/` | the cloud fleet |
@@ -64,14 +64,14 @@ Tightening: CYCLE.md "Fix by problem class, never by instance".
 | Duplicate review (`batch_review`) | rejects a copy of an owner under any name |
 | `scripts/pre-push.hook` | refuses a push to main that fails them |
 
-- At most 3 kernel rows and 6 rows per module are in flight, no two with overlapping files.
+- At most 3 kernel rows and 6 rows per module are in flight, no two with overlapping items (files, when the plan has no item index).
 
 | Row selection | Detail |
 |---|---|
 | Rows unblocking 8+ others | skip the module cap |
 | Priority rows (state/priority.json) | go first |
-| Module cap and file-overlap filter | count only rows being built (claims) |
-| A row whose deps are pushed but not yet verified | starts from the trunk's head |
+| Module cap and item-overlap filter | count only rows being built (claims); overlap is `index_api.items_overlap` |
+| A row whose deps are pushed but not yet verified | starts from the trunk's head; with `stacked_starts = "stubs"` it starts at once while its called items are stubs, with no phase barrier (a `CONTRADICTS` release: CYCLE.md "Claiming") |
 
 - Every long-running loop survives exceptions, re-execs when its source changes, still parses and reads events tolerantly (`read_events`).
 
@@ -230,7 +230,7 @@ Keep 80 GB+ free (slots 5-9 GB each, a gate about 30 GB) and prune acceptance te
    py -3 -m py_compile $S/*.py
    for f in $S/tests/test_*.py; do py -3 "$f" || echo "FAIL $f"; done
    ```
-4. Writers: workflows/builders.js (`bash <S>/push.sh {slot} {row}`) or the cloud fleet; audit findings become class packets that pass `task_loader.py --check`.
+4. Writers: workflows/builders.js (`bash <S>/push.sh {slot} {row}`) or the cloud fleet; a plan fix is `PUSH_KIND=plan bash <S>/push.sh ...`; audit findings become class packets that pass `task_loader.py --check`.
 5. Optional, once measured as the bottleneck: a native box (notes below), sharding and the shared build cache.
 6. Measure as CYCLE.md "Measure before claiming speed" says.
 
