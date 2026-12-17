@@ -15,11 +15,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import index_api  # noqa: E402
 import land  # noqa: E402
+from tests.test_index_api import FakeTagging  # noqa: E402
 from tests.test_land import ACCEPTANCE, LAND, PY, PYTEST_LITE, _force_remove, git, toy, write  # noqa: E402
 
 # A pytest stand-in that prints -rA lines and pytest's summary, so anchors.PYTEST reports each id.
@@ -221,6 +223,54 @@ class GateTest(unittest.TestCase):
     def test_commit_status_is_gone_and_set_status_needs_a_status(self):
         self.assertFalse(hasattr(land, "commit_status"))
         self.assertIs(inspect.signature(land.set_status).parameters["status"].default, inspect.Parameter.empty)
+
+
+class TagsLandTest(unittest.TestCase):
+    """TG8a: land.py regenerates through index_api.regenerate, so the tag gate holds an untagged new fn; and it runs
+    switch_ratchet (TG4's seam) on every land, whatever the switches say."""
+    make_repo = GateTest.make_repo
+    TIMES = "\n\ndef times(a, b):\n    return a * b\n"
+
+    def tagged_repo(self):
+        repo = self.make_repo({"toy.py": toy(mul="a * b", extra=self.TIMES)})
+        write(repo, {"spec/ARCHITECTURE.md": "# Architecture\n\n## Module toy\n\nPaths: toy.py\n",
+                     "overhaul.toml": TOML + '[tags]\ngate = "on"\n'})
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "plan: index toy.py, tag gate on")
+        return repo
+
+    def test_an_untagged_new_fn_is_held_then_tagged_and_landed(self):
+        repo = self.tagged_repo()
+        before = git(repo, "rev-parse", "main")
+        with mock.patch.object(index_api, "tagging", lambda: FakeTagging(tags=False)):
+            with self.assertRaises(land.LandFail) as e:
+                land.land(repo, "F2", "main", 120)
+        self.assertIn("toy.py::times", str(e.exception))
+        self.assertEqual(git(repo, "rev-parse", "main"), before)
+        with mock.patch.object(index_api, "tagging", lambda: FakeTagging()):
+            land.land(repo, "F2", "main", 120)
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F2: proven")
+        self.assertIn('"toy.py::times"', git(repo, "show", "main:spec/tags/fake.jsonl"))
+        self.assertIn("spec/tags/fake.jsonl", git(repo, "diff", "--name-only", "main~1", "main"))
+
+    def test_land_runs_switch_ratchet_with_every_switch_off(self):
+        repo = self.make_repo()
+        main, fn = git(repo, "rev-parse", "main"), git(repo, "rev-parse", "fn/F2")
+        ratchet = mock.Mock(return_value="")
+        with mock.patch.object(land, "switch_ratchet", ratchet):
+            land.land(repo, "F2", "main", 120)
+        ratchet.assert_called_once_with(repo, main, fn)
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F2: proven")
+
+    def test_land_refuses_an_on_to_off_flip(self):
+        repo = self.make_repo()
+        before = git(repo, "rev-parse", "main")
+        why = "switch_ratchet: [tags] gate on -> off with no notes/rulings switch-off line"
+        with mock.patch.object(land, "switch_ratchet", mock.Mock(return_value=why)):
+            with self.assertRaises(land.LandFail) as e:
+                land.land(repo, "F2", "main", 120)
+        self.assertEqual(str(e.exception), why)
+        self.assertEqual(git(repo, "rev-parse", "main"), before)
 
 
 def proven_writes(path):

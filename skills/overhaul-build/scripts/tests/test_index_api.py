@@ -1,9 +1,13 @@
 """index_api.py: the capability INDEX, the semantic duplicate gate and the ranked INDEX lines in the briefs (pass E)."""
+import contextlib
+import io
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -400,6 +404,105 @@ class TestSemanticGate(Repo):
         msg = index_api.semantic_problem(self.repo, "main", "copy", changed, self.mods)
         self.assertIn("new `invalid` (crates/store/src/paged/read.rs:", msg)
         self.assertIn("(line 33)", msg)
+
+
+class FakeTagging:
+    """index_api.Tagging faked (the TG4 records and TG5 tagger seam): one record per item key in spec/tags/fake.jsonl.
+    With tags=False its refresh writes nothing, as an item still short of N after the model ladder."""
+
+    def __init__(self, tags=True):
+        self.tags, self.calls, self.seen = tags, [], []
+
+    @staticmethod
+    def key(item):
+        return f"{item['path']}::{index_api.label(item)}"
+
+    def _have(self, repo):
+        p = Path(repo) / index_api.TAGS_DIR / "fake.jsonl"
+        lines = p.read_text(encoding="utf-8").splitlines() if p.is_file() else []
+        return {json.loads(ln)["id"] for ln in lines}
+
+    def stale(self, repo, items):
+        self.calls.append("stale")
+        have = self._have(repo)
+        self.seen = [it for it in items if self.key(it) not in have]
+        return self.seen
+
+    def refresh(self, repo, items):
+        self.calls.append(("refresh", len(items)))
+        if self.tags:
+            p = Path(repo) / index_api.TAGS_DIR / "fake.jsonl"
+            ids = sorted(self._have(repo) | {self.key(it) for it in items})
+            put(p, "".join(json.dumps({"id": i}) + "\n" for i in ids))
+
+    def check(self, repo):
+        self.calls.append("check")
+        have = self._have(repo)
+        return sorted(self.key(it) for it in self.seen if self.key(it) not in have)
+
+
+def tags_conf(repo, gate, cap=200):
+    put(Path(repo) / "overhaul.toml", f'[tags]\ngate = "{gate}"\nmax_items_per_land = {cap}\n')
+
+
+class TestRegenerate(Repo):
+    """TG8a: one typed list of generated spec paths and one regenerate, the tagger run inside it when [tags] gate is on."""
+
+    def test_generated_paths_are_one_typed_list(self):
+        judged = {p: (g.judge if (g := index_api.generated(p)) else None) for p in
+                  ("spec/INDEX.md", "spec/index/core.md", "spec/tags/core.jsonl", "spec/indexes.md",
+                   "spec/FUNCTIONS.md", "spec/tags")}
+        self.assertEqual(judged, {"spec/INDEX.md": index_api.Regen.BYTES, "spec/index/core.md": index_api.Regen.BYTES,
+                                  "spec/tags/core.jsonl": index_api.Regen.CHECK, "spec/indexes.md": None,
+                                  "spec/FUNCTIONS.md": None, "spec/tags": None})
+        self.assertEqual([g.prefix for g in index_api.GENERATED], ["spec/INDEX.md", "spec/index/", "spec/tags/"])
+
+    def test_gate_off_makes_no_tagger_call(self):
+        for gate in (None, "off"):
+            if gate:
+                tags_conf(self.repo, gate)
+            seam = mock.Mock(side_effect=AssertionError("tagger seam reached with the gate off"))
+            with mock.patch.object(index_api, "tagging", seam), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(index_api.main([str(self.repo)]), 0)
+            self.assertEqual(seam.call_count, 0)
+            self.assertTrue((self.repo / "spec/INDEX.md").is_file())
+
+    def test_over_the_cap_exits_non_zero_and_tags_nothing(self):
+        tags_conf(self.repo, "on", cap=2)
+        fake, out = FakeTagging(), io.StringIO()
+        with mock.patch.object(index_api, "tagging", lambda: fake), contextlib.redirect_stdout(out):
+            self.assertEqual(index_api.main([str(self.repo)]), 1)
+        self.assertIn("over [tags] max_items_per_land 2: run tagger refresh", out.getvalue())
+        self.assertEqual(fake.calls, ["stale"])
+        self.assertFalse((self.repo / index_api.TAGS_DIR).exists())
+
+    def test_gate_on_tags_the_untagged_then_stages_the_sidecars_and_retags_nothing(self):
+        tags_conf(self.repo, "on")
+        fake = FakeTagging()
+        with mock.patch.object(index_api, "tagging", lambda: fake):
+            index_api.regen_and_stage(str(self.repo), self.mods)
+            self.assertEqual(fake.calls[:2], ["stale", ("refresh", len(fake.seen))])
+            self.assertGreater(len(fake.seen), 0)
+            staged = git(self.repo, "diff", "--cached", "--name-only").split()
+            self.assertIn("spec/tags/fake.jsonl", staged)
+            self.assertIn("spec/INDEX.md", staged)
+            fake.calls.clear()
+            self.assertEqual(index_api.regenerate(str(self.repo), self.mods).tagged, 0)
+            self.assertEqual(fake.calls, ["stale", "check"])
+
+    def test_an_item_still_untagged_fails_regenerate_naming_it(self):
+        tags_conf(self.repo, "on")
+        put(self.repo / "tools/extra.py", "def brand_new(x):\n    return x\n")
+        with mock.patch.object(index_api, "tagging", lambda: FakeTagging(tags=False)):
+            with self.assertRaises(index_api.RegenError) as e:
+                index_api.regenerate(str(self.repo), self.mods)
+        self.assertIn("tools/extra.py::brand_new", str(e.exception))
+
+    def test_a_switch_other_than_on_or_off_is_refused(self):
+        tags_conf(self.repo, "yes")
+        with self.assertRaises(index_api.TagConfError) as e:
+            index_api.tag_conf(str(self.repo))
+        self.assertIn("[tags] gate", str(e.exception))
 
 
 class TestRanking(unittest.TestCase):
