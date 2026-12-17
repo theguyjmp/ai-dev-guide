@@ -324,13 +324,6 @@ DEP_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
         "a cloud task's footprint over delivered packets (M6-task_loader)",
     (f"{_FT}/task_loader.py", "(d for d in fp.deps if d not in done)"):
         "a cloud task's footprint over done tasks (M6-task_loader)",
-    (f"{_OB}/check_cycles.py", "for (dep, n) in mod['deps']"): "a module's Depends on: list, not a row's deps",
-    (f"{_OB}/check_cycles.py", "{d for d, _ in v['deps'] if d in mods and d != m}"):
-        "a module's Depends on: list, not a row's deps",
-    (f"{_OB}/check_cycles.py", "for cyc in cycles(allowed)"):
-        "the cycles of a module graph built from Depends on: lists, not a row's deps",
-    (f"{_OB}/plan_validate.py", "for cyc in find_cycles({k: v['deps'] or [] for k, v in mods.items()})"):
-        "the cycles of a module graph built from Depends on: lists, not a row's deps",
     (f"{_OB}/drive.py", "for d in f.blocking"):
         "waiters: the reverse index of the rows a dep unblocks (its proven read is RS1's)",
     (f"{_OB}/drive.py", "[d for d in f.deps if d in self.deferred]"):
