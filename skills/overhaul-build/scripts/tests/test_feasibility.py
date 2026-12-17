@@ -141,7 +141,7 @@ class TestDriveGate(FeasToy):
         self.assertTrue(any(e["event"] == "routed" and "class=infeasible" in e.get("detail", "")
                             for e in self.events(repo)))
         for fid in ("F2", "F3", "F4"):
-            self.assertEqual(st[fid]["status"], "proven", out)
+            self.assertEqual(self.cell(repo, fid), "proven", out)
             self.assertIn("feasibility_ok", self.kinds(repo, fid))
         self.assertEqual(sorted(self.calls()), ["F1", "F2", "F3", "F4"])  # one call per row
 
@@ -158,7 +158,7 @@ class TestDriveGate(FeasToy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         st = self.state(repo)["functions"]
-        self.assertEqual(st["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         self.assertEqual(st["F1"]["files_extra"], ["src/alpha/registry.py"])
         widened = [e for e in self.events(repo) if e["event"] == "files_widened"]
         self.assertEqual([(e["fn"], e["detail"]) for e in widened], [("F1", "src/alpha/registry.py")])
@@ -172,7 +172,7 @@ class TestDriveGate(FeasToy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         st = self.state(repo)["functions"]
-        self.assertEqual({k: v["status"] for k, v in st.items()}, {f"F{i}": "proven" for i in range(1, 5)})
+        self.assertEqual({k: self.cell(repo, k) for k in st}, {f"F{i}": "proven" for i in range(1, 5)})
         self.assertIn("feasibility_error", self.kinds(repo, "F3"))
 
     def test_off_means_old_behaviour(self):
@@ -180,7 +180,7 @@ class TestDriveGate(FeasToy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.calls(), [])
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
 
     def test_custom_worker_without_feasibility_cmd_skips(self):
         self.assertIsNone(feasibility.agent_cmd({"worker_cmd": ["py", "w.py"]}))

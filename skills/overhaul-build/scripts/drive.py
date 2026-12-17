@@ -4003,9 +4003,16 @@ class Driver(mainred.MainRed):
         return self.periodic.rearm(gate)
 
     def refresh_cells(self) -> None:
-        """Re-read main's FUNCTIONS after a land.py run (its cells are the row states) through reload's one read."""
-        if problem := self.reload():
-            self.log(None, "reload_refused", f"after a landing: {problem}")
+        """After a land.py run: each known row's state is its FUNCTIONS cell on main, read through stack.table. Only
+        the cells: land.py wrote them (stack.mark), so plan_validate never gates this read; new, changed and deferred
+        rows wait for reload. DriveError when main's table is unreadable (fail closed, as load)."""
+        rel = self.cfg["paths"]["functions"]
+        try:
+            cells = stack.table(self.read_main(rel) or "").cells
+        except fntable.FnTableError as e:
+            raise DriveError(f"{rel} on {self.main} after a landing: {e}") from e
+        for fid, f in self.fns.items():
+            f.status = cells.get(fid, f.status)
 
     def reload(self) -> str:
         """Re-read the plan on main without a restart: new rows join as planned, changed rows replace their Fn,

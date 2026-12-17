@@ -63,7 +63,8 @@ class CellsAfterALand(td.Toy):
         self.assertEqual(drv.proven(), frozenset({"F1"}))
         self.assertEqual(drv.state("F1"), "proven")
         self.assertNotIn("F5", drv.fns)  # cells only: a new row joins through reload
-        self.assertNotIn("reload_refused", [e["event"] for e in self.events(repo)])
+        log = repo / ".overhaul" / "log.jsonl"
+        self.assertNotIn("reload_refused", log.read_text(encoding="utf-8") if log.is_file() else "")
 
 
 class Records(unittest.TestCase):

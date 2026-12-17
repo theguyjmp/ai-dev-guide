@@ -351,6 +351,15 @@ phase_audit = {str(phase_audit).lower()}
         """fid's state: its FUNCTIONS status cell on main, the one store of a row's state (RS1)."""
         return fntable.read(git(repo, "show", "main:spec/FUNCTIONS.md")).by_id()[fid].status
 
+    @staticmethod
+    def land_cells(drv: drive.Driver, ids: list[str], status: str = land.PROVEN) -> None:
+        """ids landed `status`: their cells written on main by stack.mark in a land commit, then read by drv as after
+        a land.py run (refresh_cells). The one write of a row's state in a fixture (RS1)."""
+        spec = drv.repo / drv.cfg["paths"]["functions"]
+        put(spec, stack.mark(spec.read_text(encoding="utf-8"), ids, status).text)
+        git(drv.repo, "commit", "-qam", f"land {', '.join(ids)}: {status}")
+        drv.refresh_cells()
+
     def drive_cli(self, repo: Path, *args: str) -> tuple[int, str]:
         p = subprocess.run([sys.executable, str(DRIVE), "--repo", str(repo), *args], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=int(os.environ.get("DRIVE_CLI_TIMEOUT", "180")))
