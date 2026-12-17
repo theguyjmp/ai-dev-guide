@@ -66,6 +66,16 @@ for line in table:
     status = "needs-plan" if code == 3 and rid(line) in SC.get("needs", []) else (
         "planned" if rid(line) in SC.get("unproven", []) else "proven")
     fns[rid(line)] = {"status": status, "resets": SC.get("resets", {}).get(rid(line), 0), "last_reason": "fake"}
+spec = repo / "spec" / "FUNCTIONS.md"
+text = spec.read_text(encoding="utf-8")
+for fid, rec in fns.items():  # a landed row's state is its FUNCTIONS cell on main, its record back at stage planned (RS1)
+    if rec["status"] == "proven":
+        rec["status"] = "planned"
+        row = fntable.read(text).by_id()[fid]
+        text = text if row.status == "proven" else fntable.set_cell(text, row, "status", "proven")
+if code == 0 and text != spec.read_text(encoding="utf-8"):  # drive done: its lands are on main
+    spec.write_text(text, encoding="utf-8", newline="")
+    git(repo, "commit", "-qam", "land: proven (the fake drive's lands)")
 (repo / ".overhaul").mkdir(exist_ok=True)
 (repo / ".overhaul" / "state.json").write_text(json.dumps({"functions": fns}))
 print("drive: error: fake" if code not in (0, 3) else f"DRIVE EXIT {code}")
