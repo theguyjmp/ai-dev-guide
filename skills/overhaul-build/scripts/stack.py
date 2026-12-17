@@ -12,17 +12,26 @@ the land footprint diff the row's branch against main + those shas (diff_range),
 The one dep-state owner (parallel-build-core section 3, PB4): `DepState`, `StackMode`, `unproven_deps`, `buildable`
 and the row-side `open_row` are pure (no Drive, no I/O). Every other "may this row build now" body is an adapter that
 classifies its own records per dep and calls them; skill_lint.dep_walks refuses a dep-list walk outside this file.
+
+The one status writer (parallel-build-core section 2, PB18): `mark` writes every FUNCTIONS status cell, through
+fntable.set_cell, and settles the whole table in the same text; `settle` is its rule of when a row may stay proven
+(term 1: no stub marker keyed to it; term 2: every dep proven, `needs: stub` deps included, N2), the seam every
+later term joins; `ready_held` is which held rows a gate runs. All three are pure. skill_lint.status_writes refuses a
+status set_cell outside `mark`.
 """
 from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Callable, Container, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple
 
+import anchors  # HeldWhy: the one held-reason type
+import fntable  # the one FUNCTIONS reader and cell rewrite (stack imports fntable, never the reverse)
 import land  # PROVEN and HELD: the row states land.py writes
 
 LANDED = (land.PROVEN, land.HELD)  # a landed row: `held` is landed (never rebuilt), not proven
@@ -135,7 +144,9 @@ def states(deps: Iterable[str], state_of: Callable[[str], DepState]) -> dict[str
 
 
 def unproven_deps(deps: Mapping[str, DepState]) -> list[str]:
-    """The deps not proven, in order: the proof writers' dep term and `off`'s rule, one body for both."""
+    """The deps not proven, in order: the proof writers' dep term and `off`'s rule, one body for both. The proof term
+    is given every dep of the row's deps cell (`RowTable.deps`), a `needs: stub` one included: such a dep never blocks
+    a build, but no row is proven before it (N2)."""
     return [d for d, s in deps.items() if s is not DepState.PROVEN]
 
 
@@ -159,6 +170,169 @@ def buildable(deps: Mapping[str, DepState], mode: StackMode) -> bool:
 def open_row(cell: str) -> bool:
     """May this row be offered to a builder at all: only a `planned` one; held, proven and deferred never are."""
     return cell == land.PLANNED
+
+
+# ---- row states: the one status writer and its settle rule (parallel-build-core section 2, PB18) --------------------
+
+WRITES = (land.PLANNED, land.HELD, land.PROVEN)  # the status values `mark` writes
+HELD_AS = (land.HELD, land.PLANNED)  # a held row's cell: `held`, or `planned` where HELD is read elsewhere (harness)
+NO_STUBS: Mapping[str, Sequence[str]] = MappingProxyType({})
+
+
+class MarkError(ValueError):
+    """A write `mark` refuses before writing anything: an unknown status or row id, or a held cell no row state."""
+
+
+@dataclass(frozen=True)
+class Hold:
+    """Why a row is not proven after a write: DEPS naming its unproven deps (term 2), or STUB naming the stub markers
+    keyed to it, `path:line` (term 1)."""
+    why: anchors.HeldWhy
+    names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Settle:
+    """settle's demotions of proven rows, each with its Hold: to `planned` (term 1, its code holds a stub) and to held
+    (term 2, DEPS). Falsy when the table is settled."""
+    planned: Mapping[str, Hold]
+    held: Mapping[str, Hold]
+
+    def __bool__(self) -> bool:
+        return bool(self.planned or self.held)
+
+
+@dataclass(frozen=True)
+class MarkSettings:
+    """What differs between the writer's paths, as settings, never a fork. `held_as`: the cell a held row gets (`held`
+    on the skill and fleet-train paths; `planned` on the harness path, whose HELD is RowProof's). `stubs`: term 1's
+    facts, {row: names of the stub markers keyed to it} in the tree being written (rust_tests.stub_rows), from a caller
+    that has the tree; none where the path keeps its own stub rules (the harness)."""
+    held_as: str = land.HELD
+    stubs: Mapping[str, Sequence[str]] = NO_STUBS
+
+    def __post_init__(self):
+        if self.held_as not in HELD_AS:
+            raise MarkError(f"held_as {self.held_as!r}: a held row's cell is one of {', '.join(HELD_AS)}")
+
+
+@dataclass(frozen=True)
+class Marked:
+    """One write: the new text; the ids written as asked, in dep order; the ids asked proven that a term keeps from
+    proven (written `held_as`), each with its Hold; and the proven rows settle demoted in the same text."""
+    text: str
+    marked: tuple[str, ...]
+    held: Mapping[str, Hold]
+    demoted: Settle
+
+
+@dataclass(frozen=True)
+class RowTable:
+    """A FUNCTIONS text as the writer reads it, in plan order: each row as read (set_cell's handle), its status cell,
+    and every dep its deps cell names (the proof term's list, `needs: stub` deps included, N2)."""
+    rows: Mapping[str, fntable.FnRow]
+    cells: Mapping[str, str]
+    deps: Mapping[str, tuple[str, ...]]
+
+
+def table(text: str) -> RowTable:
+    """The writer's read of `text`; fntable.FnTableError on any table problem (fail closed: nothing is written)."""
+    rows = fntable.read(text).by_id()
+    return RowTable(MappingProxyType(rows), MappingProxyType({i: r.status for i, r in rows.items()}),
+                    MappingProxyType({i: tuple(parse_deps(r.cell("deps"), i)) for i, r in rows.items()}))
+
+
+def dep_order(deps: Mapping[str, Sequence[str]]) -> list[str]:
+    """The ids of `deps`, each after its deps among them, ties in the map's order; a cycle (plan_validate refuses one)
+    is broken where it is first met. Iterative: a long chain needs no recursion."""
+    out: dict[str, None] = {}
+    for root in deps:
+        path, seen = [(root, iter(deps[root]))], {root}
+        while path:
+            fid, rest = path[-1]
+            nxt = next((d for d in rest if d in deps and d not in out and d not in seen), None)
+            if nxt is None:
+                path.pop()
+                out.setdefault(fid, None)
+            else:
+                seen.add(nxt)
+                path.append((nxt, iter(deps[nxt])))
+    return list(out)
+
+
+def proof_states(deps: Sequence[str], cells: Mapping[str, str], counted: Container[str] = ()) -> dict[str, DepState]:
+    """The proof term's view of a row's deps: a dep in `counted` (proven by the same write, or run by the same gate)
+    is proven; any other is read from its status cell, an unknown dep as planned."""
+    return states(deps, lambda d: DepState.PROVEN if d in counted else dep_state(cells.get(d), False))
+
+
+def ready_held(rows: Mapping[str, str], deps: Mapping[str, Sequence[str]], candidate: Iterable[str]) -> set[str]:
+    """The held rows a gate runs beside `candidate` (the rows it lands): each whose every dep is proven, a member of
+    the candidate, or itself a ready held row, so readiness is transitive and a held chain proves in one gate (its
+    reason, INPUTS, NO_VERDICT or DEPS, does not matter). `rows` is {id: status cell}, `deps` {id: every dep}. A held
+    row of the candidate is the candidate's own, not in the result."""
+    cand = frozenset(candidate)
+    held = {r: deps.get(r, ()) for r, cell in rows.items() if cell == land.HELD and r not in cand}
+    ok, ready = set(cand), set()
+    for r in dep_order(held):  # deps first, so one pass reaches the fixpoint
+        if not unproven_deps(proof_states(held[r], rows, ok)):
+            ok.add(r)
+            ready.add(r)
+    return ready
+
+
+def settle(rows: Mapping[str, str], deps: Mapping[str, Sequence[str]],
+           stubs: Mapping[str, Sequence[str]] = NO_STUBS) -> Settle:
+    """When a row may stay proven, over a whole table (pure, no test run), in dep order to a fixpoint: a proven row
+    with a stub marker keyed to it goes to `planned` (term 1, PB12: its code is not built) and one with a dep not proven
+    to held DEPS (term 2), so its proven dependants follow in the same call; settling the result finds nothing.
+    `rows` is {id: status cell}, `deps` {id: every dep}, `stubs` {id: marker names}. A later term joins here."""
+    now, planned, held = dict(rows), {}, {}
+    order = dep_order({r: deps.get(r, ()) for r in rows})
+    moved = True
+    while moved:  # one pass in dep order settles an acyclic table; the loop closes a cycle too
+        moved = False
+        for r in order:
+            if now[r] != land.PROVEN:
+                continue
+            if names := tuple(stubs.get(r, ())):
+                now[r], planned[r], moved = land.PLANNED, Hold(anchors.HeldWhy.STUB, names), True
+            elif miss := unproven_deps(proof_states(deps.get(r, ()), now)):
+                now[r], held[r], moved = land.HELD, Hold(anchors.HeldWhy.DEPS, tuple(miss)), True
+    return Settle(MappingProxyType(planned), MappingProxyType(held))
+
+
+def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = MarkSettings()) -> Marked:
+    """The one status writer: `text` with each of `ids` written `status` (proven, held or planned) through
+    fntable.set_cell, then the whole table settled in the same text. A write of `proven` keeps only the ids the terms
+    admit, in dep order to a fixpoint over the ids given, so a chain given together proves together; each other id is
+    written `held_as` with its Hold (STUB, else DEPS). With no ids it only settles (the writer's own recheck); a
+    settled table comes back byte-equal. MarkError on an unknown status or id, fntable.FnTableError on a table
+    problem: nothing is written then."""
+    if status not in WRITES:
+        raise MarkError(f"status {status!r}: mark writes one of {', '.join(WRITES)}")
+    t = table(text)
+    want = frozenset(ids)
+    if unknown := sorted(i for i in want if i not in t.rows):
+        raise MarkError(f"no FUNCTIONS row {', '.join(unknown)}")
+    order = dep_order(t.deps)
+    cells, held = dict(t.cells), {}
+    for r in (r for r in order if r in want):
+        if status != land.PROVEN:
+            cells[r] = settings.held_as if status == land.HELD else status
+        elif names := tuple(settings.stubs.get(r, ())):
+            cells[r], held[r] = settings.held_as, Hold(anchors.HeldWhy.STUB, names)
+        elif miss := unproven_deps(proof_states(t.deps[r], cells)):
+            cells[r], held[r] = settings.held_as, Hold(anchors.HeldWhy.DEPS, tuple(miss))
+        else:
+            cells[r] = land.PROVEN
+    demoted = settle(cells, t.deps, settings.stubs)
+    cells.update({r: land.PLANNED for r in demoted.planned} | {r: settings.held_as for r in demoted.held})
+    out = text
+    for r, row in t.rows.items():
+        if cells[r] != t.cells[r]:
+            out = fntable.set_cell(out, row, "status", cells[r])
+    return Marked(out, tuple(r for r in order if r in want and r not in held), MappingProxyType(held), demoted)
 
 
 def drive_state(drv, dep: str) -> DepState:

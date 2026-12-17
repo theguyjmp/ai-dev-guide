@@ -34,7 +34,11 @@ reads no dep state, keyed by (file, exact walk) with its reason; it only shrinks
 A value derived from such a list through any call chain (split, strip, a helper, a comprehension) counts, as does a
 local bound to one; len/any/sum and the like end the chain. Not seen: a dep list passed in as a parameter or kept in an
 attribute or container.
-  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (both checks)
+
+The status-write check (`status_writes`, parallel-build-core section 2, PB18) refuses a fntable.set_cell of the status
+column (or of a column that is not a literal) outside stack.mark, the one status writer. STATUS_ALLOW lists the
+writers still to move onto it, keyed by (file, function) with the step that moves each; it only shrinks.
+  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (every check)
 """
 from __future__ import annotations
 
@@ -437,9 +441,56 @@ def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owne
                     for p, e in sorted(unused)]
 
 
+STATUS_OWNER = (f"{SHARED}/scripts/stack.py", "mark")  # the one status writer (parallel-build-core section 2, PB18)
+# (file, function) -> the step that moves its status set_cell onto stack.mark. Each entry absorbs that function's
+# writes; it only shrinks.
+STATUS_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
+    (f"{_OB}/land.py", "set_status"): "land's cell writer: PB18-2 moves apply_outcome onto stack.mark and deletes it",
+    (f"{_FT}/harness.py", "mark_proven"): "fleet-train's proven writer: PB18v moves finish_spec onto stack.mark",
+})
+
+
+def _set_cells(tree: ast.AST):
+    """(line, enclosing function, call text) of each fntable.set_cell call whose column is `status` or not a literal
+    (it may be `status`), in source order; a call outside any function has the function ''."""
+    def visit(node, fn):
+        for n in ast.iter_child_nodes(node):
+            if isinstance(n, ast.Call) and _call_name(n) == "set_cell":
+                col = n.args[2] if len(n.args) > 2 else next((k.value for k in n.keywords if k.arg == "name"), None)
+                if not (isinstance(col, ast.Constant) and col.value != "status"):
+                    yield n.lineno, fn, ast.unparse(n)
+            yield from visit(n, n.name if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn)
+    yield from visit(tree, "")
+
+
+def status_writes(root: Path, allow: Mapping[tuple[str, str], str] = STATUS_ALLOW,
+                  owner: tuple[str, str] = STATUS_OWNER) -> list[Finding]:
+    """Every status set_cell in the .py files under root outside `owner`'s function, `allow` applied (a stale entry is
+    itself a finding). Tests build their fixtures as they need and are not read. Not seen: set_cell reached under
+    another name, or a cell rewritten by other means."""
+    root, found, unused = Path(root), [], set(allow)
+    for f in sorted(p for p in root.rglob("*.py") if not {"__pycache__", "tests"} & set(p.relative_to(root).parts)):
+        rel = f.relative_to(root).as_posix()
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as e:
+            found.append(Finding(rel, 0, "parse", str(e)))
+            continue
+        for line, fn, text in _set_cells(tree):
+            if (rel, fn) == owner:
+                continue
+            if (rel, fn) in allow:
+                unused.discard((rel, fn))
+            else:
+                found.append(Finding(rel, line, "status-write", f"{text}: a status cell is written through stack.mark"))
+    return found + [Finding(p, 0, "stale-allow", f"STATUS_ALLOW entry ({p}, {e}) matches nothing: delete it")
+                    for p, e in sorted(unused)]
+
+
 def main():
     if sys.argv[1:2] == ["--code"]:
-        bad = [str(f) for f in keep_check(Path(sys.argv[2])) + dep_walks(Path(sys.argv[2]))]
+        root = Path(sys.argv[2])
+        bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")
