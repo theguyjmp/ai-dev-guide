@@ -115,24 +115,8 @@ def read_json(path: Path) -> dict:
 
 
 def events(ov: Path) -> list[dict]:
-    """The last TAIL_BYTES of log.jsonl as events, each with `ts` (epoch seconds)."""
-    try:
-        with open(ov / "log.jsonl", "rb") as f:
-            f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - TAIL_BYTES))
-            raw = f.read().decode("utf-8", errors="replace")
-    except OSError:
-        return []
-    out = []
-    for line in raw.splitlines():
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(ev, dict) and "event" in ev:
-            ev["ts"] = parse_t(ev.get("t", ""))
-            out.append(ev)
-    return out
+    """The last TAIL_BYTES of log.jsonl as events, each with `ts` (epoch seconds): tracelog.read's tail."""
+    return [e.record() for e in tracelog.read(ov / "log.jsonl", tail_bytes=TAIL_BYTES).events]
 
 
 def last_ts(evs: list[dict], pred) -> float:

@@ -1718,25 +1718,14 @@ def state_path(repo):
 
 def wait_stack(repo, main, fpath, stack, log_at, timeout, clock=time.monotonic, sleep=time.sleep):
     """Wait, without the lock, until every stacked function landed on main (proven, or `held` by held_rows, the one
-    reader: a held lower ends the wait at once, judge4 P2-2) or has a land_fail logged since byte `log_at` of
+    reader: a held lower ends the wait at once, judge4 P2-2) or has a land_fail logged after cursor `log_at` in
     log.jsonl. commit_land checks the outcome (stack_ok); this only avoids taking the lock too early. Tests inject
     `clock` and `sleep`."""
     end, log = clock() + timeout, os.path.join(repo, ".overhaul", "log.jsonl")
     while stack and clock() < end:
         rows = parse_functions(git(repo, "show", f"{main}:{fpath}", check=False).stdout)
-        failed = set()
-        try:
-            with open(log, "rb") as f:
-                f.seek(log_at)
-                for line in f.read().decode("utf-8", errors="replace").splitlines():
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(rec, dict) and rec.get("event") in ("land_fail", "land_timeout"):
-                        failed.add(rec.get("fn"))
-        except OSError:
-            pass
+        failed = {e.extra.get("fn") for e in tracelog.read(log, cursor=log_at).events
+                  if e.name in ("land_fail", "land_timeout")}
         try:
             held = landed_held(repo, main, rows, fpath)
         except LandFail:  # unreadable: keep waiting; commit_land refuses fail closed under the lock
@@ -1835,7 +1824,7 @@ def main_stacked(repo, a, stack):
     lands alone, gated under the lock on main as it is then (a plain land). A parallel gate's failure is the
     land's failure."""
     start, log = time.monotonic(), os.path.join(repo, ".overhaul", "log.jsonl")
-    log_at = os.path.getsize(log) if os.path.exists(log) else 0
+    log_at = tracelog.end(log)
     failed = None
     try:
         ctx = gate_branch(repo, a.fid, a.main, a.timeout, stack, own=True)
