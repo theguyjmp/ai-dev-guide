@@ -73,6 +73,7 @@ import index_api  # beside this script: the capability INDEX files and the seman
 import memcap  # beside this script: [limits] proc_mem_gb
 import priority  # beside this script: Windows process priority classes
 import rust_tests  # beside this script: the lister's stub markers (stub_rows), keyed by row id
+import tracelog  # beside this script: the one trace writer (log.jsonl)
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 os.environ.setdefault("OVERHAUL_HARNESS", "land")  # the main guard lets only the harness move main's code
@@ -1664,9 +1665,7 @@ def main_reprove(repo, a):
 
 
 def log_line(repo, fid, event, detail, start):
-    with open(os.path.join(repo, ".overhaul", "log.jsonl"), "a", encoding="utf-8") as f:
-        f.write(json.dumps({"t": now_iso(), "fn": fid, "event": event, "detail": detail,
-                            "seconds": round(time.monotonic() - start, 1), "tokens": None}) + "\n")
+    tracelog.log_event(os.path.join(repo, ".overhaul", "log.jsonl"), fid, event, detail, time.monotonic() - start)
 
 
 def main_polish(repo, fid, main, timeout):
@@ -1894,13 +1893,12 @@ def finish(repo, a, start, step):
         if ok:
             apply_outcome(state, outcome)
         write_state(spath, state)
-        line = {"t": now_iso(), "fn": a.fid, "event": "land_ok" if ok else event, "detail": detail,
-                "seconds": round(time.monotonic() - start, 1), "tokens": None}
+        more = {}
         if event == "land_timeout":
-            line["slowest"], secs = slowest()
-            line["slowest_s"] = round(secs, 1)
-        with open(os.path.join(repo, ".overhaul", "log.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(line) + "\n")
+            more["slowest"], secs = slowest()
+            more["slowest_s"] = round(secs, 1)
+        tracelog.log_event(os.path.join(repo, ".overhaul", "log.jsonl"), a.fid, "land_ok" if ok else event, detail,
+                        time.monotonic() - start, **more)
         print(f"landed {a.fid}: {detail}" if ok else detail)
         return 0 if ok else 1
     finally:

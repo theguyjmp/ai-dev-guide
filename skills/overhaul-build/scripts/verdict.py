@@ -60,6 +60,7 @@ import land  # noqa: E402  beside this script: fill, the one expansion of a comm
 import remote  # noqa: E402  beside this script: probe, the one body of host facts
 import router  # noqa: E402  beside this script: failure classes
 import stack  # noqa: E402  beside this script: the one dep-state owner (buildable)
+import tracelog  # noqa: E402  beside this script: the one trace writer (log.jsonl)
 
 try:
     import tomllib
@@ -904,12 +905,6 @@ def write_atomic(path, text):
     os.replace(tmp, path)
 
 
-def append_event(path, ev):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
-
-
 def say(line):
     try:
         print(line)
@@ -936,8 +931,7 @@ def main(argv=None):
     model = p["cfg"].get("model") if isinstance(p["cfg"].get("model"), dict) else {}
     doc = judge(p, prev, t_now, checks, read_log(p["log"]), this_host(repo, model))
     write_atomic(p["verdict"], json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
-    append_event(p["log"], {"t": doc["t"], "fn": "-", "event": "verdict", "detail": doc["line"],
-                            "seconds": round(time.monotonic() - t0, 1), "tokens": 0})
+    tracelog.log_event(p["log"], "-", "verdict", doc["line"], time.monotonic() - t0, 0, at=parse_t(doc["t"]).timestamp())
     say(doc["line"])
     return 0 if doc["verdict"] == "GOOD" else 1
 

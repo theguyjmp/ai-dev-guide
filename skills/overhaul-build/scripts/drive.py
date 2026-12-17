@@ -69,6 +69,7 @@ import priority  # noqa: E402  beside this script: Windows process priority clas
 import remote  # noqa: E402  beside this script: [harness.remote] builder slots on a second machine
 import router  # noqa: E402  beside this script: failure classes routed to their fix
 import stack  # noqa: E402  beside this script: [harness] stacked_starts, builds on reviewed dep branches
+import tracelog  # noqa: E402  beside this script: the one trace writer and reader (log.jsonl)
 import worker  # noqa: E402  beside this script: lean claude launch, stream-json watch
 from write_guard import in_paths  # noqa: E402  beside this script: the per-pass write limits hook
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
@@ -898,10 +899,7 @@ class Driver(mainred.MainRed):
 
     def log(self, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
             tokens: int | None = None) -> None:
-        line = {"t": now_iso(), "fn": fn, "event": event, "detail": detail,
-                "seconds": round(seconds, 1), "tokens": tokens}
-        with (self.ov / "log.jsonl").open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(line) + "\n")
+        tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens)
 
     @staticmethod
     def say(msg: str) -> None:

@@ -1,0 +1,210 @@
+"""tracelog.py: the one trace owner (RELEASE-harness-next section 3, step T1): one schema, one writer, one reader.
+Named tracelog, not the plan's trace.py: the stdlib's `trace` wins `import trace` wherever this folder is appended to
+sys.path (fleet-train, the harness's skillmods).
+
+A project's trace stays where it is kept today: drive's .overhaul/log.jsonl and fleet-train's state/events.jsonl. Every
+record in either is a `TraceEvent`; `emit` is the only code that appends to them (skill_lint's trace-writer check
+refuses any other append) and `read` loads both today's records and new ones as typed events.
+
+Why new: four writers kept their own shapes (drive `Driver.log`, land.py's two lines, watchdog, verdict; fleet-train
+`harness.event`) and no reader joined them. Their bodies are here now; they call `log_event` or `emit`.
+
+On disk a record is one JSON line: `t` (local ISO time) and `ts` (epoch seconds) from `start`, `event` (the name
+today's readers key on), then each set typed field under its own name, then `extra` (a legacy record's other keys,
+such as drive's fn, detail, seconds and tokens). A key is written once: `extra` never repeats a set typed field.
+Readers that read the raw lines (dash, verdict, watchdog, router, fleet_beat) see the keys they saw before.
+"""
+from __future__ import annotations
+
+import json
+import socket
+import threading
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
+from datetime import datetime, timezone
+from enum import StrEnum
+from pathlib import Path
+from types import MappingProxyType
+
+# The two files a project keeps today; skill_lint refuses an append to either outside this module.
+TRACE_FILES = ("log.jsonl", "events.jsonl")
+_STAMPS = ("t", "ts", "event")  # written from `start` and `name`, never taken from `extra`
+_TEXT = ("row", "sha", "host", "step", "outcome", "rule", "run", "lane")
+_APPEND = threading.Lock()  # threads of one process (drive's pool, fleet-train's pick threads) append in turn
+
+
+class Kind(StrEnum):
+    CLAIM = "claim"
+    BUILD = "build"
+    CHECK = "check"
+    VERDICT = "verdict"
+    LAND = "land"
+    REVERT = "revert"
+    REFUSE = "refuse"
+    HELD = "held"
+    DEFER = "defer"
+    OVERRULE = "overrule"
+
+
+NEEDS_WHY = frozenset({Kind.REFUSE, Kind.HELD})  # name the rule and the inputs it read (plan section 3)
+
+# Legacy record names whose meaning is one kind. Only names that mean exactly the kind; never refuse or held, whose
+# legacy records name no rule. T5's report and each emit step extend it here, the one table.
+LEGACY_KINDS: Mapping[str, Kind] = MappingProxyType({
+    "claim": Kind.CLAIM,
+    "build_start": Kind.BUILD, "build_end": Kind.BUILD,
+    "land": Kind.LAND, "land_ok": Kind.LAND,
+    "verdict": Kind.VERDICT,
+})
+
+
+class TraceRefused(ValueError):
+    """An event the schema refuses, with the reason. Raised at construction, so a bad event is never written."""
+
+
+def _frozen(extra: Mapping[str, object]) -> Mapping[str, object]:
+    return extra if isinstance(extra, MappingProxyType) else MappingProxyType(dict(extra))
+
+
+@dataclass(frozen=True)
+class TraceEvent:
+    """One trace record. `kind` is None only for a legacy name outside the ten kinds; `name` is the record's `event`
+    (the kind's value when not given). `start` and `end` are epoch seconds. `rule` names a RULES.md number, a ruling
+    id or a typed refusal's name; `inputs` what it read. A refuse or held event without both is refused."""
+    kind: Kind | None
+    row: str | None = None
+    sha: str | None = None
+    host: str | None = None
+    step: str | None = None
+    start: float = field(default_factory=time.time)
+    end: float | None = None
+    outcome: str | None = None
+    rule: str | None = None
+    inputs: tuple[str, ...] = ()
+    run: str | None = None
+    lane: str | None = None
+    name: str = ""
+    extra: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        if self.kind is not None and not isinstance(self.kind, Kind):
+            raise TraceRefused(f"kind {self.kind!r} is not a trace Kind")
+        if not self.name:
+            if self.kind is None:
+                raise TraceRefused("an event with no kind needs its legacy name")
+            object.__setattr__(self, "name", self.kind.value)
+        inputs = tuple(self.inputs)
+        if not all(isinstance(i, str) and i for i in inputs):
+            raise TraceRefused(f"{self.name}: inputs are non-empty strings, got {self.inputs!r}")
+        object.__setattr__(self, "inputs", inputs)
+        if self.kind in NEEDS_WHY and not (self.rule and inputs):
+            raise TraceRefused(f"a {self.kind} event names its rule and the inputs it read (row {self.row})")
+        object.__setattr__(self, "extra", _frozen(self.extra))
+        clash = [k for k in self.extra if k in _STAMPS or k in self._set()]
+        if clash:
+            raise TraceRefused(f"{self.name}: extra repeats {', '.join(sorted(clash))}")
+
+    def _set(self) -> dict[str, object]:
+        """The typed fields with a value, in schema order: what the record writes under their own names."""
+        skip = {"start", "name", "extra"}
+        out: dict[str, object] = {}
+        for f in fields(self):
+            v = getattr(self, f.name)
+            if f.name not in skip and v is not None and v != ():
+                out[f.name] = list(v) if f.name == "inputs" else v
+        return out
+
+    def record(self) -> dict[str, object]:
+        """The JSON object `emit` writes (see the module docstring)."""
+        t = datetime.fromtimestamp(self.start, timezone.utc).astimezone().isoformat(timespec="seconds")
+        return {"t": t, "ts": round(self.start, 3), "event": self.name, **self._set(), **self.extra}
+
+
+def _when(rec: Mapping[str, object]) -> float | None:
+    """A record's start: `ts`, else its ISO `t` (drive's lines have no ts)."""
+    ts = rec.get("ts")
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        return float(ts)
+    t = rec.get("t")
+    if not isinstance(t, str):
+        return None
+    try:
+        at = datetime.fromisoformat(t.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at.timestamp()
+
+
+def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> TraceEvent:
+    """A record in today's shape as a typed event: a key named like a typed field fills it when its value has the
+    field's type; drive's `fn` fills `row` too (`-` is no row); everything else stays in `extra`. The kind comes
+    from a valid `kind` key, else LEGACY_KINDS. `at` defaults to the record's own time, then now."""
+    typed: dict[str, object] = {}
+    rest = {k: v for k, v in rec.items() if k not in _STAMPS}
+    for k in _TEXT:
+        if isinstance(rest.get(k), str) and rest[k]:
+            typed[k] = rest.pop(k)
+    if isinstance(rest.get("end"), (int, float)) and not isinstance(rest["end"], bool):
+        typed["end"] = float(rest.pop("end"))
+    inputs = rest.get("inputs")
+    if isinstance(inputs, list) and inputs and all(isinstance(i, str) and i for i in inputs):
+        typed["inputs"] = tuple(rest.pop("inputs"))
+    fn = rest.get("fn")
+    if "row" not in typed and "row" not in rest and isinstance(fn, str) and fn and fn != "-":
+        typed["row"] = fn
+    raw_kind = rest.get("kind")
+    kind = Kind(rest.pop("kind")) if raw_kind in Kind.__members__.values() else None
+    if kind is None and "kind" not in rest:
+        kind = LEGACY_KINDS.get(name)
+    if kind in NEEDS_WHY and not (typed.get("rule") and typed.get("inputs")):
+        rest["kind"], kind = kind.value, None  # an old refuse or held line without its why: kept, never typed
+    start = at if at is not None else _when(rec)
+    return TraceEvent(kind, start=time.time() if start is None else start, name=name, extra=rest, **typed)
+
+
+def emit(path: Path | str, ev: TraceEvent) -> None:
+    """Append ev to the trace file at path: the one writer of log.jsonl and events.jsonl. One line, one write call,
+    under the process lock, LF endings; the folder is made when missing."""
+    path = Path(path)
+    line = json.dumps(ev.record()) + "\n"  # ASCII: every reader decodes it, whatever its encoding
+    with _APPEND:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(line)
+
+
+def log_event(path: Path | str, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
+              tokens: int | None = None, at: float | None = None, **more: object) -> TraceEvent:
+    """Drive's line (Driver.log's body, land.py, watchdog and verdict call it): fn, event, detail, seconds and tokens
+    as drive's readers read them, `more` after them. Returns the event written."""
+    rec = {"fn": fn, "detail": detail, "seconds": round(seconds, 1), "tokens": tokens, **more}
+    ev = legacy(event, rec, at)
+    emit(path, ev)
+    return ev
+
+
+def read(path: Path | str, since: float | None = None) -> list[TraceEvent]:
+    """The trace file's events in file order, from `since` (epoch seconds) on. Blank, half-written and non-object
+    lines are skipped, as today's readers skip them; a record with no `event` name is not an event."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    out: list[TraceEvent] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or not isinstance(rec.get("event"), str) or not rec["event"]:
+            continue
+        ev = legacy(rec["event"], rec, at=_when(rec) or 0.0)
+        if since is None or ev.start >= since:
+            out.append(ev)
+    return out
+
+
+def host_id() -> str:
+    """This machine's id in trace events. PB17a re-points it to remote.Host's id."""
+    return socket.gethostname().lower() or "unknown"
+

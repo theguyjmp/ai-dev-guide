@@ -34,12 +34,13 @@ import sys
 import threading
 import time
 import tomllib
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import remote  # noqa: E402
+import tracelog  # noqa: E402  beside this script: the one trace writer (log.jsonl)
 
 EVERY_S = 300.0
 STARVED_S = 600.0
@@ -563,12 +564,7 @@ class Watchdog:
 
     # ---- output ----
     def event(self, detail: str) -> None:
-        stamp = datetime.fromtimestamp(self.now(), timezone.utc).astimezone().isoformat(timespec="seconds")
-        line = json.dumps({"t": stamp, "fn": None, "event": "watchdog", "detail": detail, "seconds": 0.0,
-                           "tokens": None})
-        self.ov.mkdir(parents=True, exist_ok=True)
-        with open(self.ov / "log.jsonl", "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        tracelog.log_event(self.ov / "log.jsonl", None, "watchdog", detail, at=self.now())
 
     def alert(self, line: str) -> None:
         stamp = datetime.fromtimestamp(self.now()).isoformat(timespec="seconds")
