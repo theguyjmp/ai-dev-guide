@@ -157,7 +157,7 @@ class LandTest(unittest.TestCase):
         last = self.log(repo)[-1]
         self.assertEqual((last["fn"], last["event"], last["detail"], last["tokens"]), ("F2", "land_fail", out, None))
         entry = self.state(repo)["functions"]["F2"]
-        self.assertEqual((entry["status"], entry["last_reason"]), ("planned", out))
+        self.assertEqual((entry.get("status"), entry["last_reason"]), (None, out))  # RS1: land writes no row state
 
     def test_landed_ok(self):
         repo = self.make_repo()
@@ -175,7 +175,7 @@ class LandTest(unittest.TestCase):
         with open(os.path.join(repo, "toy.py"), encoding="utf-8") as f:
             self.assertIn('"mul"', f.read())
         st = self.state(repo)
-        self.assertEqual(st["functions"]["F2"]["status"], "proven")
+        self.assertNotIn("status", st["functions"]["F2"])  # RS1: proven is the cell above, never the record
         self.assertEqual(st["functions"]["F2"]["branch"], "fn/F2")
         self.assertEqual(st["proven_history"][-1][1], 2)
         last = self.log(repo)[-1]
