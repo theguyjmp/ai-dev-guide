@@ -54,7 +54,8 @@ class Prune(unittest.TestCase):
         (h.TRAIN / h.SPEC).write_text(FUNCTIONS, encoding="utf-8")
         (h.TRAIN / h.PACKETS / "phase-1.md").write_text(PACKETS, encoding="utf-8")
         with mock.patch.object(h, "sh"), mock.patch.object(h, "git"):  # the index refresh and the commit
-            h.finish_spec(["F01"])
+            run = h.TestRun(ran=frozenset({"t::a"}))  # N8: a real run naming F01's test, passed
+            h.finish_spec(h.Landing.of(["F01"], h.own_proof({"F01": ("t::a",)}, run, set())))
         spec = (h.TRAIN / h.SPEC).read_text(encoding="utf-8")
         self.assertRegex(spec, r"\| F01 \|.*\| proven +\|")  # the one cell rewrite keeps the cell width
         self.assertNotIn("F01: ", spec)

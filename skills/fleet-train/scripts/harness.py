@@ -755,13 +755,6 @@ def run_env(extra):
     return e
 
 
-def mark_proven(text: str, ids) -> str:
-    for r in fntable.read(text).require().rows:
-        if r.id in ids:
-            text = fntable.set_cell(text, r, "status", "proven")
-    return text
-
-
 def tests_cmd(tests):
     stems = sorted({Path(t.split("::")[0]).stem for t in tests})
     names = sorted({t.split("::")[1] for t in tests})
@@ -1377,6 +1370,86 @@ def train_stage(stage: str):
         save(TRAIN_STAGE, {})
 
 
+# ---------------------------------------------------------------- own proof (parallel-build-core section 2, *Write*)
+@dataclass(frozen=True)
+class TestRun:
+    """One acceptance run: `ran` the ids its output names (never inferred), `fails`, `capped` (this run's)."""
+    ran: frozenset = frozenset()
+    fails: frozenset = frozenset()
+    capped: frozenset = frozenset()
+
+    def passed(self, t: str) -> bool:
+        return t in self.ran and t not in self.fails and t not in self.capped
+
+
+VERDICT_RUN: dict = {}  # {gated head: TestRun}, memory only (N7)
+
+
+@dataclass(frozen=True)
+class OwnProof:
+    proven: tuple = ()
+    failed: tuple = ()  # ((row, (ids...)), ...)
+    no_verdict: tuple = ()
+
+
+def own_proof(own, run: "TestRun | None", known) -> OwnProof:
+    """The one proof rule (N6, N7): every own id ran and passed, none capped or `known`; a failed id fails it."""
+    proven, failed, none = [], [], []
+    for row, ids in own.items():
+        bad = tuple(t for t in ids if run and t in run.ran and t in run.fails and t not in run.capped and t not in known)
+        if bad:
+            failed.append((row, bad))
+        elif ids and run and all(run.passed(t) and t not in known for t in ids):
+            proven.append(row)
+        else:
+            none.append(row)
+    return OwnProof(tuple(proven), tuple(failed), tuple(none))
+
+
+@dataclass(frozen=True)
+class Landing:
+    """One write's cells, iterating as `ids`; `deps`: asked proven, held DEPS by settle (set by landing_text)."""
+    ids: tuple
+    proven: tuple = ()
+    held: tuple = ()
+    planned: tuple = ()
+    deps: tuple = ()
+
+    def __iter__(self):
+        return iter(self.ids)
+
+    @classmethod
+    def of(cls, ids, proof: OwnProof, sent_back=()) -> "Landing":
+        back = tuple(i for i in ids if i in set(sent_back))
+        return cls(tuple(ids), tuple(i for i in proof.proven if i not in back),
+                   tuple(i for i in ids if i not in proof.proven and i not in back), back)
+
+    def to_json(self) -> dict:
+        return {"ids": list(self.ids), "proven": list(self.proven), "held": list(self.held), "planned": list(self.planned)}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Landing":
+        return cls(*(tuple(d.get(k, ())) for k in ("ids", "proven", "held", "planned")))
+
+    def subject(self, verb: str) -> str:
+        body = "".join(f"\nheld {why}: {' '.join(ids)}" for why, ids in (("NO_VERDICT", self.held), ("DEPS", self.deps))
+                       if ids)
+        return f"{verb}: proven {' '.join(self.proven)}" + (f"\n{body}" if body else "")
+
+
+def landing_text(text: str, landing: Landing) -> tuple:
+    """(text, Landing as written) by stack.mark: held first, so a dependant is held DEPS; then proven; then planned."""
+    import stack
+    proven, deps = (), ()
+    for status, ids in (("held", landing.held), ("proven", landing.proven), ("planned", landing.planned)):
+        if ids:
+            m = stack.mark(text, ids, status)
+            text = m.text
+            if status == "proven":
+                proven, deps = m.marked, tuple(i for i in ids if i in m.held)
+    return text, Landing(landing.ids, proven, landing.held, landing.planned, deps)
+
+
 def gate_tests(new_rows, rows) -> list:
     """Both gate paths' acceptance tests: landing and proven rows', less known_red_tests()."""
     tests = {t for i in new_rows for t in rows[i]["tests"]}
@@ -1527,10 +1600,14 @@ def drop_items(text: str, ids, head: re.Pattern) -> str:
     return "".join(out)
 
 
-def finish_spec(ids):
-    ids = set(ids)
+def finish_spec(landing: Landing):
+    """A bare id list is refused (N7, N8)."""
+    if not isinstance(landing, Landing):
+        raise TypeError(f"finish_spec takes a Landing, not {type(landing).__name__}: a bare id list proves nothing")
     p = TRAIN / SPEC
-    p.write_text(drop_items(mark_proven(p.read_text(encoding="utf-8"), ids), ids, BULLET_RE), encoding="utf-8")
+    text, landing = landing_text(p.read_text(encoding="utf-8"), landing)
+    ids = set(landing.proven)
+    p.write_text(drop_items(text, ids, BULLET_RE), encoding="utf-8")
     for f in sorted((TRAIN / PACKETS).glob("*.md")):
         text = f.read_text(encoding="utf-8")
         if (pruned := drop_items(text, ids, PACKET_RE)) != text:
@@ -1539,7 +1616,7 @@ def finish_spec(ids):
     sh([*PY.split(), f"{QS}/index_api.py"], cwd=TRAIN, check=False, timeout=600)
     tighten_shrink_lists(TRAIN, "main")  # tracked product lists: `commit -a` takes them
     git("add", "-A", "spec", cwd=TRAIN, check=False)
-    git("commit", "-qam", f"train: proven {' '.join(ids)}", cwd=TRAIN, check=False)
+    git("commit", "-qam", landing.subject("train"), cwd=TRAIN, check=False)
 
 
 # The product's shrink-only list tests print each list tightened between these marks (SKILL.md "Gate rules")

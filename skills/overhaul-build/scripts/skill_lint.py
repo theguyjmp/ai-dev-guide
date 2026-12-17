@@ -428,7 +428,6 @@ STATUS_OWNER = (f"{SHARED}/scripts/stack.py", "mark")  # the one status writer (
 # writes; it only shrinks.
 STATUS_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
     (f"{_OB}/land.py", "set_status"): "land's cell writer: PB18-2 moves apply_outcome onto stack.mark and deletes it",
-    (f"{_FT}/harness.py", "mark_proven"): "fleet-train's proven writer: PB18v moves finish_spec onto stack.mark",
 })
 
 
