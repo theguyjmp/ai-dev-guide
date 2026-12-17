@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # ---- every build waits out the train's compile stage, then holds a build slot
     sleeps, stage = [], ["unit", "unit", ""]
-    slots = cargo_slots.CargoSlots(lambda pid, start: h.pid_alive(pid), path=root / "slots.json", cap=1)
+    slots = cargo_slots.CargoSlots(lambda pid, start: h.drivelock.live(pid, ""), path=root / "slots.json", cap=1)
     rc = f.run(f'"{sys.executable}" -c "print(42)"', repo, root / "logs" / "one.txt", slots,
                sleep=sleeps.append, compiling=lambda: stage.pop(0))
     check("waits while the train compiles, then runs", rc == 0 and sleeps == [f.POLL, f.POLL]

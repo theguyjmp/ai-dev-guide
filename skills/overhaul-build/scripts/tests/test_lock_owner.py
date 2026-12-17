@@ -102,6 +102,20 @@ class LockOwner(unittest.TestCase):
                 dl.take(self.path, "t", wait=0.6)
         self.assertEqual(probe.call_count, 1)  # one probe per PROBE_SECS, not one per poll
 
+    def test_a_lock_that_cannot_be_moved_waits_not_spins(self):
+        self.put("", age=dl.UNWRITTEN_S + 5)
+        with mock.patch.object(dl, "_take_stale", return_value=False) as move, mock.patch.object(dl, "POLL_SECS", 0.1):
+            with self.assertRaises(dl.Held):
+                dl.take(self.path, "t", wait=0.3)
+        self.assertLess(move.call_count, 10)
+
+    def test_drop_reads_again_when_the_lock_is_unreadable_a_moment(self):
+        dl.take(self.path, "t", legacy=dl.Legacy.FLEET)
+        real, calls = dl._seen, []
+        with mock.patch.object(dl, "_seen", lambda p: None if not calls and not calls.append(1) else real(p)):
+            self.assertTrue(dl.drop(self.path))
+        self.assertFalse(self.path.exists())
+
     def test_beat_moves_the_mtime(self):
         self.put(str(LIVE), age=500)
         dl.beat(self.path)
@@ -109,14 +123,14 @@ class LockOwner(unittest.TestCase):
         dl.beat(self.dir / "gone.lock")  # no lock: nothing to do
 
     def test_procs_lists_a_bare_name_started_before_the_stamp(self):
-        table = [(11, 1, "py -3 -u landing_worker.py 1"), (12, 1, "py -3 -u landing_worker.py 2"),
-                 (13, 1, '"C:\\Program Files\\Python\\python.exe" C:\\h\\landing_worker.py 3'),
-                 (14, 1, "notepad landing_worker.py"), (15, 1, "py -3 my_landing_worker.py"), (16, 1, "")]
+        table = [(11, 1, "py -3 -u worker_loop.py 1"), (12, 1, "py -3 -u worker_loop.py 2"),
+                 (13, 1, '"C:\\Program Files\\Python\\python.exe" C:\\h\\worker_loop.py 3'),
+                 (14, 1, "notepad worker_loop.py"), (15, 1, "py -3 my_worker_loop.py"), (16, 1, "")]
         starts = {11: "100", 12: "300", 13: "100", 14: "100", 15: "100", 16: "100"}
         with mock.patch.object(dl, "process_table", lambda: table), \
                 mock.patch.object(dl, "proc_start", lambda pid: starts.get(pid)), \
                 mock.patch.object(dl, "start_epoch", lambda s: float(s)):
-            self.assertEqual([pid for pid, _ in dl.procs(["landing_worker.py"], before=200.0)], [11, 13])
+            self.assertEqual([pid for pid, _ in dl.procs(["worker_loop.py"], before=200.0)], [11, 13])
 
     def test_start_epoch_reads_this_process(self):
         when = dl.start_epoch(dl.proc_start(os.getpid()) or "")
