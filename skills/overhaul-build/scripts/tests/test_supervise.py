@@ -615,7 +615,7 @@ class LandPlanTakesThePlanLandLock(unittest.TestCase):
         with mock.patch.object(supervise.drivelock, "try_take", return_value={"pid": 1}) as acq, \
                 mock.patch.object(supervise.drivelock, "drop") as rel:
             supervise.Supervisor.land_plan(sup, "plan/fixes-rL1", Path("."), Path("."), 1)
-        self.assertEqual(acq.call_args.args[0].name, supervise.plan_land.LOCK_NAME)
+        self.assertEqual(acq.call_args.args[0], Path(supervise.plan_land.land.lock_path(".", supervise.plan_land.LOCK_NAME)))
         sup.land_plan_unlocked.assert_called_once()
         rel.assert_called_once()
 
