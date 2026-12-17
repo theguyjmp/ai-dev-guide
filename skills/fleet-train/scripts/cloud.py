@@ -184,16 +184,6 @@ def release(slot, row, reason):
     h.cmd_release(argparse.Namespace(slot=slot, row=row, reason=reason))
 
 
-def batch_rows() -> set:
-    """Rows of the train batch in flight (the last train_start with no train_end after it)."""
-    for e in reversed(h.read_events()[-3000:]):
-        if e.get("event") == "train_end":
-            return set()
-        if e.get("event") == "train_start":
-            return set(e.get("rows", []))
-    return set()
-
-
 def lane_owned(row) -> bool:
     """True for a row its fix lane owns (CLEAN-*). Never sent to rebasers: a rebase rewrites the lane's gated sha."""
     return row.startswith(h.quarantine.FIX_PREFIX)
@@ -222,11 +212,11 @@ def send_rebase(row, sha, st) -> bool:
 
 
 def export_conflicts(hd, st):
-    """Queued rows outside the batch in flight that no longer merge onto main go out for rebase (send_rebase)."""
-    batch, sent = batch_rows(), 0
+    """Queued rows that no longer merge onto main go out for rebase (send_rebase)."""
+    sent = 0
     for q in h.load("queue.json", []):
         row, sha = q["row"], q["sha"]
-        if row in batch or st["rows"].get(row, {}).get("rebase_sent") == sha or f"rebased-{row}" in hd:
+        if st["rows"].get(row, {}).get("rebase_sent") == sha or f"rebased-{row}" in hd:
             continue
         if h.git("merge-tree", "--write-tree", "main", sha, check=False).returncode == 1 and send_rebase(row, sha, st):
             sent += 1
@@ -259,9 +249,9 @@ def expire_rebase_claims(hd, st, gone) -> list:
 
 
 def take_rebased(row, sha, st):
-    """Swap a waiting queued row's sha for its cloud rebase (never a lane-owned or in-batch row)."""
+    """Swap a waiting queued row's sha for its cloud rebase (never a lane-owned row)."""
     old = st["rows"].get(row, {}).get("rebase_sent")
-    if not old or lane_owned(row) or row in batch_rows():
+    if not old or lane_owned(row):
         return False
     with h.lock("state"):
         queue = h.load("queue.json", [])
@@ -494,9 +484,9 @@ def lane_left_queue(lane: Lane, st: dict, queue: dict, hd: dict, out: dict, free
 
 def lane_pushed(lane: Lane, st: dict, todo: dict, out: dict, freed: set) -> None:
     """Queue each pushed <kind>/cloud-<task> branch stamped for its own tree; send the others back with the reason."""
-    queued, batch = st.setdefault(lane.state, {}), batch_rows()
+    queued = st.setdefault(lane.state, {})
     for task, sha in lane_heads(lane).items():
-        if queued.get(task, {}).get("sha") == sha or lane.row(task) in batch:
+        if queued.get(task, {}).get("sha") == sha:
             continue
         ahead = h.git("rev-list", "--count", f"main..{sha}", check=False).stdout.strip()
         if not ahead.isdigit():

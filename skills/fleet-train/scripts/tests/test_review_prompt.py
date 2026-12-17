@@ -1,6 +1,6 @@
 """One owner for the duplicate review's input: added_functions lists what a tree adds (tests left out), review_prompt
 renders the reviewer's text, batch_review sends exactly that text, and `review-prompt` prints it (nothing when no
-function is added). Temp repo and state only; the reviewer binary is stubbed.
+function is added); review_verdict reads the answer's verdict, fail-closed. Temp repo and state only; the reviewer binary is stubbed.
 
   py -3 tests/test_review_prompt.py
 """
@@ -76,4 +76,14 @@ with tempfile.TemporaryDirectory() as d:
     check("batch_review sends the same prompt and parses the answer",
           h.batch_review([], cwd=repo, base=base) == [] and sent.get("stdin") == text)
 
+prose = ('Checked `pub fn run() { walk(x) }` against {the owners}; one double:\n```json\n'
+         '{"duplicates": [{"kind": "fn", "file": "crates/a/src/lib.rs", "fn": "run", "existing": "walk"}]}\n```')
+check("review: a verdict after code braces in the answer's prose is read (the project, 12-09: 23 of 1,066 answers "
+      "failed a first-brace-to-last-brace parse)", h.review_verdict(prose)["duplicates"][0]["fn"] == "run"
+      and h.review_verdict('{"duplicates": []}') == {"duplicates": []})
+try:
+    h.review_verdict("no verdict {here}")
+    check("review: an answer with no verdict raises (fail-closed)", False)
+except ValueError:
+    check("review: an answer with no verdict raises (fail-closed)", True)
 done()
