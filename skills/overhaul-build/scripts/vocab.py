@@ -11,16 +11,16 @@ One table per concept, its id the stable dotted path of the table header:
 
 A category is a top-level id. Every term (label or synonym) must be one search word as index_api.words makes it
 (the one tokenizer: lower case, stop words out, a plural `s` cut), so "roll back" or "new" is refused, not lost.
-Validation refuses, naming the ids: a table with no label or an unknown key, an id segment outside [a-z][a-z0-9_]*,
-a term held by two concepts unless every holder but one lists it in `shared`, a `shared` term no other concept
-holds, a narrower id that does not exist, a cycle, a concept not reachable from a category. The extension may add
-concepts, synonyms, narrower ids and shared terms; it never removes anything, and a label different from the base's
-is refused as a rename of a base id.
+Validation refuses, naming the ids: a duplicate table (the TOML error, naming the file), a table with no label or
+an unknown key, an id segment outside [a-z][a-z0-9_]*, a term held by two concepts unless every holder but one
+lists it in `shared`, a `shared` term no other concept holds, a narrower id that does not exist, a cycle, a concept
+not reachable from a category. The extension may add concepts, synonyms, narrower ids and shared terms; it never
+removes anything, and a label different from the base's is refused as a rename of a base id.
 
-expand(words) maps each query word (index_api.words output) to every word it reaches: the word itself at 1.0
-(typed), each concept's label and synonyms that hold it at 1.0 (synonym), its narrower concepts' terms at 0.7
-(narrower), its parents' terms at 0.4 (broader). A word that is no term comes back in `gaps`. Tags store concept
-ids, never their terms, so a vocabulary edit needs no re-tag; `vocab_hash` versions the merged tables.
+expand(words, vocabulary) maps each query word (index_api.words output) to every word it reaches: the word itself
+at 1.0 (typed), each concept's label and synonyms that hold it at 1.0 (synonym), its narrower concepts' terms at
+0.7 (narrower), its parents' terms at 0.4 (broader). A word that is no term comes back in `gaps`. Tags store
+concept ids, never their terms, so a vocabulary edit needs no re-tag; `vocab_hash` versions the merged tables.
 
     py -3 vocab.py [repo]    validate the merged vocabulary; exit 1 with every problem
 """
@@ -278,9 +278,9 @@ def vocab_hash(repo: str | Path | None = None) -> str:
     return load(repo).hash
 
 
-def expand(words: Iterable[str], vocabulary: Vocabulary | None = None) -> Expansion:
-    """Every word the query words reach, each at its best weight; words that are no term come back in gaps."""
-    v = vocabulary or load()
+def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
+    """Every word the query words reach in `v` (load(repo): the base plus that repo's extension), each at its best
+    weight; words that are no term come back in gaps. No default vocabulary: a caller never drops an extension."""
     hits: dict[str, Hit] = {}
     gaps: list[str] = []
 

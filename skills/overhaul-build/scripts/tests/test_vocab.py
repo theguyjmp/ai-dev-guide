@@ -161,6 +161,15 @@ class Extension(unittest.TestCase):
         self.assertEqual(v.concepts["shape.turn"].synonyms, ("swivel", "twist"))
         self.assertEqual(vocab.expand(["crease"], v).hits["shape"].via, Via.BROADER)
 
+    def test_duplicate_id_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "spec").mkdir()
+            (Path(d) / "spec" / "vocabulary.toml").write_text(
+                '[shape]\nlabel = "shape"\n[shape]\nlabel = "form"\n', encoding="utf-8")
+            with self.assertRaises(vocab.VocabError) as e:
+                vocab.load(d)
+            self.assertIn("vocabulary.toml", str(e.exception))
+
     def test_extension_file_read_from_repo(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "spec").mkdir()
