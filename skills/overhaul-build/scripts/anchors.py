@@ -1178,12 +1178,13 @@ class Diff(StrEnum):
 
 
 class PathClass(StrEnum):
-    """A changed path's class: the eight closed shapes (ALLOWED, each one mechanical check) are no judge input; every
+    """A changed path's class: the nine closed shapes (ALLOWED, each one mechanical check) are no judge input; every
     other class is, for the lane rules, first match wins: ROW_TEST, SHARED_TEST, SOURCE, OTHER (the default). INPUT
     entries sit beside the paths, one per protected input whose value differs."""
     ROW_SRC = "row_src"
     OWN_TEST_FN = "own_test_fn"
     DERIVED_INDEX = "derived_index"
+    DERIVED_TAGS = "derived_tags"
     SHRINK_LOWERED = "shrink_lowered"
     CARGO_PRODUCT = "cargo_product"
     LOCK_PRODUCT = "lock_product"
@@ -1196,9 +1197,36 @@ class PathClass(StrEnum):
     INPUT = "input"
 
 
-ALLOWED = frozenset(list(PathClass)[:8])
+ALLOWED = frozenset(list(PathClass)[:9])
 STATUS_FILES = ("HANDOFF-*.md",)  # the cloud lanes' hand-back files at the repo root
-INDEX_PATHS = ("spec/index/", "spec/INDEX.md")
+
+
+# SEAM(TG8a): index_api owns the one typed list of generated spec paths (function-tags 4: GENERATED, GenPath, Regen,
+# generated). This block is that interface until TG8a lands; then the stacker replaces it with
+# `from index_api import GenPath, Regen, generated` and keeps no second list here.
+class Regen(StrEnum):
+    """How a generated spec path is judged: BYTES regenerated and byte-compared, CHECK by tags.check (an LLM wrote it)."""
+    BYTES = "bytes"
+    CHECK = "check"
+
+
+@dataclass(frozen=True)
+class GenPath:
+    prefix: str  # a folder ending in "/" holds every path under it; any other prefix is one file
+    judge: Regen
+
+
+GENERATED = (GenPath("spec/INDEX.md", Regen.BYTES), GenPath("spec/index/", Regen.BYTES),
+             GenPath("spec/tags/", Regen.CHECK))
+
+
+def generated(path: str) -> GenPath | None:
+    """The generated spec path entry `path` falls under, None for a hand-written path."""
+    return next((g for g in GENERATED if path == g.prefix or (g.prefix.endswith("/") and path.startswith(g.prefix))),
+                None)
+# end SEAM(TG8a)
+
+
 FUNCTIONS_DEFAULT = "spec/FUNCTIONS.md"
 
 
@@ -1677,6 +1705,7 @@ class _Ctx:
     index: Callable[[], Mapping[str, str]] | None
     functions: str = FUNCTIONS_DEFAULT  # the FUNCTIONS path at base: never a SPEC_DOC
     kinds: Mapping[str, Kind] = field(default_factory=lambda: BUILTIN)  # the kinds at base: their suffixes are the source suffixes
+    tags: Callable[[], bool] | None = None  # tags.check's verdict on the tree at head (TG4's, injected by the caller)
 
     def proof_free(self, path: str) -> bool:
         d = self.ws_new.crate_of(path) or self.ws_old.crate_of(path) or ""
@@ -1697,8 +1726,9 @@ def _allowed(c: _Ctx, kind: Diff, path: str) -> PathClass | None:
         return PathClass.ROW_SRC
     if kind is Diff.M and path in c.paths.tests and _own_test_fn(c, path):
         return PathClass.OWN_TEST_FN
-    if path.startswith(INDEX_PATHS[0]) or path == INDEX_PATHS[1]:
-        return PathClass.DERIVED_INDEX if c.index is not None and _index_ok(c) else None
+    gen = generated(path)
+    if gen is not None:
+        return _derived(c, gen.judge)
     if kind is Diff.M and path.endswith("_left.txt") and not path.startswith(TESTS) and not ws.in_dev_only(path) \
             and shrink_lowered(c.old.read(path), c.new.read(path)):
         return PathClass.SHRINK_LOWERED
@@ -1778,10 +1808,19 @@ def dir_reader_at(tree: Tree) -> Reader:
     return tree.read
 
 
+def _derived(c: _Ctx, judge: Regen) -> PathClass | None:
+    """A generated path's class: a BYTES path when every BYTES path equals the index writer's generation, a CHECK path
+    when the injected tags check passes; None (fail closed: never SPEC_DOC) when its judge fails or was not given."""
+    if judge is Regen.BYTES:
+        return PathClass.DERIVED_INDEX if c.index is not None and _index_ok(c) else None
+    return PathClass.DERIVED_TAGS if c.tags is not None and c.tags() else None
+
+
 def _index_ok(c: _Ctx) -> bool:
-    """Every index path at w equals the index writer's generation at w, byte for byte."""
+    """Every BYTES generated path at w equals the index writer's generation at w, byte for byte (CHECK paths, the tag
+    sidecars, are not byte-regenerable and are left to the tags check)."""
     want = c.index()
-    have = {f for f in c.new.files if f.startswith(INDEX_PATHS[0]) or f == INDEX_PATHS[1]}
+    have = {f for f in c.new.files if (g := generated(f)) is not None and g.judge is Regen.BYTES}
     return have == set(want) and all(c.new.read(f) == want[f] for f in have)
 
 
@@ -1809,16 +1848,18 @@ def _off_list(c: _Ctx, kind: Diff, path: str) -> PathClass:
 
 
 def judge_report(repo, base: str, head: str, paths: ProofPaths, named=frozenset(), plan: str = "",
-                 index: Callable[[], Mapping[str, str]] | None = None) -> JudgeReport:
+                 index: Callable[[], Mapping[str, str]] | None = None,
+                 tags: Callable[[], bool] | None = None) -> JudgeReport:
     """Every path base...head changes, classed, plus one INPUT entry per protected input whose value differs. `named`:
     the test files rows own at w; `index`: the index writer's generation at head ({path: text}), None to fail every
-    index path closed. AnchorsGitError, JudgeConfigError: nothing is judged on a guess."""
+    index path closed; `tags`: tags.check's verdict on head, None to fail every sidecar path closed.
+    AnchorsGitError, JudgeConfigError: nothing is judged on a guess."""
     mb = git_checked(repo, "merge-base", base, head).strip()
     old, new = Tree(repo, mb), Tree(repo, head)
     fpath = functions_at(repo, mb)
     c = _Ctx(old, new, workspace(old), workspace(new), paths,
              frozenset(planned_tests(repo, mb, fpath, plan)) | {test_file(i) for i in paths.ids},
-             frozenset(named), index, fpath, kinds(toml_at(repo, mb, "overhaul.toml")))
+             frozenset(named), index, fpath, kinds(toml_at(repo, mb, "overhaul.toml")), tags)
     entries = [JudgedPath(path, kind, _renamed(c, path, prev) if kind is Diff.R else
                           _allowed(c, kind, path) or _off_list(c, kind, path), old=prev)
                for kind, path, prev in _diff(repo, mb, head)]
