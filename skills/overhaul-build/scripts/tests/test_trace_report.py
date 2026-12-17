@@ -45,7 +45,7 @@ class Numbers(unittest.TestCase):
         rep = run("red_share")
         self.assertEqual([(s.step, s.red, s.runs) for s in rep.red], [("test", 1, 1), ("clippy", 2, 4), ("fmt", 0, 2)])
         self.assertEqual(rep.red[1].share, 0.5)
-        self.assertEqual(rep.red_share, 3 / 7)  # every step: the push red share overall
+        self.assertEqual((rep.pushes.red, rep.pushes.runs), (2, 3))  # per change (patch_id): R1 red once is red
 
     def test_verifier_round_median_and_p90(self):  # verified events with an end; p90 is the nearest rank
         rep = run("verifier_round")
@@ -74,6 +74,9 @@ class Numbers(unittest.TestCase):
     def test_true_refusals(self):  # code changed, never landed, another check passed, excused after the land, parked
         rep = run("true_refusal")
         self.assertEqual((rep.refusals, rep.false_refusals), (5, ()))
+
+    def test_a_rerun_on_another_tree_is_no_excuse(self):  # the same change rebased passed: the refusal stands
+        self.assertEqual(run("rerun_other_tree").false_refusals, ())
 
     def test_since_drops_older_events(self):
         self.assertEqual(run("proven_rate", since=at("11:00")).proven, ("R1",))
@@ -118,6 +121,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(out["held"][0], {"row": "H1", "status": "planned", "why": "inputs", "rule": "RULES.md 48",
                                           "inputs": ["tests/a.rs"], "at": at("10:30")})
         self.assertEqual((out["proven"], out["refusals"], out["false_refusals"]), (["H2"], 1, []))
+        self.assertEqual((out["proven_per_h"], out["red_share"]), (1 / out["hours"], None))  # derived once, here
 
     def test_an_unreadable_functions_is_exit_2_not_a_report(self):
         with tempfile.TemporaryDirectory() as d:
