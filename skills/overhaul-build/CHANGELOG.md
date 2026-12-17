@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## land.py --recheck settles a table written before the terms; drive runs it at start, 2026-12-17
+`land.py --recheck` (parallel-build PB18r) is the one writer's own mode: stack.mark with no ids over main's FUNCTIONS
+(term 1's stub markers read at main through index_api.tree_reader), under the lock, one commit `recheck: planned
+<ids>; held <ids>` through `advance`; the demotions go into state.json through apply_outcome (`RowSettled`). A settled
+table moves nothing. drive.py runs it at start, before load, whenever settle finds a demotion; nothing refuses while
+one is due (a held lock is said, never an error). The guard admits the commit: LandKind.RECHECK proves nothing.
+
 ## stack.mark, the one status writer, settles the table it writes, 2026-12-17
 stack.py gains the pure row-state rule (parallel-build PB18, first commit): `mark` writes status cells through
 fntable.set_cell, proving only the ids whose deps are proven or proven with them (a chain proves together), and

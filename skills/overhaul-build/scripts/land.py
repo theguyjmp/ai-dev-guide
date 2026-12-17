@@ -45,6 +45,11 @@ main untouched. Started under a drive that loaded other code (an install since i
 drivelock.NOT_NOW at once with a `NOT NOW:` line (codewatch.not_now); drive requeues the row, not charged. The failing command's full output stays in R/.overhaul/land.out. CARGO_TARGET_DIR is set to
 --target-dir (default R/.overhaul/target/land), reused by every land and never shared with a concurrent one.
 
+--recheck settles main's FUNCTIONS table (parallel-build-core section 2, PB18r): stack.mark with no ids, under the
+lock, through `advance`; the proven rows a term no longer admits are demoted in one commit `recheck: ...`, their
+held reasons into state.json. A settled table moves nothing. drive.py runs it at start whenever stack.settle finds a
+demotion; nothing refuses to run while one is due.
+
 --polish lands a polish fix branch fn/<ID> (no FUNCTIONS row, no red-before): steps 1, 3 and 4, then every proven row
 still passes and main fast-forwards to the merged commit. It logs polish_land_ok or polish_land_fail and writes no
 state.json entry.
@@ -298,11 +303,12 @@ def set_status(text, row, status):
 
 FID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 # a land.py subject; group 1 its fid, if any (periodic.culprit_fid reads it)
-LAND_MSG = re.compile(rf"^(?:(?:land|polish)\s+({FID})|reprove):")
+LAND_MSG = re.compile(rf"^(?:(?:land|polish)\s+({FID})|reprove|recheck):")
 LAND_SUBJECT = re.compile(
     rf"^(?:land (?P<lfid>{FID}): (?:(?P<proven>proven)|(?P<held>held \([^)]*\))|(?P<lmerge>(?:merge|stack) .+))"
     rf"|polish (?P<pfid>{FID}): (?:(?P<polish>regenerate INDEX)|(?P<pmerge>merge .+))"
-    rf"|reprove: proven (?P<rids>{FID}(?: {FID})*)(?: \(evidence [^)]+\))?)"
+    rf"|reprove: proven (?P<rids>{FID}(?: {FID})*)(?: \(evidence [^)]+\))?"
+    rf"|recheck: (?P<recheck>(?:planned|held) {FID}(?: {FID})*(?:; held {FID}(?: {FID})*)?))"
     rf"(?:; proven (?P<ids>{FID}(?: {FID})*))?$")
 
 
@@ -313,6 +319,7 @@ class LandKind(StrEnum):
     HELD = "held"  # land <fid>: held (<reason>)[; proven <ids>]
     POLISH = "polish"  # polish <fid>: regenerate INDEX[; proven <ids>]
     REPROVE = "reprove"  # reprove: proven <ids>[ (evidence <file>)]
+    RECHECK = "recheck"  # recheck: [planned <ids>][; ]held <ids>: settle's demotions, proving nothing
     MERGE = "merge"  # land <fid>: merge|stack ..., polish <fid>: merge ...
 
 
@@ -328,6 +335,8 @@ def land_subject(subject: str) -> LandSubject | None:
     m = LAND_SUBJECT.match(subject or "")
     if not m:
         return None
+    if m["recheck"]:  # a recheck proves nothing: one naming proven rows is no land subject
+        return None if m["ids"] else LandSubject(LandKind.RECHECK, None, frozenset())
     if m["lmerge"] or m["pmerge"]:
         return LandSubject(LandKind.MERGE, m["lfid"] or m["pfid"], frozenset())
     ids = frozenset((m["ids"] or "").split()) | frozenset((m["rids"] or "").split())
@@ -483,9 +492,23 @@ class RowLanding:
 
 
 @dataclass(frozen=True)
+class RowSettled:
+    """One row stack.settle demoted (--recheck): to `status` planned (term 1) or held (term 2), with settle's Hold.
+    apply_outcome records it like a landing's row."""
+    row: str
+    status: str  # PLANNED or HELD
+    hold: "stack.Hold"
+
+    @property
+    def state(self) -> RowState:
+        return RowState(PLANNED) if self.status == PLANNED else RowState(HELD, self.hold.why, self.hold.names)
+
+
+@dataclass(frozen=True)
 class LandOutcome:
     sha: str
-    rows: tuple[RowLanding, ...]  # the landing's own row (none for a polish or --reprove) and every held row
+    rows: tuple[RowLanding | RowSettled, ...]  # the landing's own row (none for a polish or --reprove) and every
+    # held row; a --recheck's: the rows settle demoted
     cells: int  # the proven cells of FUNCTIONS at `sha`: proven_history's count
 
 
@@ -1663,6 +1686,82 @@ def main_reprove(repo, a):
         release_lock(repo)
 
 
+# ---- --recheck: the writer's own mode, settling the table written before the terms (PB18r) -------------------------
+
+def settled_at(repo, rev) -> tuple[str, "stack.Marked"]:
+    """(the FUNCTIONS path, stack.mark with no ids over its text at `rev`): settle's demotions and the settled text,
+    term 1's facts the stub markers of the Rust files at `rev` (index_api.tree_reader: one git process, no
+    checkout). A settled table comes back byte-equal. LandFail on a table problem (fail closed)."""
+    import stack  # here, not at the top: stack imports land for the row states, so a top import is a cycle
+    try:
+        fpath = anchors.functions_at(repo, rev)
+        text = anchors.show_at(repo, rev, fpath)
+    except (anchors.AnchorsGitError, anchors.JudgeConfigError) as e:
+        raise LandFail(f"FUNCTIONS at {rev[:12]} unreadable: {e}") from e
+    if text is None:
+        raise LandFail(f"no {fpath} at {rev[:12]}")
+    files, read = index_api.tree_reader(repo, rev)
+    try:
+        owners = {r: row["files"] for r, row in parse_functions(text).items()}
+        stubs = rust_tests.keyed_rows(((f, read(f)) for f in files if f.endswith(".rs")), owners)
+        return fpath, stack.mark(text, (), PROVEN, stack.MarkSettings(
+            stubs={r: marker_names(ms) for r, ms in stubs.items()}))
+    except (fntable.FnTableError, stack.MarkError) as e:
+        raise LandFail(f"{fpath} at {rev[:12]}: {e}") from e
+
+
+def recheck_subject(rows: tuple[RowSettled, ...]) -> str:
+    """`recheck: planned <ids>; held <ids>` (either part alone when the other is empty)."""
+    parts = [(w, [r.row for r in rows if r.status == w]) for w in (PLANNED, HELD)]
+    return "recheck: " + "; ".join(f"{w} {' '.join(ids)}" for w, ids in parts if ids)
+
+
+def recheck(repo, main) -> LandOutcome:
+    """main's table settled (stack.mark with no ids): settle's demotions in one commit `recheck: ...` fast-forwarded
+    onto main, or main unchanged (no rows) when it is settled. Never refuses for a due demotion; the caller holds the
+    lock."""
+    main_sha = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
+    fpath, marked = settled_at(repo, main_sha)
+    rows = tuple(RowSettled(r, st, h) for st, demoted in ((PLANNED, marked.demoted.planned),
+                                                          (HELD, marked.demoted.held)) for r, h in demoted.items())
+    if not rows:
+        return LandOutcome(main_sha, (), sum(r["status"] == PROVEN for r in parse_functions(marked.text).values()))
+    wt = os.path.join(repo, ".overhaul", "wt", "land")
+    prepare_worktree(repo, wt)
+    git(wt, "checkout", "-q", "--detach", main_sha)
+    with open(os.path.join(wt, fpath), "w", encoding="utf-8", newline="") as f:
+        f.write(marked.text)
+    git(wt, "add", "--", fpath)
+    git(wt, "commit", "-q", "-m", recheck_subject(rows))
+    new = git(wt, "rev-parse", "HEAD").stdout.strip()
+    advance(repo, main, new, main_sha)
+    return LandOutcome(new, rows, proven_cells(wt, fpath))
+
+
+def main_recheck(repo, a) -> int:
+    """--recheck under the lock (released here): settle's demotions into state.json through apply_outcome, one log
+    line; exit 0 settled or demoted, 1 on a failure (main untouched)."""
+    start = time.monotonic()
+    try:
+        spath = state_path(repo)
+        try:
+            outcome = recheck(repo, a.main)
+            state = read_state(spath)
+        except (LandFail, OSError, ValueError) as e:
+            log_line(repo, "", "recheck_fail", str(e), start)
+            print(e)
+            return 1
+        if outcome.rows:
+            write_state(spath, apply_outcome(state, outcome))
+        detail = "; ".join(f"{r.row} {r.state.status} ({r.hold.why.value}: {', '.join(r.hold.names)})"
+                           for r in outcome.rows) or "settled"
+        log_line(repo, "", "recheck", detail, start)
+        print(detail)
+        return 0
+    finally:
+        release_lock(repo)
+
+
 def log_line(repo, fid, event, detail, start):
     with open(os.path.join(repo, ".overhaul", "log.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps({"t": now_iso(), "fn": fid, "event": event, "detail": detail,
@@ -1774,6 +1873,8 @@ def main(argv=None):
     ap.add_argument("--repo", required=True)
     ap.add_argument("--fn", default="", dest="fid")
     ap.add_argument("--reprove", action="store_true", help="prove held rows (or --fn's one row) on main by a run")
+    ap.add_argument("--recheck", action="store_true", help="settle main's table: demote the proven rows a term "
+                    "no longer admits (stack.mark with no ids), one commit")
     ap.add_argument("--evidence", default="", help="with --reprove --fn: the evidence file named in the subject")
     ap.add_argument("--main", default="main")
     ap.add_argument("--wait", type=float, default=30.0, help="seconds to wait for .overhaul/lock")
@@ -1787,8 +1888,8 @@ def main(argv=None):
                     "take the lock only to commit; if main moved meanwhile, re-merge and rerun only the tests the "
                     "newly landed footprints affect (drive.py runs up to [harness] land_parallel of these)")
     a = ap.parse_args(argv)
-    if not (a.fid or a.reprove):
-        ap.error("--fn is required (but for --reprove)")
+    if not (a.fid or a.reprove or a.recheck):
+        ap.error("--fn is required (but for --reprove or --recheck)")
     repo = os.path.abspath(a.repo)
     if why := codewatch.not_now(repo, [SCRIPTS_DIR]):  # an old drive must not land with new code
         print(why, flush=True)
@@ -1808,6 +1909,8 @@ def main(argv=None):
         return 1
     if a.reprove:
         return main_reprove(repo, a)
+    if a.recheck:
+        return main_recheck(repo, a)
     if a.polish:
         try:
             return main_polish(repo, a.fid, a.main, a.timeout)

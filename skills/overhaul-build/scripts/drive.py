@@ -1189,6 +1189,22 @@ class Driver(mainred.MainRed):
             self.record_proven()
         return bool(proven)
 
+    def recheck_step(self) -> None:
+        """At start, before load: land.py's --recheck when main's table is not settled (stack.settle, through
+        land.settled_at, finds a demotion), so drive reads a settled table and rebuilds a demoted row. Never a refusal:
+        a check that fails or a lock not got in LOCK_WAIT_S is said, and drive goes on."""
+        try:
+            _, marked = land_mod.settled_at(str(self.repo), git(self.repo, "rev-parse", self.main).strip())
+        except land_mod.LandFail as e:
+            self.say(f"recheck skipped: {e}")
+            return
+        if not marked.demoted:
+            return
+        if not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --recheck"):
+            self.say(f"recheck skipped: .overhaul/lock held ({land_mod.lock_holder(str(self.repo))})")
+            return
+        land_mod.main_recheck(str(self.repo), argparse.Namespace(main=self.main))  # releases the lock
+
     def busy(self) -> set[str]:
         """In flight: jobs, the land queue, lands, and functions waiting at landing on a main-flake fix."""
         waiting = {fid for fid, r in self.st["functions"].items()
@@ -4184,6 +4200,7 @@ def main(argv: list[str] | None = None) -> int:
         held = take_drive_lock(repo, admin)
         drv = Driver(repo, load_config(repo))
         install_guard(repo, drv.main)
+        drv.recheck_step()  # settle main's table before drive reads it (PB18r)
         drv.load()
         for fid in filter(None, (args.reset, args.mark_proven)):
             if fid not in drv.fns:
