@@ -8,9 +8,10 @@ import os
 import sys
 import tempfile
 import threading
-import tomllib
 import unittest
 from pathlib import Path
+
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import index_api  # noqa: E402
@@ -35,7 +36,7 @@ narrower = ["io.save"]
 label = "save"
 synonyms = ["persist"]
 """))
-PREFIX = 5000
+PREFIX = tagger.prefix_floor(tagger.system_prompt(VOCAB))  # the bar every call after the first must read
 MODEL = "haiku"
 
 
@@ -63,8 +64,8 @@ class Fake:
     @staticmethod
     def usage(n, read=None):
         if n == 1:
-            return Usage(input=900, output=300, cache_creation=PREFIX, cache_read=0)
-        return Usage(input=900, output=300, cache_creation=0, cache_read=PREFIX if read is None else read)
+            return Usage(input=900, output=300, cache_creation=PREFIX + 400, cache_read=0)  # the prefix and its batch
+        return Usage(input=900, output=300, cache_creation=0, cache_read=PREFIX + 60 if read is None else read)
 
     def send(self, request):
         with self.lock:
@@ -153,13 +154,26 @@ class CacheReads(unittest.TestCase):
         result = run([item(n) for n in range(100)], Fake(reply))
         self.assertEqual(order[0], (1, "end"))
         self.assertEqual(len(result.calls), 4)
-        self.assertEqual(result.calls[0].usage.cache_creation, PREFIX)
+        self.assertEqual(result.calls[0].usage.cache_creation, PREFIX + 400)
         self.assertEqual(len(result.records), 100)
 
     def test_a_first_call_with_nothing_cached_stops_the_run(self):
-        fake = Fake(lambda n, req: Reply(answer(ids_of(req)), Usage(1, 1, 0, 0)))
-        with self.assertRaisesRegex(tagger.CacheMiss, "cache miss on call 1"):
-            run([item(1)], fake)
+        for usage in (Usage(1, 1, 0, 0), Usage(1, 1, PREFIX - 1, 0)):
+            fake = Fake(lambda n, req, u=usage: Reply(answer(ids_of(req)), u))
+            with self.subTest(usage=usage), self.assertRaisesRegex(tagger.CacheMiss, "cache miss on call 1"):
+                run([item(1)], fake)
+
+    def test_a_call_1_that_read_its_own_batch_raises_no_later_bar(self):
+        # a rerun of the same batch reads prefix and batch on call 1; call 2's other batch reads the prefix only
+        def reply(n, req):
+            u = Usage(2, 300, 0, PREFIX * 3) if n == 1 else Fake.usage(n, read=PREFIX)
+            return Reply(answer(ids_of(req)), u)
+        self.assertEqual(len(run([item(n) for n in range(30)], Fake(reply)).calls), 2)
+
+    def test_the_bar_is_a_floor_on_the_prefix_tokens(self):
+        system = tagger.system_prompt(vocab.load())
+        self.assertEqual(tagger.prefix_floor(system), len(system.encode("utf-8")) // tagger.BYTES_PER_TOKEN_MAX)
+        self.assertGreater(tagger.prefix_floor(system), 2000)  # far over the CLI's own ~1,500 framing tokens
 
 
 class Outage(unittest.TestCase):
@@ -282,9 +296,9 @@ class LivePair(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             result = tagger.refresh(inputs, {}, tagger.CliTransport(Path(d)), vocab.load(repo),
                                     os.environ.get("TAGGER_MODEL", "haiku"))
-        first, second = result.calls[0].usage, result.calls[1].usage
         print("live", [(c.n, c.usage, c.ms) for c in result.calls])
-        self.assertGreaterEqual(second.cache_read, first.cache_creation + first.cache_read)
+        floor = tagger.prefix_floor(tagger.system_prompt(vocab.load(repo)))
+        self.assertGreaterEqual(result.calls[1].usage.cache_read, floor)
 
 
 if __name__ == "__main__":
