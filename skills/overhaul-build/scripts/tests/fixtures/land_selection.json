@@ -1,0 +1,338 @@
+{
+ "_red": [
+  "tests.test_land.LockTest.test_release_waits_out_a_reader_holding_the_lock_open"
+ ],
+ "tests.test_land.BatchedRegressionTest.test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.BatchedRegressionTest.test_landed_ok": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.BatchedRegressionTest.test_polish_lands_a_green_change_with_no_row_and_no_state_entry": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.BatchedRegressionTest.test_polish_that_breaks_a_proven_row_fails_and_leaves_main": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.BatchedRegressionTest.test_proven_rows_run_in_one_command_and_the_failure_maps_to_its_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_add.py::test_zero"
+  ]
+ },
+ "tests.test_land.BatchedRegressionTest.test_pytest_exit_5_is_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.BatchedRegressionTest.test_regression_of_proven_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.LandTest.test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.LandTest.test_landed_ok": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.LandTest.test_polish_lands_a_green_change_with_no_row_and_no_state_entry": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.LandTest.test_polish_that_breaks_a_proven_row_fails_and_leaves_main": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.LandTest.test_pytest_exit_5_is_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.LandTest.test_regression_of_proven_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_landed_ok": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_polish_lands_a_green_change_with_no_row_and_no_state_entry": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_polish_that_breaks_a_proven_row_fails_and_leaves_main": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_pytest_exit_5_is_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_regression_of_proven_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_stacked_land_commits_after_the_first_without_a_second_gate": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_mul.py::test_mul"
+  ]
+ },
+ "tests.test_land.StackedLandTest.test_stacked_land_regates_when_the_first_fails": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.TiersAndExtraTest.test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.TiersAndExtraTest.test_landed_ok": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.TiersAndExtraTest.test_polish_lands_a_green_change_with_no_row_and_no_state_entry": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.TiersAndExtraTest.test_polish_that_breaks_a_proven_row_fails_and_leaves_main": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.TiersAndExtraTest.test_pytest_exit_5_is_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.TiersAndExtraTest.test_regression_of_proven_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land.TiersAndExtraTest.test_scale_tier_test_of_a_touched_module_still_runs": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_gate.GateTest.test_a_clean_landing_proves_its_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_gate.GateTest.test_a_helper_beside_the_acceptance_lands_held_not_refused": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_gate.GateTest.test_a_polish_runs_the_held_rows_refusing_a_break_and_proving_a_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ],
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_gate.GateTest.test_advance_marks_its_own_update_of_main": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_gate.GateTest.test_an_input_change_lands_held_and_reprove_proves_it_by_a_run": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_gate.GateTest.test_reprove_never_proves_a_failing_row_and_runs_once_per_main_sha": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.HeavyRunnerTest.test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.HeavyRunnerTest.test_landed_ok": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.HeavyRunnerTest.test_polish_lands_a_green_change_with_no_row_and_no_state_entry": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.HeavyRunnerTest.test_polish_that_breaks_a_proven_row_fails_and_leaves_main": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.HeavyRunnerTest.test_pytest_exit_5_is_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.HeavyRunnerTest.test_regression_of_proven_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.LandTimeoutTest.test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.LandTimeoutTest.test_landed_ok": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.LandTimeoutTest.test_polish_lands_a_green_change_with_no_row_and_no_state_entry": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.LandTimeoutTest.test_polish_that_breaks_a_proven_row_fails_and_leaves_main": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.LandTimeoutTest.test_pytest_exit_5_is_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.LandTimeoutTest.test_regression_of_proven_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_a_landed_file_outside_every_module_means_every_row": {
+  "rows@regate": [
+   "F0",
+   "F1"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_a_regate_still_fails_a_newly_landed_row_the_merge_breaks": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_solo.py::test_solo"
+  ],
+  "nodes@regate": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_mul.py::test_mul"
+  ],
+  "rows@regate": [
+   "F1",
+   "F2"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_a_regression_names_the_exit_code_and_tail_of_the_failing_ids_run": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_base_moved_reruns_only_the_rows_the_new_landing_affects": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_solo.py::test_solo"
+  ],
+  "nodes@regate": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_mul.py::test_mul"
+  ],
+  "rows@regate": [
+   "F1",
+   "F2"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_landed_ok": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_polish_lands_a_green_change_with_no_row_and_no_state_entry": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_polish_that_breaks_a_proven_row_fails_and_leaves_main": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_pytest_exit_5_is_pass": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_regression_of_proven_row": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_land_throughput.ParallelLandTest.test_two_parallel_lands_from_the_cli_both_land": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_solo.py::test_solo"
+  ],
+  "nodes@regate": [
+   "tests/acceptance/test_add.py::test_add",
+   "tests/acceptance/test_mul.py::test_mul"
+  ],
+  "rows@regate": [
+   "F1",
+   "F2"
+  ]
+ },
+ "tests.test_stub_gate.StubGateLandTest.test_a_landing_that_would_prove_a_marked_held_row_is_refused": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_stub_gate.StubGateLandTest.test_a_marker_main_already_holds_for_a_proven_row_refuses_no_one": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_stub_gate.StubGateLandTest.test_a_polish_that_would_prove_a_marked_held_row_is_refused": {
+  "nodes@gate_merged": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ },
+ "tests.test_stub_gate.StubGateLandTest.test_a_shared_file_holding_the_next_rows_keyed_markers_proves_the_row_and_the_next_one_builds": {
+  "nodes@gate_branch": [
+   "tests/acceptance/test_add.py::test_add"
+  ]
+ }
+}
