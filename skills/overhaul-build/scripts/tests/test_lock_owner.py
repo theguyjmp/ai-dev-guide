@@ -4,8 +4,10 @@ procs.
 
   py -3 tests/test_lock_owner.py
 """
+import errno
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -27,6 +29,21 @@ OLD_READERS = {
     dl.Legacy.HARNESS: lambda t: (lambda pid, start: pid.isdigit() and dl.live(int(pid), start))(
         *(t.strip().partition(" ")[::2])),
 }
+
+
+def dead_pid() -> int:
+    """The pid of a process that has exited."""
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def probe_fails(gone: bool):
+    """The OS process probe fails: with "no such pid" (gone), or with any other error (no evidence either way)."""
+    if os.name == "nt":
+        return mock.patch.object(dl, "_open_nt", lambda pid, access: (None, dl.NO_SUCH_PID if gone else 31))
+    err = ProcessLookupError(errno.ESRCH, "no such pid") if gone else OSError(errno.EIO, "probe failed")
+    return mock.patch.object(dl.os, "kill", mock.Mock(side_effect=err))
 
 
 class LockOwner(unittest.TestCase):
@@ -101,6 +118,24 @@ class LockOwner(unittest.TestCase):
             with self.assertRaises(dl.Held):
                 dl.take(self.path, "t", wait=0.6)
         self.assertEqual(probe.call_count, 1)  # one probe per PROBE_SECS, not one per poll
+
+    def test_a_holder_is_gone_only_on_evidence(self):
+        """A lock is broken only on positive evidence its holder is gone: no such pid, or another start time (a reused
+        pid). A probe that fails any other way keeps it held, as fleet-train's pid_state None did."""
+        pid = dead_pid()
+        for text in (str(pid), f"{pid} 1", f"land.py pid {pid} since 2026-12-17T00:00:00\n"):
+            self.put(text)
+            with probe_fails(gone=False):
+                self.assertEqual(dl.proc_start(pid), "", "a failed probe is no evidence the pid is gone")
+                self.assertIsNotNone(dl.path_holder(self.path), text)
+                self.assertFalse(dl.breakable(self.path), text)
+                with self.assertRaises(dl.Held):
+                    dl.take(self.path, "t")
+            self.assertEqual(self.path.read_text(encoding="utf-8"), text, "the held lock is untouched")
+            with probe_fails(gone=True):
+                self.assertIsNone(dl.proc_start(pid))
+                self.assertEqual(dl.take(self.path, "t")["pid"], os.getpid())  # no such pid: taken at once
+            self.assertTrue(dl.drop(self.path))
 
     def test_a_lock_that_cannot_be_moved_waits_not_spins(self):
         self.put("", age=dl.UNWRITTEN_S + 5)

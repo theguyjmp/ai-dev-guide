@@ -56,19 +56,35 @@ class Held(Exception):
 
 # ---- the live process table ------------------------------------------------------------------------------------------
 
-def _start_nt(pid: int) -> str | None:
+ACCESS_DENIED = 5  # ERROR_ACCESS_DENIED: the pid runs under another user
+NO_SUCH_PID = 87  # ERROR_INVALID_PARAMETER: OpenProcess's answer for a pid no process has
+
+
+def _open_nt(pid: int, access: int) -> tuple[int | None, int]:
+    """OpenProcess(access, pid): (handle, 0), or (None, the Windows error) when it fails. The one OpenProcess call of
+    this module; tests fail the OS probe here."""
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.OpenProcess.restype = wintypes.HANDLE
     k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    h = k32.OpenProcess(access, False, pid)
+    return (h, 0) if h else (None, ctypes.get_last_error())
+
+
+def _start_nt(pid: int) -> str | None:
+    import ctypes
+    from ctypes import wintypes
+    h, err = _open_nt(pid, 0x1000)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
-        return "" if ctypes.get_last_error() == 5 else None  # access denied: it runs, start unknown
+        return None if err == NO_SUCH_PID else ""  # access denied (it runs) or a failed probe: start unknown
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     try:
         code = wintypes.DWORD()
-        if not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
-            return None
+        if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+            return ""  # a failed probe: no evidence it ended
+        if code.value != 259:  # STILL_ACTIVE
+            return None  # it has exited
         times = [wintypes.FILETIME() for _ in range(4)]
         if not k32.GetProcessTimes(h, *[ctypes.byref(t) for t in times]):
             return ""
@@ -78,7 +94,9 @@ def _start_nt(pid: int) -> str | None:
 
 
 def proc_start(pid: int) -> str | None:
-    """pid's start time as a string ('' when it runs but the start cannot be read), None when it is not running."""
+    """pid's start time as a string; None only on positive evidence it is not running (no such pid, or it has exited);
+    '' when it runs or may run but the start cannot be read (access denied, or the probe itself failed). A lock is
+    broken only on that evidence (live)."""
     if pid <= 0:
         return None
     if os.name == "nt":
@@ -87,7 +105,7 @@ def proc_start(pid: int) -> str | None:
         os.kill(pid, 0)
     except ProcessLookupError:
         return None
-    except PermissionError:
+    except OSError:  # PermissionError (another user's process) or a failed probe: it may run
         pass
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -255,18 +273,16 @@ def _terminate_nt(pid: int, start: str) -> bool:
     was killed. Access denied: taskkill, as before."""
     import ctypes
     from ctypes import wintypes
+    h, err = _open_nt(pid, 0x1 | 0x1000 | 0x100000)  # TERMINATE, QUERY_LIMITED_INFORMATION, SYNCHRONIZE
+    if not h:
+        if err != ACCESS_DENIED:
+            return False  # gone, or it cannot be opened: not killed
+        return subprocess.run(["taskkill", "/PID", str(pid), "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, check=False).returncode == 0
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.OpenProcess.restype = wintypes.HANDLE
-    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
-    h = k32.OpenProcess(0x1 | 0x1000 | 0x100000, False, pid)  # TERMINATE, QUERY_LIMITED_INFORMATION, SYNCHRONIZE
-    if not h:
-        if ctypes.get_last_error() != 5:
-            return False  # gone
-        return subprocess.run(["taskkill", "/PID", str(pid), "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, check=False).returncode == 0
     try:
         if proc_start(pid) != start or not k32.TerminateProcess(h, 1):  # the handle pins pid: no reuse past here
             return False
