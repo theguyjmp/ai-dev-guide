@@ -45,8 +45,7 @@ HOST_LINE = "HOST_JOB = None  # the job, in the program host_program sends to th
 OFFLINE = 75  # EX_TEMPFAIL: the host could not be used; not the function's attempt
 SSH_DROP = 255  # ssh's own exit code for a connection it could not make or lost
 OFFLINE_MIN = 10
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
-       "-o", "ServerAliveCountMax=4"]
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]
 KILL_TIMEOUT_S = 60
 AUTH_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 # A builder that could not run on the host's account: no login, an expired token, a spent usage limit.
@@ -157,8 +156,7 @@ def lint_hook(wt, script, guard=""):
     """The hooks drive.py gives a builder worktree (local or on the host): the PostToolUse lint hook (lint_hook.py)
     and, when guard names write_guard.py, the PreToolUse write limits hook. Kept out of git through info/exclude;
     skipped when the project tracks its own settings.json. A stale write-limits.json is removed (set_limits)."""
-    if not Path(script).is_file() or hgit("-C", wt, "ls-files", "--error-unmatch",
-                                          ".claude/settings.json").returncode == 0:
+    if not Path(script).is_file() or hgit("-C", wt, "ls-files", "--error-unmatch", ".claude/settings.json").returncode == 0:
         return
     python = Path(sys.executable).as_posix()
     hooks = {"PostToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [
@@ -628,10 +626,12 @@ def build_on_host(job, loc):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["serve"]:
+        return __import__("ref_transport").main(argv[1:], NO_ACCOUNT)
     if len(argv) == 2 and argv[0] == "build":
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         return run_build(argv[1])
-    print("usage: remote.py build <job.json>   (drive.py runs it)", file=sys.stderr)
+    print("usage: remote.py build <job.json>   (drive.py runs it) | serve [--once] (a cloud session)", file=sys.stderr)
     return 2
 
 

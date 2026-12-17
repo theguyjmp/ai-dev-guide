@@ -5,9 +5,8 @@
   py -3 cloud.py status         # assigned / claimed / pushed / landed
   py -3 cloud.py fixes          # fix lane (state/fix-tasks.txt): claimable now, claimed, queued
 
-Refs on origin: harness-cloud (assign/<row>.json), cloud/claim-<row>, cloud/<row>, cloud/release-<row> (REASON file),
-cloud/prev-<row>, cloud/stack-<row>, cloud-base (the base every session starts from). Task lanes: cloud/<kind>-claim-,
-cloud/wip-<kind>-, <kind>/cloud-<task>. Run `collect` every 5 minutes. Env: HARNESS_CLOUD_KIT (default tools/cloud),
+The refs travel through the engine's ref_transport (T); this file keeps the frontier, claims, queue and state. Also
+cloud/prev-<row>, cloud/stack-<row>, cloud-base (every session's base). Run `collect` every 5 minutes. Env: HARNESS_CLOUD_KIT (default tools/cloud),
 HARNESS_CLOUD_TARGET (rows kept assigned, 40), HARNESS_CLOUD_TTL (silent claim seconds, 7200), harness.py's HARNESS_*.
 """
 from __future__ import annotations
@@ -26,6 +25,7 @@ if os.name == "nt":  # run by pythonw from Task Scheduler: no console window per
 from pathlib import Path
 
 import harness as h
+import ref_transport
 
 CW = h.WT / "harness-cloud"  # worktree of branch harness-cloud
 BR = "harness-cloud"
@@ -54,38 +54,17 @@ def for_session(cmds: str) -> str:
     return cmds.replace(h.RULES_CHECK, SESSION_RULES_CHECK).replace(f"py -3 {h.QS}/", f"python3 {QA_DIR}/")
 
 
-def heads() -> dict:
-    """origin's cloud/* branches: {name under cloud/: sha}."""
-    out = h.git("ls-remote", "origin", "refs/heads/cloud/*").stdout
-    return {ref.split("refs/heads/cloud/", 1)[1]: sha for sha, ref in (l.split("\t") for l in out.splitlines() if "\t" in l)}
-
-
-def fetch_cloud():
-    h.git("fetch", "-q", "--prune", "origin", "+refs/heads/cloud/*:refs/remotes/origin/cloud/*", check=False)
-
-
-def delete_refs(names):
-    if names:
-        h.git("push", "-q", "origin", "--delete", *[f"refs/heads/cloud/{n}" for n in names], check=False)
+T = ref_transport.RefTransport(
+    h.REPO, CW, git=lambda *a, cwd, check=True, input=None: h.sh(["git", *a], cwd=cwd, check=check, stdin=input),
+    lane=BR, jobs="assign", prefix="cloud/", job_re=h.ROW_RE)
+heads, fetch_cloud, delete_refs, publish, drop_ref = T.heads, T.fetch, T.delete, T.publish, T.drop
 
 
 def sync_wt():
-    """Bring the harness-cloud worktree to origin's branch (or start it as an orphan: it carries no repo files)."""
-    have = h.git("ls-remote", "origin", f"refs/heads/{BR}").stdout.strip()
-    if have:
-        h.git("fetch", "-q", "origin", f"+refs/heads/{BR}:refs/remotes/origin/{BR}")
-    if not (CW / ".git").exists():
-        if have:
-            h.git("worktree", "add", "-q", "-f", "-B", BR, str(CW), f"origin/{BR}")
-        else:
-            h.git("worktree", "add", "-q", "--orphan", "-B", BR, str(CW))
-            (CW / "README.md").write_text("Cloud builder assignments (fleet-train cloud.py). One file per row in "
-                                          "assign/, the land train's quality scripts in qa/. A session claims a row by "
-                                          f"pushing cloud/claim-<row>; see {KIT}/BUILDER.md (also in kit/ here).\n",
-                                          encoding="utf-8")
-    elif have:
-        h.git("reset", "-q", "--hard", f"origin/{BR}", cwd=CW)
-    (CW / "assign").mkdir(exist_ok=True)
+    """T.sync_lane, then the train's qa/ and kit/."""
+    T.sync_lane("Cloud builder assignments (fleet-train cloud.py). One file per row in assign/, the land train's quality "
+                f"scripts in qa/. A session claims a row by pushing cloud/claim-<row>; see {KIT}/BUILDER.md (also in kit/ "
+                "here).\n")
     (CW / "qa").mkdir(exist_ok=True)
     qa = qa_files()
     for f in (CW / "qa").iterdir():
@@ -98,31 +77,24 @@ def sync_wt():
         (CW / "kit" / Path(f).name).write_bytes(h.git("show", f"main:{f}").stdout.encode())  # while origin/main lags
 
 
-def publish(msg):
-    h.git("add", "-A", ".", cwd=CW)
-    if h.git("status", "--porcelain", cwd=CW).stdout.strip():
-        h.git("commit", "-qm", msg, cwd=CW)
-        h.git("push", "-q", "origin", f"HEAD:refs/heads/{BR}", cwd=CW)
-
-
 def write_assignment(slot, info, hd):
     """assign/<row>.json: the claim fields, where to branch, push and salvage from, and deps to merge first."""
     row = info["row"]
     stack = []
     for q in h.load("queue.json", []):
         if q["row"] in info["deps"]:
-            h.git("push", "-q", "-f", "origin", f"{q['sha']}:refs/heads/cloud/stack-{q['row']}", check=False)
+            T.push(q["sha"], f"stack-{q['row']}")
             stack.append(f"origin/cloud/stack-{q['row']}")
     prev = info.get("previous_branch")
-    if prev:  # local-only branch: publish it so the session can merge it
-        h.git("push", "-q", "-f", "origin", f"{prev['branch']}:refs/heads/cloud/prev-{row}", check=False)
+    if prev:  # local-only: publish it for the session
+        T.push(prev["branch"], f"prev-{row}")
         prev = {**prev, "branch": f"origin/cloud/prev-{row}"}
     elif f"prev-{row}" in hd:  # work in progress a released cloud session saved
         prev = {"branch": f"origin/cloud/prev-{row}"}
     a = {**info, "slot": slot, "branch": f"cloud/{row}", "base": f"origin/{BASE}", "previous_branch": prev, "stack": stack,
          "must_also_before_commit": for_session(info["must_also_before_commit"]),
          "assigned": h.iso(), "brief": f"{KIT}/BUILDER.md"}
-    (CW / "assign" / f"{row}.json").write_text(json.dumps(a, indent=1), encoding="utf-8")
+    T.write_job(row, a)
 
 
 def cloud_claims() -> dict:
@@ -215,7 +187,7 @@ def send_rebase(row, sha, st) -> bool:
             r["rebase_skip"] = sha
             h.event("rebase_skip_lane_owned", row=row, sha=sha[:12])
         return False
-    if h.git("push", "-q", "-f", "origin", f"{sha}:refs/heads/cloud/rebase-{row}", check=False).returncode != 0:
+    if not T.push(sha, f"rebase-{row}"):
         return False
     st["rows"].setdefault(row, {})["rebase_sent"] = sha
     return True
@@ -287,16 +259,15 @@ def collect():
         gone, done, readd = [], [], []  # refs to delete, assignment files to drop, (slot, row) offered again
 
         for name, sha in hd.items():
-            if name.startswith("claim-"):
-                row = name[6:]
+            kind, row = T.parse(name)
+            if kind is ref_transport.RefKind.CLAIM:
                 if row in owned:
                     st["rows"].setdefault(row, {}).setdefault("claim_seen", h.now())
                 else:
                     gone.append(name)  # stale claim of a row no cloud slot holds
-            elif name.startswith("release-"):
-                row = name[8:]
+            elif kind is ref_transport.RefKind.RELEASE:
                 if row in owned:
-                    why = h.git("show", f"{sha}:REASON", check=False).stdout.strip() or "no REASON file"
+                    why = T.reason(sha)
                     release(owned[row][0], row, f"cloud: {why}")
                     st["rows"].setdefault(row, {})["released"] = h.iso()
                     done.append(row)
@@ -305,8 +276,7 @@ def collect():
                 row = name[8:]
                 take_rebased(row, sha, st)
                 gone += [name, f"rebase-{row}", f"rebase-claim-{row}"]
-            elif h.ROW_RE.match(name):
-                row = name
+            elif kind is ref_transport.RefKind.RESULT:
                 if st["rows"].get(row, {}).get("queued_sha") == sha:
                     continue
                 if row not in owned:
@@ -335,11 +305,11 @@ def collect():
                 done.append(row)
                 gone += [row, f"claim-{row}", f"prev-{row}"]
 
-        # sessions that claimed a row and pushed nothing for CLOUD_TTL: release, free the claim ref, offer the row again
+        # silent claims: release, free the claim ref, offer the row again
         owned = cloud_claims()
         for row, (slot, c) in owned.items():
             seen = st["rows"].get(row, {}).get("claim_seen")
-            if seen and h.now() - seen > CLOUD_TTL and row not in hd:
+            if ref_transport.silent(seen, h.now(), CLOUD_TTL) and row not in hd:
                 release(slot, row, f"cloud timeout: a session claimed the row and pushed nothing for {CLOUD_TTL // 60} min")
                 gone.append(f"claim-{row}")
                 st["rows"][row].pop("claim_seen", None)
@@ -353,11 +323,11 @@ def collect():
             for slot, info in infos:
                 write_assignment(slot, info, hd)
 
-        # an assignment whose cloud claim is gone (released, queued, or dropped by hand) is withdrawn
+        # withdraw an assignment whose cloud claim is gone
         owned = cloud_claims()
-        for p in (CW / "assign").glob("*.json"):
-            if p.stem in done or p.stem not in owned:
-                p.unlink()
+        for job in T.job_ids():
+            if job in done or job not in owned:
+                T.drop_job(job)
         queued = {q["row"] for q in h.load("queue.json", [])}
         gone += [n for n in hd if n.startswith("rebase-") and rebase_row(n) not in queued]
         drop_lane_owned_rebases(hd, st, gone)
@@ -376,9 +346,8 @@ def collect():
 
 
 # ------------------------------------------------------------------ cloud task lanes (kit FIXER.md)
-# A lane hands sessions tasks through harness-cloud: <kind>-tasks.txt (claimable, one id per line), <kind>-check.sh (the
-# train's checks; stamps a passing tree), <kind>-rejects/<task>.md (why a branch came back) and <kind>-tasks/<task>.md
-# (the task's text). A session claims ONE task with the kit's claim_task.sh (unique commit on the new ref
+# A lane publishes <kind>-tasks.txt, <kind>-check.sh (stamps a passing tree), <kind>-rejects/<task>.md and
+# <kind>-tasks/<task>.md on harness-cloud. A session claims ONE task with the kit's claim_task.sh (unique commit on the new ref
 # cloud/<kind>-claim-<task>), saves WIP on cloud/wip-<kind>-<task> and pushes <kind>/cloud-<task>. collect queues a pushed
 # branch whose tip carries the lane's stamp of its own tree as CLEAN-<kind>-<task>; an unstamped, rejected or unlisted
 # branch goes back to cloud/wip-<kind>-<task> with its reason. A task is claimable while open, unclaimed and not queued.
@@ -431,10 +400,7 @@ LANES = (FIX,)
 
 def lane_heads(lane: Lane) -> dict:
     """origin's <kind>/cloud-<task> branches: {task: sha}."""
-    out = h.git("ls-remote", "origin", f"refs/heads/{lane.branch}*").stdout
-    refs = (l.split("\t") for l in out.splitlines() if "\t" in l)
-    tasks = ((ref.rsplit(lane.branch, 1)[1], sha) for sha, ref in refs)
-    return {t: sha for t, sha in tasks if lane.task_re.fullmatch(t)}
+    return {t: sha for t, sha in T.listing(lane.branch).items() if lane.task_re.fullmatch(t)}
 
 
 def stamped(sha: str, stamp: str) -> bool:
@@ -450,14 +416,9 @@ def commit_time(sha: str) -> int | None:
     return int(out) if out.isdigit() else None
 
 
-def drop_ref(ref: str, sha: str) -> None:
-    """Delete origin's ref only while it still holds sha (a session may have claimed the task again since)."""
-    h.git("push", "-q", "origin", f"--force-with-lease={ref}:{sha}", f":{ref}", check=False)
-
-
 def salvage(lane: Lane, task: str, sha: str, why: str) -> bool:
     """Hand a branch back to the lane: sha becomes cloud/wip-<kind>-<task>, the reason <kind>-rejects/<task>.md."""
-    if h.git("push", "-q", "-f", "origin", f"{sha}:refs/heads/cloud/{lane.wip}{task}", check=False).returncode:
+    if not T.push(sha, f"{lane.wip}{task}"):
         return False
     (CW / f"{lane.kind}-rejects").mkdir(parents=True, exist_ok=True)
     (CW / f"{lane.kind}-rejects" / f"{task}.md").write_text(
