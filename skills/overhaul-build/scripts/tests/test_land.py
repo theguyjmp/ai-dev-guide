@@ -328,6 +328,8 @@ for node in args:
     try:
         runpy.run_path(path)[name]()
         passed += 1
+        if "-rA" in sys.argv:  # pytest's -rA summary names each passed test too
+            print(f"PASSED {node}")
     except Exception as e:
         failed += 1
         print(f"FAILED {node} - {e!r}")
@@ -467,9 +469,9 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 """
 
 
-class BatchResultsTest(unittest.TestCase):
+class RunIdsTest(unittest.TestCase):
+    """run_ids, the one runner of test ids, with a runner answering each call from canned (exit code, output)."""
     def results(self, template, nodes, outputs):
-        """batch_results with a runner that answers each call from `outputs` (exit code, output) in turn."""
         seen = []
 
         def runner(cmd):
@@ -477,33 +479,44 @@ class BatchResultsTest(unittest.TestCase):
             code, out = outputs[min(len(seen), len(outputs)) - 1]
             return code, out.strip().splitlines()[-1] if out.strip() else "", out
         with tempfile.TemporaryDirectory() as wt:  # a tree holding none of the nodes' files: nothing is gated
-            return land.batch_results(template, nodes, runner, wt), seen
+            res = land.run_ids(template, nodes, wt, os.devnull, 5, runner=runner)
+        return {n: (r.outcome.value, r.why.value if r.why else None) for n, r in res.items()}, seen
 
     def test_libtest_failure_maps_to_its_node_in_one_run(self):
         nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b", "tests/store.rs::store::c"]
         res, seen = self.results("cargo test -q --test {stem} -- --exact {test}", nodes, [(101, LIBTEST_OUT)])
-        self.assertEqual(seen, ["cargo test -q --test store -- --exact store::a store::b store::c"])
-        self.assertEqual({n: r[0] for n, r in res.items()}, {nodes[0]: 0, nodes[1]: 101, nodes[2]: 0})
+        self.assertEqual(seen, ["cargo test -q --test store -- --format pretty --exact store::a store::b store::c"])
+        self.assertEqual(res, {nodes[0]: ("pass", None), nodes[1]: ("fail", None), nodes[2]: ("pass", None)})
 
     def test_pytest_failure_maps_to_its_node_in_one_run(self):
         nodes = ["tests/acceptance/test_a.py::test_x", "tests/acceptance/test_a.py::test_y"]
-        out = "FAILED tests/acceptance/test_a.py::test_y - assert 0\n1 failed, 1 passed in 0.12s\n"
+        out = ("PASSED tests/acceptance/test_a.py::test_x\nFAILED tests/acceptance/test_a.py::test_y - assert 0\n"
+               "1 failed, 1 passed in 0.12s\n")
         res, seen = self.results("py -3 -m pytest -q {node}", nodes, [(1, out)])
         self.assertEqual(len(seen), 1)
-        self.assertEqual({n: r[0] for n, r in res.items()}, {nodes[0]: 0, nodes[1]: 1})
+        self.assertEqual(res, {nodes[0]: ("pass", None), nodes[1]: ("fail", None)})
 
-    def test_a_batch_with_no_summary_reruns_each_node_alone(self):
+    def test_a_batch_that_crashes_fails_every_node_without_a_rerun(self):
         nodes = ["tests/store.rs::a", "tests/store.rs::b"]
         res, seen = self.results("cargo test -q --test {stem} -- --exact {test}", nodes,
-                                 [(101, "error[E0425]: cannot find value `x`"), (0, "ok"), (101, "boom")])
-        self.assertEqual(len(seen), 3)
-        self.assertEqual({n: (r[0], r[2]) for n, r in res.items()}, {nodes[0]: (0, True), nodes[1]: (101, True)})
+                                 [(101, "error[E0425]: cannot find value `x`")])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(res, {nodes[0]: ("fail", None), nodes[1]: ("fail", None)})
 
-    def test_a_green_batch_passes_every_node(self):
-        nodes = ["tests/a.py::test_x", "tests/a.py::test_y", "tests/b.py::test_z"]
-        res, seen = self.results("py -3 -m pytest -q {file} -k {test}", nodes, [(0, "3 passed in 0.1s")])
-        self.assertEqual(len(seen), 2)  # one command per test file (-k joins the names)
-        self.assertTrue(all(r[0] == 0 for r in res.values()))
+    def test_a_green_batch_passes_only_the_nodes_it_reports(self):  # plan :493, the exit-0 pass goes
+        nodes = ["tests/a.py::test_x", "tests/a.py::test_y"]
+        res, seen = self.results("py -3 -m pytest -q {file} -k {test}", nodes,
+                                 [(0, "PASSED tests/a.py::test_x\n2 passed in 0.1s"), (0, "1 passed in 0.1s")])
+        self.assertEqual(len(seen), 2)  # test_y, unreported in the batch, reruns alone once
+        self.assertEqual(res, {nodes[0]: ("pass", None), nodes[1]: ("none", "absent")})
+
+    def test_a_failed_batch_does_not_pass_the_nodes_it_does_not_name(self):  # plan :493
+        nodes = ["tests/store.rs::store::a", "tests/store.rs::store::b", "tests/store.rs::store::z"]
+        res, seen = self.results("cargo test -q --test {stem} -- --exact {test}", nodes,
+                                 [(101, LIBTEST_OUT), (0, "running 0 tests\n\ntest result: ok. 0 passed")])
+        self.assertEqual(len(seen), 2)  # z, absent from the batch's report, reruns alone once
+        self.assertEqual(res[nodes[2]], ("none", "absent"))
+        self.assertEqual(res[nodes[0]], ("pass", None))
 
 
 class FunctionsTableTest(unittest.TestCase):

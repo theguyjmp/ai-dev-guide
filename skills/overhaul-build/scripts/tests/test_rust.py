@@ -241,16 +241,15 @@ class RustPathsTest(unittest.TestCase):
         self.assertEqual(land.gated(wt, [f"{rel}::{off}", f"{rel}::{on}", f"{rel}::every", rel, "tests/x.py::t"]),
                          {f"{rel}::{off}": [cfg], rel: [cfg]})
         ran = []
-        for call in (lambda: land.batch_results(COMMANDS["acceptance"], [f"{rel}::every", f"{rel}::{off}"],
-                                                lambda c: ran.append(c), wt),
-                     lambda: land.run_node(COMMANDS["acceptance"], f"{rel}::{off}", wt, os.devnull, 5),
-                     lambda: land.red_nodes(COMMANDS["acceptance"], [f"{rel}::{off}"], wt, os.devnull, 5)):
+        for call in (lambda: land.run_ids(COMMANDS["acceptance"], [f"{rel}::every", f"{rel}::{off}"], wt, os.devnull,
+                                          5, runner=lambda c: ran.append(c)),
+                     lambda: land.run_ids(COMMANDS["acceptance"], [f"{rel}::{off}"], wt, os.devnull, 5)):
             with self.assertRaises(land.NoVerdict) as e:
                 call()
             self.assertIn(f"{rel}::{off} compiles only under cfg({cfg})", str(e.exception))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):  # a sweep of other rows' tests names it and leaves it out
-            self.assertEqual(land.red_nodes(COMMANDS["acceptance"], [f"{rel}::{off}"], wt, os.devnull, 5, sweep=True), [])
+            self.assertEqual(land.run_ids(COMMANDS["acceptance"], [f"{rel}::{off}"], wt, os.devnull, 5, sweep=True), {})
         self.assertIn(f"{rel}::{off} compiles only under cfg({cfg}); left out of this sweep", out.getvalue())
         self.assertEqual(ran, [])
         (Path(wt) / rel).write_text("#[cfg(not(unix))]\n#[test]\nfn t() {}\n", encoding="utf-8")
@@ -270,7 +269,7 @@ class RustPathsTest(unittest.TestCase):
         for first in (out, "test result: FAILED. 0 passed; 1 failed"):  # the batch, or a node's rerun alone
             runs = iter([(101, "x", first), (101, "x", out)])
             with self.subTest(first=first[:12]), self.assertRaises(land.MissingTarget) as e:
-                land.batch_results(COMMANDS["acceptance"], nodes, lambda cmd: next(runs), os.devnull)
+                land.run_ids(COMMANDS["acceptance"], nodes, os.devnull, os.devnull, 5, runner=lambda cmd: next(runs))
             self.assertIn("cargo has no test target `sum`", str(e.exception))
         self.assertEqual(land.missing_target("c", "error: could not compile `shop`"), "")
 

@@ -12,6 +12,7 @@ from unittest import mock
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import anchors  # noqa: E402
 import drive  # noqa: E402
 import land  # noqa: E402
 import priority  # noqa: E402
@@ -70,7 +71,7 @@ class PriorityFlagsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(land.subprocess, "Popen", FakePopen):
             out = os.path.join(d, "land.out")
             land.run("gate", d, out, 5)
-            land.red_nodes("t {node}", ["tests/acceptance/a.py::t"], d, out, 5)
+            land.run_ids("t {node}", ["tests/acceptance/a.py::t"], d, out, 5)
         self.assertEqual(FakePopen.calls, [NORMAL, ABOVE])
 
 
@@ -80,21 +81,27 @@ class TierRecoveredTest(unittest.TestCase):
     BENCH = "tests/acceptance/s02_bench.rs::test_s02_stats_and_bench_record"
     OTHER = "tests/acceptance/s03_io.rs::test_io"
 
+    FAIL = anchors.IdResult(anchors.IdOutcome.FAIL)
+    LITE = "py pytest_lite.py {file} {test}"  # a runner its reporter (tests/lite_reporter.py) reads by id
+
     def recover(self, bad, results):
         calls = []
 
         def fake_run(cmd, cwd, out_path, timeout, level=priority.NORMAL, label=""):
             calls.append((cmd, level))
-            return results.pop(0), "tail"
+            code = results.pop(0)
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(f"{'PASS' if code == 0 else 'FAIL'} {label}\n1 ran, {int(code != 0)} failed\n")
+            return code, "tail"
         with tempfile.TemporaryDirectory() as d, mock.patch.object(land, "run", fake_run), \
                 mock.patch("builtins.print"):
             out = os.path.join(d, "land.out")
-            kept = land.tier_recovered(bad, "t {node}", self.TIERS, {self.BENCH: "S02"}, d, out, 5)
+            kept = land.tier_recovered(bad, self.LITE, self.TIERS, {self.BENCH: "S02"}, d, out, 5)
             text = Path(out).read_text(encoding="utf-8") if os.path.exists(out) else ""
         return kept, calls, text
 
     def test_flaky_tier_test_recovers_on_second_rerun(self):
-        kept, calls, text = self.recover([(self.BENCH, 101, "panicked")], [1, 0])
+        kept, calls, text = self.recover([(self.BENCH, self.FAIL)], [1, 0])
         self.assertEqual(kept, [])
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(lv == priority.ABOVE_NORMAL for _, lv in calls))
@@ -102,20 +109,20 @@ class TierRecoveredTest(unittest.TestCase):
         self.assertIn("rerun 2/2", text)
 
     def test_tier_test_red_every_time_still_counts(self):
-        kept, calls, text = self.recover([(self.BENCH, 101, "panicked")], [1, 3])
-        self.assertEqual(kept, [(self.BENCH, 3, "tail")])
+        kept, calls, text = self.recover([(self.BENCH, self.FAIL)], [1, 3])
+        self.assertEqual(kept, [(self.BENCH, self.FAIL)])
         self.assertEqual(len(calls), land.TIER_RERUNS)
         self.assertEqual(text, "")
 
     def test_non_tier_test_keeps_todays_rule(self):
-        kept, calls, _ = self.recover([(self.OTHER, 1, "x"), (self.BENCH, 1, "y")], [0])
-        self.assertEqual(kept, [(self.OTHER, 1, "x")])
+        kept, calls, _ = self.recover([(self.OTHER, self.FAIL), (self.BENCH, self.FAIL)], [0])
+        self.assertEqual(kept, [(self.OTHER, self.FAIL)])
         self.assertEqual(len(calls), 1)  # only the tier test reran
 
     def test_no_tiers_no_reruns(self):
         with mock.patch.object(land, "run", side_effect=AssertionError("no rerun")):
-            self.assertEqual(land.tier_recovered([(self.BENCH, 1, "y")], "t {node}", (), {}, ".", "o", 5),
-                             [(self.BENCH, 1, "y")])
+            self.assertEqual(land.tier_recovered([(self.BENCH, self.FAIL)], self.LITE, (), {}, ".", "o", 5),
+                             [(self.BENCH, self.FAIL)])
 
 
 FLAKY = '''import pathlib, subprocess, sys

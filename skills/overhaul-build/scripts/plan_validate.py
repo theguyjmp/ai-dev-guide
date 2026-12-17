@@ -1583,22 +1583,26 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
                     problems.append(f"{paths['functions']}:{r['line']} {r['rid']}: its acceptance {item}: "
                                     f"{drive.land_mod.no_verdict({node: off[node]})}")
             tests = [t for t in tests if t[2] not in off]
-            res = drive.land_mod.batch_results(acc, [node for _, _, node in tests], runner, repo)
+            res = drive.land_mod.run_ids(acc, [node for _, _, node in tests], repo, os.devnull, timeout, runner=runner)
         except drive.land_mod.LandFail as e:  # an error: never the required red, never a pass
             problems.append(f"overhaul.toml: [commands].acceptance: {e}")
             tests, res = [], {}
         proven = [node for r, _, node in tests if r["st"] == "proven"]
-        for node in settle_flaky(acc, proven, res, runner):
+        flaky, ran = settle_flaky(acc, proven, res, runner, repo)
+        for node in flaky:
             r, item = next((r, item) for r, item, n in tests if n == node)
             if notes is not None:
                 notes.append(f"{paths['functions']}:{r['line']} {r['rid']}: flaky under load: its acceptance {item} "
                              "failed in the batch and passed alone")
-        for r, item, node in tests:
-            code, tail, _ = res[node]
+        for r, item, node in tests:  # by id (run_ids): anything but PASS is not proven, only PASS already passes
+            got = res[node]
             where = f"{paths['functions']}:{r['line']} {r['rid']}"
-            if r["st"] == "proven" and code:
-                problems.append(f"{where}: proven, but its acceptance {item} FAILS (exit {code})" + (f": {tail}" if tail else ""))
-            elif r["st"] != "proven" and r["st"] in STATUSES and not code:
+            if r["st"] == "proven" and got.outcome is not anchors.IdOutcome.PASS:
+                code, tail = ran.get(node, ("?", ""))
+                why = f" with no verdict ({got.why})" if got.outcome is anchors.IdOutcome.NONE else ""
+                problems.append(f"{where}: proven, but its acceptance {item} FAILS (exit {code}){why}"
+                                + (f": {tail}" if tail else ""))
+            elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.PASS:
                 problems.append(f"{where}: {r['st']}, but its acceptance {item} already PASSES (it must be red before the build)")
     prop = cmds.get("property") if isinstance(cmds.get("property"), str) else ""
     if run and prop:
@@ -1627,22 +1631,24 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
     return problems, len(rows)
 
 
-def settle_flaky(template, proven, res, runner):
-    """A proven acceptance that failed reruns ONCE alone, one after another, before it counts: timing tests failed
-    only under load on 2026-11-09 (three planners and a build at once). A pass alone updates res and the node is
-    returned as flaky under load; a second failure stands as the PLAN FAIL."""
-    flaky = []
+def settle_flaky(template, proven, res, runner, repo):
+    """A proven acceptance that did not pass reruns ONCE alone (run_ids), one after another, before it counts: timing
+    tests failed only under load on 2026-11-09 (three planners and a build at once). Its rerun's result replaces
+    res's; a PASS lists the node as flaky under load, anything else stands as the PLAN FAIL.
+    (flaky nodes, {node: (exit code, tail) of its rerun}), the evidence a PLAN FAIL line quotes."""
+    flaky, ran = [], {}
     for node in dict.fromkeys(proven):
-        if not res.get(node) or res[node][0] == 0:
+        if not res.get(node) or res[node].outcome is anchors.IdOutcome.PASS:
             continue
-        (_, one), = drive.land_mod.acceptance_cmds(template, [node])
-        code, tail, _ = runner(one)
-        if code == 0:
-            res[node] = (0, "", True)
+
+        def alone(cmd, node=node):
+            code, tail, output = runner(cmd)
+            ran[node] = (code, tail)
+            return code, tail, output
+        res[node] = drive.land_mod.run_ids(template, [node], repo, os.devnull, None, runner=alone)[node]
+        if res[node].outcome is anchors.IdOutcome.PASS:
             flaky.append(node)
-        else:
-            res[node] = (code, tail, True)
-    return flaky
+    return flaky, ran
 
 
 def feasibility_rows(repo, ids=None):

@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tests  # noqa: E402,F401  tests/__init__.py drops an inherited GIT_DIR & co (git hook, rebase -x, bisect run)
+import anchors  # noqa: E402
 import fntable  # noqa: E402
 import memcap  # noqa: E402
 import plan_validate  # noqa: E402
@@ -333,18 +334,24 @@ class Executables(unittest.TestCase):
 
 class FlakyUnderLoad(unittest.TestCase):
     def test_a_proven_failure_reruns_once_alone(self):
-        res = {"t.py::a": (1, "boom", False), "t.py::b": (1, "boom", False), "t.py::c": (0, "", False)}
+        fail, ok = anchors.IdResult(anchors.IdOutcome.FAIL), anchors.IdResult(anchors.IdOutcome.PASS)
+        res = {"t.py::a": fail, "t.py::b": fail, "t.py::c": ok}
         ran = []
 
-        def runner(cmd):
+        def runner(cmd):  # pytest's -rA report by id: a passes alone, b still fails
             ran.append(cmd)
-            return (0, "", "") if cmd.endswith(" a") else (1, "still", "")
+            node = "t.py::a" if " a " in cmd else "t.py::b"
+            word = "PASSED" if node == "t.py::a" else "FAILED"
+            return (0 if word == "PASSED" else 1), "", f"{word} {node}\n1 {word.lower()} in 0.1s\n"
 
-        flaky = plan_validate.settle_flaky("pytest -k {test}", ["t.py::a", "t.py::b", "t.py::c"], res, runner)
+        with tempfile.TemporaryDirectory() as repo:  # none of the ids' files: nothing is gated
+            flaky, evidence = plan_validate.settle_flaky("pytest -k {test}", ["t.py::a", "t.py::b", "t.py::c"], res, runner,
+                                               repo)
         self.assertEqual(flaky, ["t.py::a"])
-        self.assertEqual(ran, ["pytest -k a", "pytest -k b"])  # c passed: never rerun
-        self.assertEqual(res["t.py::a"][0], 0)
-        self.assertEqual(res["t.py::b"][:2], (1, "still"))
+        self.assertEqual(ran, ["pytest -k a -rA", "pytest -k b -rA"])  # c passed: never rerun
+        self.assertEqual(res["t.py::a"], ok)
+        self.assertEqual(res["t.py::b"], fail)
+        self.assertEqual(evidence, {"t.py::a": (0, ""), "t.py::b": (1, "")})  # each rerun's exit, for PLAN FAIL
 
 
 

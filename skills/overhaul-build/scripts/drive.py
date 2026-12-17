@@ -1801,17 +1801,14 @@ class Driver(mainred.MainRed):
             if off := land_mod.gated(wt, list(owner)):  # no verdict on this host: named, then left out
                 self.log(fid, "footprint_no_verdict", land_mod.no_verdict(off))
                 owner = {n: r for n, r in owner.items() if n not in off}
-            res = land_mod.batch_results(tmpl, list(owner), runner, wt)
+            res = land_mod.run_ids(tmpl, list(owner), wt, os.devnull, None, runner=runner)
         except land_mod.LandFail as e:  # a plan error, not the builder's: land fails on it the same way
             self.log(fid, "footprint_error", str(e))
             return ""
         self.log(fid, "footprint", f"{len(owner)} proven tests of {len(set(owner.values()))} rows before review: "
-                 f"{sum(1 for c, _, _ in res.values() if c != 0)} red")
-        for node, (code, tail, _) in res.items():
-            if code == 0:
-                continue
-            if code in (-1, 124):
-                self.log(fid, "footprint_timeout", f"{node} timed out before review; land runs it")
+                 f"{sum(1 for r in res.values() if r.outcome is not anchors.IdOutcome.PASS)} not passing")
+        for node, result in res.items():  # anything but PASS by id is red, as at land (regression)
+            if result.outcome is anchors.IdOutcome.PASS:
                 continue
             # alone, for its own output; a [tiers] bench starved by the builders gets land's extra reruns
             one = land_mod.acceptance_cmds(tmpl, [node])[0][1]
@@ -1820,7 +1817,10 @@ class Driver(mainred.MainRed):
                 code, tail, text = runner(one)
                 if code == 0:
                     break
-            if code in (0, -1, 124) or self.footprint_red_on_main(node, one):
+            if code in (-1, 124):
+                self.log(fid, "footprint_timeout", f"{node} timed out before review; land runs it")
+                continue
+            if code == 0 or self.footprint_red_on_main(node, one):
                 continue
             out = self.ov / "runs" / f"{fid}-footprint.out"
             out.parent.mkdir(parents=True, exist_ok=True)

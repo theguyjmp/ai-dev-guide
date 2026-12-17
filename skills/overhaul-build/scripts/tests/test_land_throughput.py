@@ -14,6 +14,7 @@ from pathlib import Path
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
+import anchors  # noqa: E402
 import drive  # noqa: E402
 import land  # noqa: E402
 from tests.test_drive import FILES4, Toy  # noqa: E402
@@ -148,6 +149,7 @@ class ModuleDepsTest(unittest.TestCase):
 
 
 # A fake heavy runner: args sha stem test slot go to CALLS; the exit code is the next line of MODES (the last repeats).
+# Reached, it reports its test the way the test's own runner does (pytest_lite, read by tests/lite_reporter.py).
 RUNNER = """import json, sys
 calls, modes = sys.argv[1], sys.argv[2]
 with open(calls, "a", encoding="utf-8") as f:
@@ -155,7 +157,12 @@ with open(calls, "a", encoding="utf-8") as f:
 seq = open(modes, encoding="utf-8").read().split()
 n = sum(1 for _ in open(calls, encoding="utf-8"))
 code = int(seq[min(n, len(seq)) - 1])
-print("ssh: connect to host remote-host port 22: Connection timed out" if code == 255 else f"runner exit {code}")
+if code == 255:
+    print("ssh: connect to host remote-host port 22: Connection timed out")
+else:
+    node = f"tests/acceptance/{sys.argv[4]}.py::{sys.argv[5]}"
+    print(f"PASS {node}" if code == 0 else f"FAIL {node}: runner exit {code}")
+    print(f"1 ran, {int(code != 0)} failed")
 sys.exit(code)
 """
 
@@ -178,7 +185,8 @@ class HeavyRunnerTest(LandTest):
 
     def red(self, modes):
         write(self.tmp, {"modes.txt": " ".join(map(str, modes))})
-        return land.red_nodes(self.t, self.nodes, self.repo, self.out, 60)  # main: add passes, mul is missing
+        res = land.run_ids(self.t, self.nodes, self.repo, self.out, 60)  # main: add passes, mul is missing
+        return [(n, r.outcome.value) for n, r in res.items() if r.outcome is not anchors.IdOutcome.PASS]
 
     def calls_made(self):
         with open(self.calls, encoding="utf-8") as f:
@@ -192,13 +200,13 @@ class HeavyRunnerTest(LandTest):
 
     def test_a_heavy_runner_failure_fails_the_test(self):
         bad = self.red([1])
-        self.assertEqual([(n, c) for n, c, _ in bad], [("tests/acceptance/test_mul.py::test_mul", 1)])
+        self.assertEqual(bad, [("tests/acceptance/test_mul.py::test_mul", "fail")])
         self.assertIn("runner exit 1", land.read_out(self.out))  # land.out holds its output
 
     def test_an_unreachable_host_retries_once_then_runs_locally(self):
         bad = self.red([255, 255])
         self.assertEqual(len(self.calls_made()), 2)
-        self.assertEqual([(n, c) for n, c, _ in bad], [("tests/acceptance/test_mul.py::test_mul", 1)])  # local
+        self.assertEqual(bad, [("tests/acceptance/test_mul.py::test_mul", "fail")])  # local
         write(self.tmp, {"calls.jsonl": ""})
         self.assertEqual(self.red([255, 0]), [])  # the retry reached it
         self.assertEqual(len(self.calls_made()), 2)

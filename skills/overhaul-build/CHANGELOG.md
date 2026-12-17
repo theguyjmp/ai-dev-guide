@@ -1,5 +1,21 @@
 # overhaul-build changelog
 
+## The judge lands every row: a typed outcome, held rows and one proof run by id, 2026-12-17
+anchors.py judges a landing (J1): `judge_report(repo, main, tip, ProofPaths, index)` sorts each changed path into
+eight closed shapes, fails closed on a git error (`git_checked`, `AnchorsGitError`), and names its `input_change`,
+`shared_test`, `protected_inputs` and `proof_test_changes`; `gate_bar`, `judge_call` and `proof_ran` decide a row.
+land.py's `apply_outcome` is the one writer of `proven`: a row lands `proven`, or `held` with an `anchors.HeldWhy`
+(`RowLanding.state`), and every later landing, polish and `--reprove` re-runs the held rows' proof sets
+(`land_subject`, `proven_moves`, `--hand-proven`; `commit_status` is gone). drive.py, stack.py and the status
+views read `held`; `--mark-proven` proves only by a run (N41); the guard judges every main update through land.py
+`--hand-proven` and plan_land.py refuses first. Test ids have one runner, `land.run_ids`: batched by target, read
+by id through their runner's reporter (`anchors.register_reporter`, the one seam; an unknown runner has no verdict),
+heavy tests through the heavy runner and the same reporter, a missing cargo target and a compiled-out id its errors.
+`batch_results`, `red_nodes` and `run_node` are gone with their exit-code passes; a regression, a tier rerun, a
+main-flake rerun and plan_validate --run count only PASS by id.
+Tests: test_judge, test_judge_report, test_land, test_land_gate, test_land_outcome, test_land_throughput,
+test_priority, test_rust, test_stacked, test_supervise, test_drive.
+
 ## Engine imports nothing from fleet-train or a harness (M3b), 2026-12-17
 skill_lint's keep-check gains the direction rule: code in overhaul-build/ may import only the stdlib, a file of
 overhaul-build/ itself, or an installed package in `THIRD_PARTY`; importlib, `__import__`, spec_from_file_location,

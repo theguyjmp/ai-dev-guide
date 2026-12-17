@@ -575,7 +575,9 @@ def run_proofs(repo, wt, rows, rids, commands, out_path, timeout):
     except (anchors.ListerError, anchors.AnchorsGitError) as e:
         raise LandFail(f"judge: {e}") from e
     ids = sorted(frozenset().union(*proof.values())) if proof else []
-    return proof, run_ids(acceptance_template(commands), ids, wt, out_path, timeout) if ids else {}
+    res = run_ids(acceptance_template(commands), ids, wt, out_path, timeout, sweep=True) if ids else {}
+    absent = anchors.IdResult(anchors.IdOutcome.NONE, anchors.IdWhy.ABSENT)  # compiled out here: no line reports it
+    return proof, {i: res.get(i, absent) for i in ids}
 
 
 def refuse_red(proof, results, own=""):
@@ -726,37 +728,29 @@ def heavy_of(template, node):
     return heavy if heavy and under(anchors.test_file(node).replace("\\", "/"), heavy["globs"]) else None
 
 
-def heavy_run(template, node, wt, out_path, timeout):
+def heavy_run(template, node, wt, out_path, timeout, rep):
     """Run one heavy test through the heavy runner: {sha} (wt's HEAD, the tree under test), {test}, {file},
-    {stem}, {node} and {slot} (this land's target dir name, so concurrent lands use separate remote checkouts).
-    Exit 0 passes, like a local run. A runner that cannot reach its host retries once, then the test runs
-    locally. Returns (code, tail)."""
+    {stem}, {node} and {slot} (this land's target dir name, so concurrent lands use separate remote checkouts),
+    passed through `rep.report`, the reporter of the test's own command, which reads its output (run_ids). A runner
+    that cannot reach its host retries once, then the test runs locally. Returns (the command run, code, tail)."""
     heavy = heavy_of(template, node)
     file, name = anchors.split_item(node)
     sha = git(wt, "rev-parse", "HEAD").stdout.strip()
     slot = os.path.basename(os.environ.get("CARGO_TARGET_DIR", "") or "land") or "land"
     cmd = fill(heavy["runner"], sha=sha, test=name or file, file=file, stem=PurePosixPath(file).stem, node=node,
                slot=slot)
+    cmd = rep.report(cmd) if rep else cmd
     for k in (1, 2):
         code, tail = run(cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=node)
         if not (code == 255 or (code not in (0, -1) and UNREACHABLE.search(read_out(out_path)))):
-            return code, tail
+            return cmd, code, tail
         note = f"heavy runner unreachable (exit {code}, try {k}/2): {tail}"
         print(note, flush=True)
-    code, tail = run(acceptance_cmds(template, [node])[0][1], wt, out_path, timeout, ACCEPTANCE_PRIORITY,
-                     label=node)
+    local = acceptance_cmds(template, [node])[0][1]
+    local = rep.report(local) if rep else local
+    code, tail = run(local, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=node)
     print(f"heavy test {node} ran locally (exit {code})", flush=True)
-    return code, tail
-
-
-def run_node(template, node, wt, out_path, timeout):
-    """One test id alone: through the heavy runner when it is a heavy test, else its own local command; NoVerdict
-    when this host compiles it out."""
-    if off := gated(wt, [node]):
-        raise NoVerdict(no_verdict(off))
-    if heavy_of(template, node):
-        return heavy_run(template, node, wt, out_path, timeout)
-    return run(acceptance_cmds(template, [node])[0][1], wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=node)
+    return local, code, tail
 
 
 def tmpl_for(template, node):
@@ -973,53 +967,79 @@ def _hit(node, names):
     return False
 
 
-def batch_results(template, nodes, runner, wt):
-    """{node: (exit code, tail, alone)} for every node; runner(cmd) -> (code, tail, full output), run in the tree
-    `wt`. A batch that exits 0 passes every node in it; a failed batch fails the nodes its output names and passes
-    the rest. With no node named or no summary line (a compile error, a crash), each node reruns alone. A timeout
-    fails the batch. A run naming no cargo test target raises MissingTarget, a node this host compiles out (gated)
-    NoVerdict before anything runs: a caller sweeping many tests leaves those out first and names them."""
-    if off := gated(wt, nodes):
-        raise NoVerdict(no_verdict(off))
-    def checked(cmd):
-        code, tail, output = runner(cmd)
-        if why := missing_target(cmd, output):
-            raise MissingTarget(why)
-        return code, tail, output
-    res = {}
-    for group, cmd in batch_cmds(template, nodes):
-        code, tail, output = checked(cmd)
-        if len(group) == 1 or code == 0 or code in (-1, 124):
-            res.update({n: (code, tail, len(group) == 1) for n in group})
-            continue
-        hits = [n for n in group if _hit(n, failed_names(output))]
-        if hits and SUMMARY.search(output):
-            res.update({n: (code, tail, False) if n in hits else (0, "", False) for n in group})
-            continue
-        for node, one in acceptance_cmds(template, group):
-            c, t, _ = checked(one)
-            res[node] = (c, t, True)
-    return res
+def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> dict[str, anchors.IdResult]:
+    """{id: IdResult}, the one runner of test ids (the fix-9 ruling, ownership 17): batched by test target
+    (batch_cmds), each command passed through its runner's reporter (anchors.REPORTERS) and read by
+    anchors.id_results; an id NONE in a batch of several reruns alone once. A runner no reporter knows gives NONE
+    NO_REPORT, never an exit-code guess. Heavy ids ([harness] heavy_tests) run one by one through heavy_run in a
+    thread beside the local batches, read by their own command's reporter; their output goes to <out_path>-heavy.out
+    and is copied to out_path when the first id not passing is heavy. A run naming no cargo test target raises
+    MissingTarget. An id this host compiles out raises NoVerdict before anything runs; a `sweep` prints it and leaves
+    it out of the result. `runner(cmd) -> (code, tail, output)` runs the local commands where the caller runs them
+    (drive's footprint, plan_validate --run); by default land's run in wt, output in out_path."""
+    ids = list(dict.fromkeys(ids))
+    if off := gated(wt, ids):
+        if not sweep:
+            raise NoVerdict(no_verdict(off))
+        print(f"{no_verdict(off)}; left out of this sweep", flush=True)
+        ids = [i for i in ids if i not in off]
+    heavy = [i for i in ids if heavy_of(template, i)]
+    local = [i for i in ids if i not in heavy]
 
+    def execute(cmd, label):
+        if runner:
+            code, _, output = runner(cmd)
+        else:
+            code, _ = run(cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=label)
+            output = read_out(out_path)
+        return code, output
 
-def run_ids(template, ids, wt, out_path, timeout) -> dict[str, anchors.IdResult]:
-    """{id: IdResult} for every id (the fix-9 ruling, ownership 17): batched by test target (batch_cmds), each command
-    passed through its runner's reporter (anchors.REPORTERS) and read by anchors.id_results; an id NONE in a batch
-    of several reruns alone once. A runner no reporter knows gives NONE NO_REPORT, never an exit-code guess."""
     def one(group, cmd):
         rep = anchors.reporter_for(cmd)
         label = group[0] if len(group) == 1 else f"{anchors.test_file(group[0])} ({len(group)} tests)"
-        code, _ = run(rep.report(cmd) if rep else cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=label)
-        return anchors.id_results(rep, read_out(out_path), code, group)
-    res = {}
-    for group, cmd in batch_cmds(template, list(ids)):
-        got = one(group, cmd)
-        if len(group) > 1:
-            none = [i for i in group if got[i].outcome is anchors.IdOutcome.NONE]
-            for node, alone in acceptance_cmds(template, none):
-                got.update(one([node], alone))
-        res.update(got)
-    return res
+        code, output = execute(rep.report(cmd) if rep else cmd, label)
+        if why := missing_target(cmd, output):  # named by the command the plan wrote
+            raise MissingTarget(why)
+        return anchors.id_results(rep, output, code, group)
+    res, errors, heavy_out = {}, [], os.path.splitext(out_path)[0] + "-heavy.out"
+
+    def remote():
+        try:
+            for i in heavy:
+                rep = anchors.reporter_for(acceptance_cmds(template, [i])[0][1])
+                cmd, code, _ = heavy_run(template, i, wt, heavy_out, timeout, rep)
+                output = read_out(heavy_out)
+                if why := missing_target(cmd, output):
+                    raise MissingTarget(why)
+                res.update(anchors.id_results(rep, output, code, [i]))
+        except BaseException as e:  # noqa: BLE001 - re-raised on the calling thread
+            errors.append(e)
+    thread = threading.Thread(target=remote, daemon=True) if heavy else None
+    if thread:
+        thread.start()
+    try:
+        for group, cmd in batch_cmds(template, local):
+            got = one(group, cmd)
+            if len(group) > 1:
+                none = [i for i in group if got[i].outcome is anchors.IdOutcome.NONE]
+                for node, alone in acceptance_cmds(template, none):
+                    got.update(one([node], alone))
+            res.update(got)
+    finally:
+        if thread:
+            thread.join()
+    if errors:
+        raise errors[0]
+    bad = [i for i in ids if res[i].outcome is not anchors.IdOutcome.PASS]
+    if bad and bad[0] in heavy:
+        shutil.copyfile(heavy_out, out_path)
+    return {i: res[i] for i in ids}
+
+
+def id_verdict(result: anchors.IdResult) -> str:
+    """How a reason names an id's result: `passes`, `fails` or `has no verdict (<why>)`."""
+    return {anchors.IdOutcome.PASS: "passes", anchors.IdOutcome.FAIL: "fails"}.get(
+        result.outcome, f"has no verdict ({result.why})")
 
 
 def read_out(path):
@@ -1028,58 +1048,6 @@ def read_out(path):
             return f.read().decode("utf-8", "replace")
     except OSError:
         return ""
-
-
-def red_nodes(template, nodes, wt, out_path, timeout, alone=True, sweep=False):
-    """[(node, code, tail)] of the nodes that fail in wt, in order, batched by test target. With `alone`, the first
-    one found in a batch reruns by itself so out_path holds its own output (the batch verdict stands). Heavy tests
-    ([harness] heavy_tests) run one by one through the heavy runner in a thread beside the local batches; their
-    output goes to <out_path>-heavy.out and is copied to out_path when one is the first failure. A node this host
-    compiles out raises NoVerdict; a `sweep` (other rows' proven tests) leaves it out and prints its name instead."""
-    nodes = list(dict.fromkeys(nodes))
-    if off := gated(wt, nodes):
-        if not sweep:
-            raise NoVerdict(no_verdict(off))
-        print(f"{no_verdict(off)}; left out of this sweep", flush=True)
-        nodes = [n for n in nodes if n not in off]
-    heavy = [n for n in nodes if heavy_of(template, n)]
-    local = [n for n in nodes if n not in heavy]
-    labels = {c: (g[0] if len(g) == 1 else f"{anchors.test_file(g[0])} ({len(g)} tests)")
-              for g, c in batch_cmds(template, local)} if local else {}
-    labels.update({c: n for n, c in acceptance_cmds(template, local)})
-
-    def runner(cmd):
-        code, tail = run(cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=labels.get(cmd, ""))
-        return code, tail, read_out(out_path)
-    res, errors, heavy_out = {}, [], os.path.splitext(out_path)[0] + "-heavy.out"
-
-    def remote():
-        try:
-            for n in heavy:
-                code, tail = heavy_run(template, n, wt, heavy_out, timeout)
-                res[n] = (code, tail, True)
-        except BaseException as e:  # noqa: BLE001 - re-raised on the calling thread
-            errors.append(e)
-    thread = None
-    if heavy:
-        thread = threading.Thread(target=remote, daemon=True)
-        thread.start()
-    try:
-        if local:
-            res.update(batch_results(template, local, runner, wt))
-    finally:
-        if thread:
-            thread.join()
-    if errors:
-        raise errors[0]
-    bad = [(n, res[n][0], res[n][1]) for n in nodes if res[n][0] != 0]
-    if bad and bad[0][0] in heavy:
-        shutil.copyfile(heavy_out, out_path)
-    elif bad and alone and not res[bad[0][0]][2]:
-        code, tail = run_node(template, bad[0][0], wt, out_path, timeout)
-        if code != 0:
-            bad[0] = (bad[0][0], code, tail)
-    return bad
 
 
 # ---- the land -------------------------------------------------------------------------------------------------------
@@ -1313,12 +1281,14 @@ def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, 
             owner.setdefault(node, rid)
     if not owner:
         return None
-    bad = red_nodes(acceptance_template(commands), list(owner), wt, out_path, timeout, sweep=True)
-    bad = tier_recovered(bad, acceptance_template(commands), tiers, owner, wt, out_path, timeout)
+    template = acceptance_template(commands)
+    res = run_ids(template, list(owner), wt, out_path, timeout, sweep=True)
+    bad = [(n, r) for n, r in res.items() if r.outcome is not anchors.IdOutcome.PASS]  # anything but PASS refuses
+    bad = tier_recovered(bad, template, tiers, owner, wt, out_path, timeout)
     if not bad:
         return None
-    node, code, tail = bad[0]
-    return owner[node], node, f"regression: proven {owner[node]} {node} fails (exit {code}): {tail}"
+    node, result = bad[0]
+    return owner[node], node, f"regression: proven {owner[node]} {node} {id_verdict(result)} (output {out_path})"
 
 
 TIER_RERUNS = 2  # a failed [tiers] test (a timing bench) reruns alone this many more times before it counts
@@ -1326,26 +1296,26 @@ ACCEPTANCE_PRIORITY = priority.ABOVE_NORMAL  # land's acceptance runs: ahead of 
 
 
 def tier_recovered(bad, template, tiers, owner, wt, out_path, timeout):
-    """bad without the [tiers] tests that pass when rerun alone (a timing bench starved by 16 builders): each failed one
-    reruns by itself, serially after the batch, up to TIER_RERUNS times; a pass drops it and prints `tier rerun passed`.
-    Reruns write <out_path>-tier.out, so land.out keeps a failing test's own output."""
+    """bad [(id, IdResult)] without the [tiers] tests that pass by id when rerun alone (a timing bench starved by 16
+    builders): each reruns by itself through run_ids, serially after the batch, up to TIER_RERUNS times; a PASS drops
+    it and prints `tier rerun passed`. Reruns write <out_path>-tier.out, so land.out keeps the batch's output."""
     keep, rerun_out = [], os.path.splitext(out_path)[0] + "-tier.out"
-    for node, code, tail in bad:
+    for node, result in bad:
         if not under(anchors.test_file(node), tiers):
-            keep.append((node, code, tail))
+            keep.append((node, result))
             continue
         for k in range(1, TIER_RERUNS + 1):
-            c, t = run_node(template, node, wt, rerun_out, timeout)
-            if c == 0:
-                note = (f"tier rerun passed: proven {owner.get(node, '?')} {node} failed (exit {code}) in the "
+            got = run_ids(template, [node], wt, rerun_out, timeout)[node]
+            if got.outcome is anchors.IdOutcome.PASS:
+                note = (f"tier rerun passed: proven {owner.get(node, '?')} {node} {id_verdict(result)} in the "
                         f"batch, passed alone on rerun {k}/{TIER_RERUNS} (output {rerun_out})")
                 with open(out_path, "a", encoding="utf-8") as f:
                     f.write(note + "\n")
                 print(note, flush=True)
                 break
-            code, tail = c, t
+            result = got
         else:
-            keep.append((node, code, tail))
+            keep.append((node, result))
     return keep
 
 
@@ -1367,11 +1337,11 @@ def flake_on_main(ctx, test, path, module, cmd, timeout, template=None):
     if git(wt, "checkout", "-q", "--detach", main, check=False).returncode != 0:
         return ""
     for k in range(1, FLAKE_RUNS + 1):
-        if template is not None and heavy_of(template, test):
-            code, _ = heavy_run(template, test, wt, out, timeout)
-        else:
-            code, _ = run(cmd, wt, out, timeout, ACCEPTANCE_PRIORITY)
-        if code != 0:
+        if template is not None:  # an acceptance id: red on main unless it passes by id (run_ids)
+            red = run_ids(template, [test], wt, out, timeout)[test].outcome is not anchors.IdOutcome.PASS
+        else:  # a unit-test command: a whole-tree run, read by its exit code
+            red = run(cmd, wt, out, timeout, ACCEPTANCE_PRIORITY)[0] != 0
+        if red:
             return (f"{MAIN_FLAKE} test={test} path={path or '?'} module={module or '?'} fails on clean main "
                     f"{main[:12]} too (run {k}/{FLAKE_RUNS}, output {out})")
     return ""
