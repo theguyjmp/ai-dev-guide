@@ -150,6 +150,29 @@ class GateTest(unittest.TestCase):
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F2 (evidence review.md)")
         self.assertEqual(self.status(repo, "F2"), "proven")
 
+    def polish_branch(self, repo, name, files):
+        git(repo, "checkout", "-q", "-b", f"fn/{name}", "main")
+        write(repo, files)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"polish {name}")
+        git(repo, "checkout", "-q", "main")
+
+    def test_a_polish_runs_the_held_rows_refusing_a_break_and_proving_a_pass(self):  # judge4 P3-1
+        repo = self.make_repo({"notes/extra.txt": "x\n"})
+        self.assertEqual(self.run_land(repo, "--fn", "F2")[0], 0)
+        self.assertEqual(self.record(repo, "F2")["status"], "held")
+        self.polish_branch(repo, "P1", {"toy.py": toy()})  # drops mul: breaks held F2's proof test
+        before = git(repo, "rev-parse", "main")
+        code, out = self.run_land(repo, "--fn", "P1", "--polish")
+        self.assertEqual(code, 1, out)
+        self.assertIn("regression: held F2 tests/acceptance/test_mul.py::test_mul fails", out)
+        self.assertEqual((git(repo, "rev-parse", "main"), self.record(repo, "F2")["status"]), (before, "held"))
+        self.polish_branch(repo, "P2", {"toy.py": toy(mul="a * b", extra="# tidy\n")})  # no judge change
+        code, out = self.run_land(repo, "--fn", "P2", "--polish")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "polish P2: regenerate INDEX; proven F2")
+        self.assertEqual((self.status(repo, "F2"), self.record(repo, "F2")["status"]), ("proven", "proven"))
+
     def test_a_helper_beside_the_acceptance_lands_held_not_refused(self):
         repo = self.make_repo({"tests/acceptance/helper.py": "X = 1\n"})
         code, out = self.run_land(repo, "--fn", "F2")

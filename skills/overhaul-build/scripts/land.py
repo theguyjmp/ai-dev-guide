@@ -558,6 +558,27 @@ def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="") -> 
     return anchors.gate_bar([anchors.BarPush(anchors.input_change(report))])
 
 
+def run_proofs(repo, wt, rows, rids, commands, out_path, timeout):
+    """(proof, results): each of `rids`' whole proof set (anchors.proof_tests) at the tree checked out in wt, every id
+    run through run_ids. The one proof run of a landing, a polish and --reprove (the fix-9 ruling)."""
+    read = anchors.Tree(repo, git(wt, "rev-parse", "HEAD").stdout.strip()).read
+    try:
+        proof = {r: row_proof(rows, r, read) for r in rids}
+    except (anchors.ListerError, anchors.AnchorsGitError) as e:
+        raise LandFail(f"judge: {e}") from e
+    ids = sorted(frozenset().union(*proof.values())) if proof else []
+    return proof, run_ids(acceptance_template(commands), ids, wt, out_path, timeout) if ids else {}
+
+
+def refuse_red(proof, results, own=""):
+    """A proof id reported FAIL refuses: the own row's is still red, a held row's is a regression (a NONE is not)."""
+    for rid, ids in proof.items():
+        bad = [i for i in sorted(ids) if results[i].outcome is anchors.IdOutcome.FAIL]
+        if bad:
+            raise LandFail(f"acceptance still red after merge: {bad[0]}" if rid == own else
+                           f"regression: held {rid} {bad[0]} fails")
+
+
 def landed_rows(rids, proof, bar, results) -> tuple[RowLanding, ...]:
     """Each row's landing: the judge's call under `bar` and whether its proof tests ran and passed, by id."""
     return tuple(RowLanding(anchors.judge_call(r, proof[r], bar), anchors.proof_ran(r, proof[r], results))
@@ -1208,17 +1229,9 @@ def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
 
     # GREEN AFTER by id over the own row's and every held row's whole proof set, then no regression of proven rows
     acc = acceptance_template(commands)
-    read = anchors.Tree(ctx["repo"], git(wt, "rev-parse", "HEAD").stdout.strip()).read
-    try:
-        proof = {r: row_proof(rows, r, read) for r in [fid, *sorted(ctx["held"] & rows.keys())]}
-    except anchors.ListerError as e:
-        raise LandFail(f"judge: {e}") from e
-    results = run_ids(acc, sorted(frozenset().union(*proof.values())), wt, out_path, timeout)
-    for rid, ids in proof.items():
-        bad = [i for i in sorted(ids) if results[i].outcome is anchors.IdOutcome.FAIL]
-        if bad:
-            raise LandFail(f"acceptance still red after merge: {bad[0]}" if rid == fid else
-                           f"regression: held {rid} {bad[0]} fails")
+    proof, results = run_proofs(ctx["repo"], wt, rows, [fid, *sorted(ctx["held"] & rows.keys())], commands, out_path,
+                                timeout)
+    refuse_red(proof, results, fid)
     ctx["proof"], ctx["results"] = proof, results
     keep = [rid for rid, row in rows.items() if (row["status"] == "proven" or rid in extra) and rid != fid
             and (only is None or rid in only or rid in extra)]
@@ -1494,21 +1507,27 @@ def regate(repo, ctx, cur, now, timeout):
     gate_tree(ctx, now, sorted(newly), timeout, only=keep, near_add=mods)
 
 
-def gate_merged(wt, rows, commands, out_path, timeout):
-    """Whole-tree commands, then every proven row's acceptance, on the merged tree in wt."""
+def gate_merged(repo, wt, rows, held, commands, out_path, timeout):
+    """Whole-tree commands, every held row's whole proof set by id (a FAIL refuses: a polish that breaks a held row
+    is refused like a regression), then every proven row's acceptance, on the merged tree in wt. (proof, results)."""
     for name, cmd in gate_cmds(commands):
         cmd = fill(cmd)
         code, tail = run(cmd, wt, out_path, timeout)
         if not passes(cmd, code):
             raise LandFail(f"{name} failed (exit {code}) on merged tree: {tail}")
+    proof, results = run_proofs(repo, wt, rows, held, commands, out_path, timeout)
+    refuse_red(proof, results)
     hit = regression(rows, [r for r, row in rows.items() if row["status"] == "proven"], commands, wt, out_path,
                      timeout)
     if hit:
         raise LandFail(hit[2])
+    return proof, results
 
 
-def land_polish(repo, fid, main, timeout):
-    """Land a polish fix: no FUNCTIONS row, no red-before; merge, gate, keep every proven row green, fast-forward."""
+def land_polish(repo, fid, main, timeout) -> LandOutcome:
+    """Land a polish fix: no FUNCTIONS row, no red-before; merge, gate, keep every proven row green, fast-forward.
+    A landing with no own row (judge4 P3-1): its outcome re-evaluates the held rows under its report's bar, and the
+    ones UNCHANGED and PASSED are proven in its tip, `polish <fid>: regenerate INDEX; proven <ids>`."""
     ovh = os.path.join(repo, ".overhaul")
     wt, branch = os.path.join(ovh, "wt", "land"), f"fn/{fid}"
     main_sha = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
@@ -1520,11 +1539,12 @@ def land_polish(repo, fid, main, timeout):
     fpath = conf.get("paths", {}).get("functions", "spec/FUNCTIONS.md")
     if not commands.get("acceptance"):
         raise LandFail("overhaul.toml has no [commands] acceptance")
+    rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn.stdout.strip()}").stdout.splitlines()
-    judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath,
-               parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout), touched)
+    bar = judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath, rows, touched)
     if not touched:
         raise LandFail(f"{branch} changes nothing")
+    held = sorted(landed_held(repo, main_sha, rows, fpath))
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", fn.stdout.strip())
     merged = git(wt, "merge", "-q", "--no-edit", "-m", f"polish {fid}: merge {main} into {branch}", main_sha,
@@ -1532,12 +1552,15 @@ def land_polish(repo, fid, main, timeout):
     if merged.returncode != 0:
         git(wt, "merge", "--abort", check=False)
         raise LandFail(f"merge conflict merging {main} into {branch}")
-    gate_merged(wt, parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout), commands,
-                os.path.join(ovh, "land.out"), timeout)
-    commit_index(wt, arch_path(conf), f"polish {fid}: regenerate INDEX")
+    proof, results = gate_merged(repo, wt, rows, held, commands, os.path.join(ovh, "land.out"), timeout)
+    out = landed_rows(held, proof, bar, results)
+    proven = write_proven(wt, fpath, out)
+    if stage_index(wt, arch_path(conf)) or proven:
+        git(wt, "commit", "-q", "-m", f"polish {fid}: regenerate INDEX" + (f"; proven {' '.join(proven)}" if proven
+                                                                           else ""))
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
-    return new
+    return LandOutcome(new, out, proven_cells(wt, fpath))
 
 
 def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
@@ -1567,12 +1590,8 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     wt = os.path.join(repo, ".overhaul", "wt", "land")
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", main_sha)
-    try:
-        proof = {r: row_proof(rows, r, anchors.Tree(repo, main_sha).read) for r in targets}
-    except (anchors.ListerError, anchors.AnchorsGitError) as e:
-        raise LandFail(f"judge: {e}") from e
-    results = run_ids(acceptance_template(commands), sorted(frozenset().union(*proof.values())), wt,
-                      os.path.join(repo, ".overhaul", "land.out"), timeout)
+    proof, results = run_proofs(repo, wt, rows, targets, commands, os.path.join(repo, ".overhaul", "land.out"),
+                                timeout)
     out = landed_rows(targets, proof, frozenset(), results)
     proven = write_proven(wt, fpath, out)
     if not proven:
@@ -1619,11 +1638,14 @@ def log_line(repo, fid, event, detail, start):
 
 
 def main_polish(repo, fid, main, timeout):
-    """--polish under the lock: one log line, no state.json entry."""
+    """--polish under the lock: the held rows' outcome into state.json through apply_outcome, one log line."""
     start = time.monotonic()
     try:
-        sha = land_polish(repo, fid, main, timeout)
-        ok, detail = True, f"{main} -> {sha[:12]}"
+        outcome = land_polish(repo, fid, main, timeout)
+        spath = state_path(repo)
+        write_state(spath, apply_outcome(read_state(spath), outcome))
+        proven = [r.row for r in outcome.rows if r.state.status == PROVEN]
+        ok, detail = True, f"{main} -> {outcome.sha[:12]}" + (f"; proven {' '.join(proven)}" if proven else "")
     except LandFail as e:
         ok, detail = False, str(e)
     except Exception as e:  # noqa: BLE001 - any crash is one reason line, main untouched
