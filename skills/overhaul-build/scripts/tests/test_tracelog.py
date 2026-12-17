@@ -194,14 +194,17 @@ check("typed fills the typed fields from its keys and keeps the rest in extra", 
 check("typed refuses a refuse event without its rule, where legacy would keep it untyped",
       "names its rule" in refused(lambda: tl.typed("refuse", "integ_refusal", inputs=["integ"])))
 check("typed refuses a kind outside Kind", "not a trace Kind" in refused(lambda: tl.typed("released", "x")))
-check("a loop's uncaught exception is a typed defect", tl.typed(K.DEFECT, "cloud_error", error="boom").kind is K.DEFECT)
+check("a loop's uncaught exception is a typed defect, with its rule and inputs",
+      tl.typed(K.DEFECT, "cloud_error", rule="KeyError", inputs=["cloud"], error="boom").kind is K.DEFECT)
+check("typed refuses a defect without its why", "names its rule" in refused(lambda: tl.typed(K.DEFECT, "cloud_error")))
 PID = "ab" * 20
-for kind, kw in (("verified", {"sha": "c0ffee", "patch_id": PID}), ("note", {}), ("defect", {})):
+for kind, kw in (("verified", {"sha": "c0ffee", "patch_id": PID}), ("note", {}),
+                 ("defect", {"rule": "KeyError", "inputs": ["drive"]})):
     p = TMP / f"kind-{kind}.jsonl"
     tl.emit(p, tl.typed(kind, f"{kind}_ev", 7.0, row="R1", **kw))
     got = tl.read(p)
     check(f"{kind} round-trips through emit and read", len(got) == 1 and got[0].kind is K(kind) and got[0].row == "R1"
-          and got[0].sha == kw.get("sha") and got[0].patch_id == kw.get("patch_id"), got)
+          and got[0].sha == kw.get("sha") and got[0].patch_id == kw.get("patch_id") and got[0].rule == kw.get("rule"), got)
 check("a verified event without its sha or patch_id is refused",
       all("keyed by its sha and patch_id" in refused(lambda kw=kw: tl.typed("verified", "v", **kw))
           for kw in ({}, {"sha": "c0ffee"}, {"patch_id": PID})))
@@ -209,4 +212,35 @@ got = tl.read(write_lines(TMP / "old-verified.jsonl", [{"event": "verified", "ki
 check("an old verified line without its key still loads, untyped", len(got) == 1 and got[0].kind is None
       and got[0].extra["kind"] == "verified", got)
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
+# ---- emit_why and emit_defect: the strict emitters of a decision (T2) ----
+WHY = TMP / "why" / "log.jsonl"
+ev = tl.emit_why(WHY, K.REFUSE, "regression", ("S01: t::a",), "S02", "land_fail", "red", 1.25, step="affected",
+                 slowest="t::a", slowest_s=3.0)
+rec = json.loads(WHY.read_text(encoding="utf-8").splitlines()[-1])
+check("emit_why writes drive's line (fn, event, detail, seconds) with its kind, rule, inputs and typed fields",
+      rec["event"] == "land_fail" and rec["fn"] == "S02" and rec["detail"] == "red" and rec["seconds"] == 1.2
+      and rec["kind"] == "refuse" and rec["rule"] == "regression" and rec["inputs"] == ["S01: t::a"]
+      and rec["row"] == "S02" and rec["step"] == "affected" and rec["slowest"] == "t::a", rec)
+back = tl.read(WHY)[-1]
+check("read gives it back typed: a refuse event of its row and step", back.kind is K.REFUSE and back.row == "S02"
+      and back.step == "affected" and back.inputs == ("S01: t::a",) and back.name == "land_fail", back)
+for args, why in ((dict(kind=K.LAND, rule="r", inputs=("i",)), "a kind that is no decision"),
+                  (dict(kind=K.HELD, rule="", inputs=("i",)), "no rule"),
+                  (dict(kind=K.DEFER, rule="r", inputs=()), "no inputs")):
+    before = WHY.read_text(encoding="utf-8")
+    try:
+        tl.emit_why(WHY, **args)
+        refused = False
+    except tl.TraceRefused:
+        refused = True
+    check(f"emit_why refuses {why} and writes nothing", refused and WHY.read_text(encoding="utf-8") == before, args)
+try:
+    raise KeyError("boom")
+except KeyError as crash:
+    d = tl.emit_defect(WHY, crash, "drive")
+check("emit_defect names the exception's type as its rule and where it ran and the frame it was raised in",
+      d.kind is K.DEFECT and d.rule == "KeyError" and d.inputs[0] == "drive"
+      and d.inputs[1].startswith("test_tracelog.py:") and "boom" in d.extra["detail"], d)
+check("a defect event read back without its why stays untyped, as an old held line does",
+      tl.legacy("defect", {"kind": "defect"}).kind is None)
 done()
