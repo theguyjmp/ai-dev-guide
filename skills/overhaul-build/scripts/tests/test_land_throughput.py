@@ -33,8 +33,8 @@ class ParallelLandTest(LandTest):
 
     def make_par(self):
         repo = self.make_repo()
-        rows = (FUNCTIONS + "| F3 | 1 | extra | F1 | extra.py | `tests/acceptance/test_sub.py::test_sub` | planned |\n"
-                + "| F0 | 1 | solo | - | solo.py | `tests/acceptance/test_solo.py::test_solo` | proven |\n")
+        rows = (FUNCTIONS + "| F3 | 1 | extra | F1 | extra.py | extra.py | `tests/acceptance/test_sub.py::test_sub` | planned |\n"
+                + "| F0 | 1 | solo | - | solo.py | solo.py | `tests/acceptance/test_solo.py::test_solo` | proven |\n")
         write(repo, {"spec/FUNCTIONS.md": rows, "spec/ARCHITECTURE.md": ARCH, "tests/acceptance/test_solo.py": SOLO,
                      "tests/acceptance/test_sub.py": ACCEPTANCE.format(op="sub", want=-1).replace('"toy.py"',
                                                                                                   '"extra.py"')})

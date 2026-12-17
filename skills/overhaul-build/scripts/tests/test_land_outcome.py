@@ -35,14 +35,14 @@ class StateTest(unittest.TestCase):
 class ApplyOutcomeTest(unittest.TestCase):
     def test_writes_held_with_its_reason_then_proven(self):
         state = {"functions": {"F1": {"status": "planned", "attempts": 1}}, "proven_history": []}
-        held = LandOutcome("abc", (RowLanding(JudgeCall("F1", Judge.INPUT_CHANGE, frozenset({"toml:commands.test"})), PASSED),))
+        held = LandOutcome("abc", (RowLanding(JudgeCall("F1", Judge.INPUT_CHANGE, frozenset({"toml:commands.test"})), PASSED),), 0)
         land.apply_outcome(state, held)
         self.assertEqual(state["functions"]["F1"], {"status": "held", "attempts": 1, "held_why": "inputs",
                                                      "held_names": ["toml:commands.test"]})
         self.assertEqual(state["proven_history"], [])
-        land.apply_outcome(state, LandOutcome("def", (RowLanding(JudgeCall("F1", Judge.UNCHANGED), PASSED),)))
+        land.apply_outcome(state, LandOutcome("def", (RowLanding(JudgeCall("F1", Judge.UNCHANGED), PASSED),), 3))
         self.assertEqual(state["functions"]["F1"], {"status": "proven", "attempts": 1})
-        self.assertEqual(state["proven_history"][-1][1], 1)
+        self.assertEqual(state["proven_history"][-1][1], 3)  # FUNCTIONS' proven cells
 
 
 class HeldRowsTest(unittest.TestCase):

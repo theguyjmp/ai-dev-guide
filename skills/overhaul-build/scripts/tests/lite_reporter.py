@@ -11,7 +11,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 import anchors  # noqa: E402
 
-LITE_LINE = re.compile(r"^(PASS|FAIL) (\S+?)(?::\s.*)?$", re.M)
+LITE_LINE = re.compile(r"^(PASS|FAIL) (\S+?)(?::\s.*)?\r?$", re.M)  # Windows runs print \r\n
 
 
 def lite_read(output: str) -> dict[str, anchors.IdFact]:
@@ -23,7 +23,7 @@ def lite_read(output: str) -> dict[str, anchors.IdFact]:
 
 
 LITE = anchors.Reporter("pytest-lite", re.compile(r"\bpytest_lite\.py\b"), lambda cmd: cmd, lite_read,
-                        re.compile(r"^\d+ ran, \d+ failed$", re.M), lambda item: item)
+                        re.compile(r"^\d+ ran, \d+ failed\r?$", re.M), lambda item: item)
 anchors.register_reporter(LITE)
 
 if __name__ == "__main__":

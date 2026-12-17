@@ -17,6 +17,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAND = os.path.join(SCRIPTS, "tests", "lite_reporter.py")
 sys.path.insert(0, SCRIPTS)
 import land  # noqa: E402
+from tests import lite_reporter  # noqa: E402,F401  (registers the stand-in's reporter in this process too)
 
 PY = sys.executable
 
@@ -40,6 +41,13 @@ print(f"{ran} ran, {failed} failed")
 sys.exit(5 if ran == 0 else 1 if failed else 0)
 '''
 
+# An always-red pytest_lite.py: it reports its one id failed (tests/lite_reporter.py reads it).
+NEVER = '''import sys
+print(f"FAIL {sys.argv[1]}::{sys.argv[2]}: never")
+print("1 ran, 1 failed")
+sys.exit(1)
+'''
+
 LINT = '''import pathlib, sys
 bad = [str(p) for p in pathlib.Path(".").rglob("*.py") if p.name != "lint.py" and "BADLINT" in p.read_text()]
 print("lint:", bad or "clean")
@@ -56,10 +64,10 @@ def test_{op}():
 
 FUNCTIONS = """# Functions
 
-| id | phase | module | deps | entry | acceptance | status |
-|----|-------|--------|------|-------|------------|--------|
-| F1 | 1 | toy | - | toy.py | `tests/acceptance/test_add.py::test_add` | proven |
-| F2 | 1 | toy | F1 | toy.py | `tests/acceptance/test_mul.py::test_mul` | planned |
+| id | phase | module | deps | entry | files | acceptance | status |
+|----|-------|--------|------|-------|-------|------------|--------|
+| F1 | 1 | toy | - | toy.py | toy.py | `tests/acceptance/test_add.py::test_add` | proven |
+| F2 | 1 | toy | F1 | toy.py | toy.py | `tests/acceptance/test_mul.py::test_mul` | planned |
 """
 
 TOML = f"""[commands]
@@ -258,7 +266,7 @@ class StackedLandTest(LandTest):
         extra = ("import sys\n\nop, a, b = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])\n"
                  "print(a - b if op == 'sub' else '?')\n")
         sub = ACCEPTANCE.format(op="sub", want=-1).replace('"toy.py"', '"extra.py"')
-        rows = FUNCTIONS + "| F3 | 1 | toy | F1 | extra.py | `tests/acceptance/test_sub.py::test_sub` | planned |\n"
+        rows = FUNCTIONS + "| F3 | 1 | toy | F1 | extra.py | extra.py | `tests/acceptance/test_sub.py::test_sub` | planned |\n"
         write(repo, {"spec/FUNCTIONS.md": rows, "tests/acceptance/test_sub.py": sub})
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "plan F3")
@@ -333,7 +341,7 @@ class BatchedRegressionTest(LandTest):
         repo = self.make_repo(branch={"toy.py": toy(add="a - b", mul="a * b")})
         calls = os.path.join(repo, ".overhaul-calls.jsonl")
         functions = FUNCTIONS.replace(
-            "| F2 |", "| F0 | 1 | toy | - | toy.py | `tests/acceptance/test_add.py::test_zero` | proven |\n| F2 |")
+            "| F2 |", "| F0 | 1 | toy | - | toy.py | toy.py | `tests/acceptance/test_add.py::test_zero` | proven |\n| F2 |")
         write(repo, {"pytest.py": f"CALLS = {calls!r}\n" + FAKE_PYTEST, "spec/FUNCTIONS.md": functions,
                      "tests/acceptance/test_add.py": ACCEPTANCE.format(op="add", want=5)
                      + "\n\ndef test_zero():\n    assert True\n",
@@ -369,8 +377,8 @@ class TiersAndExtraTest(LandTest):
 
     def test_acceptance_by_gives_a_test_file_its_own_template(self):
         repo = self.make_repo()
-        never = f"\"{PY}\" -c \"print(9); import sys; sys.exit(1)\" {{test}}"
-        self.plan_commit(repo, {"overhaul.toml": TOML.replace(
+        never = f"\"{PY}\" red/pytest_lite.py {{file}} {{test}}"  # a stand-in that reports every id failed
+        self.plan_commit(repo, {"red/pytest_lite.py": NEVER, "overhaul.toml": TOML.replace(
             "[paths]", f"[commands.acceptance_by]\n\"tests/acceptance/test_mul*.py\" = '{never}'\n[paths]")})
         before = git(repo, "rev-parse", "main")
         code, out, _ = self.land(repo)  # red before, then the always-red template keeps it red after the merge
@@ -504,7 +512,7 @@ class FunctionsTableTest(unittest.TestCase):
         self.assertEqual(rows["F1"]["acceptance"], ["tests/acceptance/test_add.py::test_add"])
         self.assertEqual(rows["F2"]["status"], "planned")
         out = land.set_status(FUNCTIONS, rows["F2"], land.PROVEN)
-        self.assertIn("| F2 | 1 | toy | F1 | toy.py | `tests/acceptance/test_mul.py::test_mul` | proven  |\n", out)
+        self.assertIn("| F2 | 1 | toy | F1 | toy.py | toy.py | `tests/acceptance/test_mul.py::test_mul` | proven  |\n", out)
         self.assertEqual(out.replace("proven  |", "planned |"), FUNCTIONS)
         self.assertEqual(land.parse_functions(out)["F1"]["status"], "proven")
 

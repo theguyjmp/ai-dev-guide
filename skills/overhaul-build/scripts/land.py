@@ -482,11 +482,12 @@ class RowLanding:
 class LandOutcome:
     sha: str
     rows: tuple[RowLanding, ...]  # the landing's own row (none for a polish or --reprove) and every held row
+    cells: int  # the proven cells of FUNCTIONS at `sha`: proven_history's count
 
 
 def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
     """Write a landing's row states into state.json's record: the one writer of `proven` and `held` there. It takes
-    only a LandOutcome, so no `proven` is written without a RanCall; proven_history counts proven rows only."""
+    only a LandOutcome, so no `proven` is written without a RanCall; proven_history counts the proven cells."""
     for landing in outcome.rows:
         rs = landing.state
         entry = state["functions"].setdefault(landing.row, {"status": PLANNED, "attempts": 0})
@@ -497,7 +498,7 @@ def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
             entry.pop("held_why", None)
             entry.pop("held_names", None)
     if any(landing.state.status == PROVEN for landing in outcome.rows):
-        state["proven_history"].append([now_iso(), sum(e.get("status") == PROVEN for e in state["functions"].values())])
+        state["proven_history"].append([now_iso(), outcome.cells])
     return state
 
 
@@ -583,6 +584,12 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...]) -> list[str]:
         f.write(text)
     git(wt, "add", "--", fpath)
     return proven
+
+
+def proven_cells(wt, fpath) -> int:
+    """The proven cells of FUNCTIONS in wt's tree (a landing's LandOutcome.cells)."""
+    with open(os.path.join(wt, fpath), encoding="utf-8", newline="") as f:
+        return sum(r["status"] == PROVEN for r in parse_functions(f.read()).values())
 
 
 # ---- commands -------------------------------------------------------------------------------------------------------
@@ -1446,7 +1453,7 @@ def commit_land(repo, ctx, main, timeout):
         advance(repo, branch, new, fn_sha)
     except LandFail:
         pass  # main has landed; a busy builder worktree keeps its branch where it is
-    return LandOutcome(new, rows)
+    return LandOutcome(new, rows, proven_cells(wt, fpath))
 
 
 def landed_held(repo, main_sha, rows, fpath) -> frozenset[str]:
@@ -1550,7 +1557,7 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
         if rows[rid]["status"] == PROVEN:
             raise LandFail(f"function {rid} already proven")
     if not targets:
-        return LandOutcome(main_sha, ())
+        return LandOutcome(main_sha, (), sum(r["status"] == PROVEN for r in rows.values()))
     wt = os.path.join(repo, ".overhaul", "wt", "land")
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", main_sha)
@@ -1563,12 +1570,12 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     out = landed_rows(targets, proof, frozenset(), results)
     proven = write_proven(wt, fpath, out)
     if not proven:
-        return LandOutcome(main_sha, out)
+        return LandOutcome(main_sha, out, proven_cells(wt, fpath))
     why = f" (evidence {evidence})" if evidence else ""
     git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}{why}")
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
-    return LandOutcome(new, out)
+    return LandOutcome(new, out, proven_cells(wt, fpath))
 
 
 def main_reprove(repo, a):
