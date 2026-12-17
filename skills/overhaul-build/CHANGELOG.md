@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
+skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
+comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the
+chain (N49 (3)). Its hits moved onto stack.py: parse_deps (the one reader of a deps cell, verdict's copy deleted),
+well_formed, known_deps, dep_faults (plan_validate's unknown, later-phase and deferred dep checks) and chain_depth
+(verdict.proof_depth). anchors' Cargo `_deps` is renamed `_cargo_deps`. Two module-graph walks join DEP_ALLOW.
+
 ## No row is proven while a stub marker keyed to it remains, 2026-12-17
 land.write_proven, the one proven writer, attaches each row's keyed stub markers (parallel-build term 1, PB12) and
 refuses a landing or polish that would prove a marked row, held rows included; --reprove keeps it held with the new

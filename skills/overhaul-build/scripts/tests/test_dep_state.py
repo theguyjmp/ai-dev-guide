@@ -38,6 +38,9 @@ TODAY = frozenset({
     ("overhaul-build/scripts/plan_validate.py", "for d in m['deps']"),
     ("overhaul-build/scripts/plan_validate.py", "((e := entry_match.parse_entry(by_id[d]['entry'])).prefix in "
      "('cli', 'http') and (not e.implied) for d in row_deps(r) if d in by_id)"),  # N49 (3): row_deps(...) seen
+    # the derived-value widening sees these two module-graph walks (Depends on: lists, no row's deps); no row hit
+    ("overhaul-build/scripts/check_cycles.py", "for cyc in cycles(allowed)"),
+    ("overhaul-build/scripts/plan_validate.py", "for cyc in find_cycles({k: v['deps'] or [] for k, v in mods.items()})"),
 })
 STATUSES = ("proven", "held", "landing", "planned", "building", "review", "deferred", None)  # None: no record
 
@@ -138,6 +141,29 @@ class VerdictAdapter(unittest.TestCase):
         self.assertEqual(vd.ready_slots(v, M.OFF, {"ready": 4, "free": 2}), 4)
 
 
+class DepCellOwner(unittest.TestCase):
+    """The deps cell's one reader and the plan's dep faults live in stack.py (N49 (3))."""
+
+    def test_parse_deps_leaves_out_the_dash_and_the_rows_own_id(self):
+        self.assertEqual(stack.parse_deps("F1, `F2`,F3", "F2"), ["F1", "F3"])
+        self.assertEqual((stack.parse_deps("-"), stack.parse_deps(None)), ([], []))
+
+    def test_well_formed_is_a_dash_or_comma_separated_ids(self):
+        self.assertEqual([stack.well_formed(c) for c in ("-", "F1, F2", "`F1`", "", "F1 F2", "F1,,F2", "F1;F2")],
+                         [True, True, True, False, False, False, False])
+
+    def test_dep_faults_name_each_dep_once(self):
+        phases = {"A": 1, "B": 3, "C": 1, "D": None}
+        got = stack.dep_faults(["A", "B", "X", "C", "D"], phases, 2, lambda d: d == "C", False)
+        self.assertEqual(got, [stack.DepFault("B", "later_phase"), stack.DepFault("X", "unknown"),
+                               stack.DepFault("C", "deferred")])
+        self.assertEqual(stack.dep_faults(["C"], phases, 2, lambda d: True, True), [])
+
+    def test_chain_depth_counts_levels_and_a_cycle_once(self):
+        self.assertEqual(stack.chain_depth({"a": [], "b": ["a"], "c": ["b"], "d": ["zz"]}), 3)
+        self.assertEqual(stack.chain_depth({"a": ["b"], "b": ["a"]}), 2)
+
+
 class DepWalkCheck(unittest.TestCase):
     PLANTED = {
         "plain.py": "def f(row):\n    for d in row.deps:\n        print(d)\n",
@@ -156,13 +182,25 @@ class DepWalkCheck(unittest.TestCase):
                        "        return any(ok(d) for d in mine)\n"),
         "closure.py": ("def f(row, ok):\n    ds = row.deps\n\n    def g():\n"
                        "        return all(map(ok, ds))\n    return g\n"),
+        # N49 (3), the hole left: a list DERIVED from a deps field through any call chain, then walked
+        "derived_split.py": ("def f(r):\n    cell = bare(r['deps'])\n    deps = [bare(d) for d in cell.split(',')]\n"
+                             "    for d in deps:\n        print(d)\n"),
+        "derived_chain.py": "def f(r, ok):\n    return all(ok(d) for d in clean(r['deps']).strip().split(','))\n",
+        "derived_comp.py": ("def f(r, ok):\n    ds = [x.strip() for x in r.deps.split(',')]\n"
+                            "    return any(ok(d) for d in ds)\n"),
+        "derived_call.py": "def f(r):\n    ds = parse(r['deps'])\n    return [d for d in ds if d]\n",
+        "get_default.py": "def f(info, ok):\n    return all(ok(d) for d in info.get('deps', ()))\n",
+        "get_local.py": "def f(info):\n    ds = info.get('deps', ())\n    return [d for d in ds]\n",
+        "derived_tuple.py": "def f(r):\n    ds = tuple(x for x in r.needs.split())\n    for d in ds:\n        print(d)\n",
         # no dep list: review NOs in a local named `blocking`, and a dep list's local in another function's scope
         "nos.py": ("def f(nos):\n    blocking = [n for n in nos if n.get('severe')]\n"
                    "    return [n for n in blocking if n]\n"),
+        "count.py": "def f(row):\n    n = len(row.deps)\n    return [i for i in range(n)]\n",
         "scope.py": "def f(row):\n    ds = row.deps\n    return len(ds)\n\n\ndef g(ds):\n    return [d for d in ds]\n",
     }
     REFUSED = ("plain.py", "call.py", "key.py", "pred.py", "map.py", "rowdeps.py", "local.py", "localcall.py",
-               "wrapped.py", "rebound.py", "closure.py")
+               "wrapped.py", "rebound.py", "closure.py", "derived_split.py", "derived_chain.py", "derived_comp.py",
+               "derived_call.py", "derived_tuple.py", "get_default.py", "get_local.py")
 
     def tree(self, d: str) -> Path:
         root = Path(d)

@@ -15,11 +15,13 @@ classifies its own records per dep and calls them; skill_lint.dep_walks refuses 
 """
 from __future__ import annotations
 
+import re
 import subprocess
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import NamedTuple
 
 import land  # PROVEN and HELD: the row states land.py writes
 
@@ -62,6 +64,59 @@ class StackBase:
     def __post_init__(self):
         if self.kind not in STACKABLE:
             raise ValueError(f"stacked_on {self.dep}: kind {self.kind!r} is no state a row builds on")
+
+
+DEP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def parse_deps(cell: str | None, own: str = "") -> list[str]:
+    """The one reader of a deps cell: its ids in order, `-` and the row's own id left out."""
+    return [d for d in DEP_ID.findall(cell or "") if d != own]
+
+
+def well_formed(cell: str) -> bool:
+    """Is a deps cell `-` or comma-separated ids (the plan's one spelling)."""
+    cell = cell.strip().strip("`").strip()
+    return cell == "-" or bool(cell) and all(DEP_ID.fullmatch(p.strip().strip("`").strip()) for p in cell.split(","))
+
+
+def known_deps(deps: Iterable[str], ids: Container[str]) -> list[str]:
+    """The deps that are rows of the plan (`ids`), in order."""
+    return [d for d in deps if d in ids]
+
+
+class DepFault(NamedTuple):
+    """One plan fault in a row's deps: `kind` is `unknown`, `later_phase` or `deferred`."""
+    dep: str
+    kind: str
+
+
+def dep_faults(deps: Iterable[str], phase_of: Mapping[str, int | None], ph: int | None,
+               deferred: Callable[[str], bool], own_deferred: bool) -> list[DepFault]:
+    """The plan faults of a row's deps, one per dep at most: unknown to the plan, in a later phase than the row, or
+    (the row itself not deferred) deferred. Pure: the plan check's walk, with the dep list kept here."""
+    out = []
+    for d in deps:
+        if d not in phase_of:
+            out.append(DepFault(d, "unknown"))
+        elif ph is not None and phase_of[d] is not None and phase_of[d] > ph:
+            out.append(DepFault(d, "later_phase"))
+        elif not own_deferred and deferred(d):
+            out.append(DepFault(d, "deferred"))
+    return out
+
+
+def chain_depth(deps: Mapping[str, Iterable[str]]) -> int:
+    """Levels of the longest dep chain over every edge among the rows (a chain of 11 rows is 11 levels); a cycle
+    counts once."""
+    memo: dict[str, int] = {}
+
+    def depth(fid, seen):
+        if fid not in memo:
+            memo[fid] = 1 + max((depth(d, seen | {fid}) for d in deps.get(fid, ()) if d in deps and d not in seen),
+                                default=0)
+        return memo[fid]
+    return max((depth(fid, frozenset()) for fid in deps), default=0)
 
 
 def dep_state(status: str | None, reviewed: bool) -> DepState:

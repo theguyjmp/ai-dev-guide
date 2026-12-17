@@ -1263,7 +1263,7 @@ class Tree:
         return p.returncode == 0
 
 
-def _deps(manifest: dict, table: str) -> dict:
+def _cargo_deps(manifest: dict, table: str) -> dict:
     """A manifest's `table` entries, its `[target.*.<table>]` entries included."""
     out = dict(manifest.get(table) or {})
     for t in (manifest.get("target") or {}).values():
@@ -1308,8 +1308,8 @@ def workspace(tree: Tree) -> Workspace:
         if posixpath.basename(f) == "Cargo.toml" and d and any(fnmatchcase(d, m.rstrip("/")) for m in members):
             crates[d] = tree.toml(f)
     names = {(m.get("package") or {}).get("name"): d for d, m in crates.items()}
-    prod = _deps(root, "dependencies")
-    dev_only = frozenset(_join("", e["path"]) for k, e in _deps(root, "dev-dependencies").items()
+    prod = _cargo_deps(root, "dependencies")
+    dev_only = frozenset(_join("", e["path"]) for k, e in _cargo_deps(root, "dev-dependencies").items()
                          if isinstance(e, dict) and "path" in e and k not in prod)
     scripts = set()
     for d, m in crates.items():
@@ -1321,7 +1321,7 @@ def workspace(tree: Tree) -> Workspace:
     keys, enabled = set(), set()
     for d, m in crates.items():
         for table in ("dev-dependencies", "build-dependencies"):
-            for k, e in _deps(m, table).items():
+            for k, e in _cargo_deps(m, table).items():
                 keys.add(k)
                 dep = names.get(e.get("package", k) if isinstance(e, dict) else k)
                 if table == "dev-dependencies" and dep is not None and isinstance(e, dict):
@@ -1343,7 +1343,7 @@ def _closed(enabled: set, crates: Mapping[str, dict], names: Mapping) -> frozens
             if not slash:
                 todo.append((d, item))
                 continue
-            entry = {**_deps(m, "dependencies"), **_deps(m, "dev-dependencies")}.get(dep.removeprefix("dep:"))
+            entry = {**_cargo_deps(m, "dependencies"), **_cargo_deps(m, "dev-dependencies")}.get(dep.removeprefix("dep:"))
             target = names.get(entry.get("package", dep) if isinstance(entry, dict) else dep)
             if target is not None:
                 todo.append((target, feat))
