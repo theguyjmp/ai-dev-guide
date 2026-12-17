@@ -403,7 +403,8 @@ def js_items(text, path):
             if s and not s.startswith("@"):
                 doc = s
             i -= 1
-        out.append({"path": path, "line": ln, "end": ln, "name": name, "owner": "", "trait": "", "kind": kind, "doc": doc,
+        out.append({"path": path, "line": ln, "end": ln, "name": name, "owner": "", "trait": "", "kind": kind,
+                    "doc": doc,
                     "para": doc, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
                     "sig": f"({', '.join(f'{n}: {t}' if t else n for n, t in params)})" if kind == "fn" else "",
                     "ret": ((m.group("fret") or m.group("aret") or "").strip()), "body": set()})
