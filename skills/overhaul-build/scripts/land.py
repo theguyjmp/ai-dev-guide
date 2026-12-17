@@ -41,7 +41,8 @@ file to its own template (`"tests/acceptance/scale_*.rs" = "cargo test --release
 
 Writes the untracked R/.overhaul/state.json (functions[ID]: status proven on success, last_reason on failure; attempts
 are drive.py's) and appends one line to R/.overhaul/log.jsonl. Any failure prints one reason line, exits 1 and leaves
-main untouched. The failing command's full output stays in R/.overhaul/land.out. CARGO_TARGET_DIR is set to
+main untouched. Started under a drive that loaded other code (an install since it started), it exits
+drivelock.NOT_NOW at once with a `NOT NOW:` line (codewatch.not_now); drive requeues the row, not charged. The failing command's full output stays in R/.overhaul/land.out. CARGO_TARGET_DIR is set to
 --target-dir (default R/.overhaul/target/land), reused by every land and never shared with a concurrent one.
 
 --polish lands a polish fix branch fn/<ID> (no FUNCTIONS row, no red-before): steps 1, 3 and 4, then every proven row
@@ -63,6 +64,8 @@ import tomllib
 from pathlib import PurePosixPath
 
 import anchors  # beside this script
+import codewatch  # beside this script: refuse while the drive that started us runs other code
+import drivelock  # beside this script: NOT_NOW
 import fntable  # beside this script: the one FUNCTIONS reader
 import index_api  # beside this script: the capability INDEX files and the semantic duplicate gate
 import memcap  # beside this script: [limits] proc_mem_gb
@@ -1336,6 +1339,9 @@ def main(argv=None):
                     "newly landed footprints affect (drive.py runs up to [harness] land_parallel of these)")
     a = ap.parse_args(argv)
     repo = os.path.abspath(a.repo)
+    if why := codewatch.not_now(repo, [SCRIPTS_DIR]):  # an old drive must not land with new code
+        print(why, flush=True)
+        return drivelock.NOT_NOW
     stack = [x.strip() for x in a.stack.split(",") if x.strip()]
     priority.set_self(priority.NORMAL)  # a land outranks the BELOW_NORMAL builders even if started from one
     own = (bool(stack) or a.parallel) and not a.polish
