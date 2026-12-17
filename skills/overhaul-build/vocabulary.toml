@@ -14,7 +14,7 @@ narrower = ["geometry.point", "geometry.line", "geometry.curve", "geometry.arc",
 
 [geometry.point]
 label = "point"
-synonyms = ["vertex", "vertice", "coordinate", "coord", "position", "location", "xyz"]
+synonyms = ["vertex", "vertices", "coordinate", "coord", "position", "location", "xyz"]
 
 [geometry.line]
 label = "line"
@@ -85,7 +85,7 @@ synonyms = ["border", "rim", "seam", "crease", "silhouette"]
 # ---------------------------------------------------------------- math
 [math]
 label = "math"
-synonyms = ["mathematic", "numeric", "numerical", "arithmetic", "calculate", "calculation", "compute",
+synonyms = ["mathematics", "numeric", "numerical", "arithmetic", "calculate", "calculation", "compute",
             "computation", "algebra"]
 narrower = ["math.vector", "math.matrix", "math.transform", "math.angle", "math.quaternion", "math.interpolate",
             "math.round", "math.clamp", "math.tolerance", "math.random", "math.statistic", "math.calculus",
@@ -97,7 +97,7 @@ synonyms = ["vec", "dot", "cross", "magnitude", "norm", "normalize", "normalized
 
 [math.matrix]
 label = "matrix"
-synonyms = ["matrice", "determinant", "inverse", "invert", "inversion", "transpose", "identity", "linalg"]
+synonyms = ["matrices", "determinant", "inverse", "invert", "inversion", "transpose", "identity", "linalg"]
 
 [math.transform]
 label = "transform"
@@ -1273,7 +1273,7 @@ shared = ["symbol"]
 
 [build.dependency]
 label = "dependency"
-synonyms = ["dependencie", "dep", "deps", "vendor", "vendored", "requirement", "requires", "lockfile"]
+synonyms = ["dependencies", "dep", "deps", "vendor", "vendored", "requirement", "requires", "lockfile"]
 shared = ["lockfile"]
 
 [build.package]
@@ -1289,7 +1289,7 @@ synonyms = ["releasing", "publish", "published", "ship", "shipped", "deploy", "d
 [build.artifact]
 label = "artifact"
 synonyms = ["artifacts", "exe", "binaries", "output", "dist"]
-shared = ["output"]
+shared = ["output", "binaries"]
 
 [build.tool]
 label = "cargo"

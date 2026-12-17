@@ -56,19 +56,46 @@ QUALS = {"pub", "async", "unsafe", "const", "extern", "default"}
 
 
 # ---- tokens ----
+# Singulars that end in s beyond the endings singular() keeps by rule (-ss, -us, -sis, -xis, -tis).
+SINGULAR_S = frozenset("""alias atlas bias canvas gas iris lens news pandas series species tennis whereas""".split())
+US_PLURALS = frozenset("""emus gnus gurus haikus menus tutus""".split())  # plurals the -us rule would keep
+IE_PLURALS = frozenset("""calories cookies goalies hippies movies rookies selfies smoothies zombies""".split())
+IRREGULAR = {"axes": "axis", "analyses": "analysis", "bases": "base", "crises": "crisis", "diagnoses": "diagnosis",
+             "hypotheses": "hypothesis", "indices": "index", "matrices": "matrix", "theses": "thesis",
+             "vertices": "vertex"}
+
+
+def _ends_singular(w):
+    """`w` is a singular that ends in s: kept whole, and its -es plural cuts back to it (`statuses`)."""
+    return w in SINGULAR_S or w.endswith(("ss", "sis", "xis", "tis")) or (w.endswith("us") and w not in US_PLURALS)
+
+
+def singular(w):
+    """The one plural rule (lower-case word in, its singular out): `refusals` and `refusal` meet, `calculus`,
+    `analysis` and `canvas` stay whole, `aliases` meets `alias`, `queries` meets `query`, and a cut never lands on a
+    stop word (`refs`)."""
+    if w in IRREGULAR:
+        return IRREGULAR[w]
+    if len(w) < 4 or not w.endswith("s") or _ends_singular(w):
+        return w
+    if w.endswith("ies") and len(w) > 4 and w not in IE_PLURALS:
+        cut = w[:-3] + "y"  # dependencies
+    elif w.endswith("es") and len(w) > 4 and _ends_singular(w[:-2]):
+        cut = w[:-2]
+    else:
+        cut = w[:-1]
+    return w if cut in STOP else cut
+
+
 def words(text):
     """Lower-case purpose words of identifiers and prose: snake and camel case split, stop words and digits out,
-    a plural `s` cut so `refusals` and `refusal` meet."""
+    each word through singular()."""
     out = []
     for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text or "")):
         w = w.lower()
         if len(w) < 2 or w in STOP or w.isdigit():
             continue
-        if len(w) > 4 and w.endswith("sses"):
-            w = w[:-2]
-        elif len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
-            w = w[:-1]
-        out.append(w)
+        out.append(singular(w))
     return out
 
 

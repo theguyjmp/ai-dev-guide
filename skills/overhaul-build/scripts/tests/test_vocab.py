@@ -88,15 +88,19 @@ class BaseFile(unittest.TestCase):
             for cid in below:
                 self.assertTrue(self.v.concepts[cid].synonyms, f"{cid} has no synonyms")
 
-    def test_every_term_is_one_search_word(self):
+    def test_every_term_maps_to_exactly_one_search_word(self):
         for c in self.v.concepts.values():
             for t in c.terms:
-                self.assertEqual(index_api.words(t), [t], c.id)
+                got = index_api.words(t)
+                self.assertEqual(len(got), 1, f"{c.id}: {t!r} -> {got}")
+                self.assertIn(got[0], c.words, c.id)
+                self.assertIn(c.id, self.v.by_term[got[0]])
 
-    def test_term_index_covers_every_term(self):
-        for c in self.v.concepts.values():
-            for t in c.terms:
-                self.assertIn(c.id, self.v.by_term[t])
+    def test_terms_kept_as_written(self):
+        self.assertEqual(self.v.concepts["math.calculus"].label, "calculus")
+        self.assertIn("vertices", self.v.concepts["geometry.point"].synonyms)
+        self.assertEqual(vocab.expand(["vertex"], self.v).hits["coordinate"].via, Via.SYNONYM)
+        self.assertEqual(vocab.expand(index_api.words("dependencies"), self.v).hits["vendor"].via, Via.SYNONYM)
 
 
 class Validation(unittest.TestCase):

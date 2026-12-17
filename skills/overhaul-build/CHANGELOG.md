@@ -1,5 +1,14 @@
 # overhaul-build changelog
 
+## A controlled vocabulary for synonym search, and words() keeps singulars whole, 2026-12-17
+vocab.py (function-tags TG3) is the one owner of search terms and query expansion. It reads vocabulary.toml (24
+categories, 337 concepts) plus a project's optional spec/vocabulary.toml, which may add but never rename. It refuses
+a term that is not one search word, a term two concepts hold unless shared, a missing narrower id, a cycle and a
+concept no category reaches. expand(words, vocabulary) reaches synonyms at 1.0, narrower at 0.7 and broader at 0.4,
+and returns unknown words as gaps. Terms are kept as written; index_api.words normalizes them for the lookup.
+index_api.singular is now the one plural rule: `calculus`, `analysis`, `axis` and `canvas` stay whole, `queries`
+meets `query`, `aliases` meets `alias`, and a cut never lands on a stop word (`refs` stays `refs`).
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the
