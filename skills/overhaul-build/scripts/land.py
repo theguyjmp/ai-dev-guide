@@ -1836,11 +1836,15 @@ def test_base(repo, conf) -> str:
 
 def test_units(repo, conf) -> list[str]:
     """The test units a change since test_base can break, through affected.py, the one selector: stems repos from the
-    working tree, rows repos from HEAD. Tags: affected, select, units, test-ids, change, base, stems, rows, plan,
+    working tree, rows repos from HEAD; a code change it finds no unit for is refused (N81: NO_UNITS, naming the
+    files), a change of docs only has none. Tags: affected, select, units, test-ids, change, base, stems, rows, plan,
     tests-to-run."""
     settings = affected.Settings.from_conf(conf)
     head = None if settings.units is affected.Units.STEMS else "HEAD"
-    return list(affected.affected(repo, test_base(repo, conf), head, (), settings).nodes)
+    got = affected.affected(repo, test_base(repo, conf), head, (), settings)
+    if got.cover is affected.Cover.UNCOVERED:
+        raise TestRefusal(TestWhy.NO_UNITS, f"{affected.UNCOVERED_WHY}: {' '.join(got.code)}")
+    return list(got.nodes)
 
 
 def runs_dir(repo) -> str:
@@ -1893,8 +1897,10 @@ def run_tests(repo, template, run: TestRun, budget: float) -> TestRun:
 
 def test_verdict(run: TestRun) -> tuple[TestVerdict, str]:
     """(verdict, last line) of a run: PARTIAL while units remain, RED naming every failed unit, NO-VERDICT naming
-    every unit with no verdict, else GREEN. Tags: verdict, last-line, green, red, no-verdict, partial, exit-code,
-    report, test-result, summary."""
+    every unit with no verdict, else GREEN; a run of no unit (N81: a change of docs only) is GREEN no_units.
+    Tags: verdict, last-line, green, red, no-verdict, partial, exit-code, report, test-result, summary."""
+    if not run.units:
+        return TestVerdict.GREEN, f"TEST GREEN 0 secs ({TestWhy.NO_UNITS.value}: {affected.NO_CODE})"
     if len(run.done) < len(run.units):
         return TestVerdict.PARTIAL, f"PARTIAL {len(run.done)} of {len(run.units)} {run.run_id}"
     red = [u for u in run.units if run.done[u][0] == anchors.IdOutcome.FAIL.value]
@@ -1940,8 +1946,6 @@ def test_main(argv) -> int:
             run = load_run(repo, a.resume)
         else:
             units = tuple(dict.fromkeys(f.replace("\\", "/") for f in a.files)) or tuple(test_units(repo, conf))
-            if not units:
-                raise TestRefusal(TestWhy.NO_UNITS, "no test unit is affected by the change")
             run = TestRun(os.urandom(6).hex(), units, {}, 0.0)
         if a.plan:
             for nodes, cmd in batch_cmds(template, [u for u in run.units if u not in run.done]):

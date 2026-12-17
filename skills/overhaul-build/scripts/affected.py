@@ -13,18 +13,22 @@ Each rule is decided once, in `select`:
   rows), whole; readiness is the caller's, and no held row enters by closure;
 - the full trigger: a changed path outside every module's Paths other than spec/*.md and the FUNCTIONS file
   (.overhaul/ and tests/ included); then every proven row is picked;
-- a changed test file present at head is a node of its own (its whole file).
+- a changed test file present at head is a node of its own (its whole file);
+- N81: a change that selects no node is NO_UNITS when it changes no code file ([select] docs: docs, notes, specs),
+  else UNCOVERED, refused naming its code files (`Affected.cover`).
 A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs.
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
 each row and node. A leaf: it imports archmap, anchors and fntable only, so land, plan_land, drive and the other
-skills import it without the landing script's lock, gate and push code."""
+skills import it without the landing script's lock, gate and push code. Its CLI (`main`) is the push door's selector."""
 from __future__ import annotations
 
+import argparse
 import os
 import posixpath
 import re
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -37,6 +41,9 @@ import archmap  # beside this script: the one ARCHITECTURE reader
 import fntable  # beside this script: the one FUNCTIONS reader
 
 PROVEN = "proven"
+DOCS = ("*.md", "*.txt")  # [select] docs default: the paths that are no code (N81), matched over the whole path
+NO_CODE = "no code file changed"  # N81's two reasons, worded once: land.py test and this CLI print them
+UNCOVERED_WHY = "no test covers this change"
 ARCHITECTURE_DEFAULT = "spec/ARCHITECTURE.md"
 # A Rust public item a -U0 diff line adds or removes: full_on_public_api's default grammar.
 PUB_ITEM = r"^[+-]\s*pub\s+(?:(?:async|unsafe|const|extern)\s+)*(?:fn|struct|enum|trait|type|const|static|mod|use|union|macro)\b"
@@ -58,6 +65,14 @@ class Pick(StrEnum):
     CHANGED_TEST = "changed_test"  # nodes only: a changed test file
     PIN = "pin"  # nodes only: a test quoting a changed source path (pin_dirs)
     STEM = "stem"  # nodes only, units = "stems": tests/test_<stem>.py beside a changed script
+
+
+class Cover(StrEnum):
+    """What a selection says about its change (ruling N81): UNITS selected; NO_UNITS, none and no code file changed
+    (passes); UNCOVERED, none for a change of code (refused, naming `Affected.code`)."""
+    UNITS = "units"
+    NO_UNITS = "no_units"
+    UNCOVERED = "uncovered"
 
 
 class Units(StrEnum):
@@ -88,11 +103,12 @@ class Settings:
     pin_roots: tuple[str, ...] = ()
     units: Units = Units.ROWS
     stem_dirs: tuple[str, ...] = (".",)
+    docs: tuple[str, ...] = DOCS
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
         """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds], [affected] and [select]
-        (units, dirs: the script folders of units = "stems", "." the root)."""
+        (units, dirs: the script folders of units = "stems", "." the root; docs: the globs of no code, N81)."""
         paths, own, sel = conf.get("paths", {}), conf.get("affected", {}), conf.get("select", {})
         if str(sel.get("units", Units.ROWS)) not in tuple(Units):
             raise AffectedError(f"[select] units {sel.get('units')!r} is not one of: {', '.join(Units)}")
@@ -105,7 +121,8 @@ class Settings:
                    kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
                    pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), units=Units(sel.get("units", Units.ROWS)),
-                   stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()))
+                   stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()),
+                   docs=tuple(str(g) for g in sel.get("docs", DOCS) if str(g).strip()))
 
 
 def tier_globs(conf: dict) -> list[str]:
@@ -135,12 +152,24 @@ class Changed:
 @dataclass(frozen=True)
 class Affected:
     """The selection: `full` with its `reason`; the modules the change can break (every module when full); the rows
-    and nodes in plan order, each with the rule that picked it."""
+    and nodes in plan order, each with the rule that picked it; `code`, the changed paths that are code (not docs)."""
     full: bool
     reason: str
     modules: frozenset[str]
     rows: Mapping[str, Pick]
     nodes: Mapping[str, Pick]
+    code: tuple[str, ...]
+
+    @property
+    def cover(self) -> Cover:
+        """N81: UNITS when a node is selected, else NO_UNITS with no code changed, else UNCOVERED. Tags: n81, no-units,
+        uncovered, coverage, docs-only, refuse, pass, selection, code-change, verdict."""
+        return Cover.UNITS if self.nodes else Cover.UNCOVERED if self.code else Cover.NO_UNITS
+
+    def line(self) -> str:
+        """The selection's last line: `UNITS n`, `NO_UNITS pass: ...` or `UNCOVERED refused: ...: <code files>`."""
+        return {Cover.UNITS: f"UNITS {len(self.nodes)}", Cover.NO_UNITS: f"NO_UNITS pass: {NO_CODE}",
+                Cover.UNCOVERED: f"UNCOVERED refused: {UNCOVERED_WHY}: {' '.join(self.code)}"}[self.cover]
 
 
 def rows_of(text: str | None) -> dict[str, Row]:
@@ -150,6 +179,11 @@ def rows_of(text: str | None) -> dict[str, Row]:
     return {fid: Row(fid, r.status, fntable.bare(r.cell("module")),
                      tuple(x for x in anchors.acceptance_items(r.cell("acceptance")) if x != "-"))
             for fid, r in fntable.read(text).by_id().items()}
+
+
+def code_files(changes: Sequence[Changed], docs: Sequence[str]) -> tuple[str, ...]:
+    """The changed paths, deleted ones too, that match no `docs` glob: the code a change touches (N81)."""
+    return tuple(sorted(c.path for c in changes if not any(fnmatchcase(c.path, g) for g in docs)))
 
 
 def public_api_change(diff: str, item: str = PUB_ITEM) -> list[str]:
@@ -228,10 +262,12 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     mods = frozenset(arch.modules) | closure if full else closure
     reason = ("full: " + "; ".join(full[:3]) + (f" (+{len(full) - 3} more)" if len(full) > 3 else "") if full
               else f"modules: {', '.join(sorted(closure)) or 'none'}")
-    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes))
+    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes),
+                    code_files(changes, settings.docs))
 
 
-def select_stems(changes: Sequence[Changed], exists: Callable[[str], bool], dirs: Sequence[str]) -> Affected:
+def select_stems(changes: Sequence[Changed], exists: Callable[[str], bool], dirs: Sequence[str],
+                 docs: Sequence[str] = DOCS) -> Affected:
     """units = "stems", pure: in a folder matching a `dirs` glob ("." the root), each changed test file
     <folder>/tests/test_*.py present at head (CHANGED_TEST), then <folder>/tests/test_<stem>.py of each changed
     <folder>/<stem>.py when `exists` (STEM). No rows, no full trigger. Tags: stems, affected-tests, select, script,
@@ -254,7 +290,7 @@ def select_stems(changes: Sequence[Changed], exists: Callable[[str], bool], dirs
             if exists(test):
                 nodes.setdefault(test, Pick.STEM)
     return Affected(False, f"stems: {len(nodes)} test files", frozenset(), MappingProxyType({}),
-                    MappingProxyType(nodes))
+                    MappingProxyType(nodes), code_files(changes, docs))
 
 
 def worktree_changed(repo, base: str) -> list[Changed]:
@@ -280,9 +316,9 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
     if settings.units is Units.STEMS:
         if head is None:
             return select_stems(worktree_changed(tree, base), lambda p: os.path.isfile(os.path.join(tree, p)),
-                                settings.stem_dirs)
+                                settings.stem_dirs, settings.docs)
         at = anchors.Tree(tree, head)
-        return select_stems(changed(tree, base, head, at), lambda p: p in at.files, settings.stem_dirs)
+        return select_stems(changed(tree, base, head, at), lambda p: p in at.files, settings.stem_dirs, settings.docs)
     if head is None:
         raise AffectedError("units = \"rows\" selects base..head of commits: pass a head rev")
     at, was = anchors.Tree(tree, head), anchors.Tree(tree, base)
@@ -305,3 +341,26 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
 
     return select(changes, archmap.read(at.read(settings.architecture) or ""), rows_of(was.read(settings.functions)),
                   rows_of(at.read(settings.functions)), rows, held, settings, full_why, pins, proof)
+
+
+def main(argv=None) -> int:
+    """`affected.py --base B --head H [--repo R]`: the units base..head can break, by R's overhaul.toml at HEAD, one
+    per line, then Affected.line: `UNITS n` or `NO_UNITS pass: ...` (exit 0), `UNCOVERED refused: ...` (exit 1);
+    `AFFECTED ERROR <why>` (exit 2). The push door's selector. Tags: cli, select, affected, door, push, units, base,
+    head, n81, stems."""
+    ap = argparse.ArgumentParser(prog="affected.py", description=main.__doc__.splitlines()[0])
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--head", required=True)
+    a = ap.parse_args(argv)
+    try:
+        got = affected(a.repo, a.base, a.head, (), Settings.from_conf(anchors.toml_at(a.repo, "HEAD", "overhaul.toml")))
+    except (AffectedError, anchors.AnchorsGitError, anchors.JudgeConfigError, fntable.FnTableError, OSError) as e:
+        print(f"AFFECTED ERROR {e}")
+        return 2
+    print(*got.nodes, got.line(), sep="\n")
+    return 1 if got.cover is Cover.UNCOVERED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
