@@ -29,5 +29,6 @@ check("39 sessions and 2 pushes verified in 6 h raise SCALING naming the design 
 check("no push in the window raises nothing (a quiet project is not slow)",
       beat_alarms.scaling([{"event": "verified", "t": now - 60, "pushes": 1}], 0, now) == [])
 src = (Path(beat_alarms.__file__).parent / "trunk.py").read_text(encoding="utf-8")
-check("trunk.py logs each verified move it makes", '_event("verified", sha=sha, pushes=size' in src)
+check("trunk.py logs each verified move it makes", "self._verified(pushes[:size]" in src
+      and '_event("verified", Kind.VERIFIED' in src)
 done()

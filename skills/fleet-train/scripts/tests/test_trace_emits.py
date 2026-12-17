@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as d:
     check("a refused push is a refuse event naming its rule and the input it read",
           e.kind is Kind.REFUSE and e.rule == tk.Rule.CHECK_LOG and e.inputs == ("check log",) and e.sha == a, e)
     check("the refusal carries the change's patch-id (the join to a later land)", e.patch_id == pid_a, e)
-    code, rid = t.push(a, root, ok_log(t, root, a))
+    code, rid = t.push(a, root, ok_log(t, root, a), rows=("R1", "R2"))
     e = last()
     check("a landed push is a land event: sha, patch-id, timed, no copy of the receipt",
           code == tk.PUSHED and e.kind is Kind.LAND and e.name == "push" and e.sha == a and e.patch_id == pid_a
@@ -89,11 +89,16 @@ with tempfile.TemporaryDirectory() as d:
     check("unhold is an overrule naming why", e.kind is Kind.OVERRULE and e.rule == tk.Rule.UNHOLD
           and "why: cleared in the test" in e.inputs and e.outcome == "held by hand", e)
 
+    n = len(tracelog.read(trace))
     t.verify(lambda sha: True)
-    e = last()
-    check("a round that moves `verified` is one timed verdict event with the pushes it verified",
-          e.kind is Kind.VERDICT and e.name == "verified" and e.sha == a and e.extra.get("pushes") == 1
-          and e.end is not None and e.end >= e.start and e.outcome == "verified", e)
+    moved = tracelog.read(trace)[n:]
+    check("a round that moves `verified` writes one verified event per row of each push it verified, keyed by the "
+          "push's sha and patch-id (T5 counts a land at its verification), and no verdict beside them",
+          [(e.kind, e.name, e.row, e.sha, e.patch_id) for e in moved]
+          == [(Kind.VERIFIED, "verified", r, a, pid_a) for r in ("R1", "R2")], moved)
+    check("... the push `verified` moved to carries the round's time once (T5's verifier round), with its pushes",
+          [(e.row, e.extra.get("pushes")) for e in moved if e.end is not None] == [("R1", 1)]
+          and moved[0].end >= moved[0].start, moved)
     n = len(tracelog.read(trace))
     t.verify(lambda sha: 1 / 0)
     check("a round with nothing to gate writes nothing (the round median counts only rounds that gated)",
@@ -142,7 +147,27 @@ g.h.event("desk_replay", kind="unit", row="R1")
 e = tracelog.read(g.h.ST / "events.jsonl")[-1]
 check("a `kind` key that names no trace kind is read as before (untyped, kept)", e.kind is None
       and e.extra.get("kind") == "unit", e)
-long = tracelog.TraceEvent(Kind.VERDICT, name="verified", start=1000.0, end=4000.0, extra={"pushes": 2})
-check("a long round's `verified` mark is when it moved (its end), not when the round started",
-      beat_alarms.trunk_marks([long]) == [{"event": "verified", "t": 4000.0, "pushes": 2}], beat_alarms.trunk_marks([long]))
+P1, P2 = "1" * 40, "2" * 40
+moved = [tracelog.TraceEvent(Kind.VERIFIED, row="R1", sha="s1", patch_id=P1, start=4000.0),
+         tracelog.TraceEvent(Kind.VERIFIED, row="R1", sha="s2", patch_id=P2, start=1000.0, end=4000.0),
+         tracelog.TraceEvent(Kind.VERIFIED, row="R2", sha="s2", patch_id=P2, start=4000.0)]
+check("the scaling alarm counts each verified push once, at the move (a timed one's end), however many rows it names",
+      beat_alarms.trunk_marks(moved) == [{"event": "verified", "t": 4000.0, "pushes": 1}] * 2,
+      beat_alarms.trunk_marks(moved))
+with tempfile.TemporaryDirectory() as d:
+    repo = Path(d)
+    git(repo, "init", "-q", "-b", "main")
+    Path(repo, "a.txt").write_text("a\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "root")
+    root = git(repo, "rev-parse", "HEAD")
+    a = commit(repo, "a.txt", "b\n", root)
+    want = tracelog.diff_patch_id(git(repo, "diff", "--binary", root, a) + "\n", cwd=repo)
+    t = tk.Trunk(repo, Path(d) / "state")
+    check("trunk's patch-id is tracelog.diff_patch_id's (the one owner), 'empty' for no change",
+          (t.patch_id(root, a), t.patch_id(a, a)) == (want, "empty"), (t.patch_id(root, a), want))
+    out = subprocess.run([sys.executable, str(HERE / "trunk.py"), "--repo", str(repo), "--state", str(Path(d) / "state"),
+                          "patch-id", "--base", root, "--sha", a], capture_output=True, text=True)
+    check("trunk.py patch-id prints it: push.sh's CHECKED line reads it there", out.stdout.strip() == want, out)
+check("push.sh computes no patch-id of its own", "patch-id --stable" not in (HERE / "push.sh").read_text("utf-8"))
 done()
