@@ -20,8 +20,8 @@ is reviewed and landed again.
 
 Exit 0 = every function proven (or a command done), 3 = manager needed, 1 = error.
 
-state.json is shared with land.py under the lock file .overhaul/lock (land.py's acquire_lock and
-release_lock, imported). land.py holds it for a whole land, so drive.py holds it only around its own state.json write, never
+state.json is shared with land.py under the lock file .overhaul/lock (drivelock.take and drop, in
+land.LOCK_LEGACY's text). land.py holds it for a whole land, so drive.py holds it only around its own state.json write, never
 while land.py runs, and defers a write (retried every loop pass) while land.py has it.
 
 Live re-plan (owner 2026-11-09): supervise.py lands plan fixes on main while drive runs, then writes
@@ -688,19 +688,6 @@ def lock_path(repo: Path) -> Path:
     return Path(land_mod.lock_path(str(repo)))
 
 
-def lock_holder(repo: Path) -> str:
-    return read_text(lock_path(repo)).strip()
-
-
-def acquire_lock(repo: Path, wait: float = 0.0, owner: str = "drive.py") -> bool:
-    """land.py's lock: .overhaul/lock, exclusive create; a dead holder's lock is broken. False if kept past `wait` s."""
-    return land_mod.acquire_lock(str(repo), wait, owner)
-
-
-def release_lock(repo: Path) -> None:
-    land_mod.release_lock(str(repo))
-
-
 def load_config(repo: Path) -> dict:
     path = repo / "overhaul.toml"
     if not path.is_file():
@@ -818,7 +805,7 @@ class Driver(mainred.MainRed):
         self.stacked = bool(har.get("stacked_starts", False))  # rows start on deps' reviewed branches (stack.py)
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
-    # ---- state, shared with land.py under .overhaul/lock (see acquire_lock) ----
+    # ---- state, shared with land.py under .overhaul/lock (drivelock.take) ----
     def disk_state(self) -> dict:
         try:
             data = json.loads(read_text(self.state_path))
@@ -845,7 +832,7 @@ class Driver(mainred.MainRed):
 
     def save(self, wait: float = 0.0) -> bool:
         """Write state.json under .overhaul/lock. False, with `dirty` set, if land.py keeps the lock past `wait`."""
-        if not acquire_lock(self.repo, wait):
+        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=wait, legacy=land_mod.LOCK_LEGACY):
             self.dirty = True
             return False
         try:  # only our own read-merge-write happens under the lock, never a subprocess
@@ -862,19 +849,19 @@ class Driver(mainred.MainRed):
                     time.sleep(0.1)
             raise DriveError(f"cannot replace {self.state_path}")
         finally:
-            release_lock(self.repo)
+            drivelock.drop(lock_path(self.repo))
 
     def flush(self) -> None:
         """Write state.json now, waiting for land.py to release the lock. A live land may hold it for minutes (its
         merged-tree regate with land_parallel lands; the pilot project 2026-11-10 02:15 the old 120 s wait killed the drive
         twice and stopped the run), so it waits up to a land's own timeout plus 10 min; a dead holder's lock is
-        broken by acquire_lock."""
+        broken by drivelock.take."""
         deadline = self.clock() + max(LOCK_WAIT_S, getattr(self, "land_timeout_s", 0.0) + 600)
         while not self.save(LOCK_WAIT_S):
             if self.clock() >= deadline:
                 raise DriveError(f"cannot write {self.state_path.name}: {lock_path(self.repo).as_posix()} is held "
-                                 f"by {lock_holder(self.repo) or '?'} (delete it if that process is gone)")
-            self.log(None, "state_lock_wait", f"{lock_holder(self.repo) or '?'} holds the land lock; still waiting")
+                                 f"by {drivelock.who(lock_path(self.repo)) or '?'} (delete it if that process is gone)")
+            self.log(None, "state_lock_wait", f"{drivelock.who(lock_path(self.repo)) or '?'} holds the land lock; still waiting")
 
     def set(self, fid: str, **fields) -> None:
         self.st["functions"][fid].update(fields, updated=now_iso())
@@ -1161,7 +1148,7 @@ class Driver(mainred.MainRed):
         held = [fid for fid in self.fns if recs[fid]["status"] == land_mod.HELD]
         if not held or self.st.get("reproved") == git(self.repo, "rev-parse", self.main).strip():
             return False
-        if not self.save(LOCK_WAIT_S) or not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --reprove"):
+        if not self.save(LOCK_WAIT_S) or not drivelock.try_take(lock_path(self.repo), "drive.py --reprove", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
             return False
         land_mod.main_reprove(str(self.repo), argparse.Namespace(  # releases the lock
             main=self.main, timeout=land_mod.COMMAND_TIMEOUT_S, fid="", evidence=""))
@@ -3137,7 +3124,7 @@ class Driver(mainred.MainRed):
         """Commit good's tree on top of main (head) under the land lock; False if main moved or the lock is busy."""
         if good == head:
             return False
-        if not acquire_lock(self.repo, LOCK_WAIT_S):
+        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
             return False
         try:
             tree = git(self.repo, "rev-parse", f"{good}^{{tree}}").strip()
@@ -3148,7 +3135,7 @@ class Driver(mainred.MainRed):
             self.say(f"polish revert failed: {e}")
             return False
         finally:
-            release_lock(self.repo)
+            drivelock.drop(lock_path(self.repo))
 
     def start_polish_fix(self, module: str, items: list[dict], fid: str = "") -> None:
         pol = self.polish_state()
@@ -4072,7 +4059,7 @@ class Driver(mainred.MainRed):
             ph.update(round=0, status="idle", issues=None, best=None, audit_retry=None)
         if not self.save():  # a run (or its land) holds the lock: never wait, never race its state write
             self.st = before
-            raise DriveError(f"{lock_path(self.repo).as_posix()} is held by {lock_holder(self.repo) or '?'}: "
+            raise DriveError(f"{lock_path(self.repo).as_posix()} is held by {drivelock.who(lock_path(self.repo)) or '?'}: "
                              "stop the run (or let its land finish), then --repolish")
         self.log(None, "polish_repolish", f"polish reset ({done + 1} of {self.polish_rounds}), checklist "
                  f"{checklist()[0]}")
@@ -4081,15 +4068,15 @@ class Driver(mainred.MainRed):
     def mark_proven(self, fid: str, evidence: Path) -> None:
         if not evidence.is_file() or not read_text(evidence).strip():
             raise DriveError(f"evidence file missing or empty: {evidence}")
-        if not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --mark-proven"):
-            raise DriveError(f"lock held by {lock_holder(self.repo)}")
+        if not drivelock.try_take(lock_path(self.repo), "drive.py --mark-proven", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
+            raise DriveError(f"lock held by {drivelock.who(lock_path(self.repo))}")
         try:  # land.py's --reprove of this one row: proven only when its proof set runs and passes on main
             outcome = land_mod.reprove(str(self.repo), self.main, land_mod.COMMAND_TIMEOUT_S, (fid,),
                                        evidence.name)
         except land_mod.LandFail as e:
             raise DriveError(str(e)) from e
         finally:
-            release_lock(self.repo)
+            drivelock.drop(lock_path(self.repo))
         rs = outcome.rows[0].state
         if rs.status != land_mod.PROVEN:  # refused with its reason: the row's record stays as it was
             raise DriveError(f"{fid} not proven by its run: {rs.status} "

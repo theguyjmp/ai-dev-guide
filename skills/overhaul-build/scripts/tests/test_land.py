@@ -415,14 +415,14 @@ class TiersAndExtraTest(LandTest):
 
 class LockTest(unittest.TestCase):
     def test_release_waits_out_a_reader_holding_the_lock_open(self):
-        # A waiter's read (lock_is_stale, lock_holder) holds the file open a moment; on Windows a remove then fails
-        # with WinError 32 (a stacked land under load), so release_lock waits for the reader instead of raising.
+        # A waiter's read (drivelock.path_holder) holds the file open a moment; on Windows a remove then fails
+        # with WinError 32 (a stacked land under load), so drivelock.drop waits for the reader instead of raising.
         repo = tempfile.mkdtemp(prefix="landlock-")
         self.addCleanup(shutil.rmtree, repo, True)
-        self.assertTrue(land.acquire_lock(repo, 0))
+        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", legacy=land.LOCK_LEGACY))
         reader = open(land.lock_path(repo), encoding="utf-8")
         threading.Timer(0.3, reader.close).start()
-        land.release_lock(repo)
+        land.drivelock.drop(land.lock_path(repo))
         self.assertFalse(os.path.exists(land.lock_path(repo)))
         self.assertTrue(reader.closed)
 

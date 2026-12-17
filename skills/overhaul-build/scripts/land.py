@@ -3,7 +3,7 @@
     py -3 land.py --repo R --fn ID [--main main] [--wait 30] [--timeout 1800] [--polish] [--parallel] [--target-dir D]
 
 Sequential under the lock file R/.overhaul/lock (created with O_EXCL, removed on exit; drive.py takes the same lock to
-write state.json and can import acquire_lock/release_lock from here). All work happens in the worktree
+write state.json and takes it through drivelock.take too). All work happens in the worktree
 R/.overhaul/wt/land, never in R's own working tree. --parallel (what drive.py runs) gates steps 1-5 on main outside
 the lock in R/.overhaul/wt/land-<ID> and takes the lock only for step 6; if main moved meanwhile it re-merges main
 and reruns the whole-tree commands, its own acceptance and only the proven rows the newly landed work can affect
@@ -187,89 +187,13 @@ def git(cwd, *args, check=True, env=None):
 
 # ---- lock -----------------------------------------------------------------------------------------------------------
 
+LOCK_LEGACY = drivelock.Legacy.LAND  # .overhaul/lock's text "<owner> pid N since <iso>" while its old readers run
+
+
 def lock_path(repo, name="lock"):
     return os.path.join(repo, ".overhaul", name)
 
 
-def pid_alive(pid):
-    """Whether this pid is running. Never signals it: on Windows os.kill would terminate the process."""
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-        k32 = ctypes.windll.kernel32
-        k32.OpenProcess.restype = ctypes.c_void_p
-        handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return ctypes.GetLastError() == 5  # access denied: the process exists
-        code = ctypes.c_ulong()
-        known = k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
-        k32.CloseHandle(ctypes.c_void_p(handle))
-        return bool(known) and code.value == 259  # STILL_ACTIVE
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def lock_is_stale(path):
-    """True if the holder pid is gone (a hard kill never removes its lock), or the lock stayed unwritten a minute."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            m = re.search(r"\bpid (\d+)", f.read())
-        if m:
-            return not pid_alive(int(m.group(1)))
-        return time.time() - os.path.getmtime(path) > 60
-    except OSError:
-        return False
-
-
-def acquire_lock(repo, wait=30.0, owner="land.py", name="lock", on_wait=None, every=60.0):
-    """Create .overhaul/lock exclusively, waiting up to `wait` s; False if a live holder keeps it, a dead one's breaks."""
-    path = lock_path(repo, name)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    deadline = time.monotonic() + max(wait, 0)
-    next_note = time.monotonic()
-    while True:
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            if lock_is_stale(path):
-                release_lock(repo, name)
-                continue
-            if time.monotonic() >= deadline:
-                return False
-            if on_wait and time.monotonic() >= next_note:
-                next_note = time.monotonic() + every
-                on_wait(lock_holder(repo, name))
-            time.sleep(0.2)
-            continue
-        with os.fdopen(fd, "w") as f:
-            f.write(f"{owner} pid {os.getpid()} since {now_iso()}\n")
-        return True
-
-
-def lock_holder(repo, name="lock"):
-    try:
-        with open(lock_path(repo, name), encoding="utf-8", errors="replace") as f:
-            return f.read().strip()
-    except OSError:  # gone, or a remover has it open this moment
-        return "?"
-
-
-def release_lock(repo, name="lock", tries=100):
-    for n in range(tries):  # a waiter reading the lock (lock_holder, lock_is_stale) has it open; Windows refuses then
-        try:
-            return os.remove(lock_path(repo, name))
-        except FileNotFoundError:
-            return None
-        except PermissionError:
-            if n == tries - 1:
-                raise
-            time.sleep(0.05)
 
 
 # ---- FUNCTIONS.md ---------------------------------------------------------------------------------------------------
@@ -1602,7 +1526,7 @@ def main_reprove(repo, a):
         print(detail)
         return 1 if held else 0
     finally:
-        release_lock(repo)
+        drivelock.drop(lock_path(repo))
 
 
 def log_line(repo, fid, event, detail, start):
@@ -1745,8 +1669,8 @@ def main(argv=None):
     if own:
         return main_stacked(repo, a, stack)
 
-    if not acquire_lock(repo, a.wait):
-        print(f"lock held: .overhaul/lock ({lock_holder(repo)})")
+    if not drivelock.try_take(lock_path(repo), "land.py", wait=a.wait, legacy=LOCK_LEGACY):
+        print(f"lock held: .overhaul/lock ({drivelock.who(lock_path(repo))})")
         return 1
     if a.reprove:
         return main_reprove(repo, a)
@@ -1754,7 +1678,7 @@ def main(argv=None):
         try:
             return main_polish(repo, a.fid, a.main, a.timeout)
         finally:
-            release_lock(repo)
+            drivelock.drop(lock_path(repo))
     return finish(repo, a, time.monotonic(), lambda: (land(repo, a.fid, a.main, a.timeout),))
 
 
@@ -1791,7 +1715,7 @@ def main_stacked(repo, a, stack):
     t0 = time.monotonic()
     wait_stack(repo, a.main, functions_path(repo, a.main), stack if ctx is None else ctx["stacked"], log_at,
                a.timeout)
-    if not acquire_lock(repo, a.timeout):
+    if not drivelock.try_take(lock_path(repo), "land.py", wait=a.timeout, legacy=LOCK_LEGACY):
         print("lock held: .overhaul/lock")
         return 1
     pause_budget(time.monotonic() - t0)
@@ -1846,7 +1770,7 @@ def finish(repo, a, start, step):
         print(f"landed {a.fid}: {detail}" if ok else detail)
         return 0 if ok else 1
     finally:
-        release_lock(repo)
+        drivelock.drop(lock_path(repo))
 
 
 if __name__ == "__main__":

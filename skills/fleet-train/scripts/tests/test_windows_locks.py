@@ -30,13 +30,13 @@ def test_release_only_own():
     h.ST.mkdir(parents=True, exist_ok=True)
     p = h.ST / "state.lock"
     p.write_text("999999", encoding="utf-8")  # another process's live lock
-    h.release_lock("state")
-    check("another process's lock survives release_lock", p.exists())
+    h.drivelock.drop(h.ST / "state.lock")
+    check("another process's lock survives drivelock.drop", p.exists())
     p.write_text(str(os.getpid()), encoding="utf-8")
-    h.release_lock("state")
+    h.drivelock.drop(h.ST / "state.lock")
     check("own lock is released", not p.exists())
     with h.lock("state"):
-        check("lock() writes this pid", h.lock_holder("state") == str(os.getpid()))
+        check("lock() writes this pid", (h.ST / "state.lock").read_text(encoding="utf-8").strip() == str(os.getpid()))
     check("lock() releases on exit", not p.exists())
 
 
@@ -63,14 +63,14 @@ def test_dead_holder_breaks_at_once():
     p = h.ST / "train.lock"
     p.write_text(str(dead_pid()), encoding="utf-8")  # fresh mtime: only the dead holder can free it
     with h.lock("train", wait=0):
-        check("a lock whose holder is gone is taken at once", h.lock_holder("train") == str(os.getpid()))
-    check("no aside file is left", not list(h.ST.glob("train.lock.dead-*")))
+        check("a lock whose holder is gone is taken at once", (h.ST / "train.lock").read_text(encoding="utf-8").strip() == str(os.getpid()))
+    check("no aside file is left", not list(h.ST.glob("train.lock.stale-*")))
 
 
 def test_unknown_holder_stays_held():
     p = h.ST / "train.lock"
     p.write_text(str(dead_pid()), encoding="utf-8")
-    with mock.patch.object(h, "pid_state", lambda pid: None):  # the probe failed: no evidence the holder is gone
+    with mock.patch.object(h.drivelock, "proc_start", lambda pid: ""):  # the probe failed: no evidence the holder is gone
         try:
             with h.lock("train", wait=0):
                 check("a lock is broken only on evidence its holder is gone", False)
@@ -106,7 +106,7 @@ def test_failed_taker_leaves_no_lock():
         except OSError:
             check("a taker whose holder write fails removes its lock file (12-09: an empty lock blocked starts)", not p.exists())
     with h.lock("failed", wait=1):
-        check("the lock is free after a failed taker", h.lock_holder("failed") == str(os.getpid()))
+        check("the lock is free after a failed taker", (h.ST / "failed.lock").read_text(encoding="utf-8").strip() == str(os.getpid()))
 
 
 def test_beat_marks_progress():

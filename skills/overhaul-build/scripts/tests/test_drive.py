@@ -1175,13 +1175,13 @@ class TestLock(Toy):
         repo = self.make_repo()
         drv = drive.Driver(repo, drive.load_config(repo))
         drv.load()
-        self.assertTrue(drive.acquire_lock(repo, 0, "land.py"))
+        self.assertTrue(drive.drivelock.try_take(drive.lock_path(repo), "land.py", legacy=drive.land_mod.LOCK_LEGACY))
         t0 = time.monotonic()
         drv.set("F1", status="building")
         self.assertLess(time.monotonic() - t0, 2)  # no waiting on land.py
         self.assertTrue(drv.dirty)
         self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "planned")
-        drive.release_lock(repo)
+        drive.drivelock.drop(drive.lock_path(repo))
         self.assertTrue(drv.save())
         self.assertEqual((drv.dirty, self.state(repo)["functions"]["F1"]["status"]), (False, "building"))
 
@@ -1198,8 +1198,8 @@ class TestLock(Toy):
         self.assertTrue(drv.save())
         self.assertEqual(drv.st["functions"]["F1"]["status"], "proven")
         put(drive.lock_path(repo), f"land.py pid {os.getpid()} since now\n")  # a live holder is respected
-        self.assertFalse(drive.acquire_lock(repo, 0))
-        drive.release_lock(repo)
+        self.assertFalse(drive.drivelock.try_take(drive.lock_path(repo), "drive.py", legacy=drive.land_mod.LOCK_LEGACY))
+        drive.drivelock.drop(drive.lock_path(repo))
 
     def test_save_keeps_the_reproved_sha_land_wrote(self):
         repo = self.make_repo()
@@ -1217,16 +1217,16 @@ class TestLock(Toy):
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         put(Path(land.lock_path(str(repo))), f"land.py pid {dead.pid} since long ago\n")
-        self.assertTrue(land.acquire_lock(str(repo), 0))  # broken, then ours
-        self.assertFalse(drive.acquire_lock(repo, 0))  # drive.py and land.py share one lock
-        land.release_lock(str(repo))
+        self.assertTrue(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py", legacy=land.LOCK_LEGACY))  # broken, then ours
+        self.assertFalse(drive.drivelock.try_take(drive.lock_path(repo), "drive.py", legacy=drive.land_mod.LOCK_LEGACY))  # drive.py and land.py share one lock
+        drive.drivelock.drop(land.lock_path(str(repo)))
         put(Path(land.lock_path(str(repo))), f"land.py pid {os.getpid()} since now\n")
-        self.assertFalse(land.acquire_lock(str(repo), 0))  # a live holder keeps it
+        self.assertFalse(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py", legacy=land.LOCK_LEGACY))  # a live holder keeps it
         put(Path(land.lock_path(str(repo))), "")
-        self.assertFalse(land.acquire_lock(str(repo), 0))  # created a moment ago, not written yet
-        land.release_lock(str(repo))
-        self.assertTrue(drive.acquire_lock(repo, 0))
-        drive.release_lock(repo)
+        self.assertFalse(drive.drivelock.try_take(land.lock_path(str(repo)), "land.py", legacy=land.LOCK_LEGACY))  # created a moment ago, not written yet
+        Path(land.lock_path(str(repo))).unlink()
+        self.assertTrue(drive.drivelock.try_take(drive.lock_path(repo), "drive.py", legacy=drive.land_mod.LOCK_LEGACY))
+        drive.drivelock.drop(drive.lock_path(repo))
         self.assertEqual(drive.lock_path(repo), Path(land.lock_path(str(repo))))
 
 

@@ -304,7 +304,7 @@ def start_epoch(start: str) -> float | None:
 
 def procs(names: Iterable[str], before: float) -> list[tuple[int, str]]:
     """(pid, command line) of each live Python process running a script named in `names` (by file name, with any path
-    or none: home.cmd runs `py -3 -u landing_worker.py N` after a cd) that started before `before` (epoch s): code
+    or none: a host loop may run `py -3 -u <script> N` after a cd) that started before `before` (epoch s): code
     from before an install stamp, still running. One process_table read; a start it cannot read counts as before."""
     want, out = {n.lower() for n in names}, []
     for pid, _, cmd in process_table():
@@ -340,7 +340,7 @@ PROBE_SECS = 5.0  # a waiter asks the process table about one holder at most thi
 UNWRITTEN_S = 60.0  # an empty or unreadable lock younger than this is a taker mid-write (no stale age given)
 NOTE_SECS = 60.0  # take calls on_wait at most this often
 POLL_SECS = 0.2
-_LAND_TEXT = re.compile(r"(?P<owner>.*) pid (?P<pid>\d+) since (?P<since>\S+)", re.S)
+_LAND_TEXT = re.compile(r"(?P<owner>.*?) ?\bpid (?P<pid>\d+)\b(?:.*? since (?P<since>.*))?.*", re.S)  # any "pid N", as land
 _PID_TEXT = re.compile(r"(?P<pid>\d+)(?: (?P<start>\d*))?")
 
 
@@ -361,7 +361,7 @@ def parse(text: str) -> dict | None:
         return None
     got = m.groupdict()
     return {"pid": int(got["pid"]), "start": got.get("start") or "", "owner": got.get("owner") or "?",
-            "since": got.get("since") or "?"}
+            "since": got.get("since") or ""}
 
 
 def render(rec: dict, legacy: Legacy | None) -> str:
@@ -424,23 +424,26 @@ def inherited(repo: Path) -> dict | None:
 
 
 def describe(rec: dict) -> str:
-    return f"{rec.get('owner', '?')} pid {rec.get('pid')} (since {rec.get('since', '?')})"
+    return f"{rec.get('owner', '?')} pid {rec.get('pid')}" + (f" (since {rec['since']})" if rec.get("since") else "")
 
 
-def _take_stale(path: Path, seen: str) -> None:
-    """Move a dead holder's lock aside; restore it if another process replaced it after we read it."""
+def _take_stale(path: Path, seen: str) -> bool:
+    """Move a dead holder's lock aside; restore it if another process replaced it after we read it. True when gone."""
     aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
     try:
         os.replace(path, aside)
+    except FileNotFoundError:
+        return True
     except OSError:
-        return
+        return False
     try:
         if aside.read_text(encoding="utf-8") != seen:  # a live taker won the race: give its lock back
             os.rename(aside, path)
-            return
+            return False
     except OSError:
         pass
     aside.unlink(missing_ok=True)
+    return True
 
 
 def acquire(repo: Path, owner: str) -> str:
@@ -476,8 +479,8 @@ def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float 
             if rec and (seen[0] != probe[0] or time.monotonic() - probe[1] >= PROBE_SECS):
                 probe = (seen[0], time.monotonic(), live(rec["pid"], rec["start"]))
             if seen and (age_over(seen[1], stale, rec) or (rec is not None and not probe[2])):
-                _take_stale(path, seen[0])
-                continue
+                if _take_stale(path, seen[0]):
+                    continue  # else it could not be moved this moment: wait as for a holder, never spin
             if time.monotonic() >= end:
                 held = describe(rec) if rec else "a taker mid-write"
                 raise Held(f"{path.as_posix()} is held by {held}" + (f": {why}" if why else ""))
@@ -499,6 +502,14 @@ def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float 
         return rec
 
 
+def try_take(path: Path, owner: str, **how) -> dict | None:
+    """take(path, owner, **how), or None when a live holder keeps it (Held)."""
+    try:
+        return take(path, owner, **how)
+    except Held:
+        return None
+
+
 def age_over(age: float, stale: float | None, rec: dict | None) -> bool:
     """A lock this old is taken over: past `stale` (hung), or unwritten past UNWRITTEN_S when no stale age is set."""
     return age > stale if stale is not None else rec is None and age > UNWRITTEN_S
@@ -509,6 +520,9 @@ def drop(path: Path, tries: int = 100) -> bool:
     open makes Windows refuse the remove, so it retries, and raises once `tries` are spent."""
     for n in range(tries):
         seen = _seen(path)
+        if seen is None and Path(path).exists() and n < tries - 1:  # unreadable this moment, not gone: read again
+            time.sleep(0.05)
+            continue
         rec = parse(seen[0]) if seen else None
         if rec is None or rec["pid"] != os.getpid():
             return False

@@ -17,7 +17,7 @@ class FlushWait(unittest.TestCase):
 
     def test_a_long_held_lock_is_waited_out(self):
         d = self.fake([False, False, True])
-        with mock.patch.object(drive, "lock_holder", return_value="land.py pid 1"):
+        with mock.patch.object(drive.drivelock, "who", return_value="land.py pid 1"):
             drive.Driver.flush(d)
         self.assertEqual(d.save.call_count, 3)
         self.assertEqual([c.args[1] for c in d.log.call_args_list], ["state_lock_wait"] * 2)
@@ -26,7 +26,7 @@ class FlushWait(unittest.TestCase):
         d = self.fake([False] * 5, land_timeout_s=0.0)
         ticks = iter([0.0, 10_000.0, 20_000.0, 30_000.0])
         d.clock = lambda: next(ticks)
-        with mock.patch.object(drive, "lock_holder", return_value="land.py pid 1"):
+        with mock.patch.object(drive.drivelock, "who", return_value="land.py pid 1"):
             with self.assertRaises(drive.DriveError):
                 drive.Driver.flush(d)
 
