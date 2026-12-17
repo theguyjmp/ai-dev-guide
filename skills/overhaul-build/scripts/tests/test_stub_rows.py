@@ -1,6 +1,6 @@
 """Keyed stub markers (parallel-build PB12): rust_tests.stub_rows keys every `todo!`/`unimplemented!` of a tree to the
 row id that leads its message; an unkeyed one counts for every row owning its file; plan_validate refuses an unkeyed
-marker in a file an unproven row shares with another row. Run from the scripts dir:
+marker in a row the plan adds. Run from the scripts dir:
 py -3 -m unittest tests.test_stub_rows
 """
 import shutil
@@ -80,26 +80,28 @@ class StubRowsTest(unittest.TestCase):
 
 
 class PlanRefusesUnkeyedTest(unittest.TestCase):
-    def check(self, files, rows):
+    def check(self, files, rows, **kw):
         d = tree(files)
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         out = []
-        pv.check_stubs(rows, d, out, "spec/FUNCTIONS.md")
+        pv.check_stubs(rows, d, out, "spec/FUNCTIONS.md", **kw)
         return out
 
-    def test_an_unkeyed_marker_in_a_shared_file_of_an_added_row_is_refused(self):
+    def test_an_unkeyed_marker_in_an_added_row_is_refused(self):
         store = STORE.replace('todo!("F20: index the store")', "todo!()")
-        out = self.check({"src/core/store.rs": store},
-                         [row("F01", "src/core/store.rs", "proven", 4), row("F20", "`src/core/store.rs`", line=6)])
-        self.assertEqual(out, ["spec/FUNCTIONS.md:6 F20: unkeyed stub at src/core/store.rs:6, a file F01 also owns: "
-                               "lead its message with the row id, todo!(\"F20: ...\")"])
+        rows = [row("F01", "src/core/store.rs", "proven", 4), row("F20", "`src/core/store.rs`", line=6)]
+        self.assertEqual(self.check({"src/core/store.rs": store}, rows, added={"F20"}),
+                         ["spec/FUNCTIONS.md:6 F20: unkeyed stub at src/core/store.rs:6 in a row this plan adds: "
+                          "lead its message with the row id, todo!(\"F20: ...\")"])
+        self.assertEqual(self.check({"src/core/store.rs": store}, rows), [])  # no row added: today's result
 
-    def test_keyed_markers_and_an_unkeyed_marker_in_an_own_file_pass(self):
-        own = "pub fn f() -> u32 {\n    todo!()\n}\n"
-        out = self.check({"src/core/store.rs": STORE, "src/own.rs": own},
-                         [row("F01", "src/core/store.rs", "proven", 4), row("F20", "src/core/store.rs", line=6),
-                          row("F30", "src/own.rs", line=7)])
-        self.assertEqual(out, [])
+    def test_markers_keyed_by_the_plan_ids_pass_in_an_added_row(self):
+        run = RUN.replace("pub fn run", 'pub fn stop() -> u32 {\n    todo!("F05: stop")\n}\n\npub fn run')
+        rows = [row("F05", "src/app/run.rs", line=7)]  # the checked rows only; F21 is the plan's, not among them
+        self.assertEqual(self.check({"src/app/run.rs": run}, rows, added={"F05"}, ids={"F05", "F21"}), [])
+        self.assertEqual(self.check({"src/app/run.rs": run}, rows, added={"F05"}),
+                         ["spec/FUNCTIONS.md:7 F05: unkeyed stub at src/app/run.rs:10 in a row this plan adds: "
+                          "lead its message with the row id, unimplemented!(\"F05: ...\")"])
 
 
 if __name__ == "__main__":

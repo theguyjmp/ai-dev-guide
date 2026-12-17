@@ -463,27 +463,20 @@ def module_name(path):
     return ".".join(parts[:-1] if parts and parts[-1] == "__init__" else parts)
 
 
-def unkeyed_stubs(r, rs, repo, owners, where):
-    """A problem line per unkeyed stub marker in the row `r`'s Rust files `rs` that another row of `owners` ({row id:
-    its files}) also owns."""
-    rid, out = bare(r["id"]), []
-    for f in rs:
-        others = [o for o, files in owners.items() if o != rid and f in files]
-        if not others:
-            continue
-        text = (repo / f).read_text(encoding="utf-8", errors="replace")
-        out += [f"{where}: unkeyed stub at {f}:{m.line}, a file {', '.join(others)} also "
-                f"own{'s' if len(others) == 1 else ''}: lead its message with the row id, {m.macro}!(\"{rid}: ...\")"
-                for m in rust_tests.file_markers(f, text, owners) if m.row is None]
-    return out
+def unkeyed_stubs(rid, rs, repo, ids, where):
+    """A problem line per unkeyed stub marker (rust_tests.Marker, keyed by `ids`) in the Rust files `rs` of the row
+    `rid` a plan adds: it would count for every row owning its file, so its message leads with the row id."""
+    read = lambda f: (repo / f).read_text(encoding="utf-8", errors="replace")  # noqa: E731
+    return [f"{where}: unkeyed stub at {f}:{m.line} in a row this plan adds: lead its message with the row id, "
+            f'{m.macro}!("{rid}: ...")' for f in rs for m in rust_tests.file_markers(f, read(f), ids) if m.row is None]
 
 
-def check_stubs(rows, repo, problems, flabel, timeout=120):
+def check_stubs(rows, repo, problems, flabel, timeout=120, added=(), ids=None):
     """The plan commit lands an interface stub for every function: each unproven row's files exist, its .py files
     raise NotImplementedError somewhere (the stub bodies) and import cleanly, its .rs files call todo!() or
-    unimplemented!() (the clippy lint-green check compiles them). An unkeyed marker (rust_tests.Marker) in a file
-    another row of `rows` owns is refused: it would hold that row unproven too; its message leads with the row id."""
-    owners = {bare(r["id"]): row_files(r) for r in rows}
+    unimplemented!() (the clippy lint-green check compiles them). A row of `added` (the rows the plan adds) holds no
+    unkeyed stub marker; `ids` (default: the ids of `rows`) are the plan's row ids a marker's message is keyed by."""
+    keys = frozenset(bare(r["id"]) for r in rows) if ids is None else frozenset(ids)
     mods = []
     for r in rows:
         where = f"{flabel}:{r['line']} {bare(r['id'])}"
@@ -505,7 +498,8 @@ def check_stubs(rows, repo, problems, flabel, timeout=120):
         rs = [f for f in files if f.endswith(".rs")]
         if rs and not any(rust_tests.rust_stubbed(repo / f) for f in rs):
             problems.append(f"{where}: no stub in {', '.join(rs)}: no body calls todo!() or unimplemented!()")
-        problems += unkeyed_stubs(r, rs, repo, owners, where)
+        if bare(r["id"]) in added:
+            problems += unkeyed_stubs(bare(r["id"]), rs, repo, keys, where)
         mods +=[module_name(f) for f in py]
     if not mods:
         return
