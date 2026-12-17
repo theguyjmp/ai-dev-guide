@@ -282,10 +282,13 @@ class Settings(Fixture):
             refs.append(ref)
             yield self.sha
         self.main("a" * 40, {RED: "red"})
-        with mock.patch.object(h, "at_main", at_main):
+        calls, git = [], h.git
+        with mock.patch.multiple(h, at_main=at_main, git=lambda *a, **k: calls.append(a) or git(*a, **k)):
             self.assertTrue(Q.heal(h, BATCH, ROWS, [RED], base="verified"))
             Q.main_baseline(h, [OTHER])
         self.assertEqual(refs, ["verified", None], "base: at_main(base); none: the host's BASE_REF")
+        self.assertIn(("cat-file", "-e", f"verified:{RED.split('::')[0]}"), calls)
+        self.assertIn(("rev-parse", "verified"), calls)
 
     def test_ids_default_to_the_merged_rows(self):
         self.main("a" * 40, {MINE: "own red"})
@@ -297,7 +300,7 @@ class Settings(Fixture):
         with mock.patch.object(h, "QUARANTINE", Q.Settings(no_verdict=("no verdict alone: ",))):
             red, none = Q.main_baseline(h, [RED])
             self.assertEqual((red, list(none)), ({}, [RED]))
-            self.assertFalse(Q.heal(h, BATCH, ROWS, [RED], ["R1", "R2"]))
+            self.assertFalse(Q.heal(h, BATCH, ROWS, [RED], ids=["R1", "R2"]))
             self.assertEqual(len(self.runs), 2, "a no-verdict tail is rerun, never cached")
         self.assertEqual(Q.main_baseline(h, [RED])[0], {RED: tail}, "default: only a build failure is no verdict")
 
@@ -325,7 +328,7 @@ class Settings(Fixture):
         calls = []
         self.settings(on_known=lambda hh: calls.append(sorted(hh.known_red())))
         self.main("a" * 40, {RED: "red"})
-        Q.heal(h, BATCH, ROWS, [RED], ["R1", "R2"])
+        Q.heal(h, BATCH, ROWS, [RED], ids=["R1", "R2"])
         self.assertEqual(calls, [[RED]], "after the entry is written")
         Q.release(h)
         self.assertEqual(calls, [[RED], [RED]], "release runs it first (a backfill)")
