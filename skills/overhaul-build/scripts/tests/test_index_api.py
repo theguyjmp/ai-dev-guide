@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -661,3 +662,125 @@ class TestBriefs(Toy):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- TG2: the census, SHAPES and the module map ----
+CENSUS_JS = """export class Panel {
+  constructor(el) {
+    this.el = el;
+  }
+
+  static async render(x) {
+    return x;
+  }
+}
+"""
+CENSUS_PY = '''def outer(x):
+    def nested(y):
+        return y
+    return nested(x)
+'''
+CENSUS_FILES = {"web/panel.js": CENSUS_JS, "tools/core.py": CENSUS_PY, "loose/extra.py": "def stray():\n    pass\n",
+                "tests/helpers.py": "def make_row():\n    return 1\n\n\ndef test_row():\n    pass\n",
+                "native/plug.cpp": "int f() { return 1; }\n", "scripts/go.sh": "echo hi\n",
+                "scripts/go.ps1": "Write-Host hi\n"}
+CENSUS_MODS = {"web": ["web/"], "tools": ["tools/"]}
+
+
+def census_of(files, mods=CENSUS_MODS, unindexed=()):
+    return index_api.census(sorted(files), files.__getitem__, mods, unindexed)
+
+
+class TestCensus(unittest.TestCase):
+    def test_a_js_class_method_the_index_lacks_and_an_unclaimed_py_are_counted_missing_a_nested_def_is_not(self):
+        real = index_api.PARSERS["js"]
+        no_methods = index_api.Language(lambda t, p: [it for it in real.items(t, p) if it["kind"] != "method"],
+                                        real.census)
+        with mock.patch.dict(index_api.PARSERS, {"js": no_methods}):
+            got = census_of(CENSUS_FILES)
+        missing = {str(s) for s in got.missing}
+        self.assertEqual(missing, {"web/panel.js:2 constructor", "web/panel.js:6 render", "loose/extra.py:1 stray"})
+        self.assertFalse(got.ok)
+        got = census_of(CENSUS_FILES)  # the index reads class methods: only the unclaimed file is missing
+        self.assertEqual([str(s) for s in got.missing], ["loose/extra.py:1 stray"])
+        self.assertEqual(got.extra, ())
+        self.assertNotIn("nested", {s.name for s in got.found})
+        self.assertIn("outer", {s.name for s in got.found})
+
+    def test_zero_missing_on_the_skill_tree(self):
+        repo = str(Path(__file__).resolve().parents[4])
+        files, read = index_api.tree_reader(repo)
+        got = index_api.census(files, read, index_api.modules(repo), index_api.unindexed_exts(repo))
+        self.assertEqual((got.missing, got.extra), ((), ()), got.report())
+        self.assertGreater(len(got.found), 1000)
+
+    def test_each_shape_planted_census_and_index_agree(self):
+        langs = {s.ext for s in index_api.SHAPES}
+        self.assertEqual(langs, set(index_api.EXTS) & {".rs", ".py", ".js", ".ts"})
+        for shape in index_api.SHAPES:
+            with self.subTest(shape.name):
+                path = f"src/shape{shape.ext}"
+                census = sorted(s.name for s in index_api.census_sites(path, shape.sample))
+                index = sorted(it["name"] for it in index_api.items_of(path, shape.sample) if index_api.taggable(it))
+                self.assertEqual(census, sorted(shape.counted))
+                self.assertEqual(index, sorted(shape.counted))
+                sites = census_of({path: shape.sample}, {"src": ["src/"]})
+                self.assertTrue(sites.ok, sites.report())
+
+    def test_the_census_shares_no_parser(self):
+        def refuse(*a, **k):
+            raise AssertionError("the census called an index parser")
+        samples = {"a.rs": SER_RS, "a.py": REPORT_PY, "a.js": BOX_JS}
+        want = {p: index_api.census_sites(p, t) for p, t in samples.items()}
+        patches = [mock.patch.object(index_api.rust_src, n, refuse) for n in ("tokens", "functions", "item_attrs",
+                                                                              "match_close", "cfg_test_spans")]
+        patches += [mock.patch.object(index_api, n, refuse) for n in ("rust_items", "python_items", "js_items",
+                                                                     "_js_marks", "_spans", "items_of", "build")]
+        patches.append(mock.patch.dict(index_api.PARSERS, {k: index_api.Language(refuse, v.census)
+                                                           for k, v in index_api.PARSERS.items()}))
+        for p in patches:
+            p.start()
+        try:
+            got = {p: index_api.census_sites(p, t) for p, t in samples.items()}
+        finally:
+            mock.patch.stopall()
+        self.assertEqual(got, want)
+        self.assertGreater(sum(len(v) for v in got.values()), 10)
+
+    def test_a_planted_cpp_and_sh_count_as_unindexed_by_ext(self):
+        got = census_of(CENSUS_FILES, unindexed=(".cpp",))
+        self.assertEqual(dict(got.unindexed), {".cpp": 1, ".ps1": 1, ".sh": 1, "tests": 1})
+        self.assertIn("unindexed .cpp 1", got.report())
+        self.assertNotIn(".cpp", dict(census_of(CENSUS_FILES).unindexed))  # not a fenced ext: no language claims it
+
+    def test_a_helper_in_tests_counts_as_unindexed_tests(self):
+        got = census_of(CENSUS_FILES)
+        self.assertEqual(dict(got.unindexed)["tests"], 1)  # make_row; test_row is a test, not an item
+        self.assertNotIn("tests/helpers.py:1 make_row", {str(s) for s in got.missing})
+        kit = census_of(CENSUS_FILES, {**CENSUS_MODS, "kit": ["tests/"]})
+        self.assertNotIn("tests", dict(kit.unindexed))
+        self.assertIn("tests/helpers.py:1 make_row", {str(s) for s in kit.found})
+
+    def test_a_tree_with_no_architecture_is_indexed_from_its_index_modules(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            git(repo, "init", "-q")
+            put(repo / "overhaul.toml", '[index]\nrepo = "harness"\nmodules = { gate = ["gatekit/*.py"], '
+                                        'core = ["*.py"] }\n')
+            put(repo / "gatekit" / "review.py", "def review(x):\n    \"\"\"Review x.\"\"\"\n    return x\n")
+            put(repo / "harness.py", "def beat():\n    pass\n")
+            self.assertEqual(index_api.modules(repo), {"gate": ["gatekit/*.py"], "core": ["*.py"]})
+            self.assertEqual(index_api.main([str(repo)]), 0)
+            self.assertIn("pub fn review(x)", (repo / "spec/index/gate.md").read_text())
+            self.assertIn("pub fn beat()", (repo / "spec/index/core.md").read_text())
+            self.assertNotIn("review", (repo / "spec/index/core.md").read_text())
+            self.assertEqual(index_api.main([str(repo), "--census"]), 0)
+            put(repo / "loose.py", "def stray():\n    pass\n")
+            put(repo / "overhaul.toml", '[index]\nrepo = "harness"\nmodules = { gate = ["gatekit/*.py"] }\n')
+            self.assertEqual(index_api.main([str(repo), "--census"]), 1)
+            put(repo / "spec" / "ARCHITECTURE.md", ARCH)
+            self.assertEqual(index_api.modules(repo), land.module_paths(ARCH))  # ARCHITECTURE.md wins
+            (repo / "spec" / "ARCHITECTURE.md").unlink()
+            (repo / "overhaul.toml").unlink()
+            with self.assertRaises(index_api.ModuleMapError):
+                index_api.modules(repo)

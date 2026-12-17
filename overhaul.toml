@@ -1,0 +1,13 @@
+# The skill repo's project config. `[index]`: the repo key every item id carries (never changes) and the module map
+# index_api.modules reads (this repo has no spec/ARCHITECTURE.md): one module per skill, the first match claims a file.
+[index]
+repo = "skill"
+
+[index.modules]
+dev-plan = ["skills/dev-plan/"]
+dev-setup = ["skills/dev-setup/"]
+devping = ["skills/devping/"]
+fleet-train = ["skills/fleet-train/"]
+overhaul-build = ["skills/overhaul-build/"]
+overhaul-check = ["skills/overhaul-check/"]
+overhaul-difference = ["skills/overhaul-difference/"]

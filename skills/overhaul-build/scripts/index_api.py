@@ -27,6 +27,12 @@ tags (spec/tags/) attach by id and re-attach by hash after a rename.
     py -3 index_api.py [repo] --pairs N  print the N strongest duplicate pairs of the tree (threshold tuning)
     py -3 index_api.py [repo] --find "<purpose words>" [--top 25]
                                          print the index lines most related to the words, best first
+    py -3 index_api.py [repo] --census   count every item by the census (no parser shared with the index); exit 1
+                                         when the index lacks one or holds one the census did not count
+
+Modules come from `modules(repo)`, the one module map: spec/ARCHITECTURE.md when it exists, else overhaul.toml's
+`[index] modules`. The census (`census`, SHAPES) proves every function of an indexed language is indexed; files of
+`UNINDEXED_EXTS` and `[guard] read_fenced_exts`, and items of test dirs no kit pattern claims, are counted gaps.
 """
 import ast
 import hashlib
@@ -215,6 +221,12 @@ def _spans(toks, fns):
     """Containers: [(start, end, kind, owner, trait)] for impl and trait blocks, and fn bodies and test mods."""
     spans = [(a, b, "test", "", "") for a, b in rust_src.cfg_test_spans(toks)]
     spans += [(f["body"][0], f["body"][1], "body", "", "") for f in fns if f["body"]]
+    for i, (k, t, _) in enumerate(toks):  # foreign fns (`extern "C" { .. }`) and macro_rules templates: no items
+        j = i + 2 if k == "ident" and t == "extern" and i + 1 < len(toks) and toks[i + 1][0] == "str" else i + 1
+        if k == "ident" and t == "extern" and j < len(toks) and toks[j][1] == "{":
+            spans.append((j, rust_src.match_close(toks, j), "extern", "", ""))
+        elif k == "ident" and t == "macro_rules" and i + 3 < len(toks) and toks[i + 3][1] in ("{", "(", "["):
+            spans.append((i + 3, rust_src.match_close(toks, i + 3), "macro", "", ""))
     for i, (k, t, _) in enumerate(toks):
         if k != "ident" or t not in ("impl", "trait") or (i and toks[i - 1][1] in ("&", "dyn", "->", "(", ",", "<")):
             continue
@@ -281,6 +293,10 @@ def _inside(spans, i):
     return best
 
 
+NO_ITEMS = ("test", "body", "extern", "macro")  # container kinds no item inside of counts, however deep
+CFG_TEST = ["#", "[", "cfg", "(", "test", ")", "]"]
+
+
 def rust_items(text, path):
     toks = rust_src.tokens(text)
     lines = text.splitlines()
@@ -300,15 +316,15 @@ def rust_items(text, path):
         if t == "type" and i and toks[i - 1][1] in ("<", ",", "("):
             continue
         box = _inside(spans, i)
-        if box and box[2] in ("test", "body"):
+        if any(a < i < b and kind in NO_ITEMS for a, b, kind, _, _ in spans):
             continue
-        if is_fn and fn_at[i]["test"]:
+        attrs = rust_src.item_attrs(toks, i)
+        if (is_fn and fn_at[i]["test"]) or any([x[1] for x in toks[a:b + 1]] == CFG_TEST for a, b in attrs):
             continue
         owner, trait = (box[3], box[4]) if box else ("", "")
         if box and box[2] == "impl" and trait and not is_fn:
             continue  # `type Item = ..` of a trait impl
         first, para, start = _doc(lines, ln)
-        attrs = rust_src.item_attrs(toks, i)
         last = min(fn_at[i]["body"][1], len(toks) - 1) if is_fn and fn_at[i]["body"] else _rust_last(toks, i, t)
         name = toks[i + 2][1] if is_macro else nxt[1]
         item = {"path": path, "line": ln, "name": name, "owner": owner, "trait": trait, "doc": first, "para": para,
@@ -379,6 +395,9 @@ def _py_span(node, lines):
             "holes": tuple(sorted(holes))}
 
 
+PY_BLOCKS = (ast.stmt, ast.excepthandler, ast.match_case)  # what a module or class body holds, however nested
+
+
 def python_items(text, path):
     try:
         tree = ast.parse(text)
@@ -417,22 +436,31 @@ def python_items(text, path):
                             "para": doc.split("\n\n")[0].replace("\n", " "),
                             "vis": "" if n.name.startswith("_") else "pub", "params": [], "self": False,
                             "sig": "", "ret": "", "body": set()})
-                if not owner:
-                    visit(n.body, n.name)
+                visit(n.body, f"{owner}::{n.name}" if owner else n.name)
+            else:  # an if, try, with or loop at module or class level: its defs are items too (never a def's body)
+                visit([c for c in ast.iter_child_nodes(n) if isinstance(c, PY_BLOCKS)], owner)
     visit(tree.body, "")
     return out
 
 
 # ---- JS / TS ----
+JS_ARGS = r"\((?P<{}>(?:[^()]|\([^()]*\))*)\)"  # an argument list, one level of inner parentheses allowed
 JS_ITEM = re.compile(
     r"^[ \t]*(?P<exp>export\s+(?:default\s+)?)?(?:declare\s+)?(?:"
-    r"(?:async\s+)?function\s*\*?\s*(?P<fn>[A-Za-z_$][\w$]*)\s*(?:<[^>(]*>)?\s*\((?P<fargs>[^)]*)\)\s*"
+    r"(?:async\s+)?function\s*\*?\s*(?P<fn>[A-Za-z_$][\w$]*)\s*(?:<[^>(]*>)?\s*" + JS_ARGS.format("fargs") + r"\s*"
     r"(?::\s*(?P<fret>[^{=;]+?))?\s*[{;]"
     r"|(?:const|let|var)\s+(?P<arrow>[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?"
-    r"(?:\((?P<aargs>[^)]*)\)|(?P<one>[A-Za-z_$][\w$]*))\s*(?::\s*(?P<aret>[^=]+?))?\s*=>"
-    r"|class\s+(?P<cls>[A-Za-z_$][\w$]*)"
+    r"(?:" + JS_ARGS.format("aargs") + r"|(?P<one>[A-Za-z_$][\w$]*))\s*(?::\s*(?P<aret>[^=]+?))?\s*=>"
+    r"|(?:const|let|var)\s+(?P<fexp>[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?function\b\s*\*?\s*[\w$]*\s*"
+    + JS_ARGS.format("eargs") +
+    r"|(?:abstract\s+)?class\s+(?P<cls>[A-Za-z_$][\w$]*)"
     r"|interface\s+(?P<iface>[A-Za-z_$][\w$]*)"
     r"|type\s+(?P<alias>[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*=)", re.M)
+JS_MODS = ("static", "async", "get", "set", "public", "private", "protected", "readonly", "override", "abstract",
+           "declare")
+JS_MEMBER = re.compile(  # a class method, first on its line: `[modifiers] [*]name[<T>](args)[: ret] {` or `;`
+    rf"^[ \t]*(?P<mods>(?:(?:{'|'.join(JS_MODS)})\s+)*)\*?\s*(?P<name>#?[A-Za-z_$][\w$]*)\s*(?:<[^>(]*>)?\s*"
+    + JS_ARGS.format("args") + r"\s*(?::\s*(?P<ret>[^{;=]+?))?\s*(?P<end>[{;])", re.M)
 
 
 JS_CONT = "=|&,+-*/?:.<>(["  # a line ending in one of these, or the next starting with one, continues a statement
@@ -500,36 +528,531 @@ def _js_span(text, m):
     return {"end": line(end), "holes": tuple(holes)}
 
 
+def _js_params(args):
+    params = []
+    for p in re.split(r",(?![^<{\[]*[>}\]])", args or ""):
+        p = p.strip()
+        if p:
+            n, _, ty = p.partition(":")
+            params.append((n.strip().lstrip(".").rstrip("?").split("=")[0].strip(), ty.split("=")[0].strip()))
+    return params
+
+
+def _js_doc(lines, ln):
+    """(first doc line, first line of the doc block) of the JS item on line ln."""
+    doc, i = "", ln - 2
+    while i >= 0 and lines[i].strip().startswith(("*", "/**", "*/", "//", "@")):
+        s = lines[i].strip().lstrip("/*").strip()
+        if s and not s.startswith("@"):
+            doc = s
+        i -= 1
+    return doc, i + 2
+
+
+def _js_depth(text):
+    """depth(offset): how many brackets are open at that offset of text (strings and comments skipped)."""
+    import bisect
+    at, depths, d = [], [], 0
+    for k, c in _js_marks(text, 0):
+        if c in "([{)]}":
+            d += 1 if c in "([{" else -1
+            at.append(k)
+            depths.append(d)
+    return lambda off: depths[bisect.bisect_left(at, off) - 1] if bisect.bisect_left(at, off) else 0
+
+
+def _js_item(path, ln, start, doc, name, owner, kind, vis, params, ret, extent):
+    return {"path": path, "line": ln, "start": start, **extent, "name": name, "owner": owner, "trait": "",
+            "kind": kind, "doc": doc, "para": doc, "vis": vis, "params": params, "self": False,
+            "sig": f"({', '.join(f'{n}: {t}' if t else n for n, t in params)})" if kind in ("fn", "method") else "",
+            "ret": (ret or "").strip(), "body": set()}
+
+
 def js_items(text, path):
-    out, lines = [], text.splitlines()
+    """Top-level functions, classes, interfaces, type aliases and named arrow and function expressions (bracket
+    depth 0, first on their line), and the methods of such a class (depth 1 in its body, first on their line)."""
+    out, lines, depth = [], text.splitlines(), _js_depth(text)
+
+    def line(off):
+        return text.count("\n", 0, off) + 1
+
     for m in JS_ITEM.finditer(text):
-        ln = text.count("\n", 0, m.start()) + 1
-        kind = "fn" if (m.group("fn") or m.group("arrow")) else (
+        if depth(m.start()):
+            continue  # nested in a body, a call or a literal: covered by its enclosing item
+        ln = line(m.start())
+        kind = "fn" if (m.group("fn") or m.group("arrow") or m.group("fexp")) else (
             "class" if m.group("cls") else "interface" if m.group("iface") else "type")
-        name = m.group("fn") or m.group("arrow") or m.group("cls") or m.group("iface") or m.group("alias")
-        args = m.group("fargs") if m.group("fn") else (m.group("aargs") or m.group("one") or "")
-        params = []
-        for p in re.split(r",(?![^<{\[]*[>}\]])", args or ""):
-            p = p.strip()
-            if p:
-                n, _, ty = p.partition(":")
-                params.append((n.strip().lstrip(".").rstrip("?").split("=")[0].strip(), ty.split("=")[0].strip()))
-        doc = ""
-        i = ln - 2
-        while i >= 0 and lines[i].strip().startswith(("*", "/**", "*/", "//", "@")):
-            s = lines[i].strip().lstrip("/*").strip()
-            if s and not s.startswith("@"):
-                doc = s
-            i -= 1
-        out.append({"path": path, "line": ln, "start": i + 2, **_js_span(text, m), "name": name, "owner": "",
-                    "trait": "", "kind": kind, "doc": doc,
-                    "para": doc, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
-                    "sig": f"({', '.join(f'{n}: {t}' if t else n for n, t in params)})" if kind == "fn" else "",
-                    "ret": ((m.group("fret") or m.group("aret") or "").strip()), "body": set()})
+        name = m.group("fn") or m.group("arrow") or m.group("fexp") or m.group("cls") or m.group("iface") or \
+            m.group("alias")
+        args = m.group("fargs") if m.group("fn") else m.group("eargs") if m.group("fexp") else (
+            m.group("aargs") or m.group("one") or "")
+        doc, start = _js_doc(lines, ln)
+        extent = _js_span(text, m)
+        out.append(_js_item(path, ln, start, doc, name, "", kind, "pub" if m.group("exp") else "", _js_params(args),
+                            m.group("fret") or m.group("aret"), extent))
+        open_ = text.find("{", m.end()) if m.group("cls") else -1
+        close = _js_end(text, open_) if open_ >= 0 else -1
+        for mm in JS_MEMBER.finditer(text, open_ + 1, max(close, 0)) if open_ >= 0 else ():
+            if depth(mm.start()) != 1:
+                continue
+            mln = line(mm.start())
+            mdoc, mstart = _js_doc(lines, mln)
+            end = line(_js_end(text, mm.end() - 1)) if mm.group("end") == "{" else mln
+            private = mm.group("name").startswith("#") or "private" in mm.group("mods").split()
+            out.append(_js_item(path, mln, mstart, mdoc, mm.group("name").lstrip("#"), name, "method",
+                                "" if private else "pub", _js_params(mm.group("args")), mm.group("ret"),
+                                {"end": end, "holes": ()}))
     return out
 
 
-PARSERS = {"rust": rust_items, "python": python_items, "js": js_items}
+# ---- the census: an independent count of the items each language's index must hold ----
+# It shares no parser with the index (its own Rust lexer, its own JS scanner, its own walk of Python's ast), so an
+# item a parser misses shows up as missing instead of passing unseen. A shape both leave out is named in SHAPES.
+TAGGABLE_KINDS = ("fn", "method", "trait fn", "class", "struct", "enum", "trait", "type", "interface", "union", "macro")
+UNINDEXED_EXTS = (".sh", ".ps1")  # source no language parses: counted per extension, with `[guard] read_fenced_exts`
+CENSUS_WORD = re.compile(r"[A-Za-z_]\w*")
+RUST_RAW = re.compile(r'b?r(#*)"')
+RUST_CHAR = re.compile(r"\\(?:u\{[0-9a-fA-F]*\}|x[0-9a-fA-F]{2}|.)'|[^\\'\n]'")
+JS_WORD = re.compile(r"#?[A-Za-z_$][\w$]*")
+
+
+def taggable(item):
+    """Whether the item is one tags attach to and the census counts: a taggable kind (section 1 of the tags plan),
+    an associated type (a `type` with an owner) left out."""
+    return item["kind"] in TAGGABLE_KINDS and not (item["kind"] == "type" and item["owner"])
+
+
+@dataclass(frozen=True, order=True)
+class Site:
+    """Where the census found an item: path, the line of its keyword (or name) and its name."""
+    path: str
+    line: int
+    name: str
+
+    def __str__(self):
+        return f"{self.path}:{self.line} {self.name}"
+
+
+def _rust_lex(text):
+    """[(token, line)] of Rust text for the census: words, `::` and single punctuation; comments dropped, each
+    string or char literal one `"` token, a lifetime dropped."""
+    out, i, n, line = [], 0, len(text), 1
+    while i < n:
+        c, start = text[i], line
+        if c == "\n":
+            line, i = line + 1, i + 1
+            continue
+        if c.isspace():
+            i += 1
+            continue
+        if text.startswith("//", i):
+            i = n if text.find("\n", i) < 0 else text.find("\n", i)
+            continue
+        if text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                step = 1 if text.startswith("/*", j) else -1 if text.startswith("*/", j) else 0
+                depth, j = depth + step, j + (2 if step else 1)
+            line, i = line + text.count("\n", i, j), j
+            continue
+        raw = RUST_RAW.match(text, i)
+        if raw or c == '"' or text.startswith('b"', i):
+            if raw:
+                end = text.find('"' + raw.group(1), raw.end())
+                j = n if end < 0 else end + 1 + len(raw.group(1))
+            else:
+                j = i + (2 if c == "b" else 1)
+                while j < n and text[j] != '"':
+                    j += 2 if text[j] == "\\" else 1
+                j += 1
+            out.append(('"', start))
+            line, i = line + text.count("\n", i, j), j
+            continue
+        if c == "'" or text.startswith("b'", i):
+            k = i + (2 if c == "b" else 1)
+            m = RUST_CHAR.match(text, k)
+            if m:
+                out.append(('"', start))
+            i = m.end() if m else k  # no closing quote: a lifetime, its name lexed next and harmless
+            continue
+        m = CENSUS_WORD.match(text, i)
+        tok = m.group() if m else "::" if text.startswith("::", i) else c
+        out.append((tok, start))
+        i += len(tok)
+    return out
+
+
+def _skip_group(toks, k):
+    """Index of the bracket closing the one at toks[k] (any of ( [ {), or the last index."""
+    depth = 0
+    for j in range(k, len(toks)):
+        depth += 1 if toks[j][0] in "([{" else -1 if toks[j][0] in ")]}" else 0
+        if depth == 0:
+            return j
+    return len(toks) - 1
+
+
+def _rust_census(text):
+    """[(line, name)] of the taggable Rust items: fn, struct, enum, union, trait, type and macro_rules outside fn
+    bodies, foreign blocks, macro templates and test items (`#[test]`, `#[<path>::test]`, `#[cfg(test)]`); a
+    `type` in a trait or impl block (an associated type) left out."""
+    toks, out, stack, pending, test, i = _rust_lex(text), [], [], None, False, 0
+    word = [bool(CENSUS_WORD.fullmatch(t)) for t, _ in toks] + [False, False, False]
+    while i < len(toks):
+        t, ln = toks[i]
+        nxt = toks[i + 1][0] if i + 1 < len(toks) else ""
+        live = "skip" not in stack and not test and (not stack or stack[-1] != "paren")
+        if t == "#" and nxt in ("[", "!"):
+            open_ = i + 1 if nxt == "[" else i + 2
+            close = _skip_group(toks, open_)
+            inner = [x for x, _ in toks[open_ + 1:close]]
+            test = test or nxt == "[" and (inner == ["cfg", "(", "test", ")"] or bool(inner) and inner[-1] == "test"
+                                            and all(x == "::" or CENSUS_WORD.fullmatch(x) for x in inner))
+            i = close + 1
+            continue
+        if t in ("(", "["):
+            stack.append("paren")
+        elif t == "{":
+            stack.append("paren" if stack and stack[-1] == "paren" else
+                         "skip" if test or pending in ("fn", "extern") else pending or "other")
+            pending, test = None, False
+        elif t in (")", "]", "}"):
+            if stack:
+                stack.pop()
+            if t == "}":
+                pending, test = None, False
+        elif t == ";" and (not stack or stack[-1] != "paren"):
+            pending, test = None, False
+        elif t == "fn" and word[i + 1]:
+            if live:
+                out.append((ln, nxt))
+            pending = "fn"
+        elif t == "macro_rules" and nxt == "!" and word[i + 2]:
+            if live:
+                out.append((ln, toks[i + 2][0]))
+            i = _skip_group(toks, i + 3) + 1 if i + 3 < len(toks) and toks[i + 3][0] in "([{" else i + 3
+            pending, test = None, False
+            continue
+        elif t in ("struct", "enum", "union", "trait", "type") and word[i + 1]:
+            if live and not (t == "type" and stack and stack[-1] in ("trait", "impl")):
+                out.append((ln, nxt))
+            pending = pending or ("trait" if t == "trait" else "other")
+        elif t == "extern" and (nxt == "{" or nxt == '"' and i + 2 < len(toks) and toks[i + 2][0] == "{"):
+            pending = pending or "extern"
+        elif t in ("impl", "mod"):
+            pending = pending or ("impl" if t == "impl" else "other")
+        i += 1
+    return out
+
+
+def _python_census(text):
+    """[(line, name)] of every def and class outside function bodies, `test_*` functions left out."""
+    try:
+        todo = [ast.parse(text)]
+    except (SyntaxError, ValueError):
+        return []
+    out = []
+    while todo:
+        for node in ast.iter_child_nodes(todo.pop()):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not node.name.startswith("test_"):
+                    out.append((node.lineno, node.name))
+            else:
+                if isinstance(node, ast.ClassDef):
+                    out.append((node.lineno, node.name))
+                todo.append(node)
+    return out
+
+
+def _js_lex(text):
+    """[(token, line, first on its line)] of JS/TS text for the census: words (`#name` one word), `=>` and single
+    punctuation; comments dropped, each string or template literal one `"` token."""
+    out, i, n, line, fresh = [], 0, len(text), 1, True
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line, i, fresh = line + 1, i + 1, True
+            continue
+        if c.isspace():
+            i += 1
+            continue
+        if text.startswith("//", i):
+            i = n if text.find("\n", i) < 0 else text.find("\n", i)
+            continue
+        if text.startswith("/*", i):
+            j = n if text.find("*/", i + 2) < 0 else text.find("*/", i + 2) + 2
+            line, i = line + text.count("\n", i, j), j
+            continue
+        if c in "\"'`":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            out.append(('"', line, fresh))
+            line, i, fresh = line + text.count("\n", i, j + 1), j + 1, False
+            continue
+        m = JS_WORD.match(text, i)
+        tok = m.group() if m else "=>" if text.startswith("=>", i) else c
+        out.append((tok, line, fresh))
+        i, fresh = i + len(tok), False
+    return out
+
+
+def _js_census(text):
+    """[(line, name)] of the JS/TS items first on their line: at bracket depth 0 a function, class, interface or
+    type alias, or a const/let/var bound to an arrow or function expression; one level into such a class's body a
+    method (`[modifiers] [*]name(..)` then `{`, `;` or `:`)."""
+    toks, out, stack, cls = _js_lex(text), [], [], None
+    tok = [t for t, _, _ in toks] + ["", "", "", ""]
+
+    def close_of(k):  # the `)` closing the `(` at k
+        depth = 0
+        for j in range(k, len(toks)):
+            depth += 1 if tok[j] in "([{" else -1 if tok[j] in ")]}" else 0
+            if depth == 0:
+                return j
+        return len(toks) - 1
+
+    def arrow_or_function(j):  # j: the token after `=`
+        j += tok[j] == "async"
+        if tok[j] == "function":
+            return True
+        if tok[j] == "(":
+            j = close_of(j) + 1
+            while tok[j] == ":" or tok[j - 1] == ":" or tok[j - 1] != ")" and tok[j] not in ("=>", "=", ";", ""):
+                j += 1  # a return type
+            return tok[j] == "=>"
+        return bool(JS_WORD.fullmatch(tok[j])) and tok[j + 1] == "=>"
+
+    for i, (t, ln, first) in enumerate(toks):
+        if t in "([{":
+            stack.append("class" if t == "{" and not stack and cls else t)
+            cls = None if t == "{" and not stack[:-1] else cls
+            continue
+        if t in ")]}":
+            if stack:
+                stack.pop()
+            continue
+        if t == ";" and not stack:
+            cls = None  # `declare class X;`: no body follows
+        if not first or (stack and stack != ["class"]):
+            continue
+        j = i
+        if not stack:
+            while tok[j] in ("export", "default", "declare", "async", "abstract"):
+                j += 1
+            if tok[j] == "function" and (JS_WORD.fullmatch(tok[j + 1]) or tok[j + 1] == "*"):
+                name = tok[j + 2] if tok[j + 1] == "*" else tok[j + 1]
+                if JS_WORD.fullmatch(name):
+                    out.append((ln, name))
+            elif tok[j] in ("class", "interface") and JS_WORD.fullmatch(tok[j + 1]):
+                out.append((ln, tok[j + 1]))
+                cls = tok[j + 1] if tok[j] == "class" else None
+            elif tok[j] == "type" and JS_WORD.fullmatch(tok[j + 1]) and tok[j + 2] in ("=", "<"):
+                out.append((ln, tok[j + 1]))
+            elif tok[j] in ("const", "let", "var") and JS_WORD.fullmatch(tok[j + 1]):
+                k = j + 2
+                while tok[k] == ":" or k > j + 2 and tok[k] not in ("=", ";", ""):  # a type annotation
+                    k += 1
+                if tok[k] == "=" and arrow_or_function(k + 1):
+                    out.append((ln, tok[j + 1]))
+            continue
+        while tok[j] in JS_MODS and (JS_WORD.fullmatch(tok[j + 1]) or tok[j + 1] == "*"):
+            j += 1
+        j += tok[j] == "*"
+        if JS_WORD.fullmatch(tok[j]) and tok[j + 1] == "(" and tok[close_of(j + 1) + 1] in ("{", ";", ":"):
+            out.append((ln, tok[j].lstrip("#")))
+    return out
+
+
+@dataclass(frozen=True)
+class Language:
+    """One indexed language: `items(text, path)` the index's parser, `census(text)` the independent count of its
+    taggable items as [(line, name)]. A language joins by one PARSERS entry plus its SHAPES lines."""
+    items: object
+    census: object
+
+
+PARSERS = {"rust": Language(rust_items, _rust_census), "python": Language(python_items, _python_census),
+           "js": Language(js_items, _js_census)}
+
+
+@dataclass(frozen=True)
+class Shape:
+    """A source shape the census and the index must agree on: a planted sample and the names both count in it
+    (empty: a shape both leave out, named here so the gap is never silent)."""
+    name: str
+    ext: str
+    sample: str
+    counted: tuple
+
+
+SHAPES = (
+    Shape("rust free, const, async, unsafe and extern-ABI fns", ".rs",
+          'fn a() {}\npub const fn b() -> u8 { 1 }\nasync unsafe fn c() {}\npub(crate) extern "C" fn d() {}\n',
+          ("a", "b", "c", "d")),
+    Shape("rust type items (const and static are not taggable)", ".rs",
+          "pub struct S { f: u8 }\nenum E { A, B }\nunion U { x: u32 }\ntrait T {}\ntype Alias = u8;\n"
+          "const K: u8 = 1;\nstatic G: u8 = 2;\n", ("S", "E", "U", "T", "Alias")),
+    Shape("rust methods, trait fns and trait impl methods", ".rs",
+          "struct S;\nimpl S {\n    pub fn m(&self) {}\n}\ntrait T {\n    fn req(&self);\n    fn def(&self) {}\n}\n"
+          "impl T for S {\n    fn req(&self) {}\n}\n", ("S", "m", "T", "req", "def", "req")),
+    Shape("rust associated types: out of both", ".rs",
+          "trait It {\n    type Item;\n}\nimpl It for u8 {\n    type Item = u8;\n}\n", ("It",)),
+    Shape("rust fn pointers `fn(`: out of both", ".rs", "type F = fn(u8) -> u8;\nstruct H { f: fn() }\n",
+          ("F", "H")),
+    Shape("rust extern fns in a foreign block: out of both", ".rs",
+          'extern "C" {\n    fn ext(x: i32) -> i32;\n}\nextern {\n    fn bare();\n}\n', ()),
+    Shape("rust items in a fn body: out of both", ".rs",
+          "fn outer() {\n    fn inner() {}\n    struct Local;\n    impl Local {\n        fn m() {}\n    }\n}\n",
+          ("outer",)),
+    Shape("rust tests and test-only items: out of both", ".rs",
+          "#[test]\nfn t() {}\n#[tokio::test]\nasync fn t2() {}\n#[cfg(test)]\nmod tests {\n    fn helper() {}\n}\n"
+          "#[cfg(test)]\nstruct Fixture;\n", ()),
+    Shape("rust macro_rules: the macro, never its template's items", ".rs",
+          "macro_rules! make {\n    ($n:ident) => { fn $n() {} };\n}\nmacro_rules! twice ( () => { fn gen() {} } );\n",
+          ("make", "twice")),
+    Shape("rust items in inline mods", ".rs", "mod inner {\n    pub fn f() {}\n    pub struct In;\n}\n", ("f", "In")),
+    Shape("rust keywords in comments, strings and char literals: out of both", ".rs",
+          '/// fn doc() {}\nfn real() {\n    let s = "fn fake() {}";\n    let r = r#"struct Fake;"#;\n'
+          "    let c = '{';\n}\n// fn gone() {}\nfn after<'a>(x: &'a str) -> &'a str { x }\n", ("real", "after")),
+    Shape("python defs, async defs and classes", ".py",
+          "def a():\n    pass\n\n\nasync def b():\n    pass\n\n\nclass C:\n    pass\n", ("a", "b", "C")),
+    Shape("python methods and nested classes' methods", ".py",
+          "class A:\n    def m(self):\n        pass\n\n    class B:\n        def n(self):\n            pass\n",
+          ("A", "m", "B", "n")),
+    Shape("python defs under if, try and with at module or class level", ".py",
+          "if True:\n    def a():\n        pass\nelse:\n    def a():\n        pass\ntry:\n    import x\n"
+          "except ImportError:\n    def b():\n        pass\nclass C:\n    if True:\n        def c(self):\n"
+          "            pass\n", ("a", "a", "b", "C", "c")),
+    Shape("python nested defs, classes in a body and lambdas: out of both", ".py",
+          "def outer():\n    def inner():\n        pass\n    class Local:\n        def m(self):\n            pass\n"
+          "    return inner\n\n\nf = lambda x: x\n", ("outer",)),
+    Shape("python test functions: out of both", ".py",
+          "def test_a():\n    pass\n\n\nclass TestX:\n    def test_b(self):\n        pass\n\n    def helper(self):\n"
+          "        pass\n", ("TestX", "helper")),
+    Shape("js function declarations", ".js",
+          "function a() {}\nexport function b(x, y = f()) {\n  return x;\n}\nexport default async function* c() {}\n",
+          ("a", "b", "c")),
+    Shape("js classes and their methods (fields, arrow fields too, are not methods)", ".js",
+          "export class Box {\n  constructor(a) {\n    this.a = a;\n  }\n"
+          "  static make() {\n    return new Box(1);\n  }\n"
+          "  get size() {\n    return 1;\n  }\n  async *items() {}\n  #hidden() {}\n  field = 1;\n"
+          "  handler = () => {};\n}\n", ("Box", "constructor", "make", "size", "items", "hidden")),
+    Shape("js arrows and function expressions bound at top level", ".js",
+          "const a = (x) => x;\nexport const b = async y => {\n  return y;\n};\n"
+          "let c = function (z) {\n  return z;\n};\n",
+          ("a", "b", "c")),
+    Shape("js arrows and functions not bound at top level: out of both", ".js",
+          "function outer() {\n  const inner = () => 1;\n  function nested() {}\n  return inner;\n}\n"
+          "setup(() => {\n  const cb = (x) => x;\n});\nconst obj = {\n  m() {},\n  k: () => 1,\n};\n"
+          "if (ok) {\n  function hidden() {}\n}\n", ("outer",)),
+    Shape("js items not first on their line: out of both", ".js",
+          "foo(); function late() {}\nclass One { m() {} }\n", ("One",)),
+    Shape("ts interfaces (members out), type aliases, abstract classes and typed arrows", ".ts",
+          "export interface Shape {\n  area(): number;\n}\nexport type Id<T> = T;\ntype Pair = [number, number];\n"
+          "export abstract class Base {\n  abstract run(): void;\n  protected step(n: number): number {\n"
+          "    return n;\n  }\n}\ndeclare function ext(a: string): void;\nconst f = (a: number): number => a;\n",
+          ("Shape", "Id", "Pair", "Base", "run", "step", "ext", "f")),
+)
+
+
+def census_sites(path, text):
+    """The census's Sites of one file (none for a language no PARSERS entry holds)."""
+    lang = EXTS.get(os.path.splitext(path)[1])
+    return sorted(Site(path, ln, name) for ln, name in (PARSERS[lang].census(text) if lang else ()))
+
+
+@dataclass(frozen=True)
+class Census:
+    """The census of a tree against its index. found: the taggable items of indexed files (module files and kit
+    files); missing: found, not in the index; extra: in the index, not found (a SHAPES disagreement); unindexed:
+    (`tests`, items in test dirs no kit pattern claims) and (`.ext`, files no language parses)."""
+    found: tuple
+    missing: tuple
+    extra: tuple
+    unindexed: tuple
+
+    @property
+    def ok(self):
+        return not self.missing and not self.extra
+
+    def report(self):
+        lines = [f"census: {len(self.found)} items, {len(self.missing)} missing from the index, {len(self.extra)} "
+                 f"indexed but not counted"]
+        lines += [f"missing {s}" for s in self.missing] + [f"extra {s}" for s in self.extra]
+        return "\n".join(lines + [f"unindexed {k} {n}" for k, n in self.unindexed])
+
+
+def census(files, read, mods, unindexed=()):
+    """Count the taggable items of every source file of `files` (read(path) gives the text) by the census and
+    compare them with the index of mods ({module: [path patterns]}). unindexed: extensions counted as unindexed
+    files besides UNINDEXED_EXTS (`[guard] read_fenced_exts`)."""
+    claimed = {p for paths in source_files(files, mods).values() for p in paths}
+    index = Counter(Site(it["path"], it["line"], it["name"]) for v in build(read, files, mods).values() for it in v
+                    if taggable(it))
+    exts = (set(UNINDEXED_EXTS) | set(unindexed)) - set(EXTS)
+    found, gaps = [], Counter()
+    for f in sorted(files):
+        parts, ext = f.split("/"), os.path.splitext(f)[1]
+        if SKIP_DIRS & set(parts[:-1]) or (ext not in EXTS and ext not in exts):
+            continue
+        if ext in exts:
+            gaps[ext] += 1
+        elif f not in claimed and TEST_DIRS & set(parts[:-1]):
+            gaps["tests"] += len(census_sites(f, read(f)))
+        else:
+            found += census_sites(f, read(f))
+    counted = Counter(found)
+    return Census(tuple(found), tuple(sorted((counted - index).elements())),
+                  tuple(sorted((index - counted).elements())), tuple(sorted(gaps.items())))
+
+
+# ---- the module map ----
+class ModuleMapError(ValueError):
+    """A repo whose module map cannot be read: no spec/ARCHITECTURE.md and no overhaul.toml `[index] modules`, or
+    a malformed one. The message names the repo and the fix."""
+
+
+def project_config(repo):
+    """The repo's overhaul.toml as a dict ({} when absent); ModuleMapError when it does not parse."""
+    import anchors  # the one TOML reader; imported here so index_api stays a leaf for its importers
+    path = os.path.join(repo, "overhaul.toml")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except FileNotFoundError:
+        return {}
+    try:
+        return anchors.parse_toml(text, path)
+    except anchors.JudgeConfigError as e:
+        raise ModuleMapError(str(e)) from e
+
+
+def modules(repo):
+    """The one module map of a repo, {module: [path patterns]}: spec/ARCHITECTURE.md's modules (land.module_paths)
+    when it exists, else overhaul.toml's `[index] modules` (`<module> = ["<glob>", ...]`, the first module whose
+    pattern holds a file claims it)."""
+    arch = os.path.join(repo, "spec", "ARCHITECTURE.md")
+    if os.path.isfile(arch):
+        import land  # land.py's ARCHITECTURE parser, one copy
+        with open(arch, encoding="utf-8") as fh:
+            return land.module_paths(fh.read())
+    mods = (project_config(repo).get("index") or {}).get("modules")
+    if not mods:
+        raise ModuleMapError(f"{repo}: no spec/ARCHITECTURE.md and no overhaul.toml `[index] modules`: add "
+                             f"`[index] modules = {{ <module> = [\"<glob>\", ...] }}`")
+    if not isinstance(mods, dict) or not all(isinstance(v, list) and v and all(isinstance(p, str) and p for p in v)
+                                             for v in mods.values()):
+        raise ModuleMapError(f"{repo}: overhaul.toml `[index] modules` must map each module to a list of globs")
+    return {m: list(v) for m, v in mods.items()}
+
+
+def unindexed_exts(repo):
+    """The extensions the census counts as unindexed files: UNINDEXED_EXTS and `[guard] read_fenced_exts`."""
+    fenced = (project_config(repo).get("guard") or {}).get("read_fenced_exts") or []
+    if not isinstance(fenced, list) or not all(isinstance(e, str) and e.startswith(".") for e in fenced):
+        raise ModuleMapError(f"{repo}: overhaul.toml `[guard] read_fenced_exts` must be a list of `.ext` strings")
+    return tuple(sorted(set(UNINDEXED_EXTS) | set(fenced)))
 
 
 # ---- purpose and the INDEX lines ----
@@ -653,7 +1176,7 @@ def items_of(path, text):
     if not lang:
         return []
     try:
-        items = PARSERS[lang](text, path)
+        items = PARSERS[lang].items(text, path)
     except RecursionError:
         return []
     seen = Counter()
@@ -1073,10 +1596,16 @@ def main(argv=None):
         lines = find(repo, argv[argv.index("--find") + 1], top)
         print("\n".join(lines) if lines else "no index line shares a word with the search")
         return 0
-    import land  # the CLI only: land.py's ARCHITECTURE parser, one copy
-    apath = os.path.join(repo, "spec", "ARCHITECTURE.md")
-    with open(apath, encoding="utf-8") as fh:
-        mods = land.module_paths(fh.read())
+    try:
+        mods = modules(repo)
+        fenced = unindexed_exts(repo) if "--census" in argv else ()
+    except ModuleMapError as e:
+        print(f"INDEX refused: {e}")
+        return 1
+    if "--census" in argv:
+        got = census(*tree_reader(repo), mods, fenced)
+        print(got.report())
+        return 0 if got.ok else 1
     if "--pairs" in argv:
         files, read = tree_reader(repo)
         items = [it for v in build(read, files, mods).values() for it in v]
