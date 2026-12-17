@@ -10,7 +10,8 @@ import drive  # noqa: E402
 
 class FlushWait(unittest.TestCase):
     def fake(self, results, land_timeout_s=1200.0):
-        d = mock.Mock(land_timeout_s=land_timeout_s, state_path=Path("state.json"), repo=Path("."))
+        d = mock.Mock(land_timeout_s=land_timeout_s, state_path=Path("state.json"), repo=Path("."),
+                      clock=drive.Driver.clock)
         d.save.side_effect = results
         return d
 
@@ -23,9 +24,9 @@ class FlushWait(unittest.TestCase):
 
     def test_past_the_deadline_it_still_errors(self):
         d = self.fake([False] * 5, land_timeout_s=0.0)
-        clock = iter([0.0, 10_000.0, 20_000.0, 30_000.0])
-        with mock.patch.object(drive, "lock_holder", return_value="land.py pid 1"), \
-                mock.patch.object(drive.time, "monotonic", side_effect=lambda: next(clock)):
+        ticks = iter([0.0, 10_000.0, 20_000.0, 30_000.0])
+        d.clock = lambda: next(ticks)
+        with mock.patch.object(drive, "lock_holder", return_value="land.py pid 1"):
             with self.assertRaises(drive.DriveError):
                 drive.Driver.flush(d)
 
