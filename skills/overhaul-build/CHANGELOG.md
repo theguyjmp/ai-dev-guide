@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## Engine imports nothing from fleet-train or a harness (M3b), 2026-12-17
+skill_lint's keep-check gains the direction rule: code in overhaul-build/ may import only the stdlib, a file of
+overhaul-build/ itself, or an installed package in `THIRD_PARTY`; importlib, `__import__`, spec_from_file_location,
+SourceFileLoader and runpy count, and a load it cannot resolve is refused. Decided by resolution, never a list of
+names (remote.py and dash.py exist in both skills). Its ALLOW is now empty: test_codewatch's late-load test no
+longer imports a planted module.
+
 ## Keyed stub markers, 2026-12-17
 `rust_tests.Marker` (path, line, macro, row) is a `todo!`/`unimplemented!` call keyed to the row id leading its
 message (`todo!("F150: ...")`; any other message leaves it unkeyed), and `rust_tests.stub_rows(tree, owners)` lists

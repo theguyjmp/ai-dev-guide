@@ -17,7 +17,12 @@ It fails on:
     (parent, parents[k], dirname, resolve, abspath), a variable included;
   - a Path or os.path join whose literal parts name overhaul-build, unless it is the bootstrap's path;
   - code importing a shared module its SKILL.md `Requires:` line does not list, and a partial install: a skill or
-    module that line names is missing from the skills folder (the line is printed).
+    module that line names is missing from the skills folder (the line is printed);
+  - direction (M3b): code in overhaul-build/ that imports anything but the stdlib or a file of overhaul-build/ itself,
+    decided by resolution, never by a list of names (fleet-train and the engine both hold remote.py and dash.py);
+    only the installed packages in THIRD_PARTY are named.
+    importlib.import_module, __import__, spec_from_file_location, SourceFileLoader and runpy count as imports; a load
+    whose target is not a literal name or a path built from `__file__` alone is refused as unresolvable.
 ALLOW holds path-finders still to delete, keyed by (file, exact expression) (N40); it only shrinks, and an entry
 that matches nothing fails.
   py -3 skill_lint.py --code <skills folder>   exit 1 on any finding
@@ -56,12 +61,16 @@ BOOT = (SHARED, "scripts")  # the bootstrap's target, relative to the skills fol
 REQUIRES = re.compile(r"^Requires:.*$", re.M)
 REQ_SKILL = re.compile(r"\bthe ([\w-]+) skill\b")
 REQ_MODULE = re.compile(r"`(\w+)\.py`")
-EXPR_KINDS = ("path-write", "join")  # the findings whose text is the expression itself
+LOADERS = {"import_module": 0, "__import__": 0, "run_module": 0, "run_path": 0, "spec_from_file_location": 1,
+           "SourceFileLoader": 1, "load_source": 1}  # call name -> index of the argument naming what is loaded
+NAMED = ("import_module", "__import__", "run_module")  # loaders whose argument is a module name, not a path
+# Third-party packages the engine may import (each guarded by an ImportError fallback): installed, never a file of
+# another skill or the harness. Decided by name because an installed package has no file in the skills folder.
+THIRD_PARTY = frozenset({"psutil", "pytest"})
+EXPR_KINDS = ("path-write", "join", "direction")  # the findings whose text is the expression itself
 # (path, exact expression) not yet rewritten (N40): each entry absorbs one finding, so a second write in the same
 # file, even the same expression again, fails. Only shrinks.
-ALLOW: frozenset[tuple[str, str]] = frozenset({
-    ("overhaul-build/scripts/tests/test_codewatch.py", "sys.path.insert(0, str(self.dir))"),  # its planted module folder
-})
+ALLOW: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -84,7 +93,7 @@ def requires(skill_dir: Path) -> Requires:
 class Finding:
     path: str  # relative to the skills folder, posix
     line: int
-    kind: str  # parse | path-write | join | requires | partial-install | stale-allow
+    kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow
     text: str
 
     def __str__(self) -> str:
@@ -176,22 +185,49 @@ def _join_root(node: ast.AST, up: dict) -> ast.AST | None:
     return None
 
 
-def _code_findings(path: Path, rel: tuple[str, ...]) -> tuple[list[Finding], set[str]]:
-    """(path-write and join findings, top-level module names imported) of one file."""
+@dataclass(frozen=True)
+class _Load:
+    """One import in a file: `top` the top-level module it names, or `at` the path it loads, or neither: unresolvable."""
+    line: int
+    text: str
+    top: str | None = None
+    at: tuple[str, ...] | None = None
+
+
+def _load_of(node: ast.Call, paths: _Paths) -> _Load | None:
+    """The _Load of an importlib-style call; None when the call loads nothing."""
+    name = _call_name(node)
+    if name not in LOADERS:
+        return None
+    arg = node.args[LOADERS[name]] if len(node.args) > LOADERS[name] else None
+    if name in NAMED:
+        lit = arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else None
+        if lit is not None and lit.startswith("."):
+            return None  # relative to the file's own package
+        return _Load(node.lineno, ast.unparse(node), top=lit.split(".")[0] if lit else None)
+    return _Load(node.lineno, ast.unparse(node), at=paths.where(arg) if arg is not None else None)
+
+
+def _code_findings(path: Path, rel: tuple[str, ...]) -> tuple[list[Finding], set[str], list[_Load]]:
+    """(path-write and join findings, top-level module names imported, every import with its line) of one file."""
     name = "/".join(rel)
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (SyntaxError, UnicodeDecodeError) as e:
-        return [Finding(name, getattr(e, "lineno", 0) or 0, "parse", str(e))], set()
-    paths, up, out, imported = _Paths(tree, rel), {}, [], set()
+        return [Finding(name, getattr(e, "lineno", 0) or 0, "parse", str(e))], set(), []
+    paths, up, out, imported, loads = _Paths(tree, rel), {}, [], set(), []
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             up[child] = node
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported |= {a.name.split(".")[0] for a in node.names}
+            loads += [_Load(node.lineno, ast.unparse(node), top=a.name.split(".")[0]) for a in node.names]
         elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
             imported.add(node.module.split(".")[0])
+            loads.append(_Load(node.lineno, ast.unparse(node), top=node.module.split(".")[0]))
+        elif isinstance(node, ast.Call) and (load := _load_of(node, paths)) is not None:
+            loads.append(load)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                 and node.func.attr in ("append", "insert", "extend") and ast.unparse(node.func.value) == "sys.path":
             at = paths.where(node.args[-1]) if node.args and node.func.attr != "extend" else None
@@ -204,7 +240,20 @@ def _code_findings(path: Path, rel: tuple[str, ...]) -> tuple[list[Finding], set
             root = _join_root(node, up)
             if root is not None and not _kept(paths.where(root), rel):
                 out.append(Finding(name, node.lineno, "join", ast.unparse(root)))
-    return out, imported
+    return out, imported, loads
+
+
+def _direction(loads: list[_Load], name: str, own: set[str], root: Path) -> list[Finding]:
+    """The engine's imports that leave overhaul-build/: each must resolve to the stdlib or a file of the engine."""
+    out = []
+    for ld in loads:
+        if ld.top is not None:
+            ok = ld.top in sys.stdlib_module_names or ld.top in own or ld.top in THIRD_PARTY
+        else:
+            ok = ld.at is not None and ld.at[:1] == (SHARED,) and root.joinpath(*ld.at).exists()
+        if not ok:
+            out.append(Finding(name, ld.line, "direction", ld.text))
+    return out
 
 
 def keep_check(root: Path) -> list[Finding]:
@@ -217,8 +266,10 @@ def keep_check(root: Path) -> list[Finding]:
         own, first = {f.stem for f in files}, {}
         for f in files:
             rel = f.relative_to(root).parts
-            got, names = _code_findings(f, rel)
+            got, names, loads = _code_findings(f, rel)
             found += got
+            if skill.name == SHARED:
+                found += _direction(loads, "/".join(rel), own | {d.name for d in skill.rglob("*") if d.is_dir()}, root)
             for n in names:
                 first.setdefault(n, "/".join(rel))
         if skill.name == SHARED:

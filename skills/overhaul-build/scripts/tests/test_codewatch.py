@@ -3,7 +3,6 @@ plan_land.py refuse NOT_NOW under a drive that loaded other code, and supervise.
 
 Run from the scripts dir:  py -3 -m unittest tests.test_codewatch
 """
-import importlib
 import io
 import json
 import os
@@ -14,7 +13,7 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -85,13 +84,12 @@ class ManifestTest(unittest.TestCase):
 class LoadedTest(Tmp):
     def test_a_module_imported_at_call_time_joins_on_the_round_it_loads(self):
         (self.dir / "late_mod_r0.py").write_text("v = 1\n", encoding="utf-8")
-        sys.path.insert(0, str(self.dir))
         self.addCleanup(sys.modules.pop, "late_mod_r0", None)
-        self.addCleanup(sys.path.remove, str(self.dir))
         watch = codewatch.Watch([self.dir])
         self.assertEqual(watch.take(), {})  # named in no list, not loaded yet
-        importlib.import_module("late_mod_r0")
         late = self.dir / "late_mod_r0.py"
+        sys.modules["late_mod_r0"] = ModuleType("late_mod_r0")  # what an import leaves: a module with its file
+        sys.modules["late_mod_r0"].__file__ = str(late)
         self.assertEqual(codewatch.loaded([self.dir]), [late])
         self.assertEqual(watch.changed(), [])  # joining is no change
         self.assertIn(late, watch.take())
