@@ -47,6 +47,25 @@ class RecordOverCell(td.Toy):
         self.assertFalse(periodic.Periodic(drv, {}).all_proven())
 
 
+class CellsAfterALand(td.Toy):
+    def test_a_landed_cell_is_read_though_the_plan_would_not_validate(self):
+        """land.py's outcome is its cells on main (stack.mark): the after-land read takes them whatever plan_validate
+        says of the plan, and only them; a plan change waits for reload (the toy plan never validates)."""
+        repo = self.make_repo(functions=td.CHAIN)
+        drv = drive.Driver(repo, drive.load_config(repo))
+        drv.load()
+        spec = repo / "spec" / "FUNCTIONS.md"
+        text = stack.mark(spec.read_text(encoding="utf-8"), ["F1"], "proven").text
+        td.put(spec, text + "| F5 | 1 | alpha | - | `toy add 5 5` | tests/acceptance/test_f1.py::test_add "
+                            "| src/alpha/f5.py | planned |\n")
+        td.git(repo, "commit", "-qam", "land F1 (and a plan row the land never adds)")
+        drv.refresh_cells()
+        self.assertEqual(drv.proven(), frozenset({"F1"}))
+        self.assertEqual(drv.state("F1"), "proven")
+        self.assertNotIn("F5", drv.fns)  # cells only: a new row joins through reload
+        self.assertNotIn("reload_refused", [e["event"] for e in self.events(repo)])
+
+
 class Records(unittest.TestCase):
     def test_an_older_record_s_proven_or_held_loads_as_planned(self):
         for old in ("proven", "held", "bogus", None):
