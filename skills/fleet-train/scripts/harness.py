@@ -15,7 +15,7 @@ import argparse, json, os, re, shutil, subprocess, sys, threading, time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import SimpleQueue
@@ -816,12 +816,25 @@ def run_alone(tests, timeout=1800) -> dict:
     return {t: tail for t, tail in tails.items() if tail}
 
 
+@dataclass(frozen=True)
+class PerfDebt:
+    """One perf-budget miss: a record of state/perf-debt.jsonl, a typed ledger (solo_tests reads it)."""
+    t: str
+    test: str
+    out: str
+
+
+def record_perf_debt(d: PerfDebt) -> None:
+    """The one writer of state/perf-debt.jsonl (this host's misses and the desk's, absorbed)."""
+    with open(ST / "perf-debt.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(asdict(d)) + chr(10))
+
+
 def perf_debt(t, out) -> bool:
     """A perf budget failed: meaningless under load, so record it for a quiet machine."""
     if not re.search(r"over budget|under floor|over the budget|over limit|^BENCH ", out, re.M):
         return False
-    with open(ST / "perf-debt.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"t": iso(), "test": t, "out": out[-400:]}) + chr(10))
+    record_perf_debt(PerfDebt(iso(), t, out[-400:]))
     event("perf_debt", test=t)
     return True
 
@@ -2754,15 +2767,8 @@ def land_batch(batch: list, rows: dict, t0: float) -> bool:
 
 
 def read_events() -> list:
-    """events.jsonl, skipping blank or half-written lines."""
-    out = []
-    if (ST / "events.jsonl").exists():
-        for line in open(ST / "events.jsonl", encoding="utf-8"):
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                continue
-    return out
+    """events.jsonl and its archives as each record's keys (tracelog.read, the one reader)."""
+    return [e.record() for e in tracelog.read(ST / "events.jsonl", archived=True).events]
 
 
 def cmd_status(a):
