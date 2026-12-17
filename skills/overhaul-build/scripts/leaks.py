@@ -1,0 +1,257 @@
+"""leaks.py: the one leak check of a push (agent-tools plan AT3, part AT3d). Every push door calls it: the harness door
+for the public skill repo, lanegit.push for every fenced push, cloud's land. stdlib only, so a door runs it alone.
+
+It judges a range's added lines, new file names and commit messages against three shape groups:
+  - generic: an e-mail address, a private IPv4 address, a user's home path (public placeholders pass: noreply and
+    reserved-name addresses, one-letter and placeholder users such as `<you>` and runner);
+  - credential: a private-key block, Anthropic, GitHub and AWS keys, a quoted `accessToken`/`refreshToken` field
+    (a `.credentials.json` a test child read);
+  - term: the private term list, a file the caller names (never in a public repo). Its lines are `grep -Ei`
+    patterns, read as grep reads them; `allow <exact string>` lines cut that string from a text before any shape
+    judges it. A named list that is missing, blank or unreadable refuses; no list named (a host with none) runs the
+    other two groups and the verdict line says so.
+A hit names the shape, the source and where (path:line, a new path, a commit), never the matched text.
+
+  py -3 leaks.py --range <base>..<head> [--cwd <repo>] [--terms <file>]
+  last line: LEAKS OK ... (exit 0), LEAKS FOUND <n> ... (exit 1) or LEAKS REFUSED <reason> (exit 2)
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from collections.abc import Iterable
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+
+class ShapeKind(StrEnum):
+    GENERIC = "generic"
+    CREDENTIAL = "credential"
+    TERM = "term"
+
+
+class Source(StrEnum):
+    LINE = "line"  # an added line, where = path:line
+    FILE = "file"  # a new file's path
+    MESSAGE = "message"  # a commit message line, where = the commit
+
+
+class Refused(ValueError):
+    """The check could not judge (a term list missing, blank or unreadable; a range git cannot read): never a pass."""
+
+
+@dataclass(frozen=True)
+class Shape:
+    name: str
+    kind: ShapeKind
+    pattern: re.Pattern[str]
+    public: re.Pattern[str] | None = None  # a match whose `v` group (or whole text) fully matches this is public
+
+    def hits(self, text: str) -> bool:
+        for m in self.pattern.finditer(text):
+            v = m.group("v") if "v" in self.pattern.groupindex else m.group(0)
+            if self.public is None or not self.public.fullmatch(v):
+                return True
+        return False
+
+
+@dataclass(frozen=True)
+class Text:
+    source: Source
+    where: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Hit:
+    shape: str
+    kind: ShapeKind
+    source: Source
+    where: str
+
+    def __str__(self) -> str:
+        return f"{self.source} {self.where}: {self.kind} {self.shape}"
+
+
+@dataclass(frozen=True)
+class Terms:
+    path: Path
+    shapes: tuple[Shape, ...]
+    allow: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LeakVerdict:
+    hits: tuple[Hit, ...]
+    texts: int
+    terms: Path | None
+
+    @property
+    def ok(self) -> bool:
+        return not self.hits
+
+    def line(self) -> str:
+        groups = f"terms {self.terms}" if self.terms else "no term list: generic and credential shapes only"
+        head = "LEAKS OK" if self.ok else f"LEAKS FOUND {len(self.hits)} in"
+        return f"{head} {self.texts} texts ({groups})"
+
+
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_NAME = r"(?P<v>[^\\/\s\"'<>:*?|${}%]+)"
+_PLACEHOLDER = re.compile(r"(?i)[a-z]|you|user|username|name|me|public|default|runner|example|foo|bar")
+GENERIC = (
+    Shape("email", ShapeKind.GENERIC,
+          re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b"),
+          re.compile(r"(?i)(?:no-?reply|git)@.*|.*@(?:[\w.-]+\.)?(?:noreply\.github\.com|example\.(?:com|org|net))"
+                     r"|.*\.(?:invalid|test|example|localhost)")),  # RFC 2606 reserved names
+    Shape("private-ip", ShapeKind.GENERIC, re.compile(
+        rf"(?<![\d.])(?:10(?:\.{_OCTET}){{3}}|192\.168(?:\.{_OCTET}){{2}}"
+        rf"|172\.(?:1[6-9]|2\d|3[01])(?:\.{_OCTET}){{2}})(?!\.?\d)")),
+    Shape("user-path", ShapeKind.GENERIC, re.compile(rf"(?i)\b[a-z]:[\\/]+users[\\/]+{_NAME}"), _PLACEHOLDER),
+    Shape("user-path", ShapeKind.GENERIC, re.compile(rf"(?<![\w.~])/(?:home|Users)/{_NAME}"), _PLACEHOLDER),
+)
+CREDENTIAL = (
+    Shape("private-key", ShapeKind.CREDENTIAL, re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
+    Shape("anthropic-key", ShapeKind.CREDENTIAL, re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),
+    Shape("github-token", ShapeKind.CREDENTIAL, re.compile(r"\bgh[opusr]_[A-Za-z0-9]{30,}")),
+    Shape("github-pat", ShapeKind.CREDENTIAL, re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}")),
+    Shape("aws-key", ShapeKind.CREDENTIAL, re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    Shape("token-field", ShapeKind.CREDENTIAL,
+          re.compile(r"(?i)\b(?:access|refresh)_?token[\"']?\s*[:=]\s*[\"'][^\"'\s]{16,}[\"']")),
+)
+_POSIX = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "space": r"\s", "upper": "A-Z", "lower": "a-z"}
+
+
+def ere(pattern: str) -> str:
+    """A `grep -E` pattern as Python re reads it: inside a bracket a backslash is literal (`[\\/]` is backslash or
+    slash) and POSIX classes map; `\\<` and `\\>` are word boundaries. Raises re.error where grep would refuse."""
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "\\" and i + 1 < n:
+            out.append(r"\b" if pattern[i + 1] in "<>" else pattern[i:i + 2])
+            i += 2
+        elif c == "[":
+            j = i + 1 + (pattern[i + 1:i + 2] == "^")
+            j += pattern[j:j + 1] == "]"  # a leading ] is a member
+            while j < n and pattern[j] != "]":
+                j = pattern.index(":]", j) + 2 if pattern.startswith("[:", j) and ":]" in pattern[j:] else j + 1
+            if j >= n:
+                raise re.error("unterminated bracket")
+            out.append("[" + _members(pattern[i + 1:j]) + "]")
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _members(body: str) -> str:
+    out, k = [], 0
+    while k < len(body):
+        if body.startswith("[:", k) and ":]" in body[k:]:
+            end = body.index(":]", k)
+            if body[k + 2:end] not in _POSIX:
+                raise re.error(f"unknown class {body[k:end + 2]}")
+            out.append(_POSIX[body[k + 2:end]])
+            k = end + 2
+        else:
+            out.append({"\\": "\\\\", "[": "\\["}.get(body[k], body[k]))
+            k += 1
+    return "".join(out)
+
+
+def load_terms(path: Path | str) -> Terms:
+    """The private term list at `path` (CRLF or LF; blank lines skipped). Refused: missing, no pattern line, or a
+    pattern grep -E would not read."""
+    path = Path(path)
+    try:
+        lines = [ln.strip("\r") for ln in path.read_text(encoding="utf-8").split("\n")]
+    except OSError:
+        raise Refused(f"no leak list ({path})") from None
+    allow = tuple(ln[len("allow "):] for ln in lines if ln.startswith("allow "))
+    pats = [(no, ln) for no, ln in enumerate(lines, 1) if ln.strip() and not ln.startswith("allow ")]
+    if not pats:
+        raise Refused(f"no leak list ({path}: no pattern line)")
+    shapes = []
+    for no, ln in pats:
+        try:
+            shapes.append(Shape(f"term:{no}", ShapeKind.TERM, re.compile(ere(ln), re.IGNORECASE)))
+        except re.error:
+            raise Refused(f"bad leak list ({path}: line {no} is no pattern grep -E reads)") from None
+    return Terms(path, tuple(shapes), allow)
+
+
+def scan(texts: Iterable[Text], terms: Terms | None) -> LeakVerdict:
+    """Judge each text by every shape: the allow strings cut first, one hit per (shape, text)."""
+    shapes = GENERIC + CREDENTIAL + (terms.shapes if terms else ())
+    allow = terms.allow if terms else ()
+    hits, count = [], 0
+    for t in texts:
+        count += 1
+        body = t.text
+        for a in allow:
+            body = body.replace(a, "")
+        hits += [Hit(s.name, s.kind, t.source, t.where) for s in shapes if s.hits(body)]
+    return LeakVerdict(tuple(hits), count, terms.path if terms else None)
+
+
+def _git(cwd: Path | str, *args: str) -> str:
+    r = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=cwd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if r.returncode:
+        raise Refused(f"git {args[0]} failed: {(r.stderr.strip().splitlines() or ['no message'])[-1][:200]}")
+    return r.stdout
+
+
+def range_texts(cwd: Path | str, base: str, head: str) -> list[Text]:
+    """What `base..head` adds: each added line (path:line), each new or renamed path, each commit message line."""
+    for ref in (base, head):
+        _git(cwd, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
+    texts, path, no = [], "", 0
+    for ln in _git(cwd, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", base, head).split("\n"):
+        if ln.startswith("+++ "):
+            path = ln[6:] if ln.startswith("+++ b/") else ln[4:]
+        elif ln.startswith("@@ "):
+            no = int(m.group(1)) if (m := re.match(r"@@ -\S+ \+(\d+)", ln)) else 0
+        elif ln.startswith("+"):
+            texts.append(Text(Source.LINE, f"{path}:{no}", ln[1:]))
+            no += 1
+    names = _git(cwd, "diff", "--name-only", "--diff-filter=ACR", "-z", base, head)
+    texts += [Text(Source.FILE, p, p) for p in names.split("\0") if p]
+    for rec in _git(cwd, "log", "--format=%H%x1f%B%x1e", f"{base}..{head}").split("\x1e"):
+        sha, _, body = rec.strip("\n").partition("\x1f")
+        texts += [Text(Source.MESSAGE, sha[:12], ln) for ln in body.split("\n") if ln.strip()]
+    return texts
+
+
+def check_range(cwd: Path | str, base: str, head: str, terms: Terms | None) -> LeakVerdict:
+    """The push doors' entry: scan what `base..head` adds in the repo at `cwd`."""
+    return scan(range_texts(cwd, base, head), terms)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--range", required=True, help="<base>..<head>")
+    ap.add_argument("--cwd", default=".")
+    ap.add_argument("--terms", help="the private term list; refused when missing")
+    a = ap.parse_args(argv)
+    base, sep, head = a.range.partition("..")
+    try:
+        if not (sep and base and head):
+            raise Refused(f"--range needs <base>..<head>, got {a.range!r}")
+        v = check_range(a.cwd, base, head, load_terms(a.terms) if a.terms else None)
+    except Refused as e:
+        print(f"LEAKS REFUSED {e}")
+        return 2
+    for h in v.hits[:20]:
+        print(h)
+    print(v.line())
+    return 0 if v.ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

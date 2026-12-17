@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## One leak check: leaks.py, 2026-12-17
+Agent-tools plan AT3, part AT3d. `leaks.py` is the one leak check every push door calls (the harness door for the public
+skill repo, lanegit.push, cloud's land): generic shapes (e-mail, private IPv4, user home paths), credential shapes (a
+private-key block, Anthropic, GitHub and AWS keys, a quoted accessToken or refreshToken field) and a private term list
+the caller names, over a range's added lines, new file names and commit messages. Term lines are read as `grep -Ei`
+reads them (`ere`); a named list that is missing, blank or unreadable refuses; with no list named the verdict line says
+only the generic and credential shapes ran. A hit names shape, source and place, never the matched text.
+
 ## Kind gains verified and note, 2026-12-17
 RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's
 verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old
