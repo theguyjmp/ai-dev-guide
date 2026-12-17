@@ -98,7 +98,7 @@ os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .propte
 os.environ.setdefault("PROPTEST_RNG_SEED", "0")  # fixed seed: a property green at land stays green on main (vc1)
 
 COLUMNS = ["id", "phase", "module", "deps", "entry", "acceptance", "status"]
-STATUSES = {"planned", "building", "review", "landing", "proven", "needs-plan", "deferred"}
+STATUSES = {"planned", "building", "review", "landing", "held", "proven", "needs-plan", "deferred"}  # held: J1
 DEFERRED = "deferred"  # planned later (rolling plan): id, phase, module, deps and entry are checked, nothing else
 COMMANDS = ["test", "acceptance", "lint", "dup", "literals", "shape", "cycles", "entry_lint"]
 POLICIES = ("concurrency", "persistence", "errors", "untrusted input", "retries")
@@ -1615,7 +1615,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
                 why = f" with no verdict ({got.why})" if got.outcome is anchors.IdOutcome.NONE else ""
                 problems.append(f"{where}: proven, but its acceptance {item} FAILS (exit {code}){why}"
                                 + (f": {tail}" if tail else ""))
-            elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.PASS:
+            elif r["st"] not in ("proven", "held") and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.PASS:
                 problems.append(f"{where}: {r['st']}, but its acceptance {item} already PASSES (it must be red before the build)")
             elif r["st"] != "proven" and r["st"] in STATUSES and got.outcome is anchors.IdOutcome.NONE:
                 problems.append(f"{where}: {r['st']}, but its acceptance {item} has no verdict ({got.why}); it must "

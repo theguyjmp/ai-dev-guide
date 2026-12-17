@@ -48,6 +48,7 @@ import time
 import tomllib
 import traceback
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -579,10 +580,10 @@ def phase_key(f: Fn) -> tuple[int, int]:
     return (int(m.group()) if m else 0, f.order)
 
 
-def waiters(rows: list[Fn], recs: dict) -> dict[str, int]:
+def waiters(rows: list[Fn], proven: Collection[str]) -> dict[str, int]:
     """fid -> how many not-proven rows wait on it through `blocking` deps, directly or through others: the
-    critical-path weight. One helper for drive's start/land order, supervise's plan-fix order and the watchdog."""
-    proven = {fid for fid, r in recs.items() if isinstance(r, dict) and r.get("status") == "proven"}
+    critical-path weight. One helper for drive's start/land order, supervise's plan-fix order and the watchdog;
+    `proven` is the rows whose cell is proven (RS1: never a state.json record)."""
     rdeps: dict[str, list[str]] = {}
     for f in rows:
         for d in f.blocking:
@@ -846,15 +847,14 @@ class Driver(mainred.MainRed):
         return data
 
     def absorb(self, disk: dict) -> None:
-        """Adopt the proven and held marks, the history and `--reprove`'s main sha that land.py or verdict.py wrote."""
+        """Adopt land.py's held evidence (held_why, held_names), the history and `--reprove`'s main sha. A row's state
+        is its FUNCTIONS cell, never adopted from a record (RS1)."""
         if "reproved" in disk:  # land.py is its one writer; a drive save never drops it (N39)
             self.st["reproved"] = disk["reproved"]
         for fid, rec in disk["functions"].items():
             mine = self.st["functions"].get(fid)
-            if mine is None or mine["status"] == land_mod.PROVEN or \
-                    rec.get("status") not in (land_mod.PROVEN, land_mod.HELD):
-                continue  # proven is never taken back by an older held record
-            mine.update({k: rec[k] for k in ("status", "held_why", "held_names") if k in rec})
+            if mine is not None:
+                mine.update({k: rec[k] for k in ("held_why", "held_names") if k in rec})
         if len(disk["proven_history"]) > len(self.st["proven_history"]):
             self.st["proven_history"] = disk["proven_history"]
         self.st["cycle"] = max(self.st["cycle"], int(disk["cycle"] or 0))
@@ -893,8 +893,31 @@ class Driver(mainred.MainRed):
             self.log(None, "state_lock_wait", f"{lock_holder(self.repo) or '?'} holds the land lock; still waiting")
 
     def set(self, fid: str, **fields) -> None:
+        """Update fid's record; a `status` is a stack.Stage (ValueError on proven or held: the cell's, RS1)."""
+        if "status" in fields:
+            try:
+                fields["status"] = stack.Stage(fields["status"]).value
+            except ValueError:
+                raise ValueError(f"{fid}: status {fields['status']!r} is no drive stage; proven and held are "
+                                 f"FUNCTIONS cells (stack.mark)") from None
         self.st["functions"][fid].update(fields, updated=now_iso())
         self.save()
+
+    def proven(self) -> frozenset[str]:
+        """The rows whose FUNCTIONS cell on main is `proven` (self.fns: reload re-reads it, after_land too)."""
+        return frozenset(fid for fid, f in self.fns.items() if f.status == land_mod.PROVEN)
+
+    def stage(self, fid: str) -> stack.Stage:
+        return stack.stage_of(self.st["functions"].get(fid))
+
+    def state(self, fid: str) -> str:
+        """The one read of a row's state: its cell's proven or held when it holds one, else drive's stage."""
+        cell = self.fns[fid].status if fid in self.fns else ""
+        return cell if cell in stack.LANDED else self.stage(fid).value
+
+    def idle(self, fid: str) -> bool:
+        """May fid be offered to a builder: state `planned` and an open cell (stack.open_row)."""
+        return self.state(fid) == stack.Stage.PLANNED and fid in self.fns and stack.open_row(self.fns[fid].status)
 
     def log(self, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
             tokens: int | None = None) -> None:
@@ -948,7 +971,7 @@ class Driver(mainred.MainRed):
         for fid, job in drivelock.read_jobs(self.ov).items():
             rec = recs.get(fid) or {}
             if (fid in self.fns and self.fns[fid].status != "proven" and drivelock.job_live(job)
-                    and "building" in (rec.get("status"), rec.get("resume"))):
+                    and "building" in (stack.stage_of(rec), rec.get("resume"))):
                 self.adopt[fid] = job  # still running: re-adopted in single_start, never committed over or reset
             else:
                 drivelock.drop_job(self.ov, fid)  # ended (or its row went): the normal resume below
@@ -959,10 +982,10 @@ class Driver(mainred.MainRed):
             if f.id in self.adopt:
                 rec["status"] = "building"
                 continue
-            if f.status == "proven":
-                rec["status"] = f.status  # the cell land.py wrote: drive copies it, never decides proven
-            elif rec["status"] in IN_FLIGHT or (stage and rec["status"] == "planned"):
-                self.resume_mark(f.id, rec, stage or rec["status"])  # a previous drive stopped mid-flight
+            st = stack.Stage.PLANNED if f.status in stack.LANDED else stack.stage_of(rec)  # landed: planned
+            rec["status"] = st.value  # an older record's proven or held loads as planned (RS1)
+            if st in IN_FLIGHT or (stage and st is stack.Stage.PLANNED):
+                self.resume_mark(f.id, rec, stage or st.value)  # a previous drive stopped mid-flight
             rec.pop("blocked_on", None)  # its dependency fix died with the previous drive
         self.flush()
 
@@ -981,7 +1004,7 @@ class Driver(mainred.MainRed):
         return ""
 
     def record_proven(self) -> None:
-        n = sum(self.st["functions"][fid]["status"] == "proven" for fid in self.fns)
+        n = len(self.proven())
         hist = self.st["proven_history"]
         if not hist or hist[-1][1] != n:
             hist.append([now_iso(), n])
@@ -1049,7 +1072,7 @@ class Driver(mainred.MainRed):
         for f in self.order:
             rec = self.st["functions"][f.id]
             stage = rec.get("resume")
-            if stage not in ("review", "landing") or rec["status"] != stage:
+            if stage not in ("review", "landing") or stack.stage_of(rec) != stage:
                 continue
             rec.pop("resume")
             try:
@@ -1127,7 +1150,7 @@ class Driver(mainred.MainRed):
                              "(plan_validate PLAN OK first) or revert it, then run again")
         for f in self.order:
             rec = self.st["functions"][f.id]
-            if rec["status"] == "planned" and (problem := self.plan_problem(f)):
+            if stack.stage_of(rec) is stack.Stage.PLANNED and (problem := self.plan_problem(f)):
                 self.park(f.id, problem)
         self.record_proven()
         try:
@@ -1173,16 +1196,16 @@ class Driver(mainred.MainRed):
         on main and the UNCHANGED and PASSED ones are proven, so the last rows never wait for a landing that will not
         come. Once per main sha (land.py writes state["reproved"]): a row still held after it on an unchanged main
         stops the drive with its reason (finish), never a loop. True when it proved a row."""
-        recs = self.st["functions"]
-        held = [fid for fid in self.fns if recs[fid]["status"] == land_mod.HELD]
+        held = [fid for fid in self.fns if self.fns[fid].status == land_mod.HELD]
         if not held or self.st.get("reproved") == git(self.repo, "rev-parse", self.main).strip():
             return False
         if not self.save(LOCK_WAIT_S) or not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --reprove"):
             return False
         land_mod.main_reprove(str(self.repo), argparse.Namespace(  # releases the lock
             main=self.main, timeout=land_mod.COMMAND_TIMEOUT_S, fid="", evidence=""))
-        self.save(LOCK_WAIT_S)  # adopts its row states and its main sha
-        proven = [fid for fid in held if recs[fid]["status"] == land_mod.PROVEN]
+        self.save(LOCK_WAIT_S)  # adopts its main sha
+        self.refresh_cells()
+        proven = [fid for fid in held if fid in self.proven()]
         for fid in proven:
             self.log(fid, "land_ok", "proven by a reprove run on main")
         if proven:
@@ -1192,7 +1215,7 @@ class Driver(mainred.MainRed):
     def busy(self) -> set[str]:
         """In flight: jobs, the land queue, lands, and functions waiting at landing on a main-flake fix."""
         waiting = {fid for fid, r in self.st["functions"].items()
-                   if (r["status"] == "landing" and r.get("blocked_on")) or r.get("blocked_on") == mainred.MAIN_RED}
+                   if (stack.stage_of(r) is stack.Stage.LANDING and r.get("blocked_on")) or r.get("blocked_on") == mainred.MAIN_RED}
         gates = ({"periodic"} if self.periodic.busy() else set()) | self.feas.busy()  # a feasibility check runs
         return (set(self.jobs) | set(self.gating) | set(self.land_queue) | {j.fn for j in self.land_jobs()} | waiting
                 | gates)
@@ -1222,12 +1245,11 @@ class Driver(mainred.MainRed):
 
     def waiters(self) -> dict[str, int]:
         """waiters() over the plan's rows and state; cached until a row is proven or the plan's deps change."""
-        recs = self.st["functions"]
-        proven = frozenset(fid for fid, r in recs.items() if r.get("status") == "proven")
+        proven = self.proven()
         key = (proven, tuple((f.id, tuple(f.blocking)) for f in self.order))
         if self.wait_cache[0] == key:
             return self.wait_cache[1]
-        out = waiters(self.order, recs)
+        out = waiters(self.order, proven)
         self.wait_cache = (key, out)
         return out
 
@@ -1248,15 +1270,14 @@ class Driver(mainred.MainRed):
         dep proven (or, with [harness] stacked_starts, its branch reviewed and waiting to land), not in flight,
         retries left, not held on a fix, no file overlap with an audit fix (fix_locks) and not past the phase barrier. File claims are
         left to ready(), so a resumed build claims its files before a fresh one."""
-        recs = self.st["functions"]
-        proven = {fid for fid, r in recs.items() if r["status"] == "proven"}
+        recs, proven = self.st["functions"], self.proven()
         # the phase barrier: nothing past the lowest phase that still has an unproven function starts
         open_phase = min((phase_key(f)[0] for f in self.order if f.id not in proven), default=0)
         if self.barrier and self.phase_polish and (polishing := self.polish_phase()) is not None:
             open_phase = min(open_phase, polishing)  # ... and phase N+1 waits for phase N's polish and probes
         locks = self.fix_locks()
         out = [f for f in self.order
-               if not (not stack.open_row(recs[f.id]["status"]) or f.id in busy or self.fix_holds(f, locks)
+               if not (not self.idle(f.id) or f.id in busy or self.fix_holds(f, locks)
                        or recs[f.id].get("blocked_on") or (self.barrier and phase_key(f)[0] > open_phase)
                        or not stack.deps_ok(self, f)
                        or recs[f.id]["attempts"] > self.budget(f.id))]  # budget() walks the graph: last
@@ -1297,10 +1318,9 @@ class Driver(mainred.MainRed):
             self.width_since = now
         short_s = 0.0 if self.width_since is None else now - self.width_since
         red = self.width_since is not None and short_s >= self.width_red_s
-        recs, w = self.st["functions"], self.waiters()
-        top = sorted((fid for fid, c in w.items() if c and recs.get(fid, {}).get("status") != "proven"),
-                     key=self.rank)[:WIDTH_NAMES]
-        unblock = [{"id": fid, "waiting": w[fid], "status": recs[fid]["status"]} for fid in top]
+        w, proven = self.waiters(), self.proven()
+        top = sorted((fid for fid, c in w.items() if c and fid not in proven), key=self.rank)[:WIDTH_NAMES]
+        unblock = [{"id": fid, "waiting": w[fid], "status": self.state(fid)} for fid in top]
         prev = self.st.get("width") or {}
         self.st["width"] = {"ready": n, "free": free, "slots": self.max_parallel, "short_min": round(short_s / 60),
                             "red": red, "unblock": unblock, "t": now_iso()}
@@ -1680,10 +1700,6 @@ class Driver(mainred.MainRed):
         lines += [f"- {name}: `{cmd}`" for name, cmd in self.cfg.get("extra", [])]
         return "\n".join(lines) or "(overhaul.toml has no [commands])"
 
-    def proven_ids(self) -> set[str]:
-        recs = (getattr(self, "st", None) or {}).get("functions", {})
-        return {r for r, g in self.fns.items() if g.status == "proven" or recs.get(r, {}).get("status") == "proven"}
-
     def proven_footprint(self, fid: str, touched: list[str]) -> list[tuple[str, str]]:
         """[(row id, test id)]: the proven acceptance tests a change to `touched` (paths or path patterns) can
         break, picked as land.py picks a regate's (land.footprint_rows over footprint_modules: fid's module and the
@@ -1692,7 +1708,7 @@ class Driver(mainred.MainRed):
         runs it. fid's own tests are left out: the build runs those anyway."""
         f = self.fns[fid]
         mods = self.footprint_modules(fid, touched)
-        proven = self.proven_ids()
+        proven = self.proven()
         rows = {r: {"status": "proven" if r in proven else "", "module": g.module} for r, g in self.fns.items()}
         ids, own, tiers, out = land_mod.footprint_rows(self.arch, rows, mods, fid), set(f.acceptance), \
             self.cfg.get("tiers", []), {}
@@ -2047,7 +2063,7 @@ class Driver(mainred.MainRed):
                 self.set(fid, blocked_on=None)
                 if not ok:
                     self.park(fid, f"dependency fix {dfid} failed: {reason}")
-                elif rec["status"] == "landing":  # it waited on a main-flake fix: its reviewed branch lands now
+                elif stack.stage_of(rec) is stack.Stage.LANDING:  # it waited on a main-flake fix: its reviewed branch lands now
                     self.land_queue.append(fid)
 
     def main_flake(self, fid: str, reason: str) -> bool:
@@ -2660,16 +2676,20 @@ class Driver(mainred.MainRed):
     def after_land(self, job: Job) -> None:
         fid, secs = job.fn, time.monotonic() - job.started
         out, err = read_text(job.out), read_text(job.out.with_suffix(".err"))
-        if job.proc.returncode == 0 and not job.timed_out:  # land.py's outcome is in state.json: adopt it, never assume
-            rec = (self.disk_state().get("functions") or {}).get(fid) or {}
-            if rec.get("status") == land_mod.PROVEN:
-                self.set(fid, status=rec["status"], last_reason="")  # land.py's apply_outcome wrote it
+        if job.proc.returncode == 0 and not job.timed_out:  # land.py's outcome is its cells on main: read, never assume
+            self.refresh_cells()
+            cell = self.fns[fid].status if fid in self.fns else ""
+            ev = (self.disk_state().get("functions") or {}).get(fid) or {}  # land.py's held evidence
+            if cell == land_mod.PROVEN:
+                self.set(fid, status=stack.Stage.PLANNED, last_reason="")
                 self.say(f"landed {fid}")
                 self.record_proven()
-            else:  # landed, not proven: never rebuilt, not proven for any count
-                self.set(fid, status=land_mod.HELD, held_why=rec.get("held_why") or "unknown",
-                         held_names=rec.get("held_names") or [], last_reason="")
-                self.say(f"landed {fid} held ({rec.get('held_why') or 'unknown'})")
+            elif cell == land_mod.HELD:  # landed, not proven: never rebuilt, not proven for any count
+                self.set(fid, status=stack.Stage.PLANNED, last_reason="")
+                self.say(f"landed {fid} held ({ev.get('held_why') or 'unknown'})")
+            else:  # NO_PROOF_TEST: the cell stayed planned; the plan owes the row a proof test
+                self.set(fid, status=stack.Stage.NEEDS_PLAN, last_reason="landed with no proof test")
+                self.say(f"needs-plan {fid}: landed with no proof test")
             self.periodic.landed()
             stack.landed(self, fid)  # rows stacked on it merge the new main
             self.cycle_due = f"landed {fid}"  # run after launch(): dependents start before verdict and dash
@@ -2780,7 +2800,7 @@ class Driver(mainred.MainRed):
         """Why phase n's audit is due now: "complete" (every row proven, not the last phase: the final polish covers
         that), "lands" (phase_audit_every of its rows proven since its last audit), or None."""
         fns = self.phase_fns(n)
-        proven = sum(1 for f in fns if self.st["functions"][f.id]["status"] == "proven")
+        proven = len(self.proven() & {f.id for f in fns})
         pol = (self.st.get("phase_polish") or {}).get(str(n)) or {}
         ended = pol.get("status") in ("done", "failed")
         at = int(pol.get("at", len(fns) if ended else 0))  # a done record without "at" audited the whole phase
@@ -2821,12 +2841,12 @@ class Driver(mainred.MainRed):
         if self.polish_rounds < 1 or pol["status"] in ("done", "failed"):
             return False
         n = self.polish_phase()  # deferred rows are out of the plan: polish never waits for them
-        if n is None and any(self.st["functions"][fid]["status"] != "proven" for fid in self.fns):
+        if n is None and not self.proven() >= set(self.fns):
             return False
         if n is not None and "locked" not in pol:  # the audit's scope (its re-check filter); it locks nothing
             mine = set() if pol.get("why") == "lands" else {f.module for f in self.phase_fns(n)}
             pol["locked"] = sorted(mine | set(self.gap_modules(self.scope_gaps())))
-            pol["at"] = sum(1 for f in self.phase_fns(n) if self.st["functions"][f.id]["status"] == "proven")
+            pol["at"] = len(self.proven() & {f.id for f in self.phase_fns(n)})
             scope = ", ".join(pol["locked"]) or "-"
             self.log(None, "phase_audit", f"phase {n} start ({pol.get('why', 'complete')}): {pol['at']} of "
                                           f"{len(self.phase_fns(n))} rows proven, scope {scope}, locks nothing")
@@ -3523,7 +3543,7 @@ class Driver(mainred.MainRed):
                 self.save()
             return False
         recs = self.st["functions"]
-        proven = sum(1 for f in self.order if recs[f.id]["status"] == "proven")
+        proven = len(self.proven())
         final = self.st.get("polish") or {}
         forced = bool(sw.get("forced"))  # watchdog arch-sweep: due whatever the count and the final polish say
         if (not forced and (proven - sw["at"] < self.arch_every or proven == len(self.order)
@@ -3596,7 +3616,7 @@ class Driver(mainred.MainRed):
         for fid, module in self.probe_modules().items():
             if pst.get(module, {}).get("status") in PROBE_DONE or fid in held:
                 continue
-            if any(recs[f.id]["status"] != "proven" for f in self.order if f.module == module):
+            if any(f.id not in self.proven() for f in self.order if f.module == module):
                 continue
             if self.local_jobs() >= self.max_parallel:
                 break
@@ -3762,7 +3782,7 @@ class Driver(mainred.MainRed):
         self.say(f"needs-plan {fid}: {reason}")
 
     def summary(self) -> str:
-        n = Counter(self.st["functions"][fid]["status"] for fid in self.fns)
+        n = Counter(self.state(fid) for fid in self.fns)
         rest = " ".join(f"{s} {n[s]}" for s in (*IN_FLIGHT, "needs-plan") if n[s])
         later = f" deferred {len(self.deferred)}" if self.deferred else ""
         return f"proven {n['proven']}/{len(self.fns)}{later}" + (f" {rest}" if rest else "")
@@ -3802,9 +3822,10 @@ class Driver(mainred.MainRed):
 
     def finish(self) -> int:
         recs = self.st["functions"]
-        parked = [fid for fid in self.fns if recs[fid]["status"] == "needs-plan"]
-        held = [fid for fid in self.fns if recs[fid]["status"] == land_mod.HELD]
-        blocked = [fid for fid in self.fns if recs[fid]["status"] not in ("proven", "needs-plan", land_mod.HELD)]
+        parked = [fid for fid in self.fns if self.state(fid) == stack.Stage.NEEDS_PLAN]
+        held = [fid for fid in self.fns if self.state(fid) == land_mod.HELD]
+        blocked = [fid for fid in self.fns if self.state(fid) not in (land_mod.PROVEN, stack.Stage.NEEDS_PLAN,
+                                                                       land_mod.HELD)]
         code = 3 if parked or held or blocked or self.red_stop_reason else 0
         self.cycle("exit")
         if self.dirty:
@@ -3842,8 +3863,8 @@ class Driver(mainred.MainRed):
             drivelock.drop_job(self.ov, job.fn)
         for fid in [*(j.fn for j in jobs), *self.land_queue]:
             rec = self.st["functions"].get(fid)
-            if rec and rec["status"] in IN_FLIGHT:
-                rec["resume"], rec["status"] = rec["status"], "planned"
+            if rec and (st := stack.stage_of(rec)) in IN_FLIGHT:
+                rec["resume"], rec["status"] = st.value, stack.Stage.PLANNED.value
         self.jobs.clear()
         self.land_queue.clear()
         self.land_job = None
@@ -3906,7 +3927,7 @@ class Driver(mainred.MainRed):
             fid = path.name[len("reset-"):]
             if path.name.startswith("reload-"):
                 pass  # a split replaced every fixed row: the reload above was the request
-            elif fid in self.fns and self.st["functions"][fid]["status"] == "proven":
+            elif fid in self.proven():
                 self.log(fid, "reset_refused", "already proven")
             elif why := self.reset_problem(fid):
                 self.log(fid, "reset_refused", why)
@@ -3981,6 +4002,11 @@ class Driver(mainred.MainRed):
             return f"no periodic gate {gate}"
         return self.periodic.rearm(gate)
 
+    def refresh_cells(self) -> None:
+        """Re-read main's FUNCTIONS after a land.py run (its cells are the row states) through reload's one read."""
+        if problem := self.reload():
+            self.log(None, "reload_refused", f"after a landing: {problem}")
+
     def reload(self) -> str:
         """Re-read the plan on main without a restart: new rows join as planned, changed rows replace their Fn,
         rows now deferred or gone leave unless in flight. '' when done, else why it was refused (nothing changed)."""
@@ -4011,24 +4037,14 @@ class Driver(mainred.MainRed):
         recs, new = self.st["functions"], []
         for fid in [k for k in recs if k not in self.fns]:
             del recs[fid]
-        demoted = []
         for f in self.order:
             if f.id not in recs:
                 new.append(f.id)
-                recs[f.id] = {"status": "proven" if f.status == "proven" else "planned", "attempts": 0,
-                              "conflicts": 0, "last_reason": "", "branch": f"fn/{f.id}", "updated": now_iso()}
-            elif recs[f.id].get("status") == "proven" and f.status == "planned":
-                # the plan sent a proven row back (a proof-check PARTIAL, a rewritten acceptance): its tests are red
-                # on purpose, so it must leave the proven set or every build's proven-test check fails on it
-                # (pilot 2026-11-10/11: S04 S06 S45 S50 S268 R0520 stayed proven 13 h, resets refused)
-                recs[f.id].update(status="planned", attempts=0, conflicts=0, updated=now_iso(),
-                                  last_reason="sent back to planned by the plan (was proven)")
-                demoted.append(f.id)
-        if demoted:
-            self.log(None, "plan_demoted", " ".join(demoted))
+                recs[f.id] = {"status": stack.Stage.PLANNED.value, "attempts": 0, "conflicts": 0, "last_reason": "",
+                              "branch": f"fn/{f.id}", "updated": now_iso()}
         self.flush()
         for fid in new:
-            if recs[fid]["status"] == "planned" and (problem := self.plan_problem(self.fns[fid])):
+            if self.stage(fid) is stack.Stage.PLANNED and (problem := self.plan_problem(self.fns[fid])):
                 self.park(fid, problem)
         self.log(None, "plan_reload", f"{len(self.fns)} rows, deferred {len(self.deferred)}"
                  + (f", new {' '.join(new)}" if new else ""))

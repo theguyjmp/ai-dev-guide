@@ -497,7 +497,7 @@ def hold_lands(d) -> None:
     pauses = list(doc["paused"].values())
     back = [fid for fid in held if not any(reruns(d, fid, p) for p in pauses)]
     for fid in back:
-        if fid not in d.land_queue and d.st["functions"][fid].get("status") == "landing":
+        if fid not in d.land_queue and d.stage(fid) == "landing":
             d.land_queue.append(fid)
     keep = [fid for fid in held if fid not in back]
     for fid in list(d.land_queue):

@@ -288,7 +288,7 @@ def rel(o, n, better):
 # ---------- functions, patterns, bugs, cost, survived ----------
 
 STATUS = {"landed": "proven", "proven": "proven", "done": "proven", "building": "building",
-          "review": "building", "blocked": "blocked"}
+          "review": "building", "blocked": "blocked", "held": "held"}  # held: landed, not proven (J1)
 
 
 def functions(new, fleet):
