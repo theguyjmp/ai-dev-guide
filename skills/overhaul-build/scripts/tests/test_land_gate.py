@@ -134,6 +134,19 @@ class GateTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("already ran", out)
 
+    def test_reprove_of_one_planned_row_proves_only_by_its_run_and_never_makes_it_held(self):
+        repo = self.make_repo()
+        code, out = self.run_land(repo, "--reprove", "--fn", "F2", "--evidence", "review.md")
+        self.assertEqual(code, 1, out)  # main has no mul: F2's proof test fails
+        self.assertIn("F2 held", out)
+        with open(os.path.join(repo, ".overhaul", "state.json"), encoding="utf-8") as f:
+            self.assertNotIn("F2", json.load(f)["functions"])  # refused: no record made, never `held`
+        git(repo, "merge", "-q", "--no-edit", "fn/F2")
+        code, out = self.run_land(repo, "--reprove", "--fn", "F2", "--evidence", "review.md")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F2 (evidence review.md)")
+        self.assertEqual(self.status(repo, "F2"), "proven")
+
     def test_a_helper_beside_the_acceptance_lands_held_not_refused(self):
         repo = self.make_repo({"tests/acceptance/helper.py": "X = 1\n"})
         code, out = self.run_land(repo, "--fn", "F2")

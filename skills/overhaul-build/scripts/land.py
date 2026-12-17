@@ -87,7 +87,7 @@ SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPTS_DIR)
 WHOLE_TREE = ("test", "lint", "dup", "literals", "shape", "cycles", "entry_lint")
 LAND_WRITE = "OVERHAUL_LAND_WRITE"  # advance's marker: the new sha of its own update of main, in its git call only
-FILES_COLUMN = "files"  # the FUNCTIONS column of a row's own files (plan_validate requires it); drive.py reads this name
+FILES_COLUMN = "files"  # the FUNCTIONS column of a row's own files (plan_validate requires it); drive.py reads it
 GREEN_BEFORE = "acceptance already green before change"
 
 
@@ -275,8 +275,8 @@ def release_lock(repo, name="lock", tries=100):
 # ---- FUNCTIONS.md ---------------------------------------------------------------------------------------------------
 
 def parse_functions(text):
-    """{id: {"acceptance": [nodes], "status": str, "line": index, "module": str, "row": FnRow, "files": [paths]}}: land's projection of
-    the one FUNCTIONS reader. Any table problem is a LandFail naming its line (fail closed: no landing)."""
+    """{id: {"acceptance": [nodes], "status": str, "line": index, "module": str, "row": FnRow, "files": [paths]}}:
+    land's projection of the one FUNCTIONS reader. Any table problem is a LandFail naming its line (fail closed: no landing)."""
     try:
         table = fntable.read(text).by_id()
     except fntable.FnTableError as e:
@@ -286,7 +286,8 @@ def parse_functions(text):
         nodes = anchors.acceptance_items(r.cell("acceptance"))
         files = [fntable.bare(x) for x in re.split(r"[,;]", r.cell(FILES_COLUMN))]
         rows[fid] = {"acceptance": [x for x in nodes if x != "-"], "status": r.status, "line": r.line,
-                     "module": fntable.bare(r.cell("module")), "row": r, "files": [f for f in files if f not in ("", "-")]}
+                     "module": fntable.bare(r.cell("module")), "row": r,
+                     "files": [f for f in files if f not in ("", "-")]}
     return rows
 
 
@@ -971,13 +972,15 @@ def run_ids(template, ids, wt, out_path, timeout) -> dict[str, anchors.IdResult]
     of several reruns alone once. A runner no reporter knows gives NONE NO_REPORT, never an exit-code guess."""
     def one(group, cmd):
         rep = anchors.reporter_for(cmd)
-        code, _ = run(rep.report(cmd) if rep else cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY)
+        label = group[0] if len(group) == 1 else f"{anchors.test_file(group[0])} ({len(group)} tests)"
+        code, _ = run(rep.report(cmd) if rep else cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=label)
         return anchors.id_results(rep, read_out(out_path), code, group)
     res = {}
     for group, cmd in batch_cmds(template, list(ids)):
         got = one(group, cmd)
         if len(group) > 1:
-            for node, alone in acceptance_cmds(template, [i for i in group if got[i].outcome is anchors.IdOutcome.NONE]):
+            none = [i for i in group if got[i].outcome is anchors.IdOutcome.NONE]
+            for node, alone in acceptance_cmds(template, none):
                 got.update(one([node], alone))
         res.update(got)
     return res
@@ -1537,8 +1540,9 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
     state = read_state(state_path(repo))
     if not fids and state.get("reproved") == main_sha:
+        held = sorted(landed_held(repo, main_sha, rows, fpath))
         raise LandFail(f"reprove already ran at {main_sha[:12]}; held: " + ", ".join(
-            f"{r} ({state['functions'].get(r, {}).get('held_why', '?')})" for r in sorted(landed_held(repo, main_sha, rows, fpath))))
+            f"{r} ({state['functions'].get(r, {}).get('held_why', '?')})" for r in held))
     targets = sorted(fids) if fids else sorted(landed_held(repo, main_sha, rows, fpath))
     for rid in targets:
         if rid not in rows:
@@ -1560,7 +1564,8 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     proven = write_proven(wt, fpath, out)
     if not proven:
         return LandOutcome(main_sha, out)
-    git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}" + (f" (evidence {evidence})" if evidence else ""))
+    why = f" (evidence {evidence})" if evidence else ""
+    git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}{why}")
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
     return LandOutcome(new, out)
@@ -1579,7 +1584,8 @@ def main_reprove(repo, a):
             log_line(repo, a.fid, "reprove_fail", str(e), start)
             print(e)
             return 1
-        apply_outcome(state, outcome)
+        if not a.fid or all(r.state.status == PROVEN for r in outcome.rows):
+            apply_outcome(state, outcome)  # one named row (mark_proven's route) not proven: refused, record untouched
         state["reproved"] = outcome.sha
         write_state(spath, state)
         held = [f"{r.row} held ({r.state.held_why.value}: {', '.join(r.state.names)})" for r in outcome.rows
