@@ -175,7 +175,8 @@ def rust_stubbed(path) -> bool:
     return bool(file_markers(p.name, p.read_text(encoding="utf-8", errors="replace")))
 
 
-def _norm(rel: str) -> str:
+def rel_path(rel: str) -> str:
+    """A repo-relative path in posix form, no leading `./`: the key every marker and owner file is compared by."""
     return rel.replace("\\", "/").removeprefix("./")
 
 
@@ -205,11 +206,11 @@ def keyed_rows(texts: Iterable[tuple[str, str]],
     held: dict[str, list[str]] = {}  # file: the rows owning it
     for rid, files in owners.items():
         for f in files:
-            if rid not in (rows := held.setdefault(_norm(f), [])):
+            if rid not in (rows := held.setdefault(rel_path(f), [])):
                 rows.append(rid)
     out: dict[str, list[Marker]] = {}
     for rel, text in texts:
-        for m in file_markers(_norm(rel), text, owners.keys()):
+        for m in file_markers(rel_path(rel), text, owners.keys()):
             for rid in [m.row] if m.row else held.get(m.path, ()):
                 out.setdefault(rid, []).append(m)
     return MappingProxyType({rid: tuple(ms) for rid, ms in out.items()})

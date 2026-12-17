@@ -19,6 +19,10 @@ the index words and flooded every grep); `--find` ranks the index lines for a se
     py -3 index_api.py [repo] --pairs N  print the N strongest duplicate pairs of the tree (threshold tuning)
     py -3 index_api.py [repo] --find "<purpose words>" [--top 25]
                                          print the index lines most related to the words, best first
+
+Every item carries its span (`line` to `end`, the lister's fn spans). items_by_row joins those spans with the stub
+markers of rust_tests (the one marker grammar): a stub item is the item a marker sits in, given to every row the
+grammar gives the marker; one row is its owner, two or more make it shared (plan_validate refuses that).
 """
 import ast
 import math
@@ -27,9 +31,12 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_src  # noqa: E402
+import rust_tests  # noqa: E402  (a leaf over rust_src: the stub marker grammar)
 
 INDEX_DIR = "spec/index"
 SUMMARY = "spec/INDEX.md"
@@ -275,7 +282,8 @@ def rust_items(text, path):
             continue  # `type Item = ..` of a trait impl
         first, para = _doc(lines, ln)
         name = toks[i + 2][1] if is_macro else nxt[1]
-        item = {"path": path, "line": ln, "name": name, "owner": owner, "trait": trait, "doc": first, "para": para,
+        item = {"path": path, "line": ln, "end": fn_at[i]["end_line"] if is_fn else ln, "name": name, "owner": owner,
+                "trait": trait, "doc": first, "para": para,
                 "vis": _vis(toks, i) or ("pub" if trait or (box and box[2] == "trait") else ""),
                 "params": [], "ret": "", "sig": "", "body": set(), "self": False}
         if is_macro:
@@ -342,8 +350,8 @@ def python_items(text, path):
                 params = [(x.arg, ann(x.annotation)) for x in a.posonlyargs + a.args + a.kwonlyargs]
                 body = {x.id for x in ast.walk(n) if isinstance(x, ast.Name)} | \
                        {x.attr for x in ast.walk(n) if isinstance(x, ast.Attribute)}
-                out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
-                            "kind": "method" if owner else "fn", "doc": doc.splitlines()[0] if doc else "",
+                out.append({"path": path, "line": n.lineno, "end": n.end_lineno, "name": n.name, "owner": owner,
+                            "trait": "", "kind": "method" if owner else "fn", "doc": doc.splitlines()[0] if doc else "",
                             "para": para, "vis": "" if n.name.startswith("_") else "pub",
                             "params": [(p, t) for p, t in params if p not in ("self", "cls")],
                             "self": bool(owner) and bool(params) and params[0][0] in ("self", "cls"),
@@ -351,8 +359,8 @@ def python_items(text, path):
                             "ret": ann(n.returns), "body": body})
             elif isinstance(n, ast.ClassDef):
                 doc = (ast.get_docstring(n) or "").strip()
-                out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
-                            "kind": "class", "doc": doc.splitlines()[0] if doc else "",
+                out.append({"path": path, "line": n.lineno, "end": n.end_lineno, "name": n.name, "owner": owner,
+                            "trait": "", "kind": "class", "doc": doc.splitlines()[0] if doc else "",
                             "para": doc.split("\n\n")[0].replace("\n", " "),
                             "vis": "" if n.name.startswith("_") else "pub", "params": [], "self": False,
                             "sig": "", "ret": "", "body": set()})
@@ -395,7 +403,7 @@ def js_items(text, path):
             if s and not s.startswith("@"):
                 doc = s
             i -= 1
-        out.append({"path": path, "line": ln, "name": name, "owner": "", "trait": "", "kind": kind, "doc": doc,
+        out.append({"path": path, "line": ln, "end": ln, "name": name, "owner": "", "trait": "", "kind": kind, "doc": doc,
                     "para": doc, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
                     "sig": f"({', '.join(f'{n}: {t}' if t else n for n, t in params)})" if kind == "fn" else "",
                     "ret": ((m.group("fret") or m.group("aret") or "").strip()), "body": set()})
@@ -434,6 +442,55 @@ def items_of(path, text):
         return PARSERS[lang](text, path)
     except RecursionError:
         return []
+
+
+# ---- stub items per row (PB3) ----
+@dataclass(frozen=True)
+class StubItem:
+    """An indexed item holding a stub marker, with every row the marker grammar gives it to (sorted)."""
+    path: str
+    line: int
+    end: int
+    name: str  # label(): `Owner::name` for a method
+    rows: tuple[str, ...]
+
+    @property
+    def id(self) -> str:
+        return f"{self.path}:{self.line} {self.name}"
+
+
+@dataclass(frozen=True)
+class StubIndex:
+    """The stub items of a tree. `of(row)` is a row's own items; `shared` the items two or more rows claim."""
+    items: tuple[StubItem, ...]
+
+    def of(self, row: str) -> tuple[StubItem, ...]:
+        return tuple(it for it in self.items if row in it.rows)
+
+    @property
+    def shared(self) -> tuple[StubItem, ...]:
+        return tuple(it for it in self.items if len(it.rows) > 1)
+
+
+def items_by_row(texts: Iterable[tuple[str, str]], owners: Mapping[str, Sequence[str]]) -> StubIndex:
+    """The stub items of the files `texts` ((repo-relative path, text)), each given to the rows rust_tests'
+    keyed_rows gives its markers (`owners` = {row id: its files}): the innermost item whose span holds a marker line.
+    Only Rust has a marker grammar today; a file of another language holds no stub item."""
+    rs = [(rust_tests.rel_path(p), t) for p, t in texts if EXTS.get(os.path.splitext(p)[1]) == "rust"]
+    claims: dict[tuple[str, int], set[str]] = {}
+    for rid, marks in rust_tests.keyed_rows(rs, owners).items():
+        for m in marks:
+            claims.setdefault((m.path, m.line), set()).add(rid)
+    out = []
+    for path, text in rs:
+        spans, found = items_of(path, text), {}
+        for (p, ln), rows in sorted(claims.items()):
+            box = max((it for it in spans if p == path and it["line"] <= ln <= it["end"]), key=lambda it: it["line"],
+                      default=None)
+            if box is not None:
+                found.setdefault(box["line"], (box, set()))[1].update(rows)
+        out += [StubItem(path, it["line"], it["end"], label(it), tuple(sorted(rows))) for it, rows in found.values()]
+    return StubIndex(tuple(sorted(out, key=lambda it: (it.path, it.line))))
 
 
 def _under(path, pats):
