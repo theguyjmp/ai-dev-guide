@@ -21,7 +21,7 @@ import posixpath
 import re
 import sys
 import tomllib
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -177,6 +177,19 @@ def rust_stubbed(path) -> bool:
 
 def _norm(rel: str) -> str:
     return rel.replace("\\", "/").removeprefix("./")
+
+
+def listing_dirs(test_dirs: Iterable[str], kind_dirs: Iterable[str]) -> tuple[str, ...]:
+    """The dirs a test listing reads: `test_dirs`, then each of `kind_dirs` not already in it, in order (ruling 20)."""
+    return tuple(dict.fromkeys([*test_dirs, *kind_dirs]))
+
+
+def test_paths(paths: Iterable[str], dirs: Iterable[str], runs: Callable[[str], bool]) -> tuple[str, ...]:
+    """The one test-path term of every listing, sorted and unique: the paths that are a top-level file of one of
+    `dirs` (a child module, `d/entry/mod.rs`, is its parent's, never a test file) and that `runs` (the caller's
+    provability predicate, never inlined here) admits."""
+    top = {PurePosixPath(_norm(d)) for d in dirs}
+    return tuple(sorted({p for p in paths if PurePosixPath(_norm(p)).parent in top and runs(p)}))
 
 
 def tree_files(tree) -> list[str]:
