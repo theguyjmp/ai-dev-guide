@@ -76,6 +76,14 @@ class Numbers(unittest.TestCase):
     def test_since_drops_older_events(self):
         self.assertEqual(run("proven_rate", since=at("11:00")).proven, ("R1",))
 
+    def test_since_windows_the_rates_never_the_held_rows(self):  # H1 was held at 10:00 and still waits at 11:00
+        rep = run("held", rows(("H1", "planned")), since=at("11:00"))
+        self.assertEqual(([h.row for h in rep.held], rep.refusals), (["H1", "H3", "H4"], 0))
+
+    def test_a_refusal_in_the_window_reads_what_followed_it(self):
+        self.assertEqual(len(run("false_refusal", since=at("10:00")).false_refusals), 2)
+        self.assertEqual(run("false_refusal", since=at("10:01")).false_refusals, ())
+
 
 class Cli(unittest.TestCase):
     def cli(self, *args: str) -> str:

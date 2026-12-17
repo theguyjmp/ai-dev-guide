@@ -9,7 +9,6 @@ import argparse
 import datetime as dt
 import json
 import math
-import os
 import statistics
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -17,9 +16,10 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import anchors  # noqa: E402  beside this script: HeldWhy, the one held-reason type (N1a)
-import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader
+# Found beside this module with no sys.path write: a script's own folder is on the path, and an importer reached this
+# module through the engine folder (a prepend here would shadow fleet-train's own remote.py and dash.py).
+import anchors  # HeldWhy, the one held-reason type (N1a)
+import fntable  # the one FUNCTIONS reader
 
 
 class Kind(StrEnum):
@@ -167,7 +167,7 @@ def _same(sha: str) -> str:
     return sha
 
 
-def _when(e: TraceEvent) -> float:
+def _ended(e: TraceEvent) -> float:
     return e.end or e.start
 
 
@@ -238,11 +238,13 @@ def _excuse(refused: TraceEvent, between: Iterable[TraceEvent]) -> Kind | None:
     return None
 
 
-def _false_refusals(events: list[TraceEvent], patch_id: Callable[[str], str]) -> tuple[FalseRefusal, ...]:
+def _false_refusals(events: list[TraceEvent], patch_id: Callable[[str], str],
+                    since: float | None) -> tuple[FalseRefusal, ...]:
+    """The refusals from `since` on that were false; what followed each is read from every later event."""
     out = []
     for i, r in enumerate(events):
-        if r.kind is not Kind.REFUSE or not r.row or not r.sha:  # no sha: no patch to call the same
-            continue
+        if r.kind is not Kind.REFUSE or not r.row or not r.sha or (since is not None and r.start < since):
+            continue  # no sha: no patch to call the same
         later = [e for e in events[i + 1:] if e.row == r.row]
         land = next((j for j, e in enumerate(later) if e.kind is Kind.LAND), None)
         if land is None or not later[land].sha or patch_id(later[land].sha) != patch_id(r.sha):
@@ -255,19 +257,21 @@ def _false_refusals(events: list[TraceEvent], patch_id: Callable[[str], str]) ->
 
 def report(events: Iterable[TraceEvent], cells: Mapping[str, fntable.FnRow], since: float | None = None, *,
            until: float | None = None, patch_id: Callable[[str], str] = _same) -> Report:
-    """The run report over `events` starting at or after `since`, up to `until` (default: the last event's end), both
-    epoch seconds. `cells`: the FUNCTIONS rows by id (fntable.FnTable.by_id). `patch_id(sha)`: the patch a commit
-    carries, from its owner
-    (fleet-train trunk's receipts know it; the event has no patch field yet); the default, the sha itself, sees a
-    rebased patch as changed, so the CLI may undercount false refusals across a rebase."""
-    evs = sorted((e for e in events if since is None or e.start >= since), key=lambda e: e.start)
-    if not evs:
-        return Report(since, until, None, (), (), None, None, (), (), 0)
-    until = until or max(_when(e) for e in evs)
-    hours = max((until - (evs[0].start if since is None else since)) / 3600, MIN_HOURS)
-    median, p90 = _rounds(evs)
-    return Report(since, until, hours, _proven(evs), _red(evs), median, p90, _slowest(evs), _held(evs, cells),
-                  sum(e.kind is Kind.REFUSE for e in evs), _false_refusals(evs, patch_id))
+    """The run report of `events` (the whole trace): the rates, red shares, rounds, slowest steps and refusals of
+    the events starting at or after `since` up to `until` (default: the last one's end), both epoch seconds; why each
+    held row waits and what followed a refusal read every event. `cells`: the FUNCTIONS rows by id
+    (fntable.FnTable.by_id). `patch_id(sha)`: the patch a commit carries, from its owner (fleet-train trunk's receipts
+    know it; the event has no patch field yet); the default, the sha itself, sees a rebased patch as changed, so the
+    CLI undercounts false refusals across a rebase."""
+    evs = sorted(events, key=lambda e: e.start)
+    win = [e for e in evs if since is None or e.start >= since]  # the rates' window; held and landings read all
+    if not win:
+        return Report(since, until, None, (), (), None, None, (), _held(evs, cells), 0)
+    until = until or max(_ended(e) for e in win)
+    hours = max((until - (win[0].start if since is None else since)) / 3600, MIN_HOURS)
+    median, p90 = _rounds(win)
+    return Report(since, until, hours, _proven(win), _red(win), median, p90, _slowest(win), _held(evs, cells),
+                  sum(e.kind is Kind.REFUSE for e in win), _false_refusals(evs, patch_id, since))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -283,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(a.repo)
     try:
         cells = fntable.read(Path(a.functions or repo / anchors.FUNCTIONS_DEFAULT).read_text(encoding="utf-8")).by_id()
-        rep = report(read(Path(a.log or repo / ".overhaul" / "log.jsonl"), a.since), cells, a.since)
+        rep = report(read(Path(a.log or repo / ".overhaul" / "log.jsonl")), cells, a.since)  # the whole trace
     except (OSError, fntable.FnTableError) as err:  # fail closed: no report from an unreadable trace or FUNCTIONS
         print(f"tracelog.py report: {err}", file=sys.stderr)
         return 2
