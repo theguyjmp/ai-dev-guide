@@ -14,7 +14,7 @@ verb class, `ui`, `gui` and the declared kinds' entries) is a `KindError`, one p
 split (plan_validate, entry_lint, land and drive call it). `test_fns(rel, text, read, kinds=BUILTIN)` lists by the
 file's kind (`LISTERS`: cargo unchanged, python an `ast` walk, playwright a spec scan); `property_file(fid, kind)`
 takes a `Kind` and reads a `str` suffix as its built-in kind. plan_validate checks a Python acceptance item as
-a listed id whole, as a Rust one (`listed_fns`): a method is named with its class (`x.py::C::t`), and a nested def or
+a listed id whole, as a Rust one (`rust_test_fns`, which dispatches by kind): a method is named with its class (`x.py::C::t`), and a nested def or
 a file that does not parse is refused, where the `def` regex passed them by name. Defaults keep every current call.
 Tests: test_kinds, test_plan_validate.
 

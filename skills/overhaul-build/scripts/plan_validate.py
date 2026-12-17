@@ -298,9 +298,9 @@ def rust_tokens(path):
     return rust_src.tokens(Path(path).read_text(encoding="utf-8", errors="replace"))
 
 
-def listed_fns(repo, rel):
+def rust_test_fns(repo, rel):
     """The test fns of the test file `rel` by its kind's lister (anchors.test_fns: a Rust file as cargo names it, a
-    Python file as pytest does); raises anchors.ListerError for a file the lister refuses."""
+    Python file as pytest does; the name is older than the dispatch); anchors.ListerError for a file it refuses."""
     text = (Path(repo) / rel).read_text(encoding="utf-8", errors="replace")
     return anchors.test_fns(rel, text, anchors.dir_reader(repo))
 
@@ -313,8 +313,8 @@ def rust_stubbed(path):
 
 
 def proptest_tests(repo, rel):
-    """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (listed_fns)."""
-    return sum(f.proptest for f in listed_fns(repo, rel))
+    """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (rust_test_fns)."""
+    return sum(f.proptest for f in rust_test_fns(repo, rel))
 
 
 def refused(problems, err):
@@ -420,7 +420,7 @@ def check_rows(rows, mods, repo, problems, flabel):
                 problems.append(f"{where}: acceptance file {rel} is missing")
             else:  # the listed item is a test id whole: no name is taken out of it (a method names its class)
                 try:
-                    fns = listed_fns(repo, rel)
+                    fns = rust_test_fns(repo, rel)
                 except anchors.ListerError as e:
                     refused(problems, e)
                     continue
@@ -1547,7 +1547,7 @@ def validate(repo, run=False, timeout=600, notes=None, lint=True):
         depth, width, _ = check_depth(rows, cfg, problems, paths["functions"])
         if notes is not None:
             notes.append(f"{paths['functions']}: critical path {depth} functions, widest level {width}"
-                         + (f", {len(every) - len(rows)} deferred" if len(every) > len(rows) else ""))
+                         + (f", {n} deferred" if (n := sum(r.get("st") == DEFERRED for r in every)) else ""))
     if arch_file.is_file():
         check_policies(arch_file.read_text(encoding="utf-8", errors="replace"), mods, rows, problems,
                        paths["architecture"], {r.get("rid") for r in every if r.get("st") == DEFERRED}, cfg, repo)

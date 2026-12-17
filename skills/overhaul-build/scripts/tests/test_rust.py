@@ -202,10 +202,10 @@ class RustSrcTest(unittest.TestCase):
         self.assertFalse(pv.rust_stubbed(d / "a.rs"))
         self.assertTrue(pv.rust_stubbed(d / "b.rs"))
         self.assertEqual(pv.proptest_tests(d, "tests/property/p.rs"), 1)
-        self.assertEqual([f.path for f in pv.listed_fns(d, "tests/property/p.rs")], ["add_commutes", "outside"])
+        self.assertEqual([f.path for f in pv.rust_test_fns(d, "tests/property/p.rs")], ["add_commutes", "outside"])
         # A2b build ruling 1: the local `macro_rules! proptest` stays refused (a macro decides names the lister
         # cannot see), pinned by name and class
-        for read in (pv.proptest_tests, pv.listed_fns):
+        for read in (pv.proptest_tests, pv.rust_test_fns):
             with self.assertRaises(anchors.ListerError) as e:
                 read(d, "tests/property/m.rs")
             self.assertEqual(str(e.exception), REFUSED_MACRO.format(rel="tests/property/m.rs"))

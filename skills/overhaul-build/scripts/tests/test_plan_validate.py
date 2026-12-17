@@ -232,6 +232,11 @@ class StaticChecks(Base):
     def test_unknown_entry_prefix(self):
         # N33: an unknown prefix is one problem line on its row, never a traceback nor a CLI word
         self.only(self.problems(self.make(table(R1, R2, r3(entry="`clu: tiny report`")))), "F003", "entry prefix 'clu'")
+        for name, rows in {"a row others depend on": (R1.replace("`tiny add A B`", "`clu: tiny add A B`"), R2, r3()),
+                           "a deferred row": (R1, R2, r3(entry="`clu: x`", status="deferred"))}.items():
+            with self.subTest(name):
+                p = self.problems(self.make(table(*rows)))
+                self.assertTrue(self.has(p, "entry prefix 'clu'"), p)
 
     def test_python_method_needs_its_class(self):
         # N33: a Python test item is a listed id whole (pytest's node id), so a method needs its class and a nested
