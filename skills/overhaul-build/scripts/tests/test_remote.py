@@ -18,7 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import tests  # noqa: E402,F401  tests/__init__.py drops an inherited GIT_DIR & co (git hook, rebase -x, bisect run)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import anchors  # noqa: E402
+import drive  # noqa: E402
+import host_seam  # noqa: E402
 import remote  # noqa: E402
+import tracelog  # noqa: E402
 from test_drive import THREE, Toy, git, pid_alive, put, wait_dead  # noqa: E402
 
 FAKE_SSH = '''
@@ -97,6 +101,41 @@ class TestRemoteDrive(RemoteToy):
         self.assertIn("unreachable", offline[0]["detail"])
         starts = [e["detail"] for e in self.events(repo) if e["event"] == "build_start" and e["fn"] == "F2"]
         self.assertTrue(starts[0].endswith("host=desk") and "host=" not in starts[-1], starts)
+
+
+class TestOneBuildHost(RemoteToy):
+    """N60: drive builds on one ssh host until PB17c places jobs over hosts; a second one is a typed refusal."""
+    SECOND = "\n[[harness.hosts]]\nname = \"w2\"\nhost = \"w2.lan\"\nrepo = \"E:/r.git\"\n"
+
+    def refusals(self, repo: Path) -> list:
+        return [e for e in tracelog.read(repo / ".overhaul" / "log.jsonl") if e.kind is tracelog.Kind.REFUSE]
+
+    def test_two_ssh_build_hosts_refuse_drive_start_with_a_typed_reason_and_a_trace_event(self):
+        repo = self.make_remote()
+        with (repo / "overhaul.toml").open("a", encoding="utf-8") as fh:
+            fh.write(self.SECOND)
+        with self.assertRaisesRegex(drive.DriveError, "one_build_host"):
+            drive.Driver(repo, drive.load_config(repo))
+        (ev,) = self.refusals(repo)
+        self.assertEqual((ev.rule, ev.inputs, ev.host, ev.name), (host_seam.HostRefusal.ONE_BUILD_HOST.value,
+                                                                  ("desk", "w2"), tracelog.host_id(), "hosts_refused"))
+
+    def test_a_reload_that_adds_a_second_build_host_is_refused_and_keeps_the_old_lanes(self):
+        repo = self.make_remote(slots=2)
+        drv = drive.Driver(repo, drive.load_config(repo))
+        with (repo / "overhaul.toml").open("a", encoding="utf-8") as fh:
+            fh.write(self.SECOND)
+        drv.reload_slots()
+        self.assertEqual(drv.remote.slots, 2)
+        (ev,) = self.refusals(repo)
+        self.assertEqual((ev.rule, ev.inputs, ev.name), ("one_build_host", ("desk", "w2"), "slots_reload_refused"))
+
+    def test_the_hub_is_a_host_whose_id_is_the_trace_host_id(self):
+        repo = self.make_remote(max_parallel=3)
+        hub = drive.Driver(repo, drive.load_config(repo)).hub
+        self.assertEqual((hub.id, hub.kind, hub.lanes, hub.address),
+                         (tracelog.host_id(), host_seam.HostKind.HUB, 3, ""))
+        self.assertEqual(hub.os, anchors.host_os())
 
 
 class TestHostProgram(unittest.TestCase):
@@ -262,12 +301,12 @@ class TestRelay(unittest.TestCase):
 
     def test_a_host_the_watchdog_holds_is_refused_until_its_time(self):
         repo = Path(tempfile.mkdtemp())
-        self.assertEqual(remote.held(repo, "desk"), "")
-        path = remote.hold_path(repo, "desk")
+        self.assertEqual(host_seam.held(repo, "desk"), "")
+        path = host_seam.hold_path(repo, "desk")
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps({"until": 1000.0, "why": "offline twice in 30 min"}), encoding="utf-8")
-        self.assertIn("offline twice in 30 min", remote.held(repo, "desk", now=999.0))
-        self.assertEqual(remote.held(repo, "desk", now=1001.0), "")
+        self.assertIn("offline twice in 30 min", host_seam.held(repo, "desk", now=999.0))
+        self.assertEqual(host_seam.held(repo, "desk", now=1001.0), "")
 
 
 class TestPool(unittest.TestCase):
@@ -326,6 +365,138 @@ class TestPool(unittest.TestCase):
         out = pool.map_text(text, {"C:/Repo/.overhaul/wt/F1": pool.wt("F1"),
                                    "~/.claude/skills/overhaul-build/scripts": "D:/w/skill/scripts"})
         self.assertEqual(out, "cd D:/app/v.git.work/wt/F1 && py -3 D:/w/skill/scripts/dup.py")
+
+
+RUST_PLATFORMS = ("#[cfg(windows)]\n#[test]\nfn on_win() {}\n\n#[test]\nfn anywhere() {}\n\n"
+                  "#[cfg(unix)]\n#[test]\nfn on_unix() {}\n")
+
+
+class TestHosts(unittest.TestCase):
+    """The one host record (Host), its one loader and `place`: the host seam every off-hub job goes through."""
+    REMOTE = {"host": "remote-host", "name": "desk", "slots": 2, "repo": "D:\\app\\v.git", "timeout_min": 50,
+              "python": "python3", "env": {"A": "1"}}
+
+    def platforms(self):
+        import anchors
+        return {f.id.split("::")[1]: f.platform for f in anchors.test_fns("tests/a.rs", RUST_PLATFORMS)}
+
+    def gate(self, *names, foreground=False):
+        p = self.platforms()
+        return host_seam.Job(host_seam.JobKind.GATE, "G1",
+                          host_seam.Needs(tuple(p[n] for n in names if p[n] is not None), foreground))
+
+    def host(self, hid, os, lanes=2, desktops=0):
+        return host_seam.host_of({"name": hid, "host": hid, "os": os, "lanes": lanes, "desktops": desktops})
+
+    def test_a_remote_table_loads_as_one_ssh_host_and_todays_pool(self):
+        (h,) = host_seam.load_hosts({"remote": self.REMOTE})
+        self.assertEqual((h.id, h.kind, h.address, h.lanes, h.os, h.desktops), ("desk", host_seam.HostKind.SSH,
+                                                                                "remote-host", 2, "", 0))
+        pool = remote.Pool.from_harness({"remote": self.REMOTE})
+        self.assertEqual(pool.spec, h)
+        self.assertEqual((pool.host, pool.name, pool.slots, pool.repo, pool.git, pool.work, pool.python, pool.env,
+                          pool.timeout_s, pool.target),
+                         ("remote-host", "desk", 2, "D:/app/v.git", "desk", "D:/app/v.git.work", ["python3"],
+                          {"A": "1"}, 3000, "D:/app/v.git.work/target"))
+        self.assertEqual(remote.Pool(self.REMOTE).spec, h)  # a table given straight to Pool loads the same way
+        self.assertIsNone(remote.Pool.from_harness({"remote": {**self.REMOTE, "slots": -1}}))
+        self.assertIsNone(remote.Pool.from_harness({"remote": {k: v for k, v in self.REMOTE.items() if k != "repo"}}))
+        self.assertEqual(host_seam.load_hosts({"remote": {"slots": 2}}), [])  # no host: no host record, as no pool
+
+    def test_slots_is_the_host_records_lanes_and_a_reload_rereads_them_through_the_loader(self):
+        pool = remote.Pool.from_harness({"remote": self.REMOTE})
+        pool.free_slot()
+        pool.slots = 3
+        self.assertEqual((pool.spec.lanes, pool.load), (3, host_seam.Load(0, 0)))
+        pool.busy[0] = "F1"
+        self.assertEqual(pool.load, host_seam.Load(1, 0))
+        self.assertEqual(pool.lanes_in({"remote": {**self.REMOTE, "slots": 5}}), 5)
+        self.assertEqual(pool.lanes_in({"hosts": [{"name": "desk", "host": "h2", "repo": "r", "lanes": 4}]}), 4)
+        self.assertEqual(pool.lanes_in({}), 0)
+
+    def test_a_hosts_table_gives_the_build_pool_its_target_and_two_build_hosts_are_refused(self):
+        one = {"name": "w1", "host": "w1.lan", "repo": "E:/r.git", "lanes": 3, "os": "Windows", "target": "X:\\t\\w1"}
+        pool = remote.Pool.from_harness({"hosts": [one, {"name": "c1", "kind": "cloud", "os": "linux"}]})
+        self.assertEqual((pool.name, pool.slots, pool.spec.os, pool.target), ("w1", 3, "windows", "X:/t/w1"))
+        with self.assertRaises(host_seam.HostError):
+            remote.Pool.from_harness({"remote": self.REMOTE, "hosts": [one]})
+
+    def test_each_refusal_names_its_typed_reason_and_the_hosts_it_read(self):
+        one = {"name": "w1", "host": "w1.lan", "repo": "E:/r.git"}
+        cases = [({"remote": self.REMOTE, "hosts": [one]}, host_seam.HostRefusal.ONE_BUILD_HOST, ("desk", "w1")),
+                 ({"hosts": [one, {**one, "host": "x"}]}, host_seam.HostRefusal.DUPLICATE, ("w1",)),
+                 ({"hosts": [{"name": "h", "host": "h", "kind": "hub"}]}, host_seam.HostRefusal.ENTRY, ("h",)),
+                 ({"hosts": [{}]}, host_seam.HostRefusal.ENTRY, ()),
+                 ({"remote": {**self.REMOTE, "slots": "two"}}, host_seam.HostRefusal.ENTRY, ())]
+        for har, reason, inputs in cases:
+            with self.subTest(reason=reason, inputs=inputs), self.assertRaises(host_seam.HostError) as cm:
+                remote.Pool.from_harness(har)
+            self.assertEqual((cm.exception.reason, cm.exception.inputs), (reason, inputs))
+        with self.assertRaises(host_seam.HostError) as cm:
+            remote.Pool.from_harness({"remote": self.REMOTE}).lanes_in({"remote": self.REMOTE, "hosts": [one]})
+        self.assertIs(cm.exception.reason, host_seam.HostRefusal.ONE_BUILD_HOST)  # a reload refuses as a start does
+        no_repo, cloud = {"name": "w3", "host": "w3.lan"}, {"name": "c1", "kind": "cloud"}
+        self.assertEqual(remote.Pool.from_harness({"remote": self.REMOTE, "hosts": [no_repo, cloud]}).name, "desk")
+
+    def test_a_windows_gated_gate_job_never_goes_to_a_non_windows_host(self):
+        linux, unknown, win = self.host("lin", "linux", 8), self.host("odd", "", 8), self.host("win", "windows", 1)
+        job = self.gate("on_win", "anywhere")
+        self.assertEqual(host_seam.place(job, [linux, unknown]), host_seam.Placement(wait=host_seam.Wait.NO_HOST))
+        self.assertEqual(host_seam.place(job, [linux, unknown, win]).host, win)
+        busy = {"win": host_seam.Load(lanes=1)}
+        self.assertEqual(host_seam.place(job, [linux, unknown, win], busy).wait, host_seam.Wait.LANES)
+        self.assertEqual(host_seam.place(self.gate("on_unix"), [win, unknown, linux]).host, linux)
+        self.assertEqual(host_seam.place(self.gate("on_win", "on_unix"), [win, linux]).wait, host_seam.Wait.NO_HOST)
+        self.assertEqual(host_seam.place(self.gate("anywhere"), [unknown, win]).host, unknown)  # nothing gated
+
+    def test_a_foreground_job_waits_for_a_free_desktop(self):
+        win = self.host("win", "windows", lanes=2, desktops=1)
+        fg = self.gate("on_win", foreground=True)
+        self.assertEqual(host_seam.place(fg, [win], {"win": host_seam.Load(1, 1)}).wait, host_seam.Wait.DESKTOP)
+        self.assertEqual(host_seam.place(fg, [win], {"win": host_seam.Load(1, 0)}).host, win)
+        self.assertEqual(host_seam.place(self.gate("on_win"), [win], {"win": host_seam.Load(1, 1)}).host, win)
+        self.assertEqual(host_seam.place(fg, [self.host("w0", "windows", 2, 0)]).wait, host_seam.Wait.NO_HOST)
+        with self.assertRaises(ValueError):
+            host_seam.Placement()
+
+    def test_a_json_host_list_and_its_toml_form_give_equal_host_records(self):
+        import tomllib
+        toml = tomllib.loads('[[harness.hosts]]\nname = "w1"\nhost = "w1.lan"\ntarget = "X:/t/w1"\nos = "windows"\n'
+                            '[[harness.hosts]]\nname = "w2"\nhost = "w2.lan"\ntarget = "X:/t/w2"\nos = "windows"\n'
+                            'env = { CARGO_INCREMENTAL = "1" }\n')
+        data = {"workers": [{"name": "w1", "host": "w1.lan", "target": "X:/t/w1"},
+                            {"name": "w2", "host": "w2.lan", "target": "X:/t/w2", "env": {"CARGO_INCREMENTAL": "1"}}]}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "workers.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            from_json = host_seam.hosts_from_json(path, key="workers", defaults={"os": "windows"})
+            path.write_text(json.dumps(data["workers"]), encoding="utf-8")  # a bare list loads the same
+            self.assertEqual(host_seam.hosts_from_json(path, defaults={"os": "windows"}), from_json)
+            with self.assertRaisesRegex(host_seam.HostError, "no host list under 'hosts'"):
+                path.write_text(json.dumps(data), encoding="utf-8")
+                host_seam.hosts_from_json(path, key="hosts")
+        self.assertEqual(from_json, host_seam.load_hosts(toml["harness"]))
+        self.assertEqual([h.target for h in from_json], ["X:/t/w1", "X:/t/w2"])
+
+    def test_bad_host_entries_are_refused_with_their_reason(self):
+        bad = [({"name": "a", "host": "a", "kind": "lan"}, "kind"), ({"name": "a"}, "ssh destination"),
+               ({"name": "a", "host": "a", "lanes": -1}, "lanes"), ({"name": "a", "host": "a", "desktops": True},
+                                                                    "desktops"), ({}, "name or a host"), ("a", "table")]
+        for entry, why in bad:
+            with self.subTest(entry=entry), self.assertRaisesRegex(host_seam.HostError, why):
+                host_seam.host_of(entry)
+        with self.assertRaisesRegex(host_seam.HostError, "twice"):
+            host_seam.load_hosts({"remote": self.REMOTE, "hosts": [{"name": "desk", "host": "x"}]})
+        with self.assertRaisesRegex(host_seam.HostError, "array of tables"):
+            host_seam.load_hosts({"hosts": {"name": "x"}})
+        self.assertEqual(host_seam.host_of({"name": "c", "kind": "cloud"}).kind, host_seam.HostKind.CLOUD)
+
+    def test_probed_lanes_stay_within_the_owner_cap(self):
+        h = self.host("desk2", "windows", lanes=4)
+        facts = host_seam.HostFacts("desk2", "win32", "C:\\", {"C:\\": int(100e9)}, 1, {"cargo": 2})
+        self.assertEqual((h.probed(facts).lanes, h.probed(facts).desktops), (2, 1))
+        roomy = host_seam.HostFacts("desk2", "win32", "C:\\", {"C:\\": int(100e9)}, 1, {})
+        self.assertEqual(h.probed(roomy).lanes, 4)  # the probe's 13 lanes never lift the configured cap
 
 
 if __name__ == "__main__":

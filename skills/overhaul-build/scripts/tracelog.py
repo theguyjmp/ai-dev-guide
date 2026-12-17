@@ -520,7 +520,8 @@ def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
 
 
 def host_id() -> str:
-    """This machine's id in trace events. PB17a re-points it to remote.Host's id."""
+    """This machine's id in trace events: the hub Host's id (drive's `Driver.hub` builds host_seam.hub from it), so
+    this module stays a leaf that imports no host code."""
     return socket.gethostname().lower() or "unknown"
 
 

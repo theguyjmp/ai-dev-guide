@@ -23,7 +23,7 @@ GOOD only when all of these hold:
     that costs most: idle slots, needs-plan, blocked on deps, rework builds per land or the landing queue.
   9 the row count holds: claimable, held, built, proven, deferred and needs-plan rows are the FUNCTIONS ids (read
     through fntable), each once; a row with a status no bucket takes, or one the view lost, is a red.
-The wall-clock model T(N) of the build per host count (this host, probed by remote.probe, plus [model] cloud
+The wall-clock model T(N) of the build per host count (this host, probed by host_seam.probe, plus [model] cloud
 sessions) goes to verdict.json "wall", never the line: its terms come from log.jsonl and FUNCTIONS, and the ones
 nothing logs yet from overhaul.toml [model] (g, P, f, p, g_p; m, b_m, a_p default 0; lane_gb); none set, no wall.
 Nits (capped at 5) and the open-audit trend (the latest open_audit event: SCORES s1..s7 | ISSUES n) are reported
@@ -57,7 +57,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import anchors  # noqa: E402  beside this script: host_os, the one target_os of a platform
 import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader
 import land  # noqa: E402  beside this script: fill, the one expansion of a command's {scripts}
-import remote  # noqa: E402  beside this script: probe, the one body of host facts
+import host_seam  # noqa: E402  beside this script: probe, the one body of host facts
 import router  # noqa: E402  beside this script: failure classes
 import stack  # noqa: E402  beside this script: the one dep-state owner (buildable)
 import tracelog  # noqa: E402  beside this script: the one trace writer (log.jsonl)
@@ -434,7 +434,7 @@ class Hosts:
 
     @staticmethod
     def of(name, facts, gate_os, cloud=0) -> Hosts:
-        """The probed hosts (remote.HostFacts) plus `cloud` sessions. Only hosts of target_os `gate_os` (the one the
+        """The probed hosts (host_seam.HostFacts) plus `cloud` sessions. Only hosts of target_os `gate_os` (the one the
         acceptance tests need, anchors.host_os) gate, so only their lanes and desktops count."""
         def os_of(h):
             try:
@@ -843,7 +843,7 @@ def walls_doc(p, events, hosts):
 
 def this_host(repo, model):
     """This machine, probed: its lanes and desktops for T(N) (more hosts come with the host seam, PB17a)."""
-    facts = remote.probe("this", work=repo, lane_gb=float(model.get("lane_gb") or remote.LANE_GB))
+    facts = host_seam.probe("this", work=repo, lane_gb=float(model.get("lane_gb") or host_seam.LANE_GB))
     return [Hosts.of("this", [facts], anchors.host_os(), cloud=as_int(model.get("cloud")))]
 
 
