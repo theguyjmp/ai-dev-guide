@@ -65,7 +65,7 @@ class Repo(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "change")
 
     def faults(self):
-        return tags.faults(self.repo, self.base)
+        return [str(f) for f in tags.faults(self.repo, self.base)]
 
     def add_rs(self, block):
         self.put("src/geo.rs", BASE_RS + "\n" + block)

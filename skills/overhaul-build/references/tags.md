@@ -1,0 +1,45 @@
+# Search tags: tag every public item as you write it
+
+Every builder tags its work while writing it, so anyone finds any function by searching plain words ("math, solver,
+tangent"), synonyms included. This file is the one description of the format; briefs point here and copy none of it.
+
+## The format
+
+One `tags:` line in the doc comment of each public item you add or change (functions, methods, classes, structs,
+enums, traits, types, interfaces, macros; not consts, statics or tests):
+
+```rust
+/// Fits an arc tangent to two lines with the given radius.
+///
+/// tags: tangent, arc, fillet, geometry, math, curve, circle, solver, two lines, radius, round corner
+pub fn tangent_arc(a: Line, b: Line, r: f64) -> Option<Arc> {
+```
+
+```python
+def save_project(project, path):
+    """Write the project to disk atomically.
+
+    tags: save, file, io, write, persist, store, export, project, disk, atomic
+    """
+```
+
+- Comma-separated; a tag may be several words ("round corner"). Case and plurals do not matter; repeats count once.
+- At least 8 distinct tags. Cover, in this order: what it does (verbs), the domain, the math or algorithm, its inputs
+  and outputs, and the synonyms a searcher would type (rotate: spin, turn, revolve).
+- Take terms from the vocabulary first (`overhaul-build/vocabulary.toml`, plus the project's `spec/vocabulary.toml`
+  if it has one). New terms are allowed: the check lists them, and recurring ones are added to the vocabulary.
+- The line is search data, not prose: the index keeps it out of the item's doc text and its duplicate scoring.
+- Changing an untagged public item (its doc, signature or body) means tagging it in the same commit.
+
+## The check
+
+The push check refuses a push when a new or changed public item has fewer than 8 tags, naming each item:
+
+```
+py -3 <overhaul-build scripts>/tags.py --check-diff <base> [repo]
+src/geo.rs:12 tangent_arc: 3 tags, need 8 (add a `tags:` line to its doc comment: ...)
+TAGS REFUSED 1
+```
+
+Run it yourself before you push; the push doors run the same script. Never shorten or delete a tag line to pass a
+size cap: fit the cap elsewhere.

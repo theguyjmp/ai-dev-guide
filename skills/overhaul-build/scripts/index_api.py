@@ -202,8 +202,28 @@ def _split_params(toks):
     return out
 
 
+TAGS_LINE = re.compile(r"^tags:(.*)$", re.I)  # the builder's search tags in a doc comment (references/tags.md)
+
+
+def tag_list(text):
+    """The distinct tags of a `tags:` line's value: comma-separated, each normalized through words(), order kept."""
+    return tuple(dict.fromkeys(t for t in (" ".join(words(x)) for x in text.split(",")) if t))
+
+
+def split_tags(doc_lines):
+    """(doc lines without the `tags:` line, its tags): the tags line is search data, never the item's purpose prose."""
+    rest, tags = [], ()
+    for d in doc_lines:
+        m = TAGS_LINE.match(d.strip())
+        if m:
+            tags = tags + tag_list(m[1])
+        else:
+            rest.append(d)
+    return rest, tuple(dict.fromkeys(tags))
+
+
 def _doc(lines, line):
-    """(first doc line, doc paragraph) of the `///` (or `#` / `//` / `*`) comment just above 1-based line."""
+    """(first doc line, doc paragraph, tags) of the `///` (or `#` / `//` / `*`) comment just above 1-based line."""
     i, doc = line - 2, []
     while i >= 0:
         s = lines[i].strip()
@@ -219,12 +239,13 @@ def _doc(lines, line):
             break
         i -= 1
     doc.reverse()
+    doc, tags = split_tags(doc)
     para = []
     for d in doc:
         if not d or d.startswith("#"):
             break
         para.append(d)
-    return (para[0] if para else ""), " ".join(para)
+    return (para[0] if para else ""), " ".join(para), tags
 
 
 def _spans(toks, fns):
@@ -300,9 +321,10 @@ def rust_items(text, path):
         owner, trait = (box[3], box[4]) if box else ("", "")
         if box and box[2] == "impl" and trait and not is_fn:
             continue  # `type Item = ..` of a trait impl
-        first, para = _doc(lines, ln)
+        first, para, tags = _doc(lines, ln)
         name = toks[i + 2][1] if is_macro else nxt[1]
         item = {"path": path, "line": ln, "name": name, "owner": owner, "trait": trait, "doc": first, "para": para,
+                "tags": tags,
                 "vis": _vis(toks, i) or ("pub" if trait or (box and box[2] == "trait") else ""),
                 "params": [], "ret": "", "sig": "", "body": set(), "self": False}
         if is_macro:
@@ -358,12 +380,16 @@ def python_items(text, path):
         except Exception:  # noqa: BLE001 (ast.unparse on odd nodes)
             return ""
 
+    def docstring(n):
+        rest, tags = split_tags((ast.get_docstring(n) or "").splitlines())
+        return "\n".join(rest).strip(), tags
+
     def visit(nodes, owner):
         for n in nodes:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if n.name.startswith("test_"):
                     continue
-                doc = (ast.get_docstring(n) or "").strip()
+                doc, tags = docstring(n)
                 para = doc.split("\n\n")[0].replace("\n", " ")
                 a = n.args
                 params = [(x.arg, ann(x.annotation)) for x in a.posonlyargs + a.args + a.kwonlyargs]
@@ -371,15 +397,15 @@ def python_items(text, path):
                        {x.attr for x in ast.walk(n) if isinstance(x, ast.Attribute)}
                 out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
                             "kind": "method" if owner else "fn", "doc": doc.splitlines()[0] if doc else "",
-                            "para": para, "vis": "" if n.name.startswith("_") else "pub",
+                            "para": para, "tags": tags, "vis": "" if n.name.startswith("_") else "pub",
                             "params": [(p, t) for p, t in params if p not in ("self", "cls")],
                             "self": bool(owner) and bool(params) and params[0][0] in ("self", "cls"),
                             "sig": "(" + ", ".join(f"{p}: {t}" if t else p for p, t in params) + ")",
                             "ret": ann(n.returns), "body": body})
             elif isinstance(n, ast.ClassDef):
-                doc = (ast.get_docstring(n) or "").strip()
+                doc, tags = docstring(n)
                 out.append({"path": path, "line": n.lineno, "name": n.name, "owner": owner, "trait": "",
-                            "kind": "class", "doc": doc.splitlines()[0] if doc else "",
+                            "kind": "class", "doc": doc.splitlines()[0] if doc else "", "tags": tags,
                             "para": doc.split("\n\n")[0].replace("\n", " "),
                             "vis": "" if n.name.startswith("_") else "pub", "params": [], "self": False,
                             "sig": "", "ret": "", "body": set()})
@@ -415,15 +441,17 @@ def js_items(text, path):
             if p:
                 n, _, ty = p.partition(":")
                 params.append((n.strip().lstrip(".").rstrip("?").split("=")[0].strip(), ty.split("=")[0].strip()))
-        doc = ""
+        doc, tags = "", ()
         i = ln - 2
         while i >= 0 and lines[i].strip().startswith(("*", "/**", "*/", "//", "@")):
             s = lines[i].strip().lstrip("/*").strip()
-            if s and not s.startswith("@"):
+            if TAGS_LINE.match(s):
+                tags = split_tags([s])[1]
+            elif s and not s.startswith("@"):
                 doc = s
             i -= 1
         out.append({"path": path, "line": ln, "name": name, "owner": "", "trait": "", "kind": kind, "doc": doc,
-                    "para": doc, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
+                    "para": doc, "tags": tags, "vis": "pub" if m.group("exp") else "", "params": params, "self": False,
                     "sig": f"({', '.join(f'{n}: {t}' if t else n for n, t in params)})" if kind == "fn" else "",
                     "ret": ((m.group("fret") or m.group("aret") or "").strip()), "body": set()})
     return out
