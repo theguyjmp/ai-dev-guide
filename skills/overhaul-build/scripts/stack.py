@@ -7,10 +7,17 @@ reviewed deps gives 14.5-15.8/h at 40 slots.
 
 The record of a stacked row keeps `stacked_on` {dep: sha of fn/<dep> it merged}. Reviews, the pre-review checks and
 the land footprint diff the row's branch against main + those shas (diff_range), so nobody judges a dep's code.
+
+The one dep-state owner (parallel-build-core section 3, PB4): `DepState`, `StackMode`, `unproven_deps`, `buildable`
+and the row-side `open_row` are pure (no Drive, no I/O). Every other "may this row build now" body is an adapter that
+classifies its own records per dep and calls them; skill_lint.dep_walks refuses a dep-list walk outside this file.
 """
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 import land  # PROVEN and HELD: the row states land.py writes
@@ -20,28 +27,119 @@ LANDED = (land.PROVEN, land.HELD)  # a landed row: `held` is landed (never rebui
 RESET = "stack_reset"
 
 
+class DepState(StrEnum):
+    """What a row may make of one of its deps. `held` is landed but never proven (J1). A deferred dep is `planned`:
+    `deferred` is a row's own cell, never a dep state (plan_validate refuses a live row with a deferred dep)."""
+    PROVEN = "proven"
+    HELD = "held"
+    REVIEWED = "reviewed"  # its branch passed review and waits to land (drive: `landing`; fleet-train: queued)
+    PLANNED = "planned"  # anything else: not built, building, in review, deferred or unknown
+
+
+class StackMode(StrEnum):
+    """Which unproven deps a row may build on. Plan B's `stubs` is one more member and one term in `buildable`."""
+    OFF = "off"  # every dep proven
+    REVIEWED = "reviewed"  # every dep proven or reviewed (stacked starts)
+
+    @classmethod
+    def load(cls, value: object) -> StackMode:
+        """[harness] stacked_starts: true is reviewed, false or absent off; a mode's name loads as itself."""
+        if value is None or isinstance(value, bool):
+            return cls.REVIEWED if value else cls.OFF
+        if isinstance(value, str):
+            return cls(value)  # ValueError names an unknown mode
+        raise ValueError(f"stacked_starts must be true, false or a mode name, not {value!r}")
+
+
+@dataclass(frozen=True)
+class StackBase:
+    """One dep a stacked row merged: which dep, in what state it was built on, and the commit merged."""
+    dep: str
+    kind: DepState
+    sha: str
+
+
+def dep_state(status: str | None, reviewed: bool) -> DepState:
+    """The one map from a row's status cell to a dep state; `reviewed` is the caller's own "passed review, waits to
+    land" (drive: status `landing`; fleet-train: in the queue). Proven, then held, win over reviewed."""
+    if status == land.PROVEN:
+        return DepState.PROVEN
+    if status == land.HELD:
+        return DepState.HELD
+    return DepState.REVIEWED if reviewed else DepState.PLANNED
+
+
+def states(deps: Iterable[str], state_of: Callable[[str], DepState]) -> dict[str, DepState]:
+    """{dep: state} in dep order, each dep once: the one walk over a row's dep list an adapter needs."""
+    return {d: state_of(d) for d in dict.fromkeys(deps)}
+
+
+def unproven_deps(deps: Mapping[str, DepState]) -> list[str]:
+    """The deps not proven, in order: the proof writers' dep term and `off`'s rule, one body for both."""
+    return [d for d, s in deps.items() if s is not DepState.PROVEN]
+
+
+# The unproven dep states each mode builds on; held never (J1). Plan B's `stubs` adds its member and its entry here.
+ADMITS: Mapping[StackMode, frozenset[DepState]] = {StackMode.OFF: frozenset(),
+                                                   StackMode.REVIEWED: frozenset({DepState.REVIEWED})}
+
+
+def stacked_deps(deps: Mapping[str, DepState], mode: StackMode) -> list[str]:
+    """The unproven deps the mode lets a row build on (their branches are merged into its worktree), in order."""
+    return [d for d in unproven_deps(deps) if deps[d] in ADMITS[mode]]
+
+
+def buildable(deps: Mapping[str, DepState], mode: StackMode) -> bool:
+    """May a row with these deps build now: `off` needs every dep proven, `reviewed` also admits reviewed ones. A held
+    dep never admits."""
+    return all(deps[d] in ADMITS[mode] for d in unproven_deps(deps))
+
+
+def open_row(cell: str) -> bool:
+    """May this row be offered to a builder at all: only a `planned` one; held, proven and deferred never are."""
+    return cell == land.PLANNED
+
+
+def drive_state(drv, dep: str) -> DepState:
+    """Drive's adapter for one dep: its state record's status, `landing` (reviewed, waiting to land) as reviewed."""
+    st = drv.st["functions"].get(dep, {}).get("status")
+    return dep_state(st, st == "landing")
+
+
+def drive_deps(drv, f) -> dict[str, DepState]:
+    """f's blocking deps as drive's records state them."""
+    return states(f.blocking, lambda d: drive_state(drv, d))
+
+
+def row_mode(drv, fid: str) -> StackMode:
+    """drive's mode for one row: off when a stack conflict barred it (no_stack)."""
+    return StackMode.OFF if drv.st["functions"][fid].get("no_stack") else drv.stack_mode
+
+
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", stdin=subprocess.DEVNULL)
 
 
 def stackable(drv, dep: str) -> bool:
-    """dep's branch passed review and waits to land (queued, landing, or held on a main-flake fix)."""
-    rec = drv.st["functions"].get(dep)
-    return bool(drv.stacked and rec and rec.get("status") == "landing")
+    """A new row may build on dep's unlanded branch now: dep reviewed and stacked starts on."""
+    return bool(stacked_deps({dep: drive_state(drv, dep)}, drv.stack_mode))
 
 
-def deps_ok(drv, f, proven: set[str]) -> bool:
-    """Every blocking dep proven, or (stacked starts on, this row not barred by a stack conflict) stackable."""
-    on = drv.stacked and not drv.st["functions"][f.id].get("no_stack")
-    return all(d in proven or (on and stackable(drv, d)) for d in f.blocking)
+def deps_ok(drv, f) -> bool:
+    """drive.startable's dep clause: `buildable` over f's blocking deps in the row's mode."""
+    return buildable(drive_deps(drv, f), row_mode(drv, f.id))
 
 
 def to_stack(drv, f) -> list[str]:
-    """The not-yet-proven deps f would build on, in plan order."""
-    recs = drv.st["functions"]
-    deps = [d for d in dict.fromkeys(f.blocking) if recs.get(d, {}).get("status") != "proven" and stackable(drv, d)]
+    """The reviewed deps f would build on (merged into its worktree), in plan order; none with stacked starts off."""
+    deps = stacked_deps(drive_deps(drv, f), drv.stack_mode)
     return sorted(deps, key=lambda d: drv.fns[d].order if d in drv.fns else 1 << 30)
+
+
+def bases(rec: Mapping) -> list[StackBase]:
+    """The one reader of a record's `stacked_on`: on disk {dep: sha} (every stacked dep was reviewed)."""
+    return [StackBase(d, DepState.REVIEWED, sha) for d, sha in (rec.get("stacked_on") or {}).items()]
 
 
 def brief_note(deps) -> str:
@@ -75,7 +173,7 @@ def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> dict[str, str] | Non
 def base(drv, fid: str) -> str:
     """A commit equal to main (as fn/<fid> last merged it) + every dep sha it stacked on; '' if not stacked or
     the merge cannot be rebuilt (then callers fall back to main...branch)."""
-    on = drv.st["functions"].get(fid, {}).get("stacked_on") or {}
+    on = bases(drv.st["functions"].get(fid, {}))
     if not on:
         return ""
     branch = f"fn/{fid}"
@@ -83,13 +181,13 @@ def base(drv, fid: str) -> str:
     if mb.returncode != 0:
         return ""
     cur = mb.stdout.strip()
-    for d, sha in on.items():
-        if _git(drv.repo, "merge-base", "--is-ancestor", sha, cur).returncode == 0:
+    for b in on:
+        if _git(drv.repo, "merge-base", "--is-ancestor", b.sha, cur).returncode == 0:
             continue
-        tree = _git(drv.repo, "merge-tree", "--write-tree", cur, sha)
+        tree = _git(drv.repo, "merge-tree", "--write-tree", cur, b.sha)
         if tree.returncode != 0:
             return ""
-        c = _git(drv.repo, "commit-tree", tree.stdout.split()[0], "-p", cur, "-p", sha, "-m", f"stack base {d}")
+        c = _git(drv.repo, "commit-tree", tree.stdout.split()[0], "-p", cur, "-p", b.sha, "-m", f"stack base {b.dep}")
         if c.returncode != 0:
             return ""
         cur = c.stdout.strip()
@@ -122,7 +220,7 @@ def reset(drv, fid: str, dep: str, why: str) -> None:
 def check(drv) -> bool:
     """Reset every in-flight row whose stacked-on dep left `landing` other than by landing (land failed, a conflict
     pass, a rebuild, parked). Repeats so a reset reaches rows stacked on the reset row. True if any was reset."""
-    if not drv.stacked:
+    if drv.stack_mode is StackMode.OFF:
         return False
     recs, any_reset = drv.st["functions"], False
     while True:
@@ -148,18 +246,18 @@ def landable(drv, fid: str) -> bool:
     """A queued row lands only after every dep it stacked on is proven with the sha it merged. A dep that landed a
     different branch resets the row. Once checked, stacked_on is kept only as `stacked` (the deps' names)."""
     rec = drv.st["functions"].get(fid, {})
-    on = rec.get("stacked_on")
+    on = bases(rec)
     if not on:
         return True
     recs = drv.st["functions"]
-    if any(recs.get(d, {}).get("status") not in LANDED for d in on):  # a held dep ends the wait (judge4 P2-2)
+    if any(recs.get(b.dep, {}).get("status") not in LANDED for b in on):  # a held dep ends the wait (judge4 P2-2)
         return False
-    for d, sha in on.items():
-        if _git(drv.repo, "merge-base", "--is-ancestor", sha, drv.main).returncode != 0:
-            reset(drv, fid, d, f"landed a branch other than {sha[:12]}")
+    for b in on:
+        if _git(drv.repo, "merge-base", "--is-ancestor", b.sha, drv.main).returncode != 0:
+            reset(drv, fid, b.dep, f"landed a branch other than {b.sha[:12]}")
             return False
     rec.pop("stacked_on", None)
-    drv.set(fid, stacked=list(on))
+    drv.set(fid, stacked=[b.dep for b in on])
     return True
 
 
