@@ -34,7 +34,9 @@ reads no dep state, keyed by (file, exact walk) with its reason; it only shrinks
 A value derived from such a list through any call chain (split, strip, a helper, a comprehension) counts, as does a
 local bound to one; len/any/sum and the like end the chain. Not seen: a dep list passed in as a parameter or kept in an
 attribute or container.
-  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (both checks)
+The ARCHITECTURE check (`arch_parsers`, PB1) refuses, outside archmap.py and tests, a regex over the module grammar
+(a `## Module` heading, a Depends on or Overlaps key line): the one reader returns typed Module records.
+  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (all three checks)
 """
 from __future__ import annotations
 
@@ -105,7 +107,7 @@ def requires(skill_dir: Path) -> Requires:
 class Finding:
     path: str  # relative to the skills folder, posix
     line: int
-    kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow
+    kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow | arch-parser
     text: str
 
     def __str__(self) -> str:
@@ -335,8 +337,6 @@ DEP_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
         "plan_problem: a deferred dep is a plan error, not a state",
     (f"{_OB}/drive.py", "[d for d in f.deps if d not in self.fns]"):
         "plan_problem: an unknown dep is a plan error, not a state",
-    (f"{_OB}/plan_validate.py", "for d in m['deps']"):
-        "the ARCHITECTURE module graph's structure check, not a row's deps",
     (f"{_OB}/plan_validate.py", _UI_VERB):
         "check_ui_verb: a ui row's deps include a verb row, a plan check, not a state",
 })
@@ -437,9 +437,43 @@ def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owne
                     for p, e in sorted(unused)]
 
 
+ARCH_OWNERS = (f"{SHARED}/scripts/archmap.py", f"{SHARED}/scripts/skill_lint.py")  # the one reader; this check
+RE_CALLS = ("compile", "match", "fullmatch", "search", "findall", "finditer", "sub", "subn", "split")
+# A regex over ARCHITECTURE.md's module grammar: a `## Module` heading, or a Depends on / Overlaps key line.
+ARCH_GRAMMAR = re.compile(r"#.*Module|Depends\\?\s*on|Overlaps", re.I)
+
+
+def arch_parsers(root: Path, owners: tuple[str, ...] = ARCH_OWNERS) -> list[Finding]:
+    """Every regex over ARCHITECTURE.md's module grammar (a `re` call whose literal pattern matches ARCH_GRAMMAR) in the .py files under root, outside `owners` and tests: a second `## Module` parser."""
+    root, found = Path(root), []
+    for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts and "tests" not in p.parts):
+        rel = f.relative_to(root).as_posix()
+        if rel in owners:
+            continue
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as e:
+            found.append(Finding(rel, 0, "parse", str(e)))
+            continue
+        for n in ast.walk(tree):
+            fn = n.func if isinstance(n, ast.Call) else None
+            regex = (isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "re"
+                     and fn.attr in RE_CALLS)
+            if not regex or not n.args:
+                continue
+            pat = n.args[0]
+            parts = [pat] if isinstance(pat, ast.Constant) else pat.values if isinstance(pat, ast.JoinedStr) else []
+            text = "".join(p.value for p in parts if isinstance(p, ast.Constant) and isinstance(p.value, str))
+            if ARCH_GRAMMAR.search(text):
+                found.append(Finding(rel, n.lineno, "arch-parser",
+                                     f"re.{fn.attr}({text[:60]!r}): ARCHITECTURE.md is read through archmap.py"))
+    return found
+
+
 def main():
     if sys.argv[1:2] == ["--code"]:
-        bad = [str(f) for f in keep_check(Path(sys.argv[2])) + dep_walks(Path(sys.argv[2]))]
+        root = Path(sys.argv[2])
+        bad = [str(f) for f in keep_check(root) + dep_walks(root) + arch_parsers(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")

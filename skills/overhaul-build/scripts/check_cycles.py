@@ -31,11 +31,12 @@ import re
 import sys
 import tomllib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import archmap  # noqa: E402  beside this script: the one ARCHITECTURE reader
+
 JS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
 SRC = (".py", ".rs") + JS
 MANIFESTS = ("Cargo.toml", "package.json")
-MOD_RE = re.compile(r"##\s+Module:?\s+`?([A-Za-z0-9_.\-]+)`?")
-KEY_RE = re.compile(r"\s*(?:[-*]\s+)?\**\s*(paths|depends on|public)\s*\**\s*:\s*\**(.*)$", re.I)
 RS_MOD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;", re.M)
 RS_PATH = re.compile(r"\b(crate|super|self)(?=\s*::)((?:\s*::\s*[A-Za-z_]\w*)*)(\s*::\s*\{([^{}]*)\})?")
 RS_EXT = re.compile(r"\b([A-Za-z_]\w*)\s*::")
@@ -93,60 +94,41 @@ def walk(repo):
     return out
 
 
-def parse_architecture(text):
-    """({module: {"line", "paths": [(pattern, line)], "deps": [(module, line)], "keys"}}, [(line, problem)])."""
-    mods, probs, cur, fence = {}, [], None, False
-    for n, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith("```"):
-            fence = not fence
-            continue
-        if fence:
-            continue
-        if re.match(r"#{1,2}(\s|$)", line):
-            m = MOD_RE.match(line)
-            cur = None
-            if m and m.group(1) in mods:
-                probs.append((n, f"module {m.group(1)} is defined twice"))
-            elif m:
-                cur = mods[m.group(1)] = {"line": n, "paths": [], "deps": [], "public": [], "keys": set()}
-            continue
-        k = KEY_RE.match(line) if cur else None
-        if not k:
-            continue
-        key = k.group(1).lower()
-        cur["keys"].add(key)
-        items = [i.replace("`", " ").split() for i in k.group(2).split(",")]
-        items = [i[0] for i in items if i and i[0].lower() not in ("-", "none")]
-        if key == "paths":
-            cur["paths"] += [(norm_path(i), n) for i in items]
-        elif key == "public":
-            cur["public"] += [(i, n) for i in items]
-        else:
-            cur["deps"] += [(i, n) for i in items]
+def own_paths(mod):
+    """A module's declared Paths, normalised; none when it declares no Paths line."""
+    return [norm_path(p) for p in mod.paths] if mod.declared else []
+
+
+def arch_problems(am):
+    """[(line, problem)] of the ArchMap's module sections: a twice-defined module, a missing Paths or Depends on
+    line, no paths, a path two modules claim, and a dependency on itself or an unknown module."""
+    mods, probs = am.modules, [(n, f"module {name} is defined twice") for name, n in am.duplicates]
     claimed = {}
     for name, mod in mods.items():
         for key in ("paths", "depends on"):
-            if key not in mod["keys"]:
-                probs.append((mod["line"], f"module {name} has no '{key.capitalize()}:' line"))
-        if "paths" in mod["keys"] and not mod["paths"]:
-            probs.append((mod["line"], f"module {name} lists no paths"))
-        for path, n in mod["paths"]:
+            if key not in mod.key_lines:
+                probs.append((mod.line, f"module {name} has no '{key.capitalize()}:' line"))
+        if "paths" in mod.key_lines and not mod.declared:
+            probs.append((mod.line, f"module {name} lists no paths"))
+        n = mod.key_lines.get("paths", mod.line)
+        for path in own_paths(mod):
             other = claimed.setdefault(path.rstrip("/"), name)
             if other != name:
                 probs.append((n, f"path {path} is claimed by modules {other} and {name}"))
-        for dep, n in mod["deps"]:
+        n = mod.key_lines.get("depends on", mod.line)
+        for dep in mod.depends_on or ():
             if dep == name:
                 probs.append((n, f"module {name} depends on itself"))
             elif dep not in mods:
                 probs.append((n, f"module {name} depends on unknown module {dep}"))
-    return mods, sorted(probs)
+    return sorted(probs)
 
 
 def owner(mods, rel):
     """The module whose longest Paths entry matches the repo-relative file, or None."""
     best, size = None, -1
     for name, mod in mods.items():
-        for path, _ in mod["paths"]:
+        for path in own_paths(mod):
             pat = path.rstrip("/")
             if any(c in pat for c in "*?["):
                 hit = fnmatch.fnmatchcase(rel, pat)
@@ -337,7 +319,7 @@ def private_entry(repo, mod, hit, entry, alls):
     if any(part.startswith("_") and not part.startswith("__") for part in entry.split(".")):
         return "is private (a _name); export a public name instead"
     tgt, name = hit
-    for p, _ in mod["paths"]:
+    for p in own_paths(mod):
         face = p + "__init__.py"
         if not p.endswith("/") or not tgt.startswith(p) or tgt == face:
             continue
@@ -353,9 +335,10 @@ def public_problems(repo, mods, idx, arch, py_edges_out):
     """Python imports into another module that miss its Public entries (or, without them, its face files)."""
     out, listed, alls = [], {}, {}
     for name, mod in mods.items():
-        if mod["public"]:
+        if mod.public:
             listed[name] = set()
-        for entry, n in mod["public"]:
+        n = mod.key_lines.get("public", mod.line)
+        for entry in mod.public or ():
             hit = py_public(idx, entry)
             if hit and owner(mods, hit[0]) == name and (
                     hit[1] is None or hit[1] in top_names(read(os.path.join(repo, hit[0])))):
@@ -372,7 +355,7 @@ def public_problems(repo, mods, idx, arch, py_edges_out):
                 name in (None, "*") and any(f == tgt for f, _ in listed[b]))
         else:
             face = any(p.rstrip("/") == tgt or (p.endswith("/") and tgt == p + "__init__.py")
-                       for p, _ in mods[b]["paths"])
+                       for p in own_paths(mods[b]))
             if face and name not in (None, "*") and tgt.endswith("__init__.py"):
                 exported = face_all(repo, alls, tgt)
                 face = exported is None or name in exported
@@ -525,13 +508,14 @@ def check(repo, arch=None, roots=None):
     apath = os.path.join(repo, arch)
     if not os.path.isfile(apath):
         return [f"{arch}:1: missing; it declares each module's Paths and Depends on"], 0, 0
-    mods, probs = parse_architecture(read(apath))
-    out = [f"{arch}:{n}: {msg}" for n, msg in probs]
+    am = archmap.read(read(apath))
+    mods = am.modules
+    out = [f"{arch}:{n}: {msg}" for n, msg in arch_problems(am)]
     if not mods:
         return out + [f"{arch}:1: no '## Module <name>' sections"], 0, 0
-    allowed = {m: {d for d, _ in v["deps"] if d in mods and d != m} for m, v in mods.items()}
+    allowed = {m: {d for d in v.dep_modules() if d in mods} for m, v in mods.items()}
     for cyc in cycles(allowed):
-        out.append(f"{arch}:{mods[cyc[0]]['line']}: declared dependency cycle: {' -> '.join(cyc)}")
+        out.append(f"{arch}:{mods[cyc[0]].line}: declared dependency cycle: {' -> '.join(cyc)}")
     files = walk(repo)
     fset = set(files)
     scan = [f for f in files if f.endswith(SRC) or posixpath.basename(f) in MANIFESTS]

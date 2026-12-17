@@ -153,7 +153,7 @@ The heartbeat, `MANAGER-PLAN.md`, alarms and their handlers, the manager's card 
 
 ## Run
 Needs: Python 3.10+, git 2.38+, the stack's toolchain and a planned repo (spec/FUNCTIONS.md, spec/ARCHITECTURE.md).
-Requires: the overhaul-build skill installed beside this one (its scripts are the quality scripts); scripts/ import its `fntable.py`, `plan_validate.py`, `helper_copies.py`, `index_api.py`, `rust_src.py`, `fmt_check.py`, `drive.py`, `drivelock.py`, `memcap.py`, `worker.py`, `codewatch.py` and `skill_lint.py` (the pin and the desk kit), `stack.py` (the one dep-state owner), and its tests `testcheck.py`.
+Requires: the overhaul-build skill installed beside this one (its scripts are the quality scripts); scripts/ import its `fntable.py`, `archmap.py` (the one ARCHITECTURE reader), `plan_validate.py`, `helper_copies.py`, `index_api.py`, `rust_src.py`, `fmt_check.py`, `drive.py`, `drivelock.py`, `memcap.py`, `worker.py`, `codewatch.py` and `skill_lint.py` (the pin and the desk kit), `stack.py` (the one dep-state owner), and its tests `testcheck.py`.
 S = this skill's `scripts` folder.
 Rename an old overhaul guard hook (`.git/hooks/reference-transaction` -> `*.disabled`).
 Keep 80 GB+ free (slots 5-9 GB each, a gate about 30 GB) and prune acceptance tests' temp dirs.
