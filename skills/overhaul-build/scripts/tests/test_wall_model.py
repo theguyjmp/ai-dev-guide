@@ -131,6 +131,13 @@ class Probe(unittest.TestCase):
         self.assertEqual(dataclasses.replace(facts, caps_left={}).lanes, 10)
         self.assertAlmostEqual(facts.free_gb(drive, 2 ** 30), 80e9 / 2 ** 30)
 
+    def test_an_injected_reading_is_the_free_disk_and_an_explicit_reader_wins(self):
+        env = {remote.FREE_GB_ENV: "12.5"}
+        self.assertEqual(remote.free_bytes(SCRIPTS, environ=env), int(12.5e9))
+        self.assertIsNone(remote.free_bytes(SCRIPTS, self.usage({}), env))
+        facts = remote.probe("h", work=SCRIPTS, platform="win32", environ=env)
+        self.assertEqual(list(facts.disks.values()), [int(12.5e9)])
+
     def test_linux_without_a_display_has_no_desktop(self):
         self.assertEqual(remote.desktops("linux", {}), 0)
         self.assertEqual(remote.desktops("linux", {"WAYLAND_DISPLAY": "w"}), 1)

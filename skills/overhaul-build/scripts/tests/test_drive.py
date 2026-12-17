@@ -20,6 +20,7 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 import drive  # noqa: E402
+import remote  # noqa: E402
 
 DRIVE = SCRIPTS / "drive.py"
 
@@ -274,6 +275,9 @@ def wait_dead(pid: int, seconds: float = 10.0) -> bool:
     return not pid_alive(pid)
 
 
+TOY_FREE_GB = 500.0  # every toy repo's drive: above min_free_gb and prune_at_gb
+
+
 class Toy(unittest.TestCase):
     """A fresh toy repo per test: F1 (phase 1) and F2 (phase 2, deps F1)."""
 
@@ -285,6 +289,7 @@ class Toy(unittest.TestCase):
                   phase_audit: bool = False) -> Path:
         self.root = Path(tempfile.mkdtemp(prefix="drive-test-")).resolve()
         self.addCleanup(self.cleanup_root)
+        self.enterContext(mock.patch.dict(os.environ, {remote.FREE_GB_ENV: str(TOY_FREE_GB)}))  # never this disk
         repo, scripts = self.root / "repo", self.root / "scripts"
         put(self.root / "fake_worker.py", FAKE_WORKER)
         put(self.root / "scenario.json", json.dumps(scenario or {}))
@@ -1692,6 +1697,17 @@ class TestDiskGuard(Toy):
         drv.jobs["F1"] = SimpleNamespace()
         self.assertFalse(drv.disk_guard("build start"))
         self.assertEqual([d.exists() for d in dirs], [True, False, False])
+
+    def test_the_injected_reading_decides_a_drive_run_not_the_machines_disk(self):
+        """A drive.py child reads the fixture's free disk (remote.FREE_GB_ENV), never the test machine's: a nearly
+        full test drive under the 40 GB floor turned ~60 tests red (drive exit 3, blocked on unproven deps)."""
+        repo = self.make_repo()
+        with mock.patch.dict(os.environ, {remote.FREE_GB_ENV: "10"}):
+            rc, out = self.drive_cli(repo)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("disk low: 10.0 GB free < min_free_gb 40", out)
+        rc, out = self.drive_cli(repo)  # the fixture's own reading, above the floor whatever this machine has free
+        self.assertEqual(rc, 0, out)
 
     def test_min_free_gb_zero_turns_it_off(self):
         repo = self.make_repo()

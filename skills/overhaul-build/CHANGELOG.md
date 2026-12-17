@@ -1,5 +1,13 @@
 # overhaul-build changelog
 
+## Tests read an injected free disk, never the machine's, 2026-12-16
+`remote.free_bytes`, the one free-disk reading, takes the reading from `OVERHAUL_FREE_GB` (`remote.FREE_GB_ENV`)
+when no reader is passed, so a test sets the free disk of every drive, watchdog or probe it starts. The toy fixture
+(`test_drive.Toy.make_repo`) sets 500 GB for the test's life. Why: with the test drive under the 40 GB floor, every
+toy drive run stopped at "disk low ... no new build starts" and exited 3 ("blocked on unproven deps"), about 60
+tests red on an unchanged main. Tests: test_drive (a drive run exits 3 at an injected 10 GB and 0 at the fixture's
+reading), test_wall_model (the injected reading; an explicit reader wins).
+
 ## The build's wall-clock model T(N), a per-tick row count, and one host probe, 2026-12-16
 `verdict.py` measures the wall-clock model T(N) of a build (parallel-build-hosts plan section 4): build and review
 minutes, re-run time t, review and proof-time failure shares q_b and q_p, the slowest row's reworks W_b, builds per

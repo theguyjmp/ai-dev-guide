@@ -336,8 +336,17 @@ class HostFacts:
         return max(0, min([by_disk, *self.caps_left.values()]))
 
 
-def free_bytes(path, usage=shutil.disk_usage) -> int | None:
-    """Free bytes on path's drive, None when it cannot be read: the one free-disk reading (drive, watchdog, probe)."""
+FREE_GB_ENV = "OVERHAUL_FREE_GB"  # a test's injected free-disk reading (GB); a drive or watchdog child inherits it
+
+
+def free_bytes(path, usage=None, environ: Mapping[str, str] = os.environ) -> int | None:
+    """Free bytes on path's drive, None when it cannot be read: the one free-disk reading (drive, watchdog, probe).
+    `usage` is the reader (shutil.disk_usage); with none given, FREE_GB_ENV in environ is the reading, so a test fixture
+    sets the free disk of every process it starts and no test depends on the machine's own free space."""
+    if usage is None:
+        if injected := environ.get(FREE_GB_ENV):
+            return int(float(injected) * 1e9)
+        usage = shutil.disk_usage
     try:
         return int(usage(str(path)).free)
     except OSError:
@@ -353,7 +362,7 @@ def desktops(platform: str, environ: Mapping[str, str]) -> int:
 
 
 def probe(host: str, work=".", drives=(), caps: Mapping[str, Callable[[], int]] | None = None, lane_gb=LANE_GB,
-          platform=sys.platform, environ: Mapping[str, str] = os.environ, usage=shutil.disk_usage) -> HostFacts:
+          platform=sys.platform, environ: Mapping[str, str] = os.environ, usage=None) -> HostFacts:
     """This machine's facts as `host`: free disk of the work drive and each of `drives`, desktops, and each cap's
     slots left (`caps`: {name: reader}, each reader its owner's, so no second reader of a cap's state is written
     here). Run on the host itself (its kit, or the host program); tests pass fakes for usage and environ."""
@@ -361,7 +370,7 @@ def probe(host: str, work=".", drives=(), caps: Mapping[str, Callable[[], int]] 
     work_drive = anchor(work)
     disks = {}
     for d in dict.fromkeys([work_drive, *(anchor(x) for x in drives)]):
-        if (b := free_bytes(d, usage)) is not None:
+        if (b := free_bytes(d, usage, environ)) is not None:
             disks[d] = b
     left = {name: max(0, int(read())) for name, read in (caps or {}).items()}
     return HostFacts(host, platform, work_drive, disks, desktops(platform, environ), left, float(lane_gb))
