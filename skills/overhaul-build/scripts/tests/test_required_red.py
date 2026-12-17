@@ -161,7 +161,7 @@ class RedOwnerLintTest(unittest.TestCase):
 
     def test_a_second_body_and_a_load_cycle_are_findings(self):
         with tempfile.TemporaryDirectory() as d:
-            eng, other = Path(d) / "overhaul-build/scripts", Path(d) / "fleet-train/scripts"
+            eng, other = Path(d) / skill_lint.SHARED / "scripts", Path(d) / "fleet-train/scripts"
             eng.mkdir(parents=True)
             other.mkdir(parents=True)
             (eng / "anchors.py").write_text("import index_api\n\n\ndef red_kind():\n    pass\n", encoding="utf-8")

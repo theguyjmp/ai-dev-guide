@@ -2111,12 +2111,14 @@ class Driver(mainred.MainRed):
 
     def row_stub_of(self, fid: str, wt: Path) -> anchors.StubOf | None:
         """anchors' StubOf over the stub items, in wt, of the deps fid builds on as stubs; None without any."""
+        # Tags: stub, red, lookup, row, worktree, dep, span, required-red
         owners = stack.stub_owners(self, fid)
         return anchors.stub_lookup(anchors.stub_index(wt, owners), list(owners)) if owners else None
 
     def stub_red(self, fid: str, wt: Path, cmd: str, p, red: dict[str, str] | None) -> bool:
         """A red run that failed only inside fid's stacked stub deps' stub items (ruling a): its {test: dep} goes
         into `red` (sync_problem's) and the run counts as passed. False for any other red, or with `red` None."""
+        # Tags: stub, red, gate, acceptance, review, route, uncharged, required-red
         if red is None or not (stub_of := self.row_stub_of(fid, wt)):
             return False
         got = anchors.stub_reds(anchors.reporter_for(cmd), p.stdout + p.stderr, p.returncode, stub_of)
@@ -2126,6 +2128,7 @@ class Driver(mainred.MainRed):
     def keep_required_red(self, fid: str, red: dict[str, str]) -> None:
         """The row record's `required_red` {test: dep}: the stub reds it goes to review with, uncharged (ruling a);
         dropped when it goes with none."""
+        # Tags: stub, red, record, state, row, review, uncharged, required-red
         rec = self.st["functions"].get(fid)
         if rec is None:
             return
