@@ -1485,6 +1485,14 @@ def acceptance_run(tests, log="last-gate.txt") -> TestRun:
     return TestRun(frozenset(), fails, capped)
 
 
+def verdict_run(tests) -> list:
+    """The verdict's run, kept in VERDICT_RUN at the train head; its fails."""
+    run = acceptance_run(tests)
+    VERDICT_RUN.clear()
+    VERDICT_RUN[git("rev-parse", "HEAD", cwd=TRAIN, check=False).stdout.strip()] = run
+    return sorted(run.fails)
+
+
 @dataclass(frozen=True)
 class HeldRun:
     subject: dict
@@ -1529,7 +1537,7 @@ def gate(new_rows, rows, quick=False):
         if q:
             return False, ["quality"], q
         t0 = now()
-        fails = acceptance_tests(gate_tests(new_rows, rows).verdict)
+        fails = verdict_run(gate_tests(new_rows, rows).verdict)
         event("gate_stage", stage="acceptance-quick", secs=round(now() - t0), fails=len(fails), failed=sorted(fails)[:20])
         log = (ST / "last-gate.txt").read_text(encoding="utf-8", errors="replace")[-20000:] if fails else ""
         return (not fails), fails, log
@@ -1563,7 +1571,7 @@ def gate(new_rows, rows, quick=False):
             return False, ["quality"], q
     tests = gate_tests(new_rows, rows).verdict
     t0 = now()
-    fails = acceptance_tests(tests)
+    fails = verdict_run(tests)
     event("gate_stage", stage="acceptance", secs=round(now() - t0), n=len(tests), fails=len(fails), failed=sorted(fails)[:20])
     # an empty log would send every unowned acceptance failure to bisect
     log = (ST / "last-gate.txt").read_text(encoding="utf-8", errors="replace")[-20000:] if fails else ""
