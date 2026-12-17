@@ -248,7 +248,8 @@ class MergedSpec(Fixture):
         row may have moved and deleted."""
         spec = h.TRAIN / h.SPEC
         spec.parent.mkdir(parents=True, exist_ok=True)
-        spec.write_text(f"| R1 | 1 | a | - | src/a.rs | {OTHER} | planned | src/a.rs |\n", encoding="utf-8")
+        spec.write_text("| id | phase | module | deps | entry | acceptance | status | files |\n" + "|---" * 8 + "|\n"
+                        f"| R1 | 1 | a | - | src/a.rs | {OTHER} | planned | src/a.rs |\n", encoding="utf-8")
         self.addCleanup(spec.unlink)
         seen = []
         with mock.patch.object(h, "gate", lambda ids, rows, quick=False: (seen.append(rows["R1"]["tests"]), (True, [], ""))[1]), \

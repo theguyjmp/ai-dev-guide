@@ -41,7 +41,7 @@ def rows(text):
     return [lines[r.line] for r in fntable.read(text).rows]
 def rid(line):
     return fntable.cells(line)[0]
-def status(line):
+def row_status(line):
     return fntable.cells(line)[6]
 def git(cwd, *a):
     return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
@@ -59,7 +59,7 @@ note("drive", code=code)
 table = rows((repo / "spec" / "FUNCTIONS.md").read_text(encoding="utf-8"))
 fns = {}
 for line in table:
-    st = status(line)
+    st = row_status(line)
     if st == "deferred":
         continue
     status = "needs-plan" if code == 3 and rid(line) in SC.get("needs", []) else (

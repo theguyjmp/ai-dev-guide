@@ -25,7 +25,7 @@ from __future__ import annotations
 import bisect
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from types import MappingProxyType
 from typing import Mapping
 
@@ -35,7 +35,7 @@ UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 DECORATION = "*_~"
 
 
-class ProblemKind(str, Enum):
+class ProblemKind(StrEnum):
     NO_TABLE = "NO_TABLE"
     DUP_COLUMN = "DUP_COLUMN"
     CELL_COUNT = "CELL_COUNT"

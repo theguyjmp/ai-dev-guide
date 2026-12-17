@@ -144,7 +144,7 @@ req = repo / ".overhaul" / "requests"
 def state(needs):
     fns = {}
     for line in rows((repo / "spec" / "FUNCTIONS.md").read_text(encoding="utf-8")):
-        if status(line) != "deferred":
+        if row_status(line) != "deferred":
             fns[rid(line)] = {"status": "needs-plan" if rid(line) in needs else "proven", "resets": 0,
                               "last_reason": "fake"}
     (repo / ".overhaul" / "state.json").write_text(json.dumps({"functions": fns}))
