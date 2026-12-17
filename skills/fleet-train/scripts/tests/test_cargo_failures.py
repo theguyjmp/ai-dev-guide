@@ -123,4 +123,32 @@ check("build: test names found beat a compile line (a red)",
       not cf.parse(fx("probe_fail") + '\nerror: could not compile `app` (bin "app")\n').build_failed)
 check("build: nothing failed is no build failure", not cf.parse("").build_failed)
 
+# ------------------------------------------------------------------ one parser, the superset (M6): selectors, refused targets, damaged files, source paths
+tgt = cf.parse("error: test failed, to rerun pass `--test acceptance_one`\n")
+check("selector: a one-package run's `--test name` is a target kept by its selector",
+      tgt.targets == ("--test acceptance_one",) and tgt.unnamed == ("--test acceptance_one",), tgt)
+keyed = cf.from_keys(["--test acceptance_one", "-p acme-doc --lib", "mod::a_test"])
+check("selector: from_keys reads every key starting `-` as a selector, the rest as test names",
+      keyed.tests == ("mod::a_test",) and keyed.targets == ("--test acceptance_one", "-p acme-doc --lib"), keyed)
+refused = cf.parse("error: no test target named `s01_one` in default-run packages\n")
+check("refused: cargo refusing an undeclared target is a build failure of that target",
+      refused.unbuilt == ("s01_one",) and refused.build_failed, refused)
+pdb = cf.parse("LINK : fatal error LNK1285: corrupt PDB file 'C:\\t\\debug\\deps\\a-1.pdb'\n"
+               'error: could not compile `app` (lib) due to 1 previous error\n')
+check("damaged: a corrupt PDB names its file and is a build failure", pdb.damaged == ("C:\\t\\debug\\deps\\a-1.pdb",)
+      and pdb.build_failed, pdb)
+check("damaged: an ordinary compile failure names no damaged file", not both.damaged and not link.damaged)
+meta = cf.damaged_files("error[E0786]: found invalid metadata files for crate `x`\n"
+                        "  = note: C:\\t\\debug\\deps\\libx-0123456789abcdef.rlib: invalid metadata\n"
+                        "error: aborting\n")
+check("damaged: an unreadable rlib (E0786) names the files its notes name", meta == (
+    "C:\\t\\debug\\deps\\libx-0123456789abcdef.rlib",), meta)
+built = ("error[E0308]: mismatched\n  --> crates/a/src/b.rs:3:4\nwarning: unused\n  --> src/w.rs:1:1\n"
+         "error: boom\n  --> .\\src\\m.rs:9:9\nerror: far\n  --> C:/reg/x.rs:1:1\n")
+check("error_files: each error's primary span once, repo-relative with forward slashes; never a warning's or absolute",
+      cf.error_files(built) == ("crates/a/src/b.rs", "src/m.rs") and not cf.error_files(""), cf.error_files(built))
+panic = 'found: {"crates/a/src/b.rs": 2, "src\\\\m.rs": 1} at crates/a/src/b.rs:7:3'
+check("named_files: source paths a panic message names, once, forward slashes; never a path:line location",
+      cf.named_files(panic) == ("crates/a/src/b.rs", "src/m.rs") and not cf.named_files(""), cf.named_files(panic))
+
 done()
