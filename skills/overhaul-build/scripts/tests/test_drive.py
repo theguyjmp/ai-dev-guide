@@ -1053,6 +1053,9 @@ class TestManagerCommands(Toy):
         self.assertEqual(rc, 1, out)
         self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "planned")
 
+        put(repo / "toy.py", "import sys\nprint('ok' if sys.argv[1:] == ['add'] else 'no')\n")  # F1's test passes (N41)
+        git(repo, "add", "toy.py")
+        git(repo, "commit", "-q", "-m", "toy: add")
         evidence = self.root / "review-F1.txt"
         put(evidence, "PASS\nblind review found it real\n")
         rc, out = self.drive_cli(repo, "--mark-proven", "F1", "--evidence", str(evidence))
@@ -1062,7 +1065,8 @@ class TestManagerCommands(Toy):
         self.assertEqual(st["proven_history"][-1][1], 1)
         row = next(ln for ln in git(repo, "show", "main:spec/FUNCTIONS.md").splitlines() if ln.startswith("| F1 "))
         self.assertIn(" proven ", row)  # the status cell is committed on main, as a land would (vc1 F05)
-        self.assertIn("mark F1: proven", git(repo, "log", "-1", "--format=%s", "main"))
+        self.assertEqual(git(repo, "log", "-1", "--format=%s", "main").strip(),
+                         "reprove: proven F1 (evidence review-F1.txt)")
 
         rc, out = self.drive_cli(repo)  # F2 is ready now, but its brief is still over budget
         self.assertEqual(rc, 3, out)
