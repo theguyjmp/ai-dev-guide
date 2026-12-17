@@ -157,11 +157,12 @@ class HolderCodeLandTest(unittest.TestCase):
 
 
 class DriveCodeTest(test_drive.Toy):
-    def test_drive_records_its_loaded_code_in_the_holders_record(self):
+    def test_drive_records_its_loaded_code_in_the_holders_record_each_cycle(self):
         repo = self.make_repo()
         Holder(self, repo)
         drv = drive.Driver(repo, drive.load_config(repo))
-        drv.record_code()
+        drv.load()
+        drv.cycle("start")  # every cycle re-takes and records it
         code = drivelock.holder_code(drivelock.holder(repo))
         self.assertEqual(code[SCRIPTS / "land.py"], codewatch.content_id(SCRIPTS / "land.py"))
         self.assertIn(SCRIPTS / "drive.py", code)
@@ -206,6 +207,7 @@ class SuperviseRestartTest(test_supervise.Toy, Tmp):
         self.assertIsNone(rc)
         self.assertIn("installed code changed (drive_mod.py)", why)
         self.assertLess(time.monotonic() - started, 60)
+        self.assertEqual(sup.drive_code_moved(), [])  # the old drive's code is gone: the new one is not stopped
 
     def test_a_restart_spends_no_round_and_is_no_failure(self):
         sup = self.sup(max_rounds=0)

@@ -787,7 +787,7 @@ class Driver(mainred.MainRed):
         self.probe_cmd = str(probe.get("cmd") or "")
         scripts = Path(str(har.get("scripts_dir") or HERE))
         self.scripts = scripts if scripts.is_absolute() else repo / scripts
-        self.code = codewatch.Watch([HERE])  # re-taken each round: a module imported at call time joins
+        self.code = codewatch.Watch([HERE])  # re-taken each cycle: a module imported at call time joins
         self.code_recorded: dict[Path, str] = {}
         self.code_stale = ""  # a land refused NOT_NOW: lands wait for the restart on the installed code
         self.ov = repo / ".overhaul"
@@ -1129,10 +1129,8 @@ class Driver(mainred.MainRed):
         self.record_proven()
         try:
             self.resume_step()
-            self.record_code()
             self.cycle("start")
             while True:
-                self.record_code()
                 changed = self.replan_step()
                 changed = self.harness_requests() or changed
                 changed = self.reap() or changed
@@ -2659,9 +2657,9 @@ class Driver(mainred.MainRed):
             self.fail(fid, f"land: {reason}")
 
     def record_code(self) -> None:
-        """The modules this drive loaded (codewatch.Watch, re-taken each round) into its drive lock's record: land.py
+        """The modules this drive loaded (codewatch.Watch, re-taken each cycle) into its drive lock's record: land.py
         and plan_land.py started under it refuse NOT_NOW when theirs differ, and supervise.py restarts drive when
-        their installed bytes move. Written only when it grew; a lost write is retried the next round."""
+        their installed bytes move. Written only when it grew; a lost write is retried the next cycle."""
         code = self.code.take()
         if code != self.code_recorded and drivelock.record_code(self.repo, code):
             self.code_recorded = code
@@ -3751,8 +3749,9 @@ class Driver(mainred.MainRed):
         self.last_dash, self.dash_due = time.monotonic(), False
 
     def cycle(self, why: str) -> None:
-        """A heartbeat: count it, log it, run verdict.py and dash.py."""
+        """A heartbeat: count it, record the code loaded so far, log it, run verdict.py and dash.py."""
         self.st["cycle"] += 1
+        self.record_code()
         self.disk_guard("cycle")
         self.save()
         self.log(None, "cycle", f"{self.st['cycle']} {why}: {self.summary()}")

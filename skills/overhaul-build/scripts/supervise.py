@@ -282,6 +282,7 @@ class Supervisor:
                         if moved := self.drive_code_moved():
                             drivelock.kill_pid(proc.pid, tree=False)  # its detached builders are re-adopted
                             proc.wait()
+                            drivelock.record_code(self.repo, {})  # until the new drive records its own
                             return None, f"installed code changed ({', '.join(p.name for p in moved)})"
                         self.live_step()
             except BaseException:
