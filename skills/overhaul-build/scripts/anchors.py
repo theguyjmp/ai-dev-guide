@@ -28,6 +28,7 @@ import ast
 import json
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -1037,10 +1038,40 @@ def libtest_read(output: str) -> dict[str, IdFact]:
     return facts
 
 
-def libtest_report(cmd: str) -> str:
+class Command(str):
+    """One test command: `argv`, run with shell=False so a test id is one element and never shell text, and, as the
+    str itself, the line a person or a caller's own shell reads: subprocess.list2cmdline of argv, the one display.
+    Tags: test-command, argv, command-line, shell-free, injection-safe, subprocess, runner, display, batch, test-id."""
+    argv: tuple[str, ...]
+
+    def __new__(cls, argv):
+        argv = tuple(str(a) for a in argv)
+        self = super().__new__(cls, subprocess.list2cmdline(argv))
+        self.argv = argv
+        return self
+
+
+def split_once(template: str) -> list[str]:
+    """A [commands] runner string as argv elements, split once before any test id is filled in: quotes group, a
+    backslash is literal (Windows paths). Tags: split, tokenize, argv, template, command-string, shlex, parse,
+    runner, quoting, windows-path."""
+    lex = shlex.shlex(template, posix=True)
+    lex.whitespace_split, lex.escape = True, ""
+    return list(lex)
+
+
+def as_command(cmd) -> Command:
+    """cmd as a Command: itself, or a plain command string split once (split_once). Tags: command, argv, convert,
+    coerce, string, split, runner, reporter, test-command, normalize."""
+    return cmd if isinstance(cmd, Command) else Command(split_once(cmd))
+
+
+def libtest_report(cmd) -> Command:
     """`--format pretty` after the command's `--` (one added when absent): names every test, overriding `-q`."""
-    head, sep, tail = cmd.partition(" -- ")
-    return f"{head} -- --format pretty {tail}".rstrip() if sep else f"{cmd} -- --format pretty"
+    argv = list(as_command(cmd).argv)
+    at = argv.index("--") + 1 if "--" in argv else len(argv)
+    return Command(argv[:at] + (["--format", "pretty"] if at < len(argv) or "--" in argv else ["--", "--format", "pretty"])
+                   + argv[at:])
 
 
 PYTEST_LINE = re.compile(r"^(PASSED|FAILED|ERROR|XFAIL|XPASS) (\S+)", re.M)
@@ -1093,15 +1124,35 @@ def selector_name(item: str) -> str:
     return split_item(item)[1] or item
 
 
+def node_report(cmd) -> Command:
+    """`--test-reporter=tap` after node's `--test` element: TAP names every test."""
+    argv, out = as_command(cmd).argv, []
+    for i, a in enumerate(argv):
+        out += [a, "--test-reporter=tap"] if a == "--test" and "--test" not in argv[:i] else [a]
+    return Command(out)
+
+
+SCRIPT_RUN = "<run>"  # the one name a script's report holds: the run itself (its test id is the whole file)
+
+
+def script_read(output: str) -> dict[str, IdFact]:
+    """A script-style test file (exit 1 on any failure, its own summary line): any printed line is the run's report,
+    OK by itself; a non-zero exit is a crash (crashed), so it FAILs; no line at all has no summary: NONE (fail
+    closed). Tags: script-test, exit-code, verdict, reporter, harness-tests, fail-closed, output, read, summary, run."""
+    return {SCRIPT_RUN: IdFact.OK} if output.strip() else {}
+
+
 LIBTEST = Reporter("libtest", re.compile(r"\bcargo\s+(?:\+\S+\s+)?test\b"), libtest_report, libtest_read,
                    re.compile(r"^test result: ", re.M), selector_name)
-PYTEST = Reporter("pytest", re.compile(r"(?:-m\s+pytest|\bpytest(?:\.exe)?)(?![\w.])"), lambda cmd: f"{cmd} -rA",
+PYTEST = Reporter("pytest", re.compile(r"(?:-m\s+pytest|\bpytest(?:\.exe)?)(?![\w.])"), lambda cmd: Command((*as_command(cmd).argv, "-rA")),
                   pytest_read, re.compile(r"\b\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed)\b.* in [\d.]+s", re.M),
                   lambda item: item)
-NODE_TEST = Reporter("node-test", re.compile(r"\bnode\b.*\s--test\b"),
-                     lambda cmd: re.sub(r"\s--test\b", " --test --test-reporter=tap", cmd, count=1), tap_read,
+NODE_TEST = Reporter("node-test", re.compile(r"\bnode\b.*\s--test\b"), node_report, tap_read,
                      re.compile(r"^\s*1\.\.\d+", re.M), selector_name)
 REPORTERS = (LIBTEST, PYTEST, NODE_TEST)
+SCRIPT = Reporter("script", re.compile(r"^\s*(?:py|python3?)(?:\.exe)?(?:\s+-3)?\s+(?!-)"), as_command,
+                  script_read, re.compile(r"\S"), lambda item: SCRIPT_RUN)  # [commands] test_runner = "script"
+RUNNERS = {"script": SCRIPT}  # test_runner values: a project's runner registered by setting (use_runner)
 TIMEOUT_CODES = (-1, 124)
 
 
@@ -1112,6 +1163,16 @@ def register_reporter(reporter: Reporter) -> None:
     if any(r.name == reporter.name for r in REPORTERS):
         raise ValueError(f"reporter {reporter.name!r} is already registered")
     REPORTERS = (*REPORTERS, reporter)
+
+
+def use_runner(name: str) -> None:
+    """Register the reporter overhaul.toml `[commands] test_runner` names (RUNNERS), once: a second call is a no-op;
+    an unknown name raises ValueError. Tags: test-runner, register, reporter, settings, overhaul-toml, script,
+    seam, idempotent, config, commands."""
+    if name not in RUNNERS:
+        raise ValueError(f"[commands] test_runner {name!r} is not one of: {', '.join(RUNNERS)}")
+    if RUNNERS[name] not in REPORTERS:
+        register_reporter(RUNNERS[name])
 
 
 def reporter_for(cmd: str) -> Reporter | None:

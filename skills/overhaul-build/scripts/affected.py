@@ -22,11 +22,13 @@ each row and node. A leaf: it imports archmap, anchors and fntable only, so land
 skills import it without the landing script's lock, gate and push code."""
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from types import MappingProxyType
 from typing import Callable, Iterable, Mapping, Sequence
 
@@ -55,6 +57,15 @@ class Pick(StrEnum):
     FULL = "full"
     CHANGED_TEST = "changed_test"  # nodes only: a changed test file
     PIN = "pin"  # nodes only: a test quoting a changed source path (pin_dirs)
+    STEM = "stem"  # nodes only, units = "stems": tests/test_<stem>.py beside a changed script
+
+
+class Units(StrEnum):
+    """[select] units: what a node is picked by. ROWS: FUNCTIONS rows through ARCHITECTURE (select); STEMS: a repo
+    of script-style tests and no FUNCTIONS (the harness and skill repos): the changed test files plus
+    tests/test_<stem>.py of each changed script in a [select] dirs folder (select_stems)."""
+    ROWS = "rows"
+    STEMS = "stems"
 
 
 TIERED = frozenset({Pick.CLOSURE, Pick.UNLISTED, Pick.FULL})  # the picks whose [tiers] tests wait for their module
@@ -75,11 +86,16 @@ class Settings:
     public_item: str = PUB_ITEM
     pin_dirs: tuple[str, ...] = ()
     pin_roots: tuple[str, ...] = ()
+    units: Units = Units.ROWS
+    stem_dirs: tuple[str, ...] = (".",)
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
-        """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds] and [affected]."""
-        paths, own = conf.get("paths", {}), conf.get("affected", {})
+        """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds], [affected] and [select]
+        (units, dirs: the script folders of units = "stems", "." the root)."""
+        paths, own, sel = conf.get("paths", {}), conf.get("affected", {}), conf.get("select", {})
+        if str(sel.get("units", Units.ROWS)) not in tuple(Units):
+            raise AffectedError(f"[select] units {sel.get('units')!r} is not one of: {', '.join(Units)}")
 
         def strs(key):
             return tuple(str(x) for x in own.get(key, ()) if str(x).strip())
@@ -88,7 +104,8 @@ class Settings:
                    architecture=paths.get("architecture", ARCHITECTURE_DEFAULT), tiers=tuple(tier_globs(conf)),
                    kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
-                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"))
+                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), units=Units(sel.get("units", Units.ROWS)),
+                   stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()))
 
 
 def tier_globs(conf: dict) -> list[str]:
@@ -214,6 +231,40 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes))
 
 
+def select_stems(changes: Sequence[Changed], exists: Callable[[str], bool], dirs: Sequence[str]) -> Affected:
+    """units = "stems", pure: in a folder matching a `dirs` glob ("." the root), each changed test file
+    <folder>/tests/test_*.py present at head (CHANGED_TEST), then <folder>/tests/test_<stem>.py of each changed
+    <folder>/<stem>.py when `exists` (STEM). No rows, no full trigger. Tags: stems, affected-tests, select, script,
+    test-file, changed-files, harness, selection, pick, units."""
+    def folder(path: str) -> str:
+        return posixpath.dirname(path) or "."
+
+    def in_dirs(d: str) -> bool:
+        return any(fnmatchcase(d, g) for g in dirs)
+    nodes: dict[str, Pick] = {}
+    for c in sorted(changes, key=lambda c: c.path):
+        up = posixpath.dirname(folder(c.path)) or "."
+        if c.present and posixpath.basename(folder(c.path)) == "tests" and in_dirs(up) \
+                and fnmatchcase(posixpath.basename(c.path), "test_*.py"):
+            nodes.setdefault(c.path, Pick.CHANGED_TEST)
+    for c in sorted(changes, key=lambda c: c.path):
+        if c.path.endswith(".py") and in_dirs(folder(c.path)):
+            test = posixpath.join("" if folder(c.path) == "." else folder(c.path), "tests",
+                                  f"test_{posixpath.basename(c.path)[:-3]}.py")
+            if exists(test):
+                nodes.setdefault(test, Pick.STEM)
+    return Affected(False, f"stems: {len(nodes)} test files", frozenset(), MappingProxyType({}),
+                    MappingProxyType(nodes))
+
+
+def worktree_changed(repo, base: str) -> list[Changed]:
+    """base to the working tree's changed paths (staged, unstaged and untracked), a rename as its two sides; present
+    when the file is on disk."""
+    out = anchors.git_checked(repo, "diff", "--name-only", "--no-renames", base).splitlines()
+    out += anchors.git_checked(repo, "ls-files", "--others", "--exclude-standard").splitlines()
+    return [Changed(p, os.path.isfile(os.path.join(repo, p))) for p in dict.fromkeys(out) if p]
+
+
 def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:
     """base..head's changed paths, a rename as its two sides."""
     out = anchors.git_checked(repo, "diff", "--name-only", "--no-renames", base, head).splitlines()
@@ -224,7 +275,16 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
              held: Iterable[str] = ()) -> Affected:
     """What base..head in the repo `tree` can break, read at head (rows, ARCHITECTURE, test files) with base's
     FUNCTIONS for `newly`. `rows`: the subject's own rows (a landing's members); `held`: the held rows the caller
-    found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError."""
+    found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError.
+    units = "stems" selects by select_stems; there `head` None is the working tree (the `land.py test` tool's)."""
+    if settings.units is Units.STEMS:
+        if head is None:
+            return select_stems(worktree_changed(tree, base), lambda p: os.path.isfile(os.path.join(tree, p)),
+                                settings.stem_dirs)
+        at = anchors.Tree(tree, head)
+        return select_stems(changed(tree, base, head, at), lambda p: p in at.files, settings.stem_dirs)
+    if head is None:
+        raise AffectedError("units = \"rows\" selects base..head of commits: pass a head rev")
     at, was = anchors.Tree(tree, head), anchors.Tree(tree, base)
     changes = changed(tree, base, head, at)
     paths = [c.path for c in changes]

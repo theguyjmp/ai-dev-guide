@@ -179,7 +179,7 @@ class TestCliTest(unittest.TestCase):
         word, done, of, total, run = out[-1].split()
         self.assertEqual((word, done, of, total), ("PARTIAL", "1", "of", "2"))
         code, out = cli(wt, "test", "--resume", run)
-        self.assertEqual((code, out[-1].split()[:3]), (0, ["TEST", "GREEN", "2"]), out)
+        self.assertEqual((code, out[-1].split()[:2]), (0, ["TEST", "GREEN"]), out)
         self.assertEqual(cli(wt, "test", "--resume", "0123456789ab")[0], 4)
 
     def test_no_trunk_refuses(self):

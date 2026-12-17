@@ -681,12 +681,13 @@ def passes(cmd, code):
     return code == 0 or (code == 5 and "pytest" in cmd)
 
 
-def fill(template, **values):
+def fill(template, quote=True, **values):
     """A command template with this skill's folders filled in: `{scripts}` is this scripts folder and `<skill>`
-    the skill folder, wherever the skill is installed; every other {key} comes from values. The one expansion."""
+    the skill folder, wherever the skill is installed; every other {key} comes from values. The one expansion.
+    `quote=False` fills one argv element (command): a path with a space stays bare."""
     def path_text(path):
         path = path.replace("\\", "/")
-        return f'"{path}"' if " " in path else path
+        return f'"{path}"' if quote and " " in path else path
     out = template.replace("{scripts}", path_text(SCRIPTS_DIR)).replace("<skill>", path_text(SKILL_DIR))
     for key, val in values.items():
         out = out.replace("{%s}" % key, val)
@@ -703,8 +704,18 @@ def kill_tree(proc):
         pass
 
 
+RUN_HEAD = "$ "  # run's first output line names the command; run_body drops it before a reporter reads the run
+
+
+def run_body(text):
+    """A run's output without run's own `$ <command>` line: what the command printed (a script that printed nothing
+    has no verdict, anchors.SCRIPT)."""
+    return text.split("\n", 1)[1] if text.startswith(RUN_HEAD) and "\n" in text else \
+        "" if text.startswith(RUN_HEAD) else text
+
+
 def run(cmd, cwd, out_path, timeout, level=priority.NORMAL, label=""):
-    """Run one shell command in cwd at priority `level` (Windows); output goes to out_path. Returns (exit code,
+    """Run one command in cwd (an anchors.Command as argv with shell=False, a [commands] string through the shell) at priority `level` (Windows); output goes to out_path. Returns (exit code,
     last output line). Inside the land's time budget (BUDGET) a command still running at its end is killed and
     LandTimeout raised. `label` (a test id) records the run's seconds for the land_timeout event."""
     end = BUDGET["end"]
@@ -713,10 +724,14 @@ def run(cmd, cwd, out_path, timeout, level=priority.NORMAL, label=""):
         raise LandTimeout(timeout_reason())
     wait = timeout if left is None else min(timeout, left)
     t0 = time.monotonic()
+    shell = not isinstance(cmd, anchors.Command)  # a test command is argv (AT2); a [commands] gate string is the pin's
+    if not shell and not cmd.argv:
+        raise LandFail("empty test command: set [commands] acceptance")
+    args = cmd if shell else [shutil.which(cmd.argv[0]) or cmd.argv[0], *cmd.argv[1:]]  # a .cmd shim needs its path
     with open(out_path, "wb") as out:
-        out.write(f"$ {cmd}\n".encode())
+        out.write(f"{RUN_HEAD}{cmd}\n".encode())
         out.flush()
-        proc = subprocess.Popen(cmd, cwd=cwd, shell=True, stdout=out, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(args, cwd=cwd, shell=shell, stdout=out, stderr=subprocess.STDOUT,
                                 **priority.popen_kwargs(level))
         try:
             code = proc.wait(timeout=wait)
@@ -768,6 +783,11 @@ def load_commands(conf):
     runner = str(anchors.conf_value(conf, HEAVY_RUNNER) or "").strip()
     if globs and runner:
         commands[HEAVY_KEY] = {"globs": globs, "runner": runner}
+    if "test_runner" in commands:  # a project's runner, registered by setting (anchors.use_runner)
+        try:
+            anchors.use_runner(str(commands["test_runner"]))
+        except ValueError as e:
+            raise LandFail(str(e)) from None
     return commands
 
 
@@ -865,17 +885,34 @@ def footprint_rows(arch, rows, mods, fid=""):
             and (row.get("module", "") in affected or row.get("module", "") not in listed)}
 
 
+PLACEHOLDERS = ("{test}", "{file}", "{node}", "{stem}")
+
+
+def command(template, nodes) -> anchors.Command:
+    """The one command for nodes of one test target: the runner string split once (anchors.split_once), then each
+    element filled; a `{node}` or `{test}` element becomes one element per id (`-k {test}`: one `a or b` element), so
+    an id is never shell text. {file} and {stem} come from the first node; a template with no placeholder gets the
+    ids appended. Tags: test-command, argv, batch, fill, template, placeholder, test-id, shell-free, runner, build."""
+    file, nodes = anchors.test_file(nodes[0]), list(nodes)
+    names = [anchors.split_item(n)[1] or n for n in nodes]
+    parts = anchors.split_once(template)
+    if not any(p in template for p in PLACEHOLDERS):
+        return anchors.Command([fill(x, quote=False) for x in parts] + nodes)
+    values = {"file": file, "stem": PurePosixPath(file).stem, "node": " ".join(nodes), "test": " ".join(names)}
+    out = []
+    for i, part in enumerate(parts):
+        if part == "{node}":
+            out += nodes
+        elif part == "{test}":
+            out += [" or ".join(names)] if i and parts[i - 1] == "-k" else names
+        else:
+            out.append(fill(part, quote=False, **values))
+    return anchors.Command(out)
+
+
 def acceptance_cmds(template, nodes):
     """[(node, command)], one per test id; template is a string or an acceptance_template dict."""
-    cmds = []
-    for node in nodes:
-        file, name = anchors.split_item(node)
-        tmpl = tmpl_for(template, node)
-        if not any(p in tmpl for p in ("{test}", "{file}", "{node}", "{stem}")):
-            cmds.append((node, f"{fill(tmpl)} {node}"))
-        else:
-            cmds.append((node, fill(tmpl, test=name or file, file=file, node=node, stem=PurePosixPath(file).stem)))
-    return cmds
+    return [(node, command(tmpl_for(template, node), [node])) for node in nodes]
 
 
 # ---- batched runs: one command per test target, failures mapped back to test ids -------------------------------------
@@ -899,14 +936,7 @@ def batchable(template):
 
 def _joined(template, nodes):
     """The one command for nodes of one target: {file} and {stem} from the first, the test names joined."""
-    file = anchors.test_file(nodes[0])
-    key = fill(template, file=file, stem=PurePosixPath(file).stem)
-    names = [anchors.split_item(n)[1] or n for n in nodes]
-    if "{node}" in key:
-        key = key.replace("{node}", " ".join(nodes))
-    if "-k {test}" in key:
-        key = key.replace("-k {test}", '-k "' + " or ".join(names) + '"')
-    return key.replace("{test}", " ".join(names))
+    return command(template, nodes)
 
 
 def batch_cmds(template, nodes):
@@ -982,7 +1012,7 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
         if runner:
             return runner(cmd)
         code, tail = run(cmd, wt, out_path, timeout, ACCEPTANCE_PRIORITY, label=label)
-        return code, tail, read_out(out_path)
+        return code, tail, run_body(read_out(out_path))
 
     def one(group, cmd):
         """({id: IdResult}, whether the run crashed) for one command over group."""
@@ -1000,7 +1030,7 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
             for i in heavy:
                 rep = anchors.reporter_for(acceptance_cmds(template, [i])[0][1])
                 cmd, code, tail = heavy_run(template, i, wt, heavy_out, timeout, rep)
-                output = read_out(heavy_out)
+                output = run_body(read_out(heavy_out))
                 if why := missing_target(cmd, output):
                     raise MissingTarget(why)
                 res.update(anchors.id_results(rep, output, code, [i], anchors.IdRun(code, tail, True)))
@@ -1709,7 +1739,274 @@ def proc_mem_gb(repo):
         return 12.0
 
 
+# ---- the test tool (AT2): `land.py test` and `land.py gate <name>`, a builder's runner of test ids and of one gate ----
+
+TEST_BUDGET_SECS = 540  # [test] budget_secs default: a `test` call past it stops at a unit boundary with PARTIAL
+RUN_ID = re.compile(r"[0-9a-f]{12}")  # a RunId (function-tags.md 8h): the run record `--resume` continues
+
+
+class TestVerdict(StrEnum):
+    """`land.py test`'s last line word, and its exit code (TEST_EXIT)."""
+    GREEN = "GREEN"
+    RED = "RED"
+    NO_VERDICT = "NO-VERDICT"
+    PARTIAL = "PARTIAL"
+
+
+TEST_EXIT = {TestVerdict.GREEN: 0, TestVerdict.RED: 1, TestVerdict.NO_VERDICT: 4, TestVerdict.PARTIAL: 5}
+
+
+class TestWhy(StrEnum):
+    """Why a `test` or `gate` call has no verdict: the typed reason its NO-VERDICT line starts with."""
+    NO_TRUNK = "NO TRUNK"
+    NO_BASE = "no_base"
+    NO_RUNNER = "no_runner"
+    NO_UNITS = "no_units"
+    NO_REPORT = "no_report"
+    UNKNOWN_RUN = "unknown_run"
+    NOT_A_GATE = "not_a_gate"
+    RUN_ERROR = "run_error"
+
+
+class TestRefusal(LandFail):
+    """A `test` or `gate` call that cannot run: `why` typed, the message its NO-VERDICT line prints."""
+    def __init__(self, why: TestWhy, detail: str):
+        self.why = why
+        super().__init__(detail if why is TestWhy.NO_TRUNK else f"{why.value}: {detail}")
+
+
+@dataclass(frozen=True)
+class TestRun:
+    """One `test` call's state, the run record `--resume` continues: the units in run order, each finished unit's
+    outcome and no-verdict reason, and the seconds spent so far."""
+    run_id: str
+    units: tuple[str, ...]
+    done: dict
+    secs: float
+
+    def to_json(self) -> dict:
+        return {"run_id": self.run_id, "units": list(self.units), "done": self.done, "secs": round(self.secs, 1)}
+
+
+@dataclass(frozen=True)
+class GateRun:
+    """One `gate` call: the gate's name, exit code, last output line and seconds."""
+    name: str
+    code: int
+    tail: str
+    secs: float
+
+
+# what a `test` or `gate` call reports as NO-VERDICT RUN_ERROR rather than a traceback: its own refusals, run_ids's
+# plan errors, a git or selection failure, an overhaul.toml that is missing or does not parse
+TEST_ERRORS = (LandFail, affected.AffectedError, anchors.AnchorsGitError, anchors.JudgeConfigError, OSError)
+
+
+def trace_check(step: str, outcome: str, **inputs) -> None:
+    """The `check` trace event of a `test` or `gate` call (agent-tools.md section 2: step test or gate, the outcome,
+    the inputs). Seam: T1's tracelog is not on this base, so this one call site emits nothing until the stacker
+    points it at tracelog's emit; no other writer. Tags: trace, check, event, test-run, gate, outcome, tracelog,
+    seam, telemetry, audit."""
+    return None
+
+
+def repo_conf(repo, pin=None) -> dict:
+    """overhaul.toml of the checkout `repo`, or of commit `pin` (a policy's pin: never the checkout's copy).
+    Tags: overhaul-toml, config, pin, commit, read, settings, commands, checkout, toml, policy."""
+    if pin:
+        return anchors.parse_toml(anchors.git_checked(repo, "show", f"{pin}:overhaul.toml"), f"overhaul.toml at {pin}")
+    path = os.path.join(repo, "overhaul.toml")
+    with open(path, encoding="utf-8") as f:
+        return anchors.parse_toml(f.read(), path)
+
+
+def test_base(repo, conf) -> str:
+    """The base a `test` call selects from with no policy: the merge-base of HEAD and origin/<[tools] trunk>.
+    Tags: base, merge-base, trunk, origin, git, selection, tools, overhaul-toml, branch, diff-base."""
+    trunk = str(conf.get("tools", {}).get("trunk", "")).strip()
+    if not trunk:
+        raise TestRefusal(TestWhy.NO_TRUNK, "NO TRUNK set [tools] trunk in overhaul.toml")
+    try:
+        return anchors.git_checked(repo, "merge-base", "HEAD", f"origin/{trunk}").strip()
+    except anchors.AnchorsGitError as e:
+        raise TestRefusal(TestWhy.NO_BASE, f"no merge-base of HEAD and origin/{trunk} (fetch it): {e}") from None
+
+
+def test_units(repo, conf) -> list[str]:
+    """The test units a change since test_base can break, through affected.py, the one selector: stems repos from the
+    working tree, rows repos from HEAD. Tags: affected, select, units, test-ids, change, base, stems, rows, plan,
+    tests-to-run."""
+    settings = affected.Settings.from_conf(conf)
+    head = None if settings.units is affected.Units.STEMS else "HEAD"
+    return list(affected.affected(repo, test_base(repo, conf), head, (), settings).nodes)
+
+
+def runs_dir(repo) -> str:
+    """Where `test` keeps its run records and output: under the repo's git dir, so no commit ever holds them."""
+    path = anchors.git_checked(repo, "rev-parse", "--git-path", "overhaul-test").strip()
+    path = path if os.path.isabs(path) else os.path.join(repo, path)
+    os.makedirs(os.path.join(path, "runs"), exist_ok=True)
+    return path
+
+
+def load_run(repo, run_id) -> TestRun:
+    """The run record of `run_id`; an unknown or malformed id is refused (UNKNOWN_RUN). Tags: resume, run-id,
+    record, load, partial, continue, state, json, test-run, budget."""
+    path = os.path.join(runs_dir(repo), "runs", f"{run_id}.json")
+    if not RUN_ID.fullmatch(run_id or "") or not os.path.isfile(path):
+        raise TestRefusal(TestWhy.UNKNOWN_RUN, f"no test run {run_id!r} to resume")
+    with open(path, encoding="utf-8") as f:
+        rec = json.load(f)
+    return TestRun(rec["run_id"], tuple(rec["units"]), dict(rec["done"]), float(rec["secs"]))
+
+
+def save_run(repo, run: TestRun) -> None:
+    with open(os.path.join(runs_dir(repo), "runs", f"{run.run_id}.json"), "w", encoding="utf-8") as f:
+        json.dump(run.to_json(), f)
+
+
+def run_tests(repo, template, run: TestRun, budget: float, timeout: float) -> TestRun:
+    """Run `run`'s units not yet done through run_ids, one batch (batch_cmds) at a time, until all are done or
+    `budget` seconds of this call have passed: a call always finishes at least one batch, so a resume makes progress.
+    Tags: run-tests, budget, partial, batch, run-ids, resume, time-bound, test-units, runner, slice."""
+    t0, done = time.monotonic(), dict(run.done)
+    out_path = os.path.join(runs_dir(repo), "test.out")
+    for nodes, _ in batch_cmds(template, [u for u in run.units if u not in done]):
+        if len(done) > len(run.done) and time.monotonic() - t0 >= budget:
+            break
+        for node, res in run_ids(template, nodes, repo, out_path, timeout).items():
+            done[node] = [res.outcome.value, res.why.value if res.why else ""]
+    return replace(run, done=done, secs=run.secs + time.monotonic() - t0)
+
+
+def test_verdict(run: TestRun) -> tuple[TestVerdict, str]:
+    """(verdict, last line) of a run: PARTIAL while units remain, RED naming every failed unit, NO-VERDICT naming
+    every unit with no verdict, else GREEN. Tags: verdict, last-line, green, red, no-verdict, partial, exit-code,
+    report, test-result, summary."""
+    if len(run.done) < len(run.units):
+        return TestVerdict.PARTIAL, f"PARTIAL {len(run.done)} of {len(run.units)} {run.run_id}"
+    red = [u for u in run.units if run.done[u][0] == anchors.IdOutcome.FAIL.value]
+    none = [u for u in run.units if run.done[u][0] == anchors.IdOutcome.NONE.value]
+    if red:
+        return TestVerdict.RED, f"TEST RED {len(red)} failed: {' '.join(red)}"
+    if none:
+        whys = sorted({run.done[u][1] or TestWhy.NO_REPORT.value for u in none})
+        return TestVerdict.NO_VERDICT, f"TEST NO-VERDICT {TestWhy.NO_REPORT.value} ({', '.join(whys)}): {' '.join(none)}"
+    return TestVerdict.GREEN, f"TEST GREEN {run.secs:.0f} secs"
+
+
+def test_argv(plan=False, resume="", files=()) -> list[str]:
+    """The `test` verb's argv (function-tags.md 8h: a list, no shell, every path after `--`), from this installed
+    land.py; no `--base`: the base is the policy's merge-base, or the cwd's. Tags: verb, argv, test, builder, mcp,
+    fence, command-line, resume, files, install."""
+    if resume and not RUN_ID.fullmatch(resume):
+        raise ValueError(f"{resume!r} is not a RunId")
+    return [sys.executable, os.path.join(SCRIPTS_DIR, "land.py"), "test", "--json", *(["--plan"] if plan else []),
+            *(["--resume", resume] if resume else []), *(["--", *files] if files else [])]
+
+
+def test_main(argv) -> int:
+    """`land.py test [--repo R] [--json] [--plan] [--resume RUNID] [-- <test file>...]`: run the units a change
+    since the base can break (affected.py), or the named test files, through run_ids. Last line `TEST GREEN n secs`,
+    `TEST RED n failed: <ids>`, `TEST NO-VERDICT <reason>` or `PARTIAL <done> of <all> <RunId>` (exit 0, 1, 4, 5);
+    `--plan` prints each batch's exact command and `TEST PLAN n units`. Tags: test, cli, runner, affected, verdict,
+    partial, resume, plan, builder-tool, land."""
+    ap = argparse.ArgumentParser(prog="land.py test", description=test_main.__doc__.splitlines()[0])
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--resume", default="")
+    ap.add_argument("files", nargs="*")
+    a = ap.parse_args(argv)
+    repo = os.path.abspath(a.repo)
+    try:
+        conf = repo_conf(repo)
+        template = acceptance_template(load_commands(conf))
+        if not template:
+            raise TestRefusal(TestWhy.NO_RUNNER, "[commands] acceptance is not set")
+        if a.resume:
+            run = load_run(repo, a.resume)
+        else:
+            units = tuple(dict.fromkeys(f.replace("\\", "/") for f in a.files)) or tuple(test_units(repo, conf))
+            if not units:
+                raise TestRefusal(TestWhy.NO_UNITS, "no test unit is affected by the change")
+            run = TestRun(os.urandom(6).hex(), units, {}, 0.0)
+        if a.plan:
+            for nodes, cmd in batch_cmds(template, [u for u in run.units if u not in run.done]):
+                print(f"{', '.join(nodes)}: {cmd}")
+            print(f"TEST PLAN {len(run.units)} units")
+            return 0
+        budget = float(conf.get("test", {}).get("budget_secs", TEST_BUDGET_SECS))
+        run = run_tests(repo, template, run, budget, max(budget, 1.0))
+        save_run(repo, run)
+        verdict, line = test_verdict(run)
+    except TEST_ERRORS as e:
+        why = e.why if isinstance(e, TestRefusal) else TestWhy.RUN_ERROR
+        run, verdict, line = None, TestVerdict.NO_VERDICT, f"TEST NO-VERDICT {e}"
+        trace_check("test", verdict.value, reason=why.value, units=0)
+    else:
+        trace_check("test", verdict.value, reason=line, units=len(run.units))
+    if a.json:
+        print(json.dumps({"verdict": verdict.value, "line": line, **(run.to_json() if run else {})}))
+    print(line)
+    return TEST_EXIT[verdict]
+
+
+def gate_names(commands) -> list[str]:
+    """The gates `gate` runs by name: the set whole-tree commands but `test` (that is `land.py test`), then
+    [commands.extra]. Tags: gate, names, commands, lint, check, whole-tree, extra, choice, verb, overhaul-toml."""
+    return [n for n, _ in gate_cmds(commands, tuple(n for n in WHOLE_TREE if n != "test"))]
+
+
+def gate(repo, name, pin=None, out_path=None, timeout=COMMAND_TIMEOUT_S) -> GateRun:
+    """Run one [commands] gate by name, the string of `pin`'s overhaul.toml (a policy's pin) or the checkout's with
+    none, through the shell as land does; `test` and unknown names are refused. Tags: gate, check, lint, run,
+    commands, pin, whole-tree, verb, refuse, builder-tool."""
+    commands = load_commands(repo_conf(repo, pin))
+    if name not in gate_names(commands):
+        raise TestRefusal(TestWhy.NOT_A_GATE, f"{name!r} is not a gate here (one of: "
+                          f"{', '.join(gate_names(commands)) or 'none'}; tests run through `land.py test`)")
+    cmd = fill(dict(gate_cmds(commands))[name])
+    out_path = out_path or os.path.join(runs_dir(repo), f"gate-{name}.out")
+    t0 = time.monotonic()
+    code, tail = run(cmd, repo, out_path, timeout)
+    return GateRun(name, 0 if passes(cmd, code) else code, tail, time.monotonic() - t0)
+
+
+def gate_argv(name) -> list[str]:
+    """The `check` verb's argv: `land.py gate <name> --json` from this installed land.py; `test` is never a gate.
+    Tags: verb, argv, check, gate, builder, mcp, fence, command-line, lint, install."""
+    if name == "test" or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
+        raise ValueError(f"{name!r} is not a gate (tests run through the test verb)")
+    return [sys.executable, os.path.join(SCRIPTS_DIR, "land.py"), "gate", name, "--json"]
+
+
+def gate_main(argv) -> int:
+    """`land.py gate <name> [--repo R] [--json]`: last line `GATE <name> PASS n secs`, `GATE <name> RED exit c:
+    <tail>` or `GATE NO-VERDICT <reason>` (exit 0, 1, 4). Tags: gate, cli, check, lint, run, verdict, commands,
+    builder-tool, land, exit-code."""
+    ap = argparse.ArgumentParser(prog="land.py gate", description=gate_main.__doc__.splitlines()[0])
+    ap.add_argument("name")
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        g = gate(os.path.abspath(a.repo), a.name)
+        verdict = TestVerdict.GREEN if g.code == 0 else TestVerdict.RED
+        line = f"GATE {a.name} PASS {g.secs:.0f} secs" if g.code == 0 else f"GATE {a.name} RED exit {g.code}: {g.tail}"
+    except TEST_ERRORS as e:
+        g, verdict, line = None, TestVerdict.NO_VERDICT, f"GATE NO-VERDICT {e}"
+    trace_check("gate", verdict.value, gate=a.name)
+    if a.json:
+        print(json.dumps({"verdict": verdict.value, "line": line, "gate": a.name}))
+    print(line)
+    return TEST_EXIT[verdict]
+
+
 def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] in (["test"], ["gate"]):  # the test tool (AT2): no lock, no landing
+        return (test_main if args[0] == "test" else gate_main)(args[1:])
     if "--hand-proven" in (sys.argv[1:] if argv is None else argv):  # the guard's call: no lock, no landing
         return hand_proven_main(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
