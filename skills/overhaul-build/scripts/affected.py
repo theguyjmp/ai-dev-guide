@@ -1,0 +1,247 @@
+"""The one affected-test selector (parallel-build-core section 4, M5a): the rows and test ids a change base..head can
+break. land.py, plan_land.py, drive.py, fleet-train and a project harness select through `affected` (M5b-M5g move
+them onto it and delete their own selection code); none keeps a rule of its own.
+
+Each rule is decided once, in `select`:
+- touched modules: the modules whose declared ARCHITECTURE Paths hold a changed path (a rename counts both sides),
+  plus each own row's module;
+- their `Depends on:` closure and every row of a module ARCHITECTURE does not list: proven rows only;
+- `newly`: rows proven at head and not at base; `direct`: proven rows whose acceptance file changed;
+- [tiers]: a tier test of a row picked by closure, an unlisted module or the full trigger runs only when the row's
+  module is touched or holds an own or newly proven row;
+- held rows: exactly the ones the caller passes (J1's INPUTS and NO_VERDICT rows; with PB18 stack.ready_held's DEPS
+  rows), whole; readiness is the caller's, and no held row enters by closure;
+- the full trigger: a changed path outside every module's Paths other than spec/*.md and the FUNCTIONS file
+  (.overhaul/ and tests/ included); then every proven row is picked;
+- a changed test file present at head is a node of its own (its whole file).
+A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs.
+
+Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
+file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
+each row and node. A leaf: it imports archmap, anchors and fntable only, so land, plan_land, drive and the other
+skills import it without the landing script's lock, gate and push code."""
+from __future__ import annotations
+
+import posixpath
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Callable, Iterable, Mapping, Sequence
+
+import anchors  # beside this script: the test lister, kinds and the one rev reader
+import archmap  # beside this script: the one ARCHITECTURE reader
+import fntable  # beside this script: the one FUNCTIONS reader
+
+PROVEN = "proven"
+ARCHITECTURE_DEFAULT = "spec/ARCHITECTURE.md"
+# A Rust public item a -U0 diff line adds or removes: full_on_public_api's default grammar.
+PUB_ITEM = r"^[+-]\s*pub\s+(?:(?:async|unsafe|const|extern)\s+)*(?:fn|struct|enum|trait|type|const|static|mod|use|union|macro)\b"
+
+
+class AffectedError(ValueError):
+    """A selection asked for a row the FUNCTIONS table at head does not hold (fail closed: never a smaller set)."""
+
+
+class Pick(StrEnum):
+    """Why a row or node is selected; the first rule in this order wins."""
+    OWN = "own"
+    HELD = "held"
+    NEWLY = "newly"
+    DIRECT = "direct"
+    CLOSURE = "closure"
+    UNLISTED = "unlisted"
+    FULL = "full"
+    CHANGED_TEST = "changed_test"  # nodes only: a changed test file
+    PIN = "pin"  # nodes only: a test quoting a changed source path (pin_dirs)
+
+
+TIERED = frozenset({Pick.CLOSURE, Pick.UNLISTED, Pick.FULL})  # the picks whose [tiers] tests wait for their module
+
+
+@dataclass(frozen=True)
+class Settings:
+    """What a project changes about selection. tiers: [tiers] globs. full_on_files: paths whose change selects every
+    row. full_on_public_api: dirs where a public item (`public_item`, a -U0 diff line) added or removed selects every
+    row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
+    or a quoted dir holding one below those roots."""
+    functions: str = anchors.FUNCTIONS_DEFAULT
+    architecture: str = ARCHITECTURE_DEFAULT
+    tiers: tuple[str, ...] = ()
+    kinds: Mapping[str, anchors.Kind] = field(default_factory=lambda: anchors.BUILTIN)
+    full_on_files: tuple[str, ...] = ()
+    full_on_public_api: tuple[str, ...] = ()
+    public_item: str = PUB_ITEM
+    pin_dirs: tuple[str, ...] = ()
+    pin_roots: tuple[str, ...] = ()
+
+
+def tier_globs(conf: dict) -> list[str]:
+    """Every glob of every [tiers] list (scale, gpu, ...): test files whose proven tests rerun only by footprint."""
+    tiers = conf.get("tiers")
+    if not isinstance(tiers, dict):
+        return []
+    return [str(g) for v in tiers.values() for g in (v if isinstance(v, list) else [v]) if str(g).strip()]
+
+
+def settings(conf: dict) -> Settings:
+    """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds] and [affected]."""
+    paths, own = conf.get("paths", {}), conf.get("affected", {})
+
+    def strs(key):
+        return tuple(str(x) for x in own.get(key, ()) if str(x).strip())
+
+    return Settings(functions=paths.get("functions", anchors.FUNCTIONS_DEFAULT),
+                    architecture=paths.get("architecture", ARCHITECTURE_DEFAULT), tiers=tuple(tier_globs(conf)),
+                    kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
+                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
+                    pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"))
+
+
+@dataclass(frozen=True)
+class Row:
+    """The selector's projection of a FUNCTIONS row."""
+    id: str
+    status: str
+    module: str
+    acceptance: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Changed:
+    """One changed path of base..head; `present` when head holds it (a deleted file is no node)."""
+    path: str
+    present: bool
+
+
+@dataclass(frozen=True)
+class Affected:
+    """The selection: `full` with its `reason`; the modules the change can break (every module when full); the rows
+    and nodes in plan order, each with the rule that picked it."""
+    full: bool
+    reason: str
+    modules: frozenset[str]
+    rows: Mapping[str, Pick]
+    nodes: Mapping[str, Pick]
+
+
+def rows_of(text: str | None) -> dict[str, Row]:
+    """{id: Row} in plan order from FUNCTIONS text (none for no file); a table problem raises FnTableError."""
+    if text is None:
+        return {}
+    return {fid: Row(fid, r.status, fntable.bare(r.cell("module")),
+                     tuple(x for x in anchors.acceptance_items(r.cell("acceptance")) if x != "-"))
+            for fid, r in fntable.read(text).by_id().items()}
+
+
+def public_api_change(diff: str, item: str = PUB_ITEM) -> list[str]:
+    """The public item signatures a -U0 diff adds or removes (a body edit on a signature line keeps its signature)."""
+    pat, sides = re.compile(item), {"+": Counter(), "-": Counter()}
+    for line in diff.splitlines():
+        if pat.match(line) and not line.startswith(("+++", "---")):
+            sides[line[0]][line[1:].split("{")[0].strip().rstrip(";").strip()] += 1
+    return sorted(((sides["+"] - sides["-"]) + (sides["-"] - sides["+"])).keys())
+
+
+def pin_words(paths: Iterable[str], roots: Sequence[str]) -> list[str]:
+    """What a pinned test quotes: each changed path under `roots` bare, and each dir holding one below the roots
+    with a closing quote (`dir"` or `dir/"`)."""
+    stop = {r.rstrip("/") for r in roots}
+    src = [p for p in paths if not roots or archmap.under(p, roots)]
+    dirs = {d for p in src for d in _parents(p) if d not in stop and not any(r.startswith(d + "/") for r in stop)}
+    return list(dict.fromkeys([*src, *(f'{d}"' for d in sorted(dirs)), *(f'{d}/"' for d in sorted(dirs))]))
+
+
+def _parents(path: str):
+    d = posixpath.dirname(path)
+    while d:
+        yield d
+        d = posixpath.dirname(d)
+
+
+def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[str, Row], now: Mapping[str, Row],
+           own: Iterable[str], held: Iterable[str], settings: Settings, full_why: Sequence[str] = (),
+           pins: Iterable[str] = (), proof: Callable[[Row], Iterable[str]] = lambda r: r.acceptance) -> Affected:
+    """The rules over one change, pure: `full_why` and `pins` are the settings' git-read findings, `proof` a row's
+    ids (acceptance and property)."""
+    own, held = tuple(own), tuple(held)
+    unknown = sorted({*own, *held} - now.keys())
+    if unknown:
+        raise AffectedError(f"rows not in the FUNCTIONS table at head: {', '.join(unknown)}")
+    touched, full, tests, paths = set(), list(full_why), [], {c.path for c in changes}
+    for c in changes:
+        hit = arch.modules_of(c.path)
+        touched |= hit
+        if not hit and c.path != settings.functions and not (c.path.startswith("spec/") and c.path.endswith(".md")):
+            full.append(f"outside every module: {c.path}")
+        if archmap.under(c.path, settings.full_on_files):
+            full.append(f"full_on_files: {c.path}")
+        if c.present and anchors.is_test(c.path, settings.kinds):
+            tests.append(c.path)
+    touched |= {now[r].module for r in own} - {""}
+    proven = [r for r in now.values() if r.status == PROVEN]
+    newly = [r.id for r in proven if before.get(r.id, Row(r.id, "", "", ())).status != PROVEN]
+    closure = arch.dependents(touched)
+    picks: dict[str, Pick] = {}
+    for ids, why in ((own, Pick.OWN), (held, Pick.HELD), (newly, Pick.NEWLY)):
+        for rid in ids:
+            picks.setdefault(rid, why)
+    for r in proven:
+        if any(anchors.test_file(n) in paths for n in r.acceptance):
+            picks.setdefault(r.id, Pick.DIRECT)
+        elif r.module in closure:
+            picks.setdefault(r.id, Pick.CLOSURE)
+        elif r.module not in arch.modules:
+            picks.setdefault(r.id, Pick.UNLISTED)
+        elif full:
+            picks.setdefault(r.id, Pick.FULL)
+    near = touched | {now[r].module for r in newly}
+    rows = {rid: picks[rid] for rid in now if rid in picks}
+    nodes: dict[str, Pick] = {}
+    for rid, why in rows.items():
+        r = now[rid]
+        for n in proof(r):
+            if not (why in TIERED and r.module not in near and archmap.under(anchors.test_file(n), settings.tiers)):
+                nodes.setdefault(n, why)
+    for t in tests:
+        nodes.setdefault(t, Pick.CHANGED_TEST)
+    for t in sorted(pins):
+        nodes.setdefault(t, Pick.PIN)
+    mods = frozenset(arch.modules) | closure if full else closure
+    reason = ("full: " + "; ".join(full[:3]) + (f" (+{len(full) - 3} more)" if len(full) > 3 else "") if full
+              else f"modules: {', '.join(sorted(closure)) or 'none'}")
+    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes))
+
+
+def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:
+    """base..head's changed paths, a rename as its two sides."""
+    out = anchors.git_checked(repo, "diff", "--name-only", "--no-renames", base, head).splitlines()
+    return [Changed(p, p in at.files) for p in dict.fromkeys(out) if p]
+
+
+def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings,
+             held: Iterable[str] = ()) -> Affected:
+    """What base..head in the repo `tree` can break, read at head (rows, ARCHITECTURE, test files) with base's
+    FUNCTIONS for `newly`. `rows`: the subject's own rows (a landing's members); `held`: the held rows the caller
+    found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError."""
+    at, was = anchors.Tree(tree, head), anchors.Tree(tree, base)
+    changes = changed(tree, base, head, at)
+    paths = [c.path for c in changes]
+    full_why = []
+    if settings.full_on_public_api and paths:
+        diff = anchors.git_checked(tree, "diff", "-U0", "--no-renames", base, head, "--",
+                                   *settings.full_on_public_api)
+        full_why += [f"public API: {s}" for s in public_api_change(diff, settings.public_item)[:3]]
+    pins = set()
+    if settings.pin_dirs and paths:
+        pins = {p for p in at.holders(pin_words(paths, settings.pin_roots), settings.pin_dirs)
+                if anchors.is_test(p, settings.kinds)}
+
+    def proof(r: Row) -> list[str]:  # the acceptance cell in order, then the property file's ids
+        ids = anchors.proof_tests(r.acceptance, anchors.row_property(r.id, r.acceptance, settings.kinds), at.read,
+                                  settings.kinds)
+        return [*r.acceptance, *sorted(ids - set(r.acceptance))]
+
+    return select(changes, archmap.read(at.read(settings.architecture) or ""), rows_of(was.read(settings.functions)),
+                  rows_of(at.read(settings.functions)), rows, held, settings, full_why, pins, proof)

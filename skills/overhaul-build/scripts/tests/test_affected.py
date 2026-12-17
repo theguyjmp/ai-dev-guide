@@ -185,9 +185,9 @@ class Rules(Tree):
         self.assertTrue({"alpha", "gamma"} <= set(got.modules))
         self.assertEqual(got.rows["G1"], Pick.CLOSURE)
 
-    def test_no_change_selects_nothing(self):
+    def test_no_change_selects_unlisted_rows_only(self):  # as footprint_rows: a row of no listed module always runs
         got = affected.affected(self.repo, self.base, self.base, (), TIERS)
-        self.assertEqual((got.full, dict(got.rows), dict(got.nodes)), (False, {}, {}))
+        self.assertEqual((got.full, dict(got.rows)), (False, {"U1": Pick.UNLISTED}))
 
 
 class FullTrigger(Tree):
@@ -195,7 +195,8 @@ class FullTrigger(Tree):
         got = self.change({"Makefile": "all: x\n"})
         self.assertTrue(got.full)
         self.assertIn("Makefile", got.reason)
-        self.assertEqual({r for r, p in got.rows.items() if p is Pick.FULL}, {"A1", "A2", "B1", "G1", "U1"})
+        self.assertEqual(dict(got.rows), {"A1": Pick.FULL, "A2": Pick.FULL, "B1": Pick.FULL, "G1": Pick.FULL,
+                                          "U1": Pick.UNLISTED})
         self.assertIn("core", got.modules)
         self.assertNotIn("tests/scale/test_b1_big.py::test_big", got.nodes)  # [tiers] still holds
 
