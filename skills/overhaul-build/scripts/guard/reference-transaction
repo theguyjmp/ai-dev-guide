@@ -7,18 +7,33 @@
 #   .github/workflows/, dash/. A plan commit (subject starting "plan" or "m0") may also ADD code (new files, added
 #   lines: stubs, skeletons, wiring of a new module), never change or delete an existing line of code, except in a file
 #   that only plan or m0 commits ever touched (a pure plan stub).
+# - Every update of main, under the harness too: land.py --hand-proven judges the rows it moves to their done state;
+#   only land.py's own tip commit, marked by OVERHAUL_LAND_WRITE = the new sha, is writer "land" (judge-files J1,
+#   the fix-10 ruling). The guard reads no FUNCTIONS and no status itself.
+# drive.py's install_guard fills the three lines below: this skill's interpreter, its land.py, [harness] main_branch.
+py=''
+land=''
+main='main'
 [ "$1" = "prepared" ] || exit 0
-[ -n "$OVERHAUL_HARNESS" ] && exit 0
 zero=0000000000000000000000000000000000000000
 plan_paths='^(spec/|tests/acceptance/|tests/property/|overhaul\.toml$|\.github/workflows/|dash/)'
 rc=0
 while read -r old new ref; do
   # commits, merges and resets on a checked-out main are reported as refs/heads/main; HEAD lines are branch switches
-  [ "$ref" = "refs/heads/main" ] || continue
+  [ "$ref" = "refs/heads/$main" ] || continue
   case "$new" in ref:*) continue ;; esac
   # some commands (branch -f, update-ref without old value) pass zeros: use main's current value
-  if [ "$old" = "$zero" ]; then old=$(git rev-parse -q --verify refs/heads/main) || continue; fi
-  if [ "$new" = "$zero" ]; then echo "overhaul guard: deleting main is refused" >&2; rc=1; continue; fi
+  if [ "$old" = "$zero" ]; then old=$(git rev-parse -q --verify "refs/heads/$main") || old=$zero; fi
+  if [ "$new" = "$zero" ]; then echo "overhaul guard: deleting $main is refused" >&2; rc=1; continue; fi
+  if [ ! -f "$py" ] || [ ! -f "$land" ]; then
+    echo "overhaul guard: its interpreter or land.py is gone: reinstall the guard (run drive.py)" >&2; rc=1; continue
+  fi
+  # only land.py's sha marker makes the writer land; an env "land" without it is a hand
+  w="${OVERHAUL_HARNESS:-hand}"; [ "$w" = land ] && w=hand
+  [ -n "$OVERHAUL_LAND_WRITE" ] && [ "$OVERHAUL_LAND_WRITE" = "$new" ] && w=land
+  "$py" "$land" --hand-proven "$old" "$new" --writer "$w" --repo . || rc=1
+  [ -n "$OVERHAUL_HARNESS" ] && continue
+  [ "$old" = "$zero" ] && continue
   if ! git merge-base --is-ancestor "$old" "$new" 2>/dev/null; then
     echo "overhaul guard: main may only move forward (no reset, rebase or force)" >&2; rc=1; continue
   fi

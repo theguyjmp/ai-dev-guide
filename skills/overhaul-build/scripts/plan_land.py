@@ -41,6 +41,7 @@ CALLER_HARNESS = bool(os.environ.get("OVERHAUL_HARNESS"))  # before land.py sets
 import anchors  # noqa: E402  beside this script: the one split of a test item
 import codewatch  # noqa: E402  refuse while the drive that started us runs other code
 import drivelock  # noqa: E402  NOT_NOW
+import fntable  # noqa: E402
 import land  # noqa: E402
 import memcap  # noqa: E402
 
@@ -251,6 +252,12 @@ def fast_forward(repo: Path, branch: str, main: str = "main", harness: bool | No
         return True, f"{main} already at {branch}"
     if _g(repo, "merge-base", "--is-ancestor", old, new).returncode:
         return False, f"{branch} is not ahead of {main} (rebase it onto {main} first)"
+    try:  # `proven` has one writer, land.py (the fix-10 ruling): judged before any ref or file moves
+        bad = land.hand_proven(str(repo), old, new, writer="plan")
+    except (anchors.AnchorsGitError, anchors.JudgeConfigError, fntable.FnTableError) as e:
+        return False, f"refused, {main} and the checkout unchanged: cannot judge proven moves: {e}"
+    if bad:
+        return False, f"refused, {main} and the checkout unchanged: moves rows to proven by hand: " + "; ".join(bad[:5])
     wt = main_checkout(repo, main)
     before = _g(wt, "status", "--porcelain").stdout if wt else ""
     if wt:

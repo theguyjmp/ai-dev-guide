@@ -4091,14 +4091,30 @@ class Driver(mainred.MainRed):
         self.say(f"marked proven {fid}")
 
 
-def install_guard(repo: Path) -> None:
-    """Install guard/reference-transaction into the repo's git hooks (shared by every worktree): outside the harness,
-    main may only move forward with plan data and configuration (spec/, tests/acceptance/, overhaul.toml, ...)."""
-    src = HERE / "guard" / "reference-transaction"
+GUARD_FILLS = ("py", "land", "main")  # the guard template's lines install_guard fills
+
+
+def guard_body(main: str) -> bytes:
+    """The guard as installed: guard/reference-transaction with py= (this interpreter), land= (this skill's land.py)
+    and main= ([harness] main_branch) filled, so a moved skill or interpreter reinstalls (the body differs)."""
+    text = (HERE / "guard" / "reference-transaction").read_text(encoding="utf-8")
+    vals = {"py": Path(sys.executable).as_posix(), "land": (HERE / "land.py").as_posix(), "main": main}
+    for name in GUARD_FILLS:
+        line = re.compile(rf"^{name}=.*$", re.M)
+        if len(line.findall(text)) != 1:
+            raise DriveError(f"guard/reference-transaction: want exactly one {name}= line")
+        text = line.sub(lambda _: f"{name}={shlex.quote(vals[name])}", text)
+    return text.encode()
+
+
+def install_guard(repo: Path, main: str = "main") -> None:
+    """Install the guard (guard_body) into the repo's git hooks (shared by every worktree): every update of `main`
+    is judged by land.py --hand-proven, and outside the harness main may only move forward with plan data and
+    configuration (spec/, tests/acceptance/, overhaul.toml, ...)."""
     common = Path(git(repo, "rev-parse", "--git-common-dir").strip())
     hooks = (common if common.is_absolute() else repo / common) / "hooks"
     dst = hooks / "reference-transaction"
-    body = src.read_bytes()
+    body = guard_body(main)
     if not dst.is_file() or dst.read_bytes() != body:
         hooks.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(body)
@@ -4131,7 +4147,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         held = take_drive_lock(repo, admin)
         drv = Driver(repo, load_config(repo))
-        install_guard(repo)
+        install_guard(repo, drv.main)
         drv.load()
         for fid in filter(None, (args.reset, args.mark_proven)):
             if fid not in drv.fns:

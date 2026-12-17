@@ -295,6 +295,25 @@ class FastForward(unittest.TestCase):
         self.assertIn("local changes", why)
         self.assertEqual((self.git("rev-parse", "main"), self.git("status", "--porcelain")), (head, status))
 
+    def test_a_branch_moving_a_row_to_proven_is_refused_before_any_ref_update(self):
+        rows = ("| id | phase | module | deps | entry | files | acceptance | status |\n"
+                "|----|-------|--------|------|-------|-------|------------|--------|\n"
+                "| F1 | 1 | a | - | src/a.py | src/a.py | `tests/acceptance/test_a.py::test_a` | {} |\n")
+        self.git("checkout", "-qb", "plan/y")
+        self.put("spec/FUNCTIONS.md", rows.format("planned"))
+        self.git("add", "spec/FUNCTIONS.md")
+        self.git("commit", "-qm", "plan: F1")
+        self.put("spec/FUNCTIONS.md", rows.format("proven"))
+        self.git("commit", "-qam", "plan: F1 done")
+        self.git("checkout", "-q", "main")
+        head, status = self.git("rev-parse", "main"), self.git("status", "--porcelain")
+        for harness in (False, True):  # supervise.py's harness=True route is judged too (the fix-10 ruling)
+            with self.subTest(harness=harness):
+                ok, why = plan_land.fast_forward(self.r, "plan/y", harness=harness)
+                self.assertFalse(ok)
+                self.assertIn("F1: to_proven by plan", why)
+                self.assertEqual((self.git("rev-parse", "main"), self.git("status", "--porcelain")), (head, status))
+
 
 if __name__ == "__main__":
     unittest.main()

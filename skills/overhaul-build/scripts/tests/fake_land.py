@@ -49,6 +49,10 @@ def git(*args):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
+def git_out(*args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
 try:
     if mode == "green_before":
         log("land_fail", "acceptance already green before change")
@@ -85,7 +89,12 @@ try:
                   spec.read_text(encoding="utf-8"), flags=re.M)
     spec.write_text(text, encoding="utf-8", newline="\n")
     git("add", "spec/FUNCTIONS.md")
-    git("commit", "-q", "-m", "land " + a.fn)
+    # as land.py's advance: the land commit made off the ref, then main moved to it marked OVERHAUL_LAND_WRITE, the
+    # one mark the main guard reads as writer land (judge-files J1, the fix-10 ruling)
+    old = git_out("rev-parse", "HEAD")
+    new = git_out("commit-tree", git_out("write-tree"), "-p", old, "-m", f"land {a.fn}: proven")
+    subprocess.run(["git", "update-ref", "refs/heads/main", new, old], cwd=repo, check=True, capture_output=True,
+                   env={**os.environ, "OVERHAUL_LAND_WRITE": new})
     sp = repo / ".overhaul" / "state.json"
     st = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {"cycle": 0, "functions": {}, "proven_history": []}
     st["functions"].setdefault(a.fn, {})["status"] = "proven"
