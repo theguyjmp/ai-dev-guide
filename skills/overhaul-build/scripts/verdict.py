@@ -59,6 +59,7 @@ import fntable  # noqa: E402  beside this script: the one FUNCTIONS reader
 import land  # noqa: E402  beside this script: fill, the one expansion of a command's {scripts}
 import remote  # noqa: E402  beside this script: probe, the one body of host facts
 import router  # noqa: E402  beside this script: failure classes
+import stack  # noqa: E402  beside this script: the one dep-state owner (buildable)
 
 try:
     import tomllib
@@ -249,19 +250,27 @@ def _median(xs):
     return (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2) if xs else None
 
 
-def _deps(cell):
-    return [d for d in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]*", cell or "") if d != "-"]
+def _deps(cell, own):
+    """The dep ids of a deps cell, the row's own id left out."""
+    return [d for d in re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]*", cell or "") if d not in ("-", own)]
 
 
-def ready_slots(view):
-    """How many unproven functions can build at once now: deps proven, not parked, claims disjoint (the files cell,
-    else the whole module, as drive.py locks them)."""
-    proven = {f["id"] for f in view if f["status"] == "proven"}
+def ready_slots(view, mode, width):
+    """How many unproven functions can build at once now: drive's width record (its startable rows) when there is
+    one; else the rows not parked whose deps stack.buildable admits in this mode, claims disjoint (the files cell, else
+    the whole module, as drive.py locks them; kept while test_wall_model's byte-equal fixture, with no width record,
+    pins it)."""
+    if isinstance(width, dict) and "ready" in width:
+        return as_int(width.get("ready"))
+    status = {f["id"]: f["status"] for f in view}  # a deferred dep is not in the view: planned
+
+    def state_of(d):
+        return stack.dep_state(status.get(d), status.get(d) == "landing")
     taken, n = set(), 0
     for f in view:
         if f["status"] not in ("planned", "building", "review") or f.get("blocked_on"):
             continue
-        if any(d not in proven for d in _deps(f.get("deps")) if d != f["id"]):
+        if not stack.buildable(stack.states(_deps(f.get("deps"), f["id"]), state_of), mode):
             continue
         files = [x.strip("` ") for x in re.split(r"[,\s]+", f.get("files") or "") if x.strip("` -")]
         claim = set(files) or {"module:" + f.get("module", "")}
@@ -297,7 +306,8 @@ def throughput(p, events, t_now):
     starts3 = len(seen("build_start", three))
     per_land = max(1.0, starts3 / len(lands)) if lands and starts3 else BUILDS_PER_LAND_TARGET
     land_min = _median([float(e.get("seconds") or 0) / 60 for _, e in seen("land_ok")[-20:] if e.get("seconds")])
-    slots = min(max_par, ready_slots(view))
+    mode = stack.StackMode.load(har.get("stacked_starts"))
+    slots = min(max_par, ready_slots(view, mode, (p.get("state") or {}).get("width")))
     per_slot = 60 / build_min / per_land
     ceiling = 60 / land_min if land_min else None
     expected = slots * per_slot if ceiling is None else min(slots * per_slot, ceiling)
@@ -513,7 +523,7 @@ def _pct(xs, q):
 
 def proof_depth(rows) -> int:
     """Levels of the longest `deps` chain over every edge (a chain of 11 rows is 11 levels); a cycle counts once."""
-    deps = {r["id"]: [d for d in _deps(r.get("deps")) if d != r["id"]] for r in rows}
+    deps = {r["id"]: _deps(r.get("deps"), r["id"]) for r in rows}
     memo = {}
 
     def depth(fid, seen):

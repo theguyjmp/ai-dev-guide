@@ -831,7 +831,7 @@ class Driver(mainred.MainRed):
         self.last_width = float("-inf")
         self.wait_cache: tuple[object, dict[str, int]] = (None, {})
         self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
-        self.stacked = bool(har.get("stacked_starts", False))  # rows start on deps' reviewed branches (stack.py)
+        self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
     # ---- state, shared with land.py under .overhaul/lock (see acquire_lock) ----
@@ -1234,6 +1234,15 @@ class Driver(mainred.MainRed):
     def rank(self, fid: str) -> tuple[int, int, int, str]:
         return rank_key(fid, self.fns, self.waiters())
 
+    @property
+    def stacked(self) -> bool:
+        """Stacked starts on: some unproven deps admit a row (stack.StackMode)."""
+        return self.stack_mode is not stack.StackMode.OFF
+
+    @stacked.setter
+    def stacked(self, on: bool) -> None:
+        self.stack_mode = stack.StackMode.load(on)
+
     def startable(self, busy: set[str]) -> list[Fn]:
         """Planned rows that may build now, resumed builds first, then critical-path order (rank): every blocking
         dep proven (or, with [harness] stacked_starts, its branch reviewed and waiting to land), not in flight,
@@ -1247,9 +1256,9 @@ class Driver(mainred.MainRed):
             open_phase = min(open_phase, polishing)  # ... and phase N+1 waits for phase N's polish and probes
         locks = self.fix_locks()
         out = [f for f in self.order
-               if not (recs[f.id]["status"] != "planned" or f.id in busy or self.fix_holds(f, locks)
+               if not (not stack.open_row(recs[f.id]["status"]) or f.id in busy or self.fix_holds(f, locks)
                        or recs[f.id].get("blocked_on") or (self.barrier and phase_key(f)[0] > open_phase)
-                       or not stack.deps_ok(self, f, proven)
+                       or not stack.deps_ok(self, f)
                        or recs[f.id]["attempts"] > self.budget(f.id))]  # budget() walks the graph: last
         return sorted(out, key=lambda f: (not recs[f.id].get("resume"), self.rank(f.id)))  # resumed work first
 
