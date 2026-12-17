@@ -381,6 +381,8 @@ def copy_assets(dst: Path, src: Path = None, globs=None) -> int:
 
 
 def ensure_wt(slot: int, branch: str, base: str):
+    """The writer's worktree for slot; its push.sh rebase needs the merge drivers."""
+    ensure_merge_drivers()
     p = slot_wt(slot)
     if not (p / ".git").exists():
         git("worktree", "add", "-f", "--detach", str(p), "main")
@@ -1107,6 +1109,23 @@ QUALITY_BRIEF = ("The plan forbids second copies (spec/STANDARDS.md S1, S5, S6, 
                     "name repeated literals as consts, split functions over 30 lines into named steps). " if CHECKS_BRIEF else "")
                  + "Before writing a helper, find its owner with index_api.py --find and reuse it. "
                  "The land train rejects branches that add any of these.")
+
+
+MERGE_DRIVERS = {  # name -> (description, command) of each .gitattributes driver
+    "lineset": ("three-way merge of a line-set data file (fleet-train harness)",
+                f"{PY} {(HOME / 'lineset_merge.py').as_posix()} %O %A %B %P"),
+    "keyed": ("three-way merge of a keyed spec file by row, bullet or [[test]] entry (fleet-train harness)",
+              f"{PY} {(HOME / 'keyed_merge.py').as_posix()} %O %A %B %L %P"),
+}
+
+
+def ensure_merge_drivers() -> None:
+    """Register every MERGE_DRIVERS driver in the repo config, shared by every local merge and merge-tree. Another
+    clone runs the same `git config` lines once (SKILL.md)."""
+    for name, (description, command) in MERGE_DRIVERS.items():
+        if git("config", "--get", f"merge.{name}.driver", check=False).stdout.strip() != command:
+            git("config", f"merge.{name}.name", description)
+            git("config", f"merge.{name}.driver", command)
 
 
 def quality_on() -> bool:
