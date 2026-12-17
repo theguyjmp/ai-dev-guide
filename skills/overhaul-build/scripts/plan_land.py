@@ -7,10 +7,9 @@ On B merged with main (in W when given, where B is checked out on top of main; e
 R/.overhaul/plan-land/ that merges main and is removed afterwards):
 1. plan_validate.py (static PLAN OK), then the [commands] dup and literals gates (skipped with --tests-only:
    supervise.py runs those itself);
-2. the proven acceptance tests the commit can break: each proven row whose acceptance file it touches, every proven
-   row of a module it touches or of a module depending on one (land.py's footprint_rows), and every proven row when it
-   touches a file outside every module's Paths that is neither spec/*.md nor an acceptance file. Batched like a land
-   (land.regression), CARGO_TARGET_DIR R/.overhaul/target/plan.
+2. the tests the commit can break since its merge base with main, exactly as the one selector picks them
+   (affected.affected: proven rows' acceptance and property ids, changed test files, its [tiers] rule). Batched like a
+   land (land.run_nodes), CARGO_TARGET_DIR R/.overhaul/target/plan.
 3. green with --wt (B checked out there): regenerate the capability INDEX (land.commit_index, the helper land.py
    uses) and commit it on B, so main fast-forwards to a plan commit whose spec/index matches its tree. Without
    --wt the merged tree is thrown away, so the next land regenerates it.
@@ -38,8 +37,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 CALLER_HARNESS = bool(os.environ.get("OVERHAUL_HARNESS"))  # before land.py sets it: the guard judges the caller
-import anchors  # noqa: E402  beside this script: the one split of a test item
-import archmap  # noqa: E402  beside this script: the one ARCHITECTURE reader
+import affected  # noqa: E402  beside this script: the one affected-test selector
+import anchors  # noqa: E402  beside this script: its git and lister errors
 import codewatch  # noqa: E402  refuse while the drive that started us runs other code
 import drivelock  # noqa: E402  NOT_NOW
 import fntable  # noqa: E402
@@ -76,56 +75,30 @@ def load_conf(tree: Path) -> dict:
         return {}
 
 
-def touched(tree: Path, main: str) -> list[str]:
-    """Files the tree's HEAD changes against its merge base with main."""
-    base = land.git(str(tree), "merge-base", main, "HEAD", check=False).stdout.strip() or main
-    return [f for f in land.git(str(tree), "diff", "--name-only", base, "HEAD").stdout.splitlines() if f]
-
-
-def plan_rows(arch: str, rows: dict, files: list[str], fpath: str) -> tuple[set[str], set[str], set[str]]:
-    """(proven row ids to rerun, modules touched, rows whose own acceptance file is touched) for a plan commit."""
-    proven = {r for r, row in rows.items() if row["status"] == "proven"}
-    owned = {anchors.test_file(node): set() for row in rows.values() for node in row["acceptance"]}
-    for r, row in rows.items():
-        for node in row["acceptance"]:
-            owned[anchors.test_file(node)].add(r)
-    paths = archmap.read(arch).declared_paths()
-    direct, mods, every = set(), set(), False
-    for f in files:
-        if f in owned:
-            direct |= owned[f] & proven
-            continue
-        hit = {m for m, pats in paths.items() if land.under(f, pats)}
-        if hit:
-            mods |= hit
-        elif f != fpath and not (f.startswith("spec/") and f.endswith(".md")) and not f.startswith(".overhaul/"):
-            every = True
-    ids = set(proven) if every else direct | land.footprint_rows(arch, rows, mods)
-    return ids, mods, direct
-
-
 def arch_of(conf: dict) -> str:
     return str((conf.get("paths") or {}).get("architecture") or "spec/ARCHITECTURE.md")
 
 
 def proven_check(tree: Path, main: str, conf: dict, timeout: float, out: Path) -> tuple[bool, str]:
-    """Rerun the proven acceptance tests the tree's change can break (plan_rows). (green, one line)."""
-    paths = conf.get("paths") or {}
-    fpath = str(paths.get("functions") or "spec/FUNCTIONS.md")
-    apath = arch_of(conf)
-    rows = land.parse_functions(_read(tree / fpath))
-    ids, mods, direct = plan_rows(_read(tree / apath), rows, touched(tree, main), fpath)
-    commands = land.load_commands(conf)
-    if not ids:
+    """Rerun what the tree's change since its merge base with main can break, as the one selector
+    (affected.affected) picks it: exactly its nodes. (green, one line); a selection that cannot be made is red."""
+    base = land.git(str(tree), "merge-base", main, "HEAD", check=False).stdout.strip() or main
+    settings, commands = affected.Settings.from_conf(conf), land.load_commands(conf)
+    try:
+        sel = affected.affected(tree, base, "HEAD", (), settings)
+    except (affected.AffectedError, anchors.AnchorsGitError, anchors.ListerError, fntable.FnTableError) as e:
+        return False, f"cannot select the commit's footprint: {e}"
+    ids = sorted(sel.rows)
+    if not sel.nodes:
         return True, "no proven row in the commit's footprint"
     if not str(commands.get("acceptance") or "").strip():
         return True, f"{len(ids)} proven rows in the footprint, no [commands] acceptance to run"
     out.parent.mkdir(parents=True, exist_ok=True)
-    hit = land.regression(rows, sorted(ids), commands, str(tree), str(out), timeout, tiers=land.tier_globs(conf),
-                          near=mods, extra=direct)
+    owner = {n: sel.owners.get(n) or f"({why.value})" for n, why in sel.nodes.items()}
+    hit = land.run_nodes(owner, commands, str(tree), str(out), timeout, settings.tiers)
     if hit:
         return False, f"{hit[2]} (output {out.as_posix()})"
-    return True, f"{len(ids)} proven rows green: {' '.join(sorted(ids)[:12])}{' ...' if len(ids) > 12 else ''}"
+    return True, f"{len(ids)} proven rows green: {' '.join(ids[:12])}{' ...' if len(ids) > 12 else ''}"
 
 
 def static_check(tree: Path, conf: dict, out_dir: Path, base: str = "") -> str:
@@ -285,13 +258,6 @@ def _unchanged(wt: Path | None, before: str, ok: bool, line: str) -> tuple[bool,
     if after != before:
         return False, f"{line}; CHECKOUT CHANGED (git status --porcelain differs): fix it by hand"
     return ok, line
-
-
-def _read(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
 
 
 def _last(text: str) -> str:

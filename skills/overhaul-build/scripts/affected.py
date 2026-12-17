@@ -118,12 +118,14 @@ class Changed:
 @dataclass(frozen=True)
 class Affected:
     """The selection: `full` with its `reason`; the modules the change can break (every module when full); the rows
-    and nodes in plan order, each with the rule that picked it."""
+    and nodes in plan order, each with the rule that picked it; `owners`: each node a row brought, with that row's id
+    (a changed or pinned test file has none), so a runner names the proven row a failure breaks."""
     full: bool
     reason: str
     modules: frozenset[str]
     rows: Mapping[str, Pick]
     nodes: Mapping[str, Pick]
+    owners: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def rows_of(text: str | None) -> dict[str, Row]:
@@ -199,11 +201,13 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     near = touched | {now[r].module for r in newly}
     rows = {rid: picks[rid] for rid in now if rid in picks}
     nodes: dict[str, Pick] = {}
+    owners: dict[str, str] = {}
     for rid, why in rows.items():
         r = now[rid]
         for n in proof(r):
-            if not (why in TIERED and r.module not in near and archmap.under(anchors.test_file(n), settings.tiers)):
-                nodes.setdefault(n, why)
+            if n not in nodes and not (why in TIERED and r.module not in near
+                                       and archmap.under(anchors.test_file(n), settings.tiers)):
+                nodes[n], owners[n] = why, rid
     for t in tests:
         nodes.setdefault(t, Pick.CHANGED_TEST)
     for t in sorted(pins):
@@ -211,7 +215,8 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     mods = frozenset(arch.modules) | closure if full else closure
     reason = ("full: " + "; ".join(full[:3]) + (f" (+{len(full) - 3} more)" if len(full) > 3 else "") if full
               else f"modules: {', '.join(sorted(closure)) or 'none'}")
-    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes))
+    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes),
+                    MappingProxyType(owners))
 
 
 def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:

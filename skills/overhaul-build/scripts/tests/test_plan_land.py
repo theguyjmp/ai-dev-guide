@@ -56,32 +56,6 @@ def put(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-class PlanRows(unittest.TestCase):
-    rows = {"P1": {"acceptance": ["tests/acceptance/test_p1.py::test_p1"], "status": "proven", "module": "alpha"},
-            "P2": {"acceptance": ["tests/acceptance/test_p2.py::test_p2"], "status": "proven", "module": "beta"},
-            "P3": {"acceptance": ["tests/acceptance/test_p3.py::test_p3"], "status": "proven", "module": "gamma"},
-            "P4": {"acceptance": ["tests/acceptance/test_p4.py::test_p4"], "status": "planned", "module": "gamma"}}
-
-    def pick(self, files):
-        return plan_land.plan_rows(ARCH, self.rows, files, "spec/FUNCTIONS.md")[0]
-
-    def test_a_spec_only_commit_reruns_nothing(self):
-        self.assertEqual(self.pick(["spec/FUNCTIONS.md", "spec/DECISIONS.md"]), set())
-
-    def test_a_new_planned_test_reruns_nothing(self):
-        self.assertEqual(self.pick(["tests/acceptance/test_p4.py"]), set())
-
-    def test_a_proven_test_file_reruns_its_row(self):
-        self.assertEqual(self.pick(["tests/acceptance/test_p3.py"]), {"P3"})
-
-    def test_a_stub_in_a_module_reruns_its_module_and_its_dependents(self):
-        self.assertEqual(self.pick(["src/alpha/new_stub.py"]), {"P1", "P2"})
-        self.assertEqual(self.pick(["src/beta/new_stub.py"]), {"P2"})
-
-    def test_a_file_outside_every_module_reruns_every_proven_row(self):
-        self.assertEqual(self.pick(["Cargo.toml"]), {"P1", "P2", "P3"})
-
-
 def make_repo(repo: Path) -> Path:
     """The plan_land fixture repo: ARCH, FUNCTIONS and P1-P3's passing acceptance tests on main."""
     py = sys.executable.replace("\\", "/")
@@ -111,18 +85,7 @@ def branch(repo: Path, name: str, files: dict[str, str]) -> None:
     git(repo, "checkout", "-q", "main")
 
 
-GOLDEN = json.loads((Path(__file__).resolve().parent / "fixtures" / "plan_rows_golden.json").read_text(encoding="utf-8"))
-
-
-class PlanRowsGolden(unittest.TestCase):
-    """The recording is the old selector's own output on every fixture (M5f's first commit, before plan_rows goes)."""
-
-    def test_each_recorded_case_is_what_plan_rows_selects(self):
-        rows = plan_land.land.parse_functions(FUNCTIONS)
-        for case in GOLDEN["cases"]:
-            with self.subTest(case["name"]):
-                got = plan_land.plan_rows(ARCH, rows, list(case["files"]), "spec/FUNCTIONS.md")
-                self.assertEqual([sorted(x) for x in got], [case["rows"], case["modules"], case["direct"]])
+GOLDEN = json.loads((Path(__file__).resolve().parent / "fixtures/plan_rows_golden.json").read_text(encoding="utf-8"))
 
 
 class RecordedSetsAreInAffected(unittest.TestCase):

@@ -1,7 +1,8 @@
 """affected.py, the one affected-test selector (parallel-build-core section 4, M5a): one synthetic tree per rule (the
 full trigger, the Depends-on closure and unlisted modules, `newly`, `direct`, [tiers], held rows, the own and changed
-test files, renames) and per setting (full_on_files, full_on_public_api, pin_dirs); land's regate_rows and plan_land's
-plan_rows, untouched, select a subset of it on the same trees; the module is a leaf.
+test files, renames) and per setting (full_on_files, full_on_public_api, pin_dirs); land's regate_rows, untouched,
+selects a subset of it on the same trees (plan_land's plan_rows: M5f's golden file in test_plan_land.py); the module
+is a leaf.
 Usage: py -3 -m pytest tests/test_affected.py"""
 from __future__ import annotations
 
@@ -16,7 +17,6 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 import affected  # noqa: E402
 import land  # noqa: E402
-import plan_land  # noqa: E402
 
 Pick = affected.Pick
 ARCH = """# Architecture
@@ -209,6 +209,12 @@ class FullTrigger(Tree):
         self.assertEqual(got.nodes["tests/property/test_a1.py::test_prop_a1"], Pick.FULL)
         self.assertEqual(got.nodes["tests/property/test_a1.py"], Pick.CHANGED_TEST)
 
+    def test_each_row_node_names_its_row_and_a_changed_test_none(self):
+        got = self.change({"tests/property/test_a1.py": "def test_prop_a1():\n    assert 1\n"})
+        self.assertEqual(got.owners["tests/property/test_a1.py::test_prop_a1"], "A1")
+        self.assertNotIn("tests/property/test_a1.py", got.owners)
+        self.assertLessEqual(got.owners.keys(), got.nodes.keys())
+
     def test_spec_text_and_functions_are_not_full(self):
         got = self.change({"spec/NOTES.md": "more\n", "spec/FUNCTIONS.md": functions() + "\n"})
         self.assertFalse(got.full)
@@ -259,16 +265,13 @@ class OldSelectorsAreSubsets(Tree):
         rows = land.parse_functions(git(self.repo, "show", f"{head}:spec/FUNCTIONS.md"))
         sel = land.regate_rows(self.repo, self.base, head, "spec/FUNCTIONS.md", "spec/ARCHITECTURE.md", rows, "")
         regate = {r for r, row in rows.items() if row["status"] == "proven"} if sel is None else sel[0]
-        changed = git(self.repo, "diff", "--name-only", self.base, head).splitlines()
-        plan = plan_land.plan_rows(ARCH, rows, changed, "spec/FUNCTIONS.md")[0]
-        return got, regate, plan
+        return got, regate
 
     def test_subsets(self):
         for files in ({"src/alpha/a.py": "A = 3\n"}, {"Makefile": "x:\n"},
                       {"tests/acceptance/test_g1.py": "def test_g1():\n    assert 2\n"}):
-            got, regate, plan = self.old_and_new(files)
+            got, regate = self.old_and_new(files)
             self.assertLessEqual(regate, set(got.rows), files)
-            self.assertLessEqual(plan, set(got.rows), files)
 
 
 class Leaf(unittest.TestCase):

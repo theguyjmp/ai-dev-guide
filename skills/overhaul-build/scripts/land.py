@@ -1273,6 +1273,13 @@ def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, 
                     and under(anchors.test_file(node), tiers)):
                 continue
             owner.setdefault(node, rid)
+    return run_nodes(owner, commands, wt, out_path, timeout, tiers)
+
+
+def run_nodes(owner, commands, wt, out_path, timeout, tiers=()):
+    """(row id, node, reason) of the first node of `owner` ({node: the proven row it proves}) that fails in wt, or
+    None: exactly those nodes, batched by target through run_ids, a failed [tiers] test rerun alone (tier_recovered).
+    regression's runner, and plan_land's for the nodes affected.affected selects."""
     if not owner:
         return None
     template = acceptance_template(commands)
