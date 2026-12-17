@@ -2,6 +2,7 @@
 
     py -3 trunk.py push --sha S --base B --log CHECK.log --name N [--rows R ...] [--kind lane]
     py -3 trunk.py verify --gate-cmd "<cmd; {sha} is replaced; exit 0 green, 1 red, other no verdict>"
+                          [--bookkeep-cmd "<cmd; {sha} {head} replaced; prints the cells commit on head, or nothing>"]
     py -3 trunk.py status
     py -3 trunk.py unhold --why "<fix>"
     py -3 trunk.py wait-revert   waits out a revert; exit 3 when held
@@ -12,9 +13,11 @@ from __future__ import annotations
 import argparse, json, os, shlex, subprocess, sys, tempfile, time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Protocol
 
 from keepalive import alive
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))
 
 TRUNK, MAIN, VERIFIED = "integ", "main", "verified"
 PUSHED, REFUSED, HELD, RECHECK, RACE = 0, 1, 3, 4, 5
@@ -22,6 +25,44 @@ PUSH_CODES = {PUSHED: "PUSHED", REFUSED: "REFUSED", HELD: "HELD", RECHECK: "RECH
 MAX_PUSHES = 32
 REVERT_TRIES, REVERT_STALE = 5, 900  # swap attempts; seconds before a revert marker is dead
 REVERT_POLL = float(os.environ.get("HARNESS_REVERT_POLL", "15"))  # seconds between looks at a revert
+VERIFIER, BOOKKEEPING, SPEC = "verifier", "verifier: proven", "spec/FUNCTIONS.md"
+
+
+class PushJudge(Protocol):
+    """Trunk.push's spec reads: the seam the freeze and deferral join (N12-N17)."""
+    def no_test(self, trunk: "Trunk", sha: str, rows: tuple) -> list: ...
+    def cells_only(self, trunk: "Trunk", base: str, sha: str) -> bool: ...
+
+
+class SpecJudge:
+
+    @staticmethod
+    def table(trunk: "Trunk", sha: str) -> dict:
+        import fntable
+        text = trunk.git("show", f"{sha}:{SPEC}", check=False)
+        return fntable.read(text).require().by_id() if text else {}
+
+    def no_test(self, trunk: "Trunk", sha: str, rows: tuple) -> list:
+        import anchors
+        spec = self.table(trunk, sha)
+        return [r for r in rows if r in spec and not [i for i in anchors.acceptance_items(spec[r].cell("acceptance"))
+                                                      if "::" in i]]
+
+    def cells_only(self, trunk: "Trunk", base: str, sha: str) -> bool:
+        """base..sha changes status cells alone."""
+        if trunk.git("diff", "--name-only", base, sha).split() != [SPEC]:
+            return False
+        old, new = (trunk.git("show", f"{x}:{SPEC}").splitlines() for x in (base, sha))
+        a, b = self.table(trunk, base), self.table(trunk, sha)
+        rows = {r.line: (r, b.get(i)) for i, r in a.items()}
+        if len(old) != len(new) or a.keys() != b.keys():
+            return False
+        for n, (x, y) in enumerate(zip(old, new), 1):
+            r, s = rows.get(n, (None, None))
+            if x != y and not (s and s.line == n and {k: c.text for k, c in r.cells.items() if k != "status"} ==
+                               {k: c.text for k, c in s.cells.items() if k != "status"}):
+                return False
+        return True
 
 
 @dataclass(frozen=True)
@@ -43,6 +84,7 @@ class Receipt:
 class Round:
     pushes: list = field(default_factory=list)
     verified: str = ""  # the sha `verified` moved to, "" when it did not move
+    bookkept: str = ""
     culprit: str = ""  # the one push a red isolated (reverted)
     unrecorded: list = field(default_factory=list)  # trunk commits with no valid receipt (reverted first)
     no_verdict: list = field(default_factory=list)
@@ -50,8 +92,8 @@ class Round:
 
 
 class Trunk:
-    def __init__(self, repo: str | Path, state: str | Path):
-        self.repo, self.state = Path(repo), Path(state)
+    def __init__(self, repo: str | Path, state: str | Path, judge: PushJudge | None = None):
+        self.repo, self.state, self.judge = Path(repo), Path(state), judge or SpecJudge()
         self.state.mkdir(parents=True, exist_ok=True)
 
     def git(self, *args: str, check: bool = True, input: str | None = None) -> str:
@@ -144,10 +186,16 @@ class Trunk:
             return HELD, why
         if kind == "lane" and (busy := self.reverting()):
             return HELD, f"a revert of {busy['specs']} is in progress: push again once it lands"
+        if kind == VERIFIER:
+            if rows or not self.ancestor(base, sha) or not self.judge.cells_only(self, base, sha):
+                return REFUSED, "a verifier push carries no rows and changes FUNCTIONS status cells alone"
+            log = f"CHECKED {sha} {self.patch_id(base, sha)}\nGATES OK"
         lines = [l for l in log.splitlines() if l.strip()]
         head = lines[0].split() if lines else []
         if len(head) != 3 or head[0] != "CHECKED" or lines[-1].strip() != "GATES OK":
             return REFUSED, "the check log must start `CHECKED <sha> <patch-id>` and end `GATES OK`"
+        if bare := self.judge.no_test(self, sha, tuple(rows)):
+            return REFUSED, f"no own test id for row(s) {' '.join(bare)}: a row lands only with an acceptance test"
         trunk = self.rev(TRUNK)
         if base != trunk:
             return RACE, f"the trunk moved to {trunk[:12]}: rebase onto it and push again"
@@ -231,7 +279,8 @@ class Trunk:
             f.write(json.dumps({"reverted": specs, "reason": reason, "revert_sha": new}) + "\n")
         return new
 
-    def verify(self, gate: Callable[[str], bool | None], max_pushes: int = MAX_PUSHES) -> Round:
+    def verify(self, gate: Callable[[str], bool | None], max_pushes: int = MAX_PUSHES,
+               bookkeep: Callable[[str, str], str] | None = None) -> Round:
         """Reverts unrecorded commits first; then gates closed prefixes n, n/2 ... longest first: `verified` takes the
         longest green, a red single push is reverted. gate(sha): True, False or None (no verdict)."""
         if why := self.hold():
@@ -255,12 +304,24 @@ class Trunk:
             if verdict:
                 if self.move_verified(sha):
                     self._event("verified", sha=sha, pushes=size, waiting=len(pushes))  # beat_alarms.scaling reads it
+                    out.bookkept = self.bookkeep(sha, bookkeep) if bookkeep else ""
                 out.verified = sha
                 return out
             if size == 1 and r.kind == "lane":
                 out.culprit = sha
                 self.revert([f"{r.base}..{sha}"], "red at the verifier's full gate")
         return out
+
+
+    def bookkeep(self, sha: str, write: Callable[[str, str], str]) -> str:
+        """Pushes write(sha, head), the round's cells commit, as kind verifier; "" when none landed."""
+        head = self.rev(TRUNK)
+        new = write(sha, head)
+        if not new:
+            return ""
+        code, msg = self.push(new, head, "", kind=VERIFIER, name=BOOKKEEPING)
+        self._event("bookkeep", sha=sha, cells=new, code=PUSH_CODES[code], msg=msg[:200])
+        return new if code == PUSHED else ""
 
 
 def closed(pushes: list, size: int) -> bool:
@@ -287,6 +348,14 @@ def run_gate(cmd: str) -> Callable[[str], bool | None]:
     return gate
 
 
+def run_bookkeep(cmd: str) -> Callable[[str, str], str]:
+    def write(sha: str, head: str) -> str:
+        r = subprocess.run(cmd.replace("{sha}", shlex.quote(sha)).replace("{head}", shlex.quote(head)), shell=True,
+                           capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    return write
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("HARNESS_REPO", "."))
@@ -297,7 +366,9 @@ def main(argv=None) -> int:
         p.add_argument(a, required=True)
     p.add_argument("--rows", nargs="*", default=[])
     p.add_argument("--kind", default="lane")
-    sp.add_parser("verify").add_argument("--gate-cmd", required=True)
+    v = sp.add_parser("verify")
+    v.add_argument("--gate-cmd", required=True)
+    v.add_argument("--bookkeep-cmd", default="")
     sp.add_parser("status")
     sp.add_parser("unhold").add_argument("--why", required=True)
     sp.add_parser("wait-revert")
@@ -315,7 +386,8 @@ def main(argv=None) -> int:
         print(f"{PUSH_CODES[code]} {msg}")
         return code
     if a.cmd == "verify":
-        print(json.dumps(asdict(t.verify(run_gate(a.gate_cmd)))))
+        bk = run_bookkeep(a.bookkeep_cmd) if a.bookkeep_cmd else None
+        print(json.dumps(asdict(t.verify(run_gate(a.gate_cmd), bookkeep=bk))))
     elif a.cmd == "unhold":
         t.unhold(a.why)
     pushes, bad = t.pushes()
