@@ -12,7 +12,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import anchors  # noqa: E402
-from anchors import PathClass as C, ProofPaths  # noqa: E402
+from anchors import ALLOWED, PathClass as C, ProofPaths  # noqa: E402
 
 ROOT_TOML = """[package]
 name = "app"
@@ -147,6 +147,15 @@ class ShapesTest(Fixture):
         self.assertEqual(self.cls_of({"src/lib.rs": None}), C.OTHER)
         self.assertEqual(self.cls_of({"crates/k/src/a.rs": "pub fn a() { let _x = 1; }\n"},
                                      paths=ProofPaths(frozenset(), PATHS.ids)), C.SOURCE)
+
+    def test_row_src_comes_from_the_kinds(self):  # N38: a built-in python row source is ROW_SRC like a .rs one
+        py = ProofPaths(SRC | {"tools/gen.py"}, PATHS.ids, PATHS.tests)
+        self.assertEqual(self.cls_of({"tools/gen.py": "def gen():\n    return 1\n"}, paths=py), C.ROW_SRC)
+        self.assertEqual(self.cls_of({"tools/gen.py": "def gen():\n    return 1\n"}), C.SOURCE)
+        self.assertNotIn(self.cls_of({"tests/helper.py": "X = 1\n"},
+                                     paths=ProofPaths(SRC | {"tests/helper.py"}, PATHS.ids, PATHS.tests)), ALLOWED)
+        self.assertEqual(self.cls_of({"notes.txt": "x\n"}, paths=ProofPaths(SRC | {"notes.txt"}, PATHS.ids)),
+                         C.OTHER)  # no kind's suffix: never a row source
 
     def test_build_script_is_other_and_an_input(self):
         self.assertEqual(self.cls_of({"build.rs": "fn main() { println!(); }\n"}), C.OTHER)

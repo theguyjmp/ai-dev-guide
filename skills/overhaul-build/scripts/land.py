@@ -498,7 +498,7 @@ class RowLanding:
         verdict = self.call.verdict
         if verdict is anchors.Judge.NO_PROOF_TEST:
             return RowState(PLANNED)
-        if verdict in (anchors.Judge.INPUTS, anchors.Judge.UNKNOWN):
+        if verdict in (anchors.Judge.INPUT_CHANGE, anchors.Judge.UNKNOWN):
             return RowState(HELD, anchors.HeldWhy.INPUTS, tuple(sorted(self.call.inputs)))
         if self.ran.verdict is anchors.Ran.PASSED:
             return RowState(PROVEN)

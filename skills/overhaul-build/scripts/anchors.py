@@ -343,6 +343,14 @@ def known_prefixes(kinds: Mapping[str, Kind] = BUILTIN) -> frozenset[str]:
     return frozenset((*VERB_PREFIXES, *CLASSLESS_PREFIXES, *(e for k in kinds.values() for e in k.entries)))
 
 
+def source_kind(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
+    """The kind whose product source `path` is: a file of its suffix outside tests/ and every kind's test scope; None
+    for any other path. ROW_SRC and SOURCE read it (N38: the kinds name the source suffixes, never a hard-coded one)."""
+    if path.startswith(TESTS) or any(k.is_test(path) for k in kinds.values()):
+        return None
+    return max((k for k in kinds.values() if path.endswith(k.suffix)), key=lambda k: len(k.suffix), default=None)
+
+
 def kind_of_path(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     """The kind whose anchor scope (Kind.is_test) admits `path`, else None."""
     return next((k for k in kinds.values() if k.is_test(path)), None)
@@ -932,10 +940,11 @@ def gate_bar(pushes) -> frozenset[str]:
 
 class Judge(StrEnum):
     """The verdict on a row's judge at a gate, checked in this order; UNCHANGED is the one verdict a passing row may
-    be proven under. A verdict, not a held reason: RowLanding.state maps it onto HeldWhy in one place (N1a)."""
+    be proven under. A verdict, not a held reason: RowLanding.state maps it onto HeldWhy in one place (N1a). Its
+    member says the candidate changed an input (JudgeCall.inputs names them), never INPUTS, the reason (N38)."""
     NO_PROOF_TEST = "no_proof_test"
     UNKNOWN = "unknown"  # no bar recorded (a record from before the bar): fail closed
-    INPUTS = "inputs"
+    INPUT_CHANGE = "inputs"
     UNCHANGED = "unchanged"
 
 
@@ -943,7 +952,7 @@ class Judge(StrEnum):
 class JudgeCall:
     row: str
     verdict: Judge
-    inputs: frozenset[str] = frozenset()  # the bar entries judging the row (INPUTS only)
+    inputs: frozenset[str] = frozenset()  # the bar entries judging the row (INPUT_CHANGE only)
 
 
 def judge_call(row: str, proof: frozenset[str], bar: frozenset[str] | None,
@@ -956,7 +965,7 @@ def judge_call(row: str, proof: frozenset[str], bar: frozenset[str] | None,
     if bar is None:
         return JudgeCall(row, Judge.UNKNOWN)
     hit = frozenset(i for i in bar if reads is None or reads(i, row))
-    return JudgeCall(row, Judge.INPUTS, hit) if hit else JudgeCall(row, Judge.UNCHANGED)
+    return JudgeCall(row, Judge.INPUT_CHANGE, hit) if hit else JudgeCall(row, Judge.UNCHANGED)
 
 
 class IdFact(StrEnum):
@@ -1639,6 +1648,7 @@ class _Ctx:
     named: frozenset[str]
     index: Callable[[], Mapping[str, str]] | None
     functions: str = FUNCTIONS_DEFAULT  # the FUNCTIONS path at base: never a SPEC_DOC
+    kinds: Mapping[str, Kind] = BUILTIN  # the kinds at base: their suffixes are the source suffixes
 
     def proof_free(self, path: str) -> bool:
         d = self.ws_new.crate_of(path) or self.ws_old.crate_of(path) or ""
@@ -1682,7 +1692,13 @@ def _allowed(c: _Ctx, kind: Diff, path: str) -> PathClass | None:
 
 
 def _source_ok(c: _Ctx, kind: Diff, path: str) -> bool:
-    """The closed source shape, no build script, not dev-gated at base or w, and the unit-test rule."""
+    """The closed source shape of the path's kind: cargo's (under a crate's src/, no build script, not dev-gated at
+    base or w, and the unit-test rule), or any other kind's (its suffix outside every test scope, no dev-only dir)."""
+    k = source_kind(path, c.kinds)
+    if k is None:
+        return False
+    if k.name != CARGO:
+        return not (c.ws_old.in_dev_only(path) or c.ws_new.in_dev_only(path))
     if not (c.ws_new.is_source(path) and (kind is Diff.A or c.ws_old.is_source(path))):
         return False
     if path in c.ws_old.build_scripts | c.ws_new.build_scripts:
@@ -1774,7 +1790,7 @@ def judge_report(repo, base: str, head: str, paths: ProofPaths, named=frozenset(
     fpath = functions_at(repo, mb)
     c = _Ctx(old, new, workspace(old), workspace(new), paths,
              frozenset(planned_tests(repo, mb, fpath, plan)) | {test_file(i) for i in paths.ids},
-             frozenset(named), index, fpath)
+             frozenset(named), index, fpath, kinds(toml_at(repo, mb, "overhaul.toml")))
     entries = [JudgedPath(path, kind, _renamed(c, path, prev) if kind is Diff.R else
                           _allowed(c, kind, path) or _off_list(c, kind, path), old=prev)
                for kind, path, prev in _diff(repo, mb, head)]

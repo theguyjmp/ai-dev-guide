@@ -24,7 +24,7 @@ class StateTest(unittest.TestCase):
     def test_the_one_rule(self):
         cases = [(JudgeCall("F1", Judge.UNCHANGED), PASSED, RowState(land.PROVEN)),
                  (JudgeCall("F1", Judge.NO_PROOF_TEST), PASSED, RowState(land.PLANNED)),
-                 (JudgeCall("F1", Judge.INPUTS, frozenset({"file:build.rs"})), PASSED,
+                 (JudgeCall("F1", Judge.INPUT_CHANGE, frozenset({"file:build.rs"})), PASSED,
                   RowState(land.HELD, HeldWhy.INPUTS, ("file:build.rs",))),
                  (JudgeCall("F1", Judge.UNKNOWN), PASSED, RowState(land.HELD, HeldWhy.INPUTS)),
                  (JudgeCall("F1", Judge.UNCHANGED), NONE, RowState(land.HELD, HeldWhy.NO_VERDICT, ("t.rs::a: absent",)))]
@@ -35,7 +35,7 @@ class StateTest(unittest.TestCase):
 class ApplyOutcomeTest(unittest.TestCase):
     def test_writes_held_with_its_reason_then_proven(self):
         state = {"functions": {"F1": {"status": "planned", "attempts": 1}}, "proven_history": []}
-        held = LandOutcome("abc", (RowLanding(JudgeCall("F1", Judge.INPUTS, frozenset({"toml:commands.test"})), PASSED),))
+        held = LandOutcome("abc", (RowLanding(JudgeCall("F1", Judge.INPUT_CHANGE, frozenset({"toml:commands.test"})), PASSED),))
         land.apply_outcome(state, held)
         self.assertEqual(state["functions"]["F1"], {"status": "held", "attempts": 1, "held_why": "inputs",
                                                      "held_names": ["toml:commands.test"]})

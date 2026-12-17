@@ -43,13 +43,13 @@ class JudgeCallTest(unittest.TestCase):
         self.assertEqual(anchors.judge_call("F1", frozenset(), None).verdict, Judge.NO_PROOF_TEST)
         self.assertEqual(anchors.judge_call("F1", frozenset({"t"}), None).verdict, Judge.UNKNOWN)
         call = anchors.judge_call("F1", frozenset({"t"}), frozenset({"file:build.rs"}))
-        self.assertEqual((call.verdict, call.inputs), (Judge.INPUTS, {"file:build.rs"}))
+        self.assertEqual((call.verdict, call.inputs), (Judge.INPUT_CHANGE, {"file:build.rs"}))
         self.assertEqual(anchors.judge_call("F1", frozenset({"t"}), frozenset()).verdict, Judge.UNCHANGED)
 
     def test_reads_narrows_the_bar_to_the_rows_that_read_it(self):
         reads = lambda entry, row: row == "F1"  # noqa: E731
         bar = frozenset({"spec/ARCHITECTURE.md"})
-        self.assertEqual(anchors.judge_call("F1", frozenset({"t"}), bar, reads).verdict, Judge.INPUTS)
+        self.assertEqual(anchors.judge_call("F1", frozenset({"t"}), bar, reads).verdict, Judge.INPUT_CHANGE)
         self.assertEqual(anchors.judge_call("F2", frozenset({"t"}), bar, reads).verdict, Judge.UNCHANGED)
 
     def test_gate_bar_drops_record_pushes(self):
