@@ -138,9 +138,9 @@ class InstallHooks(unittest.TestCase):
 
 
     def test_a_clone_of_the_skill_repo_runs_the_leak_check_before_every_push(self):
-        leaf = self.skills / "overhaul-build" / "scripts" / "leaks.py"
+        leaf = self.skills / ih.LEAKS[0] / "scripts" / ih.LEAKS[1]  # where git_hook's hook looks
         leaf.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(HERE.parents[1] / "overhaul-build" / "scripts" / "leaks.py", leaf)
+        shutil.copyfile(HERE.parents[1] / ih.LEAKS[0] / "scripts" / ih.LEAKS[1], leaf)
         term = "zor" + "blax"
         (self.tmp / "terms.txt").write_text(term + "\n", encoding="utf-8")
         gitconfig = self.tmp / "global.gitconfig"
@@ -152,7 +152,7 @@ class InstallHooks(unittest.TestCase):
         remotes = {"skill": self.tmp / "remote" / owner_name, "other": self.tmp / "remote" / "other.git"}
         for name, bare in remotes.items():  # seeded before the hook exists: a first push has no base
             git("init", "-q", "--bare", "-b", "main", str(bare))
-            git("clone", "-q", str(bare), name)
+            git("clone", "-q", bare.as_posix(), name)
             (self.tmp / name / "a.md").write_text("base\n", encoding="utf-8")
             git("add", "-A", cwd=self.tmp / name)
             git("commit", "-qm", "base", cwd=self.tmp / name)
