@@ -111,7 +111,10 @@ RULE_TEXT_MAX = 700  # characters of one cited rule in a brief
 
 def rule_defs(text: str) -> dict[str, str]:
     """Rule id -> its text, from a rule file: a line that starts with the id (`S18. ...`, `| P07 | ... |`,
-    `### P07 ...`) plus the lines that continue it up to a blank line, a table row, a heading or the next id."""
+    `### P07 ...`) plus the lines that continue it up to a blank line, a table row, a heading or the next id.
+
+    tags: rule, definition, parse, extract, markdown, table, heading, id, text, lookup, map, continuation lines, rule file
+    """
     defs: dict[str, str] = {}
     cur = None
     for line in text.splitlines():
@@ -128,7 +131,10 @@ def rule_defs(text: str) -> dict[str, str]:
 
 def parse_needs(cell: str, deps: list[str]) -> list[str] | None:
     """The deps of a row that block its build: `stub` (or empty) blocks none, `behaviour` blocks all, and a list
-    `F03:behaviour, F04:stub` blocks the named ones. None when the cell is malformed (plan_validate reports it)."""
+    `F03:behaviour, F04:stub` blocks the named ones. None when the cell is malformed (plan_validate reports it).
+
+    tags: parse, needs, dependency, blocking, stub, behaviour, cell, validate, dependency list, function row, malformed, build order, deps
+    """
     cell = cell.strip().strip("`").strip().lower()
     if cell in ("", "-", "stub"):
         return []
@@ -220,11 +226,18 @@ ARCH_FID, SWEEP_FID, SWEEP_VERIFY = "arch-audit", "arch-sweep", "arch-verify"
 
 
 class DriveError(Exception):
-    """A config, setup or git failure: drive exits 1."""
+    """A config, setup or git failure: drive exits 1.
+
+    tags: error, exception, failure, config, setup, git, exit code, drive, abort, harness
+    """
 
 
 @dataclass
 class Fn:
+    """A function row of the plan table with its phase, deps, entry and acceptance.
+
+    tags: function row, dataclass, record, plan, row, id, phase, module, dependency, entry, acceptance, status, files, rules, needs
+    """
     id: str
     phase: str
     module: str
@@ -241,11 +254,19 @@ class Fn:
 
     @property
     def blocking(self) -> list[str]:
+        """The deps that must land before this row's build starts.
+
+        tags: blocking, dependencies, deps, needs, property, build order, prerequisite, wait, gate, land first
+        """
         return self.deps if self.needs is None else self.needs
 
 
 @dataclass
 class Job:
+    """A running worker process and its bookkeeping: kind, deadline, model, slot and stream.
+
+    tags: job, worker, process, subprocess, agent, build, review, land, conflict, deadline, timeout, stream, slot, remote host, attempt, record
+    """
     fn: str
     kind: str  # build | conflict | review | land, or one of POLISH_KINDS
     proc: subprocess.Popen
@@ -266,15 +287,27 @@ class Job:
 
 
 def now_iso() -> str:
+    """The current local time as an ISO 8601 string to the second.
+
+    tags: timestamp, time, now, iso, date, clock, local time, timezone, format, datetime
+    """
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def last_line(text: str) -> str:
+    """The last non-blank line of a text, stripped, or an empty string.
+
+    tags: last line, tail, text, strip, trim, output, message, string, final line, split lines, non-empty
+    """
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     return lines[-1] if lines else ""
 
 
 def read_text(path: Path) -> str:
+    """Read a file as UTF-8 text without a BOM, or an empty string on an OS error.
+
+    tags: read, file, text, utf-8, load, io, bom, strip, safe, missing file, error tolerant, content
+    """
     try:
         return path.read_text(encoding="utf-8", errors="replace").lstrip("﻿")
     except OSError:
@@ -284,7 +317,10 @@ def read_text(path: Path) -> str:
 def run(cmd: list[str], cwd: Path, timeout: float | None = None) -> subprocess.CompletedProcess:
     """cmd with captured output. On timeout the whole process tree is killed before TimeoutExpired is raised:
     subprocess.run only kills the child, and a grandchild (git, cargo) holding the pipes made the drive's main loop
-    wait forever (pilot 2026-11-10 10:58-11:18, a verdict.py past its 300 s timeout)."""
+    wait forever (pilot 2026-11-10 10:58-11:18, a verdict.py past its 300 s timeout).
+
+    tags: run, command, subprocess, process, capture, output, timeout, kill, process tree, stdout, stderr, execute, shell, wait
+    """
     proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace")
     try:
@@ -300,6 +336,10 @@ def run(cmd: list[str], cwd: Path, timeout: float | None = None) -> subprocess.C
 
 
 def git(cwd: Path, *args: str) -> str:
+    """Run a git command in a directory and return its stdout; raise DriveError on failure.
+
+    tags: git, command, run, version control, stdout, error, exception, repository, wrapper, subprocess, cwd, fail
+    """
     r = run(["git", *args], cwd)
     if r.returncode != 0:
         raise DriveError(f"git {' '.join(args)}: {last_line(r.stderr) or last_line(r.stdout)}")
@@ -307,18 +347,29 @@ def git(cwd: Path, *args: str) -> str:
 
 
 def force_remove(func, path, _exc) -> None:
+    """An rmtree error handler that makes a read-only path writable and retries.
+
+    tags: remove, delete, read-only, chmod, writable, rmtree, onerror, cleanup, file, permission, windows, force
+    """
     os.chmod(path, stat.S_IWRITE)
     func(path)
 
 
 def render(name: str, values: dict[str, str]) -> str:
+    """Fill a template file's {{name}} placeholders from a values dict.
+
+    tags: render, template, placeholder, substitute, fill, text, prompt, regex, values, mustache, replace, file
+    """
     text = (TEMPLATES / name).read_text(encoding="utf-8")
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 
 @lru_cache(maxsize=1)
 def standard_rules() -> dict[int, str]:
-    """Rule number -> one-line text, from references/quality-standard.md ({} if the file is missing)."""
+    """Rule number -> one-line text, from references/quality-standard.md ({} if the file is missing).
+
+    tags: rule, standard, quality, parse, markdown, number, map, one-line, lookup, reference, file, continuation
+    """
     rules: dict[int, str] = {}
     num = 0
     for line in read_text(STANDARD).splitlines():
@@ -334,7 +385,10 @@ def standard_rules() -> dict[int, str]:
 
 
 def wanted_rules(text: str) -> set[int]:
-    """The quality-standard rule numbers that apply to a function: a base set plus keyword triggers."""
+    """The quality-standard rule numbers that apply to a function: a base set plus keyword triggers.
+
+    tags: rule, select, trigger, keyword, regex, base set, quality, filter, applicable, match, text, number set
+    """
     want = set(BASE_RULES)
     for pattern, nums in RULE_TRIGGERS:
         if re.search(pattern, text, re.I):
@@ -343,7 +397,10 @@ def wanted_rules(text: str) -> set[int]:
 
 
 def relevant_rules(text: str) -> str:
-    """The quality-standard rules a function's builder and reviewer must cite."""
+    """The quality-standard rules a function's builder and reviewer must cite.
+
+    tags: rule, quality, standard, select, prompt, builder, reviewer, cite, format, list, relevant, text
+    """
     rules = standard_rules()
     if not rules:
         return f"(quality standard missing: {STANDARD.as_posix()})"
@@ -352,6 +409,10 @@ def relevant_rules(text: str) -> str:
 
 @dataclass(frozen=True)
 class Item:
+    """A review checklist item: id, severity, rules, question and its decide text.
+
+    tags: checklist, item, review, severity, question, rule, decision, record, dataclass, project rule, whole tree, polish
+    """
     id: str
     severity: str  # P0 | P1 | nit
     rules: tuple[int, ...]
@@ -363,7 +424,10 @@ class Item:
 
 @lru_cache(maxsize=1)
 def checklist() -> tuple[str, dict[str, Item]]:
-    """(version, id -> Item) from references/checklist.md."""
+    """(version, id -> Item) from references/checklist.md.
+
+    tags: checklist, parse, review, version, items, markdown, severity, question, rules, load, table, map
+    """
     text = read_text(CHECKLIST)
     m = re.search(r"^checklist-version:\s*(\S+)", text, re.M)
     items = {}
@@ -382,7 +446,10 @@ def checklist() -> tuple[str, dict[str, Item]]:
 def applicable_items(text: str | None, project_rules: bool = False) -> list[Item]:
     """Contract items always, plus the items whose rules apply to the text; None means the whole checklist. The
     project-rules item (C30) only for a row that cites project rules; whole-tree (W) items only for None, or for a
-    text that names the item (the review of a polish fix of that finding)."""
+    text that names the item (the review of a polish fix of that finding).
+
+    tags: checklist, filter, applicable, items, rules, project rules, whole tree, polish, select, review, text, contract
+    """
     items = [i for i in checklist()[1].values() if project_rules or not i.project]
     if text is None:
         return items
@@ -392,6 +459,10 @@ def applicable_items(text: str | None, project_rules: bool = False) -> list[Item
 
 
 def checklist_text(items: list[Item]) -> str:
+    """Format checklist items as prompt lines with severity, question and decision.
+
+    tags: checklist, format, render, prompt, items, severity, question, text, lines, review, missing
+    """
     whole = " (whole tree: judge it on the whole tree, not only the scope)"
     lines = [f"- {i.id} [{i.severity}]{whole if i.whole else ''} {i.question} Decide: {i.decide}" for i in items]
     return "\n".join(lines) or f"(checklist missing: {CHECKLIST.as_posix()})"
@@ -402,7 +473,10 @@ BAD_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
 
 def read_json(path: Path) -> object:
     r"""An agent's result file; a hand-written lone backslash (a regex or a Windows path in evidence text) is read
-    as a literal backslash instead of voiding the whole result (trial 11: `'\.file'` lost a polish verdict)."""
+    as a literal backslash instead of voiding the whole result (trial 11: `'\.file'` lost a polish verdict).
+
+    tags: json, read, parse, result file, agent result, backslash, escape, lenient, repair, load, tolerant, fallback
+    """
     text = read_text(path)
     for t in (text, BAD_ESCAPE.sub(r"\\\\", text)):
         try:
@@ -416,7 +490,10 @@ def checklist_nos(raw: object) -> list[dict] | None:
     """The NO answers of a review or polish result, each with its checklist severity; None if malformed.
 
     A review result is {"items": [...]}; a polish result is the list itself (an entry is a NO unless it says
-    otherwise). An unknown id is P1: blocking, and verified like any other. NEW-RULE entries are not NOs."""
+    otherwise). An unknown id is P1: blocking, and verified like any other. NEW-RULE entries are not NOs.
+
+    tags: review, answers, no, finding, severity, parse, result, polish, checklist, validate, malformed, unknown id, blocking
+    """
     entries = raw.get("items") if isinstance(raw, dict) else raw
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         return None
@@ -430,22 +507,36 @@ def checklist_nos(raw: object) -> list[dict] | None:
 
 
 def slug(module: str) -> str:
-    """A module name as a fix pass fid suffix."""
+    """A module name as a fix pass fid suffix.
+
+    tags: slug, name, sanitize, module, suffix, regex, id, identifier, safe, file name, fix pass, normalize
+    """
     return re.sub(r"[^A-Za-z0-9._-]+", "-", module).strip("-.") or "misc"
 
 
 def where(n: dict) -> str:
+    """Format a finding's file and line as file:line, with ? for missing parts.
+
+    tags: location, file, line, finding, format, position, reference, path, source, locate
+    """
     return f"{n.get('file', '?')}:{n.get('line', '?')}"
 
 
 def format_nos(nos: list[dict]) -> str:
+    """Format review NO findings as bullet lines with severity, location, evidence and fix.
+
+    tags: format, findings, review, nos, bullet list, evidence, fix, severity, location, prompt, render, report
+    """
     return "\n".join(f"- [{n['id']} {n['severity']}] `{where(n)}` {n.get('evidence') or n.get('issue') or ''}"
                      + (f" -> {n['fix']}" if n.get("fix") else "")
                      + (f" (existing item to reuse instead: `{n['other']}`)" if n.get("other") else "") for n in nos)
 
 
 def changed_lines(cwd: Path, old: str, new: str) -> dict[str, set[int]] | None:
-    """New-side line numbers each file changed between two commits; None when git cannot diff them."""
+    """New-side line numbers each file changed between two commits; None when git cannot diff them.
+
+    tags: git diff, changed lines, line numbers, hunk, parse, commit, new side, file, unified diff, compare, regex, range
+    """
     try:
         diff = git(cwd, "diff", "-U0", "--no-color", old, new)
     except DriveError:
@@ -465,7 +556,10 @@ def changed_lines(cwd: Path, old: str, new: str) -> dict[str, set[int]] | None:
 
 
 def in_changed(n: dict, changed: dict[str, set[int]]) -> bool:
-    """Whether a NO points at code that changed: its file changed and its line (when given) is a changed one."""
+    """Whether a NO points at code that changed: its file changed and its line (when given) is a changed one.
+
+    tags: changed, line, finding, diff, filter, location, file, scope, check, review, membership, normalize path
+    """
     lines = changed.get(str(n.get("file", "")).replace("\\", "/").removeprefix("./"))
     if lines is None:
         return False
@@ -478,7 +572,10 @@ def in_changed(n: dict, changed: dict[str, set[int]]) -> bool:
 def spawn(cmd: list[str], cwd: Path, out: Path, env: dict[str, str] | None = None,
           detach: bool = False) -> subprocess.Popen:
     """Start a worker in its own process group; stdout to out, stderr beside it; env replaces the environment.
-    detach (Windows): also out of drive's job (CREATE_BREAKAWAY_FROM_JOB); OSError when a job above refuses it."""
+    detach (Windows): also out of drive's job (CREATE_BREAKAWAY_FROM_JOB); OSError when a job above refuses it.
+
+    tags: spawn, process, worker, start, subprocess, process group, detach, stdout, stderr, environment, windows, popen, launch, job
+    """
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | spawn_priority(env) | (BREAKAWAY if detach else 0) \
         if os.name == "nt" else 0
     group = {"creationflags": flags} if os.name == "nt" else {"start_new_session": True}
@@ -488,12 +585,19 @@ def spawn(cmd: list[str], cwd: Path, out: Path, env: dict[str, str] | None = Non
 
 def spawn_priority(env: dict[str, str] | None) -> int:
     """Windows priority class for spawn: slot work (a builder, reviewer, fix agent or probe, given its slot_env)
-    runs BELOW_NORMAL and its checks inherit it; land.py (no env) runs NORMAL and lifts its own acceptance."""
+    runs BELOW_NORMAL and its checks inherit it; land.py (no env) runs NORMAL and lifts its own acceptance.
+
+    tags: priority, windows, process, class, below normal, normal, slot, worker, spawn, scheduling, cpu, creation flags
+    """
     return priority.flag(priority.BELOW_NORMAL if env is not None else priority.NORMAL)
 
 
 @lru_cache(maxsize=None)
 def supports_max_turns(exe: str) -> bool:
+    """Whether a CLI executable lists the --max-turns flag in its help output.
+
+    tags: capability, probe, max turns, help, cli, flag, detect, claude, executable, version check, option, support
+    """
     try:
         return "--max-turns" in run([exe, "--help"], Path.cwd(), timeout=60).stdout
     except (OSError, subprocess.TimeoutExpired):
@@ -502,7 +606,10 @@ def supports_max_turns(exe: str) -> bool:
 
 def read_result(path: Path) -> tuple[int | None, int | None, str]:
     """(tokens, turns, final text) from a `claude -p --output-format json` result, or the last `result` event of
-    a stream-json run (None, None, "" when a killed stream never sent one)."""
+    a stream-json run (None, None, "" when a killed stream never sent one).
+
+    tags: result, parse, tokens, turns, usage, json, stream, final text, claude, output, cache, count
+    """
     raw = read_text(path)
     data: object = None
     for chunk in (raw, *reversed(raw.splitlines())):
@@ -532,7 +639,10 @@ bare = fntable.bare  # the one cell trim
 
 def parse_functions(text: str) -> list[Fn]:
     """drive's projection of the one FUNCTIONS reader: every table whose header holds the FUNCTIONS columns. Any table
-    problem, or a table lacking those columns, is a DriveError naming its line (fail closed: nothing launches)."""
+    problem, or a table lacking those columns, is a DriveError naming its line (fail closed: nothing launches).
+
+    tags: parse, functions, table, plan, rows, FUNCTIONS, markdown, deps, needs, acceptance, files, rules, validate, fail closed
+    """
     try:
         table = fntable.read(text).require()
     except fntable.FnTableError as e:
@@ -557,6 +667,10 @@ def parse_functions(text: str) -> list[Fn]:
 
 
 def phase_key(f: Fn) -> tuple[int, int]:
+    """Sort key of a row: its phase number, then its plan order.
+
+    tags: sort, key, phase, order, rank, function row, number, regex, plan order, sorting
+    """
     m = re.search(r"\d+", f.phase)
     return (int(m.group()) if m else 0, f.order)
 
@@ -564,7 +678,10 @@ def phase_key(f: Fn) -> tuple[int, int]:
 def waiters(rows: list[Fn], proven: Collection[str]) -> dict[str, int]:
     """fid -> how many not-proven rows wait on it through `blocking` deps, directly or through others: the
     critical-path weight. One helper for drive's start/land order, supervise's plan-fix order and the watchdog;
-    `proven` is the rows whose cell is proven (RS1: never a state.json record)."""
+    `proven` is the rows whose cell is proven (RS1: never a state.json record).
+
+    tags: critical path, dependency graph, waiting, rows, transitive, weight, count, proven, blocking, order, priority, reverse deps
+    """
     rdeps: dict[str, list[str]] = {}
     for f in rows:
         for d in f.blocking:
@@ -585,7 +702,10 @@ def waiters(rows: list[Fn], proven: Collection[str]) -> dict[str, int]:
 
 def rank_key(fid: str, fns: dict[str, Fn], wait: dict[str, int]) -> tuple[int, int, int, str]:
     """Start, land and plan-fix order: most rows waiting first, then phase, then plan order (id). Unknown ids (a
-    polish or fix pass) sort after the rows that unblock others, by id."""
+    polish or fix pass) sort after the rows that unblock others, by id.
+
+    tags: sort, rank, order, priority, start order, land order, critical path, phase, key, waiting, tuple, schedule
+    """
     f = fns.get(fid)
     if f is None:
         return (0, 1 << 30, 1 << 30, fid)
@@ -599,7 +719,10 @@ def _stem(p: str) -> str:
 
 def paths_overlap(a: list[str], b: list[str]) -> bool:
     """Whether two path sets (files, dirs ending in /, globs) can name one file. A glob is compared by its literal
-    stem, so the answer errs towards overlap."""
+    stem, so the answer errs towards overlap.
+
+    tags: path, overlap, glob, file set, directory, conflict, wildcard, fnmatch, stem, intersect, compare, collision
+    """
     def one(p: str, q: str) -> bool:
         if p == q:
             return True
@@ -618,7 +741,10 @@ REEXPORT = re.compile(r"^(?:pub(?:\s*\([^)]*\))?\s+use\s+[^;]+;"
 def visibility_only(diff: str) -> bool:
     """Whether a `git diff -U0` of one file only changes visibility (item 8, #19): each hunk's added lines, with
     pure re-export lines (`pub use ..;`, `export {..} from '..'`) left out, equal its removed lines once a leading
-    `pub`/`pub(..)`/`export` is stripped. A new or deleted file, or any other edit, is not visibility-only."""
+    `pub`/`pub(..)`/`export` is stripped. A new or deleted file, or any other edit, is not visibility-only.
+
+    tags: diff, visibility, pub, export, git diff, hunk, re-export, refactor, regex, check, only visibility change, unified diff
+    """
     if re.search(r"^(?:new|deleted) file mode", diff, re.M):
         return False
     hunks = re.split(r"^@@[^\n]*\n", diff, flags=re.M)[1:]
@@ -634,15 +760,27 @@ def visibility_only(diff: str) -> bool:
 
 
 def unit_dirs(cmd: str) -> list[str]:
+    """The directory-like path tokens of a command line, each with a trailing slash.
+
+    tags: command, tokens, directories, paths, test command, split, trailing slash, suffix, filter, parse, unit tests, footprint
+    """
     return [t.rstrip("/") + "/" for t in cmd.split()
             if "/" in t and not t.startswith(("-", "<")) and not Path(t).suffix]
 
 
 def lock_path(repo: Path) -> Path:
+    """The path of a repo's land lock file.
+
+    tags: lock, path, repo, land, lock file, mutex, state lock, resolve, directory, wrapper
+    """
     return Path(land_mod.lock_path(str(repo)))
 
 
 def load_config(repo: Path) -> dict:
+    """Load overhaul.toml over the defaults into the harness config dict.
+
+    tags: config, load, toml, overhaul.toml, settings, defaults, merge, commands, acceptance, tiers, periodic, gates, parse, error
+    """
     path = repo / "overhaul.toml"
     if not path.is_file():
         raise DriveError(f"no overhaul.toml in {repo}")
@@ -663,7 +801,10 @@ def load_config(repo: Path) -> dict:
 
 
 class Driver(mainred.MainRed):
-    """One run of the harness over one repo."""
+    """One run of the harness over one repo.
+
+    tags: driver, harness, run, orchestrator, repo, build loop, scheduler, state, workers, parallel, land, review, supervise, main loop
+    """
 
     # The one time base of every deadline, start and duration the drive keeps (time.monotonic). A test swaps it on
     # the instance to fire a timeout from an outcome, never from wall time under load.
@@ -768,6 +909,10 @@ class Driver(mainred.MainRed):
 
     # ---- state, shared with land.py under .overhaul/lock (drivelock.take) ----
     def disk_state(self) -> dict:
+        """Read state.json from disk, with defaults when it is missing or malformed.
+
+        tags: state, json, load, disk, read, defaults, cycle, functions, history, tolerant, corrupt, state file
+        """
         try:
             data = json.loads(read_text(self.state_path))
         except ValueError:
@@ -779,7 +924,10 @@ class Driver(mainred.MainRed):
 
     def absorb(self, disk: dict) -> None:
         """Adopt land.py's held evidence (held_why, held_names), the history and `--reprove`'s main sha. A row's state
-        is its FUNCTIONS cell, never adopted from a record (RS1)."""
+        is its FUNCTIONS cell, never adopted from a record (RS1).
+
+        tags: merge, state, adopt, held, evidence, history, cycle, reproved, land, record, read-merge, sync
+        """
         if "reproved" in disk:  # land.py is its one writer; a drive save never drops it (N39)
             self.st["reproved"] = disk["reproved"]
         for fid, rec in disk["functions"].items():
@@ -791,7 +939,10 @@ class Driver(mainred.MainRed):
         self.st["cycle"] = max(self.st["cycle"], int(disk["cycle"] or 0))
 
     def save(self, wait: float = 0.0) -> bool:
-        """Write state.json under .overhaul/lock. False, with `dirty` set, if land.py keeps the lock past `wait`."""
+        """Write state.json under .overhaul/lock. False, with `dirty` set, if land.py keeps the lock past `wait`.
+
+        tags: save, state, json, write, atomic, lock, replace, persist, temp file, windows, retry, merge, flush
+        """
         if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=wait, legacy=land_mod.LOCK_LEGACY):
             self.dirty = True
             return False
@@ -815,7 +966,10 @@ class Driver(mainred.MainRed):
         """Write state.json now, waiting for land.py to release the lock. A live land may hold it for minutes (its
         merged-tree regate with land_parallel lands; the pilot project 2026-11-10 02:15 the old 120 s wait killed the drive
         twice and stopped the run), so it waits up to a land's own timeout plus 10 min; a dead holder's lock is
-        broken by drivelock.take."""
+        broken by drivelock.take.
+
+        tags: flush, state, write, lock, wait, retry, timeout, persist, land lock, holder, deadline, save
+        """
         deadline = self.clock() + max(LOCK_WAIT_S, getattr(self, "land_timeout_s", 0.0) + 600)
         while not self.save(LOCK_WAIT_S):
             if self.clock() >= deadline:
@@ -824,7 +978,10 @@ class Driver(mainred.MainRed):
             self.log(None, "state_lock_wait", f"{drivelock.who(lock_path(self.repo)) or '?'} holds the land lock; still waiting")
 
     def set(self, fid: str, **fields) -> None:
-        """Update fid's record; a `status` is a stack.Stage (ValueError on proven or held: the cell's, RS1)."""
+        """Update fid's record; a `status` is a stack.Stage (ValueError on proven or held: the cell's, RS1).
+
+        tags: update, record, function, field, status, stage, state, validate, save, set, write, proven
+        """
         if "status" in fields:
             try:
                 fields["status"] = stack.Stage(fields["status"]).value
@@ -835,10 +992,17 @@ class Driver(mainred.MainRed):
         self.save()
 
     def proven(self) -> frozenset[str]:
-        """The rows whose FUNCTIONS cell on main is `proven` (self.fns: reload re-reads it, after_land too)."""
+        """The rows whose FUNCTIONS cell on main is `proven` (self.fns: reload re-reads it, after_land too).
+
+        tags: proven, rows, cell, status, function, set, frozenset, main, state, done, landed, filter
+        """
         return frozenset(fid for fid, f in self.fns.items() if f.status == land_mod.PROVEN)
 
     def stage(self, fid: str) -> stack.Stage:
+        """The stack stage of a function row, from its state record.
+
+        tags: stage, state, function, record, lookup, status, stack, row, phase, current
+        """
         return stack.stage_of(self.st["functions"].get(fid))
 
     def state(self, fid: str) -> str:
@@ -847,27 +1011,43 @@ class Driver(mainred.MainRed):
         return stack.row_state(self.fns[fid].status if fid in self.fns else "", self.st["functions"].get(fid))
 
     def idle(self, fid: str) -> bool:
-        """May fid be offered to a builder: state `planned` and an open cell (stack.open_row)."""
+        """May fid be offered to a builder: state `planned` and an open cell (stack.open_row).
+
+        tags: idle, offer, builder, planned, open cell, ready, eligible, row, state, available, free, check
+        """
         return self.state(fid) == stack.Stage.PLANNED and fid in self.fns and stack.open_row(self.fns[fid].status)
 
     def log(self, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
             tokens: int | None = None) -> None:
+        """Append an event line for a function to the run's log.jsonl.
+
+        tags: log, event, trace, jsonl, record, write, append, detail, seconds, tokens, history
+        """
         tracelog.log_event(self.ov / "log.jsonl", fn, event, detail, seconds, tokens)
 
     def trace(self, kind: tracelog.Kind, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
               tokens: int | None = None, **fields: object) -> None:
-        """A claim, build, verdict or revert drive records (T2): its line, typed, through land's one seam."""
+        """A claim, build, verdict or revert drive records (T2): its line, typed, through land's one seam.
+
+        tags: trace, log, typed event, claim, build, verdict, revert, record, kind, jsonl, event, tokens, timing
+        """
         land_mod.trace(self.ov / "log.jsonl", kind, fn, event, detail, seconds, tokens, **fields)
 
     def change(self, fid: str) -> dict[str, str]:
         """fn/<id>'s tip sha and patch-id against main, for a build's end and its verdicts (T5 joins on the
-        patch-id); empty when the branch is gone or has no diff."""
+        patch-id); empty when the branch is gone or has no diff.
+
+        tags: change, branch, sha, patch id, diff, main, tip, commit, fingerprint, build end, git, verdict
+        """
         sha, pid = land_mod.change_of(str(self.repo), self.main, f"fn/{fid}")
         return {k: v for k, v in (("sha", sha), ("patch_id", pid)) if v}
 
     def trace_verdict(self, job: Job, event: str, outcome: str, detail: str, tokens: int | None,
                       step: str = "review") -> None:
-        """A review's or a verifier's verdict on the reviewed head (T2): its step, outcome and the change's patch-id."""
+        """A review's or a verifier's verdict on the reviewed head (T2): its step, outcome and the change's patch-id.
+
+        tags: trace, verdict, review, verifier, outcome, patch id, sha, head, log, event, step, tokens
+        """
         pid = land_mod.patch_of(str(self.repo), self.main, job.head) if job.head else None
         self.trace(tracelog.Kind.VERDICT, job.fn, event, detail, self.clock() - job.started, tokens, step=step,
                    outcome=outcome, end=time.time(), sha=job.head or None, patch_id=pid)
@@ -876,17 +1056,26 @@ class Driver(mainred.MainRed):
                 inputs: tuple[str, ...], *, patch_id: str | None, **typed: object) -> None:
         """A refusal, hold or defer drive decides (T2): its line with the kind, the rule and the inputs it read, and the
         change it decided on (T5 joins on it); each caller names it, None for a decision on no change (a reload, a
-        reset, a request, a revert of polish fixes)."""
+        reset, a request, a revert of polish fixes).
+
+        tags: trace, refusal, hold, defer, decision, rule, inputs, log, reason, patch id, event, audit
+        """
         tracelog.emit_why(self.ov / "log.jsonl", kind, rule, inputs, fn, event, detail, patch_id=patch_id, **typed)
 
     def refuse_hosts(self, event: str, e: host_seam.HostError) -> None:
-        """A host config the seam refused, as a refuse trace event naming its typed reason and the hosts it read."""
+        """A host config the seam refused, as a refuse trace event naming its typed reason and the hosts it read.
+
+        tags: refuse, host, config, trace, seam, remote, reason, error, log, event, hub, invalid
+        """
         tracelog.emit_why(self.ov / "log.jsonl", tracelog.Kind.REFUSE, e.reason.value, e.inputs or ("overhaul.toml",),
                           event=event, detail=str(e)[:300], host=self.hub.id)
 
     @property
     def hub(self) -> host_seam.Host:
-        """This machine, where drive runs, as the host seam's record: its id is the trace's host id."""
+        """This machine, where drive runs, as the host seam's record: its id is the trace's host id.
+
+        tags: host, hub, machine, local, platform, os, seam, record, parallel, trace id, this machine
+        """
         try:
             os_ = anchors.host_os()
         except ValueError:  # a platform no cfg value is known for: it takes no platform-gated job
@@ -895,9 +1084,17 @@ class Driver(mainred.MainRed):
 
     @staticmethod
     def say(msg: str) -> None:
+        """Print a drive message to stdout, cut to 240 characters.
+
+        tags: print, message, console, log, output, truncate, status line, flush, report, drive, echo, stdout
+        """
         print(f"drive: {msg}"[:240], flush=True)
 
     def read_main(self, rel: str) -> str | None:
+        """The text of a file as committed on the main branch, or None when absent.
+
+        tags: git show, read, main, file, branch, committed, content, text, blob, decode, missing, source
+        """
         r = subprocess.run(["git", "show", f"{self.main}:{rel}"], cwd=self.repo,
                            stdin=subprocess.DEVNULL, capture_output=True)
         return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
@@ -973,6 +1170,10 @@ class Driver(mainred.MainRed):
                 raise DriveError(str(e)) from None
 
     def plan_problem(self, f: Fn) -> str:
+        """Why a plan row cannot be built (bad id, deps or acceptance), or an empty string if fine.
+
+        tags: validate, plan, row, problem, id, deps, acceptance, branch name, deferred, unknown dependency, check, error message
+        """
         if not ID_RE.fullmatch(f.id):
             return f"id {f.id!r} cannot name a branch; use letters, digits, . _ -"
         later = [d for d in f.deps if d in self.deferred]
@@ -987,20 +1188,29 @@ class Driver(mainred.MainRed):
         return ""
 
     def record_proven(self) -> None:
-        """The count of proven cells into proven_history (stack.record_history); the caller has read the cells."""
+        """The count of proven cells into proven_history (stack.record_history); the caller has read the cells.
+
+        tags: proven, count, history, record, progress, cells, save, stack, statistics, track
+        """
         if stack.record_history(self.st, len(self.proven())):
             self.save()
 
     # ---- resume: a restart keeps the work on fn/<id> (pilot 2026-11-09: 87 of 324 builds never ended, every
     # restart turned them back to planned and `worktree add -B` reset their branches to main) ----
     def ahead(self, fid: str) -> int:
-        """Commits on fn/<id> that main does not have; 0 when the branch is missing."""
+        """Commits on fn/<id> that main does not have; 0 when the branch is missing.
+
+        tags: git, rev-list, commits, ahead, branch, count, main, function branch, compare, fn branch, missing branch, divergence
+        """
         p = run(["git", "rev-list", "--count", f"{self.main}..fn/{fid}"], self.repo)
         out = p.stdout.strip()
         return int(out) if p.returncode == 0 and out.isdigit() else 0
 
     def commit_leftovers(self, fid: str) -> None:
-        """A builder killed mid-edit: commit what its worktree holds on fn/<id>, so the resumed builder keeps it."""
+        """A builder killed mid-edit: commit what its worktree holds on fn/<id>, so the resumed builder keeps it.
+
+        tags: commit, worktree, resume, killed builder, leftover, uncommitted, git add, merge abort, work in progress, branch, recover, status porcelain
+        """
         wt, branch = self.ov / "wt" / fid, f"fn/{fid}"
         if not (wt / ".git").is_file():
             return
@@ -1018,7 +1228,10 @@ class Driver(mainred.MainRed):
     def resume_mark(self, fid: str, rec: dict, stage: str) -> None:
         """A function the previous drive left at stage (building, review or landing). With commits on fn/<id> it
         resumes there: review and landing go back to review and the land queue (resume_step), building restarts its
-        builder on the same branch and worktree (start_build). A branch with no commits starts over."""
+        builder on the same branch and worktree (start_build). A branch with no commits starts over.
+
+        tags: resume, restart, stage, building, review, landing, branch, commits, previous run, state, recover, start over
+        """
         if stage == "building":
             self.commit_leftovers(fid)
         n = self.ahead(fid) if stage in IN_FLIGHT else 0
@@ -1031,7 +1244,10 @@ class Driver(mainred.MainRed):
         self.log(fid, "resume", f"{stage} when the last drive stopped; fn/{fid} keeps {n} commits: resumes at {stage}")
 
     def resume_worktree(self, fid: str) -> Path:
-        """fn/<id>'s worktree on its own branch as the stopped drive left it: never reset to main."""
+        """fn/<id>'s worktree on its own branch as the stopped drive left it: never reset to main.
+
+        tags: resume, worktree, branch, checkout, git, recreate, prune, rev-parse, stopped drive, lint hook, restore, path
+        """
         wt, branch = self.ov / "wt" / fid, f"fn/{fid}"
         if (wt / ".git").is_file():
             try:
@@ -1049,7 +1265,10 @@ class Driver(mainred.MainRed):
         return self.lint_hook(wt)
 
     def resume_step(self) -> None:
-        """At start: functions resumed at review or landing go straight back to review or the land queue."""
+        """At start: functions resumed at review or landing go straight back to review or the land queue.
+
+        tags: resume, startup, review, landing, queue, worktree, restart, stage, previous run, recover, land queue, builder
+        """
         for f in self.order:
             rec = self.st["functions"][f.id]
             stage = rec.get("resume")
@@ -1071,11 +1290,18 @@ class Driver(mainred.MainRed):
 
     # ---- disk guard ----
     def free_gb(self) -> float:
+        """Free disk space on the repo's drive in GB, or infinity when unknown.
+
+        tags: disk, free space, gigabytes, bytes, drive, capacity, repo, storage, measure, host
+        """
         b = host_seam.free_bytes(self.repo)
         return float("inf") if b is None else b / 1e9
 
     def incremental_dirs(self) -> list[Path]:
-        """Cargo's incremental caches under .overhaul/target, oldest first; a running job's or land's dir is kept."""
+        """Cargo's incremental caches under .overhaul/target, oldest first; a running job's or land's dir is kept.
+
+        tags: cargo, incremental, cache, directories, target, prune, oldest first, busy, slot, disk, cleanup, glob
+        """
         root = self.ov / "target"
         busy = [self.slot_dir(self.slots[fid]) for fid in self.jobs if fid in self.slots]
         busy += [root / f"land-{j.slot}" for j in self.land_jobs()]
@@ -1092,7 +1318,10 @@ class Driver(mainred.MainRed):
     def disk_guard(self, why: str) -> bool:
         """Before a build start and every cycle: under [limits] prune_at_gb (or min_free_gb, the larger) free on the
         repo's drive, delete cargo's incremental dirs of idle slots oldest first until above it. False (log disk_low,
-        state disk_low for the verdict) when still under min_free_gb: no new build starts."""
+        state disk_low for the verdict) when still under min_free_gb: no new build starts.
+
+        tags: disk, free space, prune, guard, low, limit, incremental, cleanup, build start, threshold, log, state, cargo cache
+        """
         if self.min_free_gb <= 0:
             return True
         free = before = self.free_gb()
@@ -1124,6 +1353,10 @@ class Driver(mainred.MainRed):
 
     # ---- the loop ----
     def run(self) -> int:
+        """Run the drive's main loop until all rows are proven or the run must stop; return the exit code.
+
+        tags: main loop, run, supervise, cycle, launch, reap, land, review, polish, periodic, resume, finish, drive, orchestrate, dirty main
+        """
         main_wt = land_mod.checked_out_at(str(self.repo), self.main)
         dirty = land_mod.dirty_tracked(main_wt) if main_wt else []
         if dirty:  # every land would fail to fast-forward main (vc1: a manager's plan fix left uncommitted)
@@ -1177,7 +1410,10 @@ class Driver(mainred.MainRed):
         """With no next landing (nothing in flight, a row `held`), land.py's --reprove: the held rows' proof sets rerun
         on main and the UNCHANGED and PASSED ones are proven, so the last rows never wait for a landing that will not
         come. Once per main sha (land.py writes state["reproved"]): a row still held after it on an unchanged main
-        stops the drive with its reason (finish), never a loop. True when it proved a row."""
+        stops the drive with its reason (finish), never a loop. True when it proved a row.
+
+        tags: reprove, held, proven, rerun, main, lock, land, proof set, state, retry, unchanged, sha
+        """
         held = [fid for fid in self.fns if self.fns[fid].status == land_mod.HELD]
         if not held or self.st.get("reproved") == git(self.repo, "rev-parse", self.main).strip():
             return False
@@ -1193,7 +1429,10 @@ class Driver(mainred.MainRed):
         return bool(proven)
 
     def busy(self) -> set[str]:
-        """In flight: jobs, the land queue, lands, and functions waiting at landing on a main-flake fix."""
+        """In flight: jobs, the land queue, lands, and functions waiting at landing on a main-flake fix.
+
+        tags: busy, in flight, jobs, land queue, gating, waiting, blocked, set, running, active, periodic, feasibility
+        """
         waiting = {fid for fid, r in self.st["functions"].items()
                    if (stack.stage_of(r) is stack.Stage.LANDING and r.get("blocked_on")) or r.get("blocked_on") == mainred.MAIN_RED}
         gates = ({"periodic"} if self.periodic.busy() else set()) | self.feas.busy()  # a feasibility check runs
@@ -1201,30 +1440,45 @@ class Driver(mainred.MainRed):
                 | gates)
 
     def land_jobs(self) -> list[Job]:
-        """Lands in flight, the plain one (or a polish land) first, then the stacked ones in start order."""
+        """Lands in flight, the plain one (or a polish land) first, then the stacked ones in start order.
+
+        tags: land, jobs, in flight, plain land, polish land, stacked, side lands, list, order, running
+        """
         return [*([self.land_job] if self.land_job else []), *self.side_lands.values()]
 
     def extra(self, fid: str) -> list[str]:
         """Files a row's claim grew by without a planning round (state `files_extra`, written only by
-        router.add_files): a files_gap widening and the feasibility check's widening."""
+        router.add_files): a files_gap widening and the feasibility check's widening.
+
+        tags: files, claim, widen, extra, router, state, scope, row, files_extra, gap, feasibility, list
+        """
         return list((self.st["functions"].get(fid) or {}).get("files_extra") or [])
 
     def claims(self, f: Fn) -> list[str]:
         """The files a function's build locks: its FUNCTIONS.md `files` cell, else its whole module's paths, plus
         the files the router widened it by. The module's `shared:` files are left out: a clash there goes to the
-        conflict-fix pass."""
+        conflict-fix pass.
+
+        tags: claims, files, lock, module, paths, shared, router, widen, overlap, build footprint, architecture, row
+        """
         mod = archmap.read(self.arch).module(f.module)
         shared = set(mod.shared)
         own = f.files or mod.paths
         return [p for p in dict.fromkeys([*own, *self.extra(f.id)]) if p not in shared]
 
     def widen_scope(self, f: Fn, deps: bool = True) -> list[str]:
-        """Where the router may widen f's claim: its own module's paths and, with deps, its dep modules' paths."""
+        """Where the router may widen f's claim: its own module's paths and, with deps, its dep modules' paths.
+
+        tags: widen, scope, router, module paths, dependency modules, claim, files, architecture, allowed paths, row
+        """
         return list(archmap.read(self.arch).module(f.module).paths) + (
             self.dep_paths([f.module]) if deps else [])
 
     def waiters(self) -> dict[str, int]:
-        """waiters() over the plan's rows and state; cached until a row is proven or the plan's deps change."""
+        """waiters() over the plan's rows and state; cached until a row is proven or the plan's deps change.
+
+        tags: waiters, critical path, cache, weight, dependency graph, proven, rows, memoize, blocking, count
+        """
         proven = self.proven()
         key = (proven, tuple((f.id, tuple(f.blocking)) for f in self.order))
         if self.wait_cache[0] == key:
@@ -1234,22 +1488,36 @@ class Driver(mainred.MainRed):
         return out
 
     def rank(self, fid: str) -> tuple[int, int, int, str]:
+        """The start-order rank key of a function row.
+
+        tags: rank, priority, order, critical path, sort key, row, waiters, start order, schedule, tuple
+        """
         return rank_key(fid, self.fns, self.waiters())
 
     @property
     def stacked(self) -> bool:
-        """Stacked starts on: some unproven deps admit a row (stack.StackMode)."""
+        """Stacked starts on: some unproven deps admit a row (stack.StackMode).
+
+        tags: stacked, starts, mode, dependency, unproven, start early, stack mode, property, branch reviewed, flag
+        """
         return self.stack_mode is not stack.StackMode.OFF
 
     @stacked.setter
     def stacked(self, on: bool) -> None:
+        """Turn stacked starts on or off by setting the stack mode.
+
+        tags: stacked, starts, mode, setter, toggle, flag, stack mode, enable, disable, property, set
+        """
         self.stack_mode = stack.StackMode.load(on)
 
     def startable(self, busy: set[str]) -> list[Fn]:
         """Planned rows that may build now, resumed builds first, then critical-path order (rank): every blocking
         dep proven (or, with [harness] stacked_starts, its branch reviewed and waiting to land), not in flight,
         retries left, not held on a fix, no file overlap with an audit fix (fix_locks) and not past the phase barrier. File claims are
-        left to ready(), so a resumed build claims its files before a fresh one."""
+        left to ready(), so a resumed build claims its files before a fresh one.
+
+        tags: startable, planned rows, dependencies proven, retries, phase barrier, critical path, resume first, held, file overlap, audit fix lock, budget, eligible
+        """
         recs, proven = self.st["functions"], self.proven()
         # the phase barrier: nothing past the lowest phase that still has an unproven function starts
         open_phase = min((phase_key(f)[0] for f in self.order if f.id not in proven), default=0)
@@ -1270,7 +1538,10 @@ class Driver(mainred.MainRed):
 
         Two builders that edit one file fail to land with a merge conflict, so a function waits while an in-flight
         function's claimed files overlap its own. A plan with a `files` column runs one module's functions at once;
-        without it a function claims its module's paths, one function per module at a time."""
+        without it a function claims its module's paths, one function per module at a time.
+
+        tags: ready, launch, file overlap, claims, in flight, critical path, builders, startable, conflict, module, stub, parallel
+        """
         busy = self.busy()
         taken = [self.claims(self.fns[fid]) for fid in busy if fid in self.fns]
         ready: list[Fn] = []
@@ -1285,7 +1556,10 @@ class Driver(mainred.MainRed):
     def width_step(self) -> None:
         """Record st["width"] for verdict.py and dash.py: `ready` rows (startable, deps proven, not in flight)
         beside free builder slots. Ready under free slots for [harness] width_red_min is `width red`, naming the
-        not-proven rows that unblock the most (pilot 2026-11-09: ~9 of 120 rows ready, slots idle)."""
+        not-proven rows that unblock the most (pilot 2026-11-09: ~9 of 120 rows ready, slots idle).
+
+        tags: width, ready rows, free slots, idle, slots, red, metric, state, verdict, dashboard, record, unblock
+        """
         now = self.clock()
         if now - self.last_width < WIDTH_EVERY_S:
             return
@@ -1310,6 +1584,10 @@ class Driver(mainred.MainRed):
                                          f"unblock most: {names}")
 
     def launch(self) -> bool:
+        """Start builds for ready rows on free local or remote slots; True if any started.
+
+        tags: launch, start, builders, ready rows, slots, disk guard, remote, parallel, feasibility, critical path, build, schedule
+        """
         launched = False
         if self.red_hold():  # main red, or stopping for the manager
             return False
@@ -1330,11 +1608,17 @@ class Driver(mainred.MainRed):
         return launched
 
     def local_jobs(self) -> int:
-        """Jobs on this machine's max_parallel slots ([harness.remote] builds count on their host)."""
+        """Jobs on this machine's max_parallel slots ([harness.remote] builds count on their host).
+
+        tags: jobs, count, local, slots, parallel, remote, host, capacity, max parallel, machine, running, number
+        """
         return sum(not j.host for j in self.jobs.values())
 
     def reap(self) -> bool:
-        """Handle finished or timed-out jobs; True if any finished."""
+        """Handle finished or timed-out jobs; True if any finished.
+
+        tags: reap, finished jobs, timeout, kill, stalled, build, review, land, polish, conflict, dispatch, process, poll, collect
+        """
         now, done = self.clock(), False
         for job in [*self.jobs.values(), *self.land_jobs()]:
             if job.proc.poll() is None:
@@ -1366,27 +1650,40 @@ class Driver(mainred.MainRed):
 
     def job_ended(self, job: Job) -> None:
         """A slot job ended: its pid file goes, and a local job's slot loses cargo's incremental dirs (the next
-        build of that slot recompiles the workspace crates, never the deps), so finished jobs do not fill the disk."""
+        build of that slot recompiles the workspace crates, never the deps), so finished jobs do not fill the disk.
+
+        tags: job end, pid file, cleanup, slot, incremental, prune, cargo, disk, remote host, drop job, finished, local job
+        """
         drivelock.drop_job(self.ov, job.fn)
         if not job.host and job.fn in self.slots:
             self.prune_slot(self.slot_dir(self.slots[job.fn]))
 
     @staticmethod
     def prune_slot(d: Path) -> None:
+        """Delete a slot's cargo incremental caches (debug and release) from its target dir.
+
+        tags: prune, delete, incremental, cargo, slot, directory, cache, rmtree, debug, release, disk, cleanup
+        """
         for sub in ("debug/incremental", "release/incremental"):
             if (d / sub).is_dir():
                 shutil.rmtree(d / sub, ignore_errors=True)
 
     def gate_async(self, job: Job) -> None:
         """The pre-review merge and gate (sync_problem) for a finished build, in a worker thread; reap_gates hands
-        the result to to_review in the main loop. The row keeps its slot while gating (slot() counts it held)."""
+        the result to to_review in the main loop. The row keeps its slot while gating (slot() counts it held).
+
+        tags: gate, pre-review, merge, thread pool, async, worker thread, sync problem, slot, finished build, parallel, submit, futures
+        """
         self.slot(job.fn)
         if self.gate_pool is None:
             self.gate_pool = ThreadPoolExecutor(max_workers=self.gate_parallel, thread_name_prefix="gate")
         self.gating[job.fn] = (job, self.gate_pool.submit(self.sync_problem, job.fn))
 
     def reap_gates(self) -> bool:
-        """Finished pre-review gates go on to review (or fail, or a conflict pass); True if any finished."""
+        """Finished pre-review gates go on to review (or fail, or a conflict pass); True if any finished.
+
+        tags: gate, pre-review, futures, review, crashed, done, result, thread, collect, conflict pass, fail, main loop
+        """
         done = [fid for fid, (_, fut) in self.gating.items() if fut.done()]
         for fid in done:
             job, fut = self.gating.pop(fid)
@@ -1399,7 +1696,10 @@ class Driver(mainred.MainRed):
 
     def stalled(self, job: Job, now: float) -> bool:
         """Read a stream-json worker's new events into <run>.progress; True when it has sent none for
-        worker_idle_min (logged as a timeout naming the last tool it ran)."""
+        worker_idle_min (logged as a timeout naming the last tool it ran).
+
+        tags: stalled, idle, watchdog, stream, events, timeout, worker, progress, no events, poll, detect, log
+        """
         if job.stream is None:
             return False
         job.stream.poll(now)
@@ -1410,13 +1710,20 @@ class Driver(mainred.MainRed):
         return bool(job.idle)
 
     def watch(self, job: Job, cmd: list[str]) -> Job:
-        """Give a stream-json worker its event reader."""
+        """Give a stream-json worker its event reader.
+
+        tags: watch, stream, stream-json, events, reader, worker, job, progress, attach, monitor, output, command
+        """
         if "stream-json" in cmd:
             job.stream = worker.Stream(job.out, job.started)
         return job
 
     # ---- build ----
     def custom_cmd(self, kind: str) -> list[str]:
+        """The configured custom worker or reviewer command as an argument list, or empty.
+
+        tags: custom, command, worker, reviewer, config, shlex, split, override, harness, cli, argv, setting
+        """
         har = self.cfg["harness"]
         custom = (har.get("reviewer_cmd") if kind in ("review", "verify") else None) or har.get("worker_cmd")
         if not custom:
@@ -1425,7 +1732,10 @@ class Driver(mainred.MainRed):
 
     def worker_cmd(self, kind: str, role: str = "") -> list[str]:
         """The worker command for kind build | conflict | review, without the prompt; role (default kind) picks
-        its tools (worker.READ_ROLES get no Edit or Write)."""
+        its tools (worker.READ_ROLES get no Edit or Write).
+
+        tags: worker, command, claude, cli, model, max turns, tools, role, builder, reviewer, flags, build command
+        """
         if custom := self.custom_cmd(kind):
             return custom
         exe = shutil.which("claude")
@@ -1439,6 +1749,10 @@ class Driver(mainred.MainRed):
 
     def start_job(self, fid: str, kind: str, attempt: int, brief: Path, cwd: Path, tag: str = "",
                   rslot: int | None = None, max_calls: int | None = None) -> None:
+        """Start a worker job for a function with its brief and register it with a deadline.
+
+        tags: start, job, worker, spawn, build, remote, detached, brief, output file, deadline, model, slot, launch, process
+        """
         out = self.ov / "runs" / f"{fid}-a{attempt}-{tag or kind}.json"
         base = self.worker_cmd(kind)
         if max_calls and "--max-turns" in base[:-1]:  # a build from a work packet: its own, smaller budget
@@ -1469,7 +1783,10 @@ class Driver(mainred.MainRed):
     def spawn_detached(self, fid: str, kind: str, attempt: int, cmd: list[str], cwd: Path,
                        out: Path) -> subprocess.Popen:
         """A local build in worker.py's launcher, out of drive's job (its own job, same memory cap), with a pid file
-        a restarted drive re-adopts. A job above drive that refuses breakaway: started attached (log detach_off)."""
+        a restarted drive re-adopts. A job above drive that refuses breakaway: started attached (log detach_off).
+
+        tags: detach, spawn, process, breakaway, windows job, pid file, readopt, memory cap, restart, build, launcher, worker
+        """
         rc = out.with_suffix(".rc")
         rc.unlink(missing_ok=True)
         wrapped = worker.launch_cmd(cmd, float(self.cfg["limits"].get("proc_mem_gb") or 0), rc)
@@ -1493,7 +1810,10 @@ class Driver(mainred.MainRed):
 
     def adopt_jobs(self) -> list[int]:
         """At start (single_start): every live detached build a previous drive left becomes a running job again,
-        with its slot re-claimed and its deadline counted from its own start. Returns the adopted pids."""
+        with its slot re-claimed and its deadline counted from its own start. Returns the adopted pids.
+
+        tags: adopt, resume, detached, restart, pid, job, slot, live builds, previous drive, deadline, reclaim, running
+        """
         pids = []
         for fid, rec in self.adopt.items():
             started = self.clock() - max(0.0, time.time() - float(rec.get("started") or time.time()))
@@ -1518,18 +1838,27 @@ class Driver(mainred.MainRed):
         return pids
 
     def span(self, branch: str) -> list[str]:
-        """`git diff` arguments for what branch changes itself: main...branch, or main + stacked deps..branch."""
+        """`git diff` arguments for what branch changes itself: main...branch, or main + stacked deps..branch.
+
+        tags: git diff, range, branch, changes, main, stacked, dependency, arguments, three dots, own changes, diff range, delegate
+        """
         return stack.diff_range(self, branch)
 
     def kill(self, job: Job) -> None:
-        """Stop a job dropped from self.jobs (a stack reset): its process tree, and its remote slot."""
+        """Stop a job dropped from self.jobs (a stack reset): its process tree, and its remote slot.
+
+        tags: kill, stop, job, process tree, remote slot, stack reset, drop, terminate, cleanup, worker
+        """
         drivelock.kill_tree(job.proc)
         drivelock.drop_job(self.ov, job.fn)
         if job.host and self.remote:
             self.remote.after(job.fn, -1, True, job.out.with_suffix(".err"))
 
     def prepare_worktree(self, fid: str) -> Path:
-        """A clean worktree on fn/<id> at main (reset on a retry)."""
+        """A clean worktree on fn/<id> at main (reset on a retry).
+
+        tags: worktree, prepare, branch, git, checkout, reset, clean, main, retry, create, fn branch, lint hook
+        """
         wt, branch = self.ov / "wt" / fid, f"fn/{fid}"
         if (wt / ".git").is_file():
             try:
@@ -1547,18 +1876,29 @@ class Driver(mainred.MainRed):
         return self.lint_hook(wt)
 
     def allowed_lists(self, f: Fn) -> tuple[list[str], list[str]]:
+        """The paths and test dirs a row's builder may edit.
+
+        tags: allowed, paths, tests, module, files, shared, unit dirs, scope, builder, permitted, lists, claims
+        """
         mod = archmap.read(self.arch).module(f.module)
         paths = [*f.files, *mod.shared] if f.files else mod.paths
         tests = unit_dirs(self.cfg["commands"].get("test", "")) or ["tests/unit/"]
         return list(dict.fromkeys([*paths, *self.extra(f.id)])), tests
 
     def dep_paths(self, modules: list[str]) -> list[str]:
-        """The paths of the modules these modules depend on (ARCHITECTURE.md `Depends on:`), themselves excluded."""
+        """The paths of the modules these modules depend on (ARCHITECTURE.md `Depends on:`), themselves excluded.
+
+        tags: dependency, modules, paths, architecture, depends on, exclude, dedupe, lookup, module graph, files, list
+        """
         deps = dict.fromkeys(d for m in modules for d in archmap.read(self.arch).module(m).dep_modules() if d not in modules)
         return list(dict.fromkeys(p for d in deps for p in archmap.read(self.arch).module(d).paths))
 
     @staticmethod
     def vis_line(where: str, vis: list[str]) -> list[str]:
+        """A brief line telling the builder where only visibility edits are allowed.
+
+        tags: visibility, brief, prompt, line, pub, export, re-export, helper reuse, format, edit, instruction, text
+        """
         if not vis:
             return []
         return [f"- visibility-only edits in {where} (" + ", ".join(f"`{p}`" for p in vis) + "): make an existing "
@@ -1567,11 +1907,18 @@ class Driver(mainred.MainRed):
                 "refuses any other change there before review, and the review checks it too"]
 
     def vis_lists(self, f: Fn, paths: list[str]) -> tuple[list[str], list[str]]:
-        """Where f may make only visibility edits: the rest of its module (outside paths), its deps' modules."""
+        """Where f may make only visibility edits: the rest of its module (outside paths), its deps' modules.
+
+        tags: visibility, module, paths, dependency modules, edit, scope, outside paths, allowed, own, dependencies, split, builder
+        """
         own = [p for p in archmap.read(self.arch).module(f.module).paths if p not in paths]
         return own, self.dep_paths([f.module])
 
     def allowed(self, f: Fn) -> str:
+        """The brief's bullet list of paths, unit tests and visibility-only areas a builder may touch.
+
+        tags: allowed, paths, tests, brief, module, visibility, list, builder, scope, markdown bullets, format, dependencies
+        """
         paths, tests = self.allowed_lists(f)
         own, deps = self.vis_lists(f, paths)
         where = (f"the rest of module `{f.module}`" if own else f"module `{f.module}`") + (
@@ -1581,7 +1928,10 @@ class Driver(mainred.MainRed):
 
     def vis_problem(self, changed: list[str], branch: str, allowed: list[str], vis: list[str], what: str) -> str:
         """Why a change to a file under vis (and not under allowed) is more than a visibility edit, or ''. Files
-        outside both are left to the review, as before."""
+        outside both are left to the review, as before.
+
+        tags: visibility, violation, diff, changed files, allowed paths, pub, export, check, refuse, builder, scope, problem
+        """
         bad = [p for p in changed if not in_paths(p, allowed) and in_paths(p, vis)
                and not visibility_only(git(self.repo, "diff", "-U0", *self.span(branch), "--", p))]
         return (f"changed {', '.join(bad[:5])} beyond visibility: {what} may only make an existing item pub/"
@@ -1589,14 +1939,20 @@ class Driver(mainred.MainRed):
 
     def visibility_problem(self, f: Fn, changed: list[str], branch: str) -> str:
         """Why a change to a file of f's own module outside its files cell, or of a module f's module depends on,
-        is more than a visibility edit, or ''."""
+        is more than a visibility edit, or ''.
+
+        tags: visibility, violation, module, dependencies, files cell, outside scope, changed files, check, builder, branch, problem, row
+        """
         paths = [p for group in self.allowed_lists(f) for p in group]
         vis = list(archmap.read(self.arch).module(f.module).paths) + self.dep_paths([f.module])
         return self.vis_problem(changed, branch, paths, vis, f"outside its files cell (module {f.module} and the "
                                 "modules it depends on) a function")
 
     def polish_vis_problem(self, fid: str, module: str, branch: str) -> str:
-        """A polish fix's edits in the modules its own modules depend on must be visibility-only (pass E)."""
+        """A polish fix's edits in the modules its own modules depend on must be visibility-only (pass E).
+
+        tags: polish, visibility, fix, dependency modules, check, changed files, branch, module, tests, property tests, probe, refuse
+        """
         mods = module.split(", ")
         own = [p for m in mods for p in archmap.read(self.arch).module(m).paths]
         own += unit_dirs(self.cfg["commands"].get("test", "")) or ["tests/unit/"]
@@ -1608,7 +1964,10 @@ class Driver(mainred.MainRed):
 
     def gap_nos(self, fid: str, gap: str, real: list[dict]) -> list[dict]:
         """The verified blocking NOs only the plan can fix (see PLAN_GAP): each tied to the PLAN-GAP line (its id
-        or file named there) or saying PLAN-GAP / outside the allowed paths, on a diff that stayed inside them."""
+        or file named there) or saying PLAN-GAP / outside the allowed paths, on a diff that stayed inside them.
+
+        tags: plan gap, review, blocking, findings, verified, allowed paths, diff, plan fix, outside paths, NO, evidence, classify
+        """
         def tied(n: dict) -> bool:
             text = f"{n.get('evidence', '')} {n.get('fix', '')}"
             name = Path(str(n.get("file") or "")).name
@@ -1625,13 +1984,24 @@ class Driver(mainred.MainRed):
 
     @property
     def polish_tries(self) -> dict[str, dict]:
-        """fix fid -> {"round", "head", "ids"} of its last failed review; kept in state.json across a restart."""
+        """fix fid -> {"round", "head", "ids"} of its last failed review; kept in state.json across a restart.
+
+        tags: polish, retry, state, failed review, round, head, ids, persist, restart, record, fix
+        """
         return self.st.setdefault("polish_tries", {})
 
     def gaps_path(self) -> Path:
+        """The path of the plan-gaps JSONL file.
+
+        tags: plan gaps, path, jsonl, file, overhaul directory, location, gaps, record, store, log
+        """
         return self.ov / "plan-gaps.jsonl"
 
     def read_gaps(self) -> list[dict]:
+        """Read the recorded plan gaps, skipping malformed lines and empty gaps.
+
+        tags: plan gaps, read, jsonl, parse, entries, tolerant, file, records, list, load, malformed lines
+        """
         out = []
         for line in read_text(self.gaps_path()).splitlines():
             try:
@@ -1644,7 +2014,10 @@ class Driver(mainred.MainRed):
 
     def scope_gaps(self) -> list[dict]:
         """The plan gaps of the polish in scope: those phase N's functions recorded, or for the final pass every
-        gap a phase gap pass has not already taken (a gap of a function outside the plan goes to the final pass)."""
+        gap a phase gap pass has not already taken (a gap of a function outside the plan goes to the final pass).
+
+        tags: plan gaps, polish, phase, scope, filter, final pass, audit, taken, recorded, functions, select, done
+        """
         phase_of, n = {f.id: phase_key(f)[0] for f in self.order}, self.polish_phase()
         if n is not None:  # minus those an earlier audit of this phase already took
             done = set(self.polish_state().get("gaps_done") or [])
@@ -1653,7 +2026,10 @@ class Driver(mainred.MainRed):
         return [e for e in self.read_gaps() if phase_of.get(str(e.get("fn"))) not in taken]
 
     def keep_gap(self, fid: str, gap: str) -> None:
-        """A PLAN-GAP that blocks nothing: record it once for the plan-gaps pass after the build."""
+        """A PLAN-GAP that blocks nothing: record it once for the plan-gaps pass after the build.
+
+        tags: plan gap, record, append, jsonl, dedupe, log, non-blocking, note, function, module, after build
+        """
         if not gap or any(e.get("fn") == fid and e.get("gap") == gap for e in self.read_gaps()):
             return
         self.gaps_path().parent.mkdir(parents=True, exist_ok=True)
@@ -1662,6 +2038,10 @@ class Driver(mainred.MainRed):
         self.log(fid, "plan_gap", f"recorded for the plan-gaps pass: {gap[:REASON_MAX]}")
 
     def acceptance_text(self, f: Fn) -> str:
+        """The acceptance test files' source from main, each in a fenced block for the brief.
+
+        tags: acceptance, tests, source, brief, read, main, code fence, file, format, markdown, prompt, missing
+        """
         parts = []
         for file in dict.fromkeys(anchors.test_file(a) for a in f.acceptance):
             src = (self.read_main(file) or "(missing on main)").rstrip()
@@ -1669,6 +2049,10 @@ class Driver(mainred.MainRed):
         return "\n\n".join(parts)
 
     def commands_text(self, f: Fn) -> str:
+        """The brief's list of configured gate commands, acceptance commands filled per test.
+
+        tags: commands, config, gate, test, lint, acceptance, brief, format, bullets, template, extra, prompt
+        """
         lines = []
         for name, cmd in self.cfg["commands"].items():
             if name == "acceptance":  # per test file: [commands.acceptance_by] may give a file its own template
@@ -1685,7 +2069,10 @@ class Driver(mainred.MainRed):
         break, picked as land.py picks a regate's (land.footprint_rows over footprint_modules: fid's module and the
         modules whose Paths hold a touched path): rows of those modules, of every module depending on one, and of modules
         ARCHITECTURE.md does not list. A [tiers] test is in only when its row's module is touched itself, as land
-        runs it. fid's own tests are left out: the build runs those anyway."""
+        runs it. fid's own tests are left out: the build runs those anyway.
+
+        tags: footprint, proven, acceptance tests, regression, modules, touched paths, dependents, tiers, architecture, regate, impact, select tests
+        """
         f = self.fns[fid]
         mods = self.footprint_modules(fid, touched)
         proven = self.proven()
@@ -1700,7 +2087,10 @@ class Driver(mainred.MainRed):
         return [(rid, node) for node, rid in out.items()]
 
     def footprint_text(self, f: Fn) -> str:
-        """The build brief's footprint section: the batched commands of proven_footprint() over the allowed paths."""
+        """The build brief's footprint section: the batched commands of proven_footprint() over the allowed paths.
+
+        tags: footprint, brief, proven tests, commands, batch, builder, regression, acceptance, format, section, text, prompt
+        """
         tmpl = self.cfg.get("acceptance") or self.cfg["commands"].get("acceptance")
         pairs = self.proven_footprint(f.id, self.allowed_lists(f)[0]) if tmpl else []
         if not pairs:
@@ -1710,13 +2100,19 @@ class Driver(mainred.MainRed):
             f"- `{cmd}`" for _, cmd in land_mod.batch_cmds(tmpl, [n for _, n in pairs]))
 
     def index_modules(self) -> dict[str, list[str]]:
-        """{module: paths} of every planned module, as the allowed paths read them from ARCHITECTURE.md."""
+        """{module: paths} of every planned module, as the allowed paths read them from ARCHITECTURE.md.
+
+        tags: index, modules, paths, architecture, planned, map, allowed paths, lookup, helpers, search
+        """
         mods = dict.fromkeys(f.module for f in self.order if f.module)
         return {m: list(archmap.read(self.arch).module(m).paths) for m in mods}
 
     def helpers_lines(self, f: Fn) -> list[str]:
         """main's INDEX lines of the row's module and every module it may depend on (transitively), ranked by
-        purpose-token overlap with the row and its acceptance test; [] when the plan has no module Paths."""
+        purpose-token overlap with the row and its acceptance test; [] when the plan has no module Paths.
+
+        tags: helpers, index, search, reuse, rank, token overlap, module, dependencies, budget, brief, duplicates, purpose
+        """
         mods, todo = [], [f.module]
         while todo:
             m = todo.pop(0)
@@ -1739,6 +2135,10 @@ class Driver(mainred.MainRed):
         return out
 
     def helpers_text(self, f: Fn) -> str:
+        """The brief's helper section: ranked index lines in a code block, or a search hint.
+
+        tags: helpers, index, brief, format, code block, reuse, lines, search hint, prompt, duplicates, existing items
+        """
         lines = self.helpers_lines(f)
         if not lines:
             return ("(no indexed item of this module or its dependencies matches this row's words; still search "
@@ -1746,7 +2146,10 @@ class Driver(mainred.MainRed):
         return "```\n" + "\n".join(lines) + "\n```"
 
     def semantic_dup(self, fid: str) -> str:
-        """The semantic duplicate gate on fn/<fid>'s new functions against main (index_api), or ''."""
+        """The semantic duplicate gate on fn/<fid>'s new functions against main (index_api), or ''.
+
+        tags: duplicate, semantic, gate, similarity, new functions, index, main, branch, check, embedding, threshold, changed files
+        """
         if self.dup_semantic_min <= 0:
             return ""
         branch = f"fn/{fid}"
@@ -1760,7 +2163,10 @@ class Driver(mainred.MainRed):
 
     def dup_requeue(self, fid: str) -> bool:
         """Pre-review: a semantic duplicate sends the build back before the gate and the review. The first time the
-        attempt is not counted (the builder had no index hit to go on); after that it is an ordinary failure."""
+        attempt is not counted (the builder had no index hit to go on); after that it is an ordinary failure.
+
+        tags: duplicate, requeue, pre-review, attempt, semantic, send back, retry, builder, fail, planned, not counted, gate
+        """
         if fid not in self.fns or not (problem := self.semantic_dup(fid)):
             return False
         rec = self.st["functions"][fid]
@@ -1774,7 +2180,10 @@ class Driver(mainred.MainRed):
         return True
 
     def dup_text(self) -> str:
-        """The build brief's C05 section: git grep for each new name, then the dup and literals commands."""
+        """The build brief's C05 section: git grep for each new name, then the dup and literals commands.
+
+        tags: duplicate, brief, git grep, literals, check, C05, builder, instructions, section, search, repeated code, prompt
+        """
         lines = ['- `git grep -n "<words>"` for every helper, constant, message or format string you added: its '
                  "name and its core expression or distinctive words. A hit outside your change is a duplicate"]
         lines += [f"- {n}: `{c}` (a finding in one of your changed files is a C05 NO)"
@@ -1786,7 +2195,10 @@ class Driver(mainred.MainRed):
         review in the worktree on fid's slot, batched as land runs them: a regression costs a retry with the test
         named, not a review and a land slot. A failed [tiers] test reruns alone like at land; a test that also fails on
         clean main is land's main-flake case and does not fail the attempt; a timeout is left to land. ''
-        when green, off ([harness] pre_review_footprint = false) or not a function."""
+        when green, off ([harness] pre_review_footprint = false) or not a function.
+
+        tags: footprint, proven tests, regression, pre-review, worktree, batch, rerun, tiers, main flake, timeout, gate, run tests
+        """
         tmpl = self.cfg.get("acceptance") or self.cfg["commands"].get("acceptance")
         if fid not in self.fns or not tmpl or not self.cfg["harness"].get("pre_review_footprint", True):
             return ""
@@ -1838,7 +2250,10 @@ class Driver(mainred.MainRed):
         return ""
 
     def footprint_red_on_main(self, node: str, cmd: str) -> bool:
-        """Whether a proven test is red on clean main too (cached per main sha): then it is not this branch's."""
+        """Whether a proven test is red on clean main too (cached per main sha): then it is not this branch's.
+
+        tags: footprint, red, main, clean checkout, flaky test, cache, sha, proven test, regression, detached worktree, main flake, rerun
+        """
         sha = self.main_sha()
         key = (sha, "footprint:" + node)
         if key not in self.red_cache:
@@ -1853,9 +2268,17 @@ class Driver(mainred.MainRed):
         return red
 
     def row_table(self, f: Fn) -> str:
+        """A function row as a small markdown table with its header and separator.
+
+        tags: row, table, markdown, header, separator, function row, brief, format, render, cells
+        """
         return f"{f.header}\n|{'---|' * len(fntable.cells(f.header))}\n{f.row}"
 
     def start_build(self, f: Fn, rslot: int | None = None) -> None:
+        """Start a function's build: render its brief and spawn a worker with retry or resume context.
+
+        tags: build, start, brief, attempt, retry, resume, worktree, template, render, builder, stack, feasibility, spawn job, previous failure
+        """
         if not self.feas.ok(f):  # its check runs, it was parked infeasible, or its widened claim must wait
             return
         rec = self.st["functions"][f.id]
@@ -1930,7 +2353,10 @@ class Driver(mainred.MainRed):
         self.say(f"build {f.id} attempt {attempt}{on_host}" + (f" stacked on {', '.join(on)}" if on else ""))
 
     def branch_stat(self, fid: str) -> str:
-        """`git diff --stat main...fn/<id>`: what the failed attempt left on its branch, capped."""
+        """`git diff --stat main...fn/<id>`: what the failed attempt left on its branch, capped.
+
+        tags: git diff, stat, branch, retry, failed attempt, summary, cap, lines, files, main, changes, diffstat
+        """
         p = run(["git", "diff", "--stat", f"{self.main}...fn/{fid}"], self.repo)
         lines = p.stdout.rstrip().splitlines() if p.returncode == 0 else []
         if len(lines) > DIFFSTAT_LINES:
@@ -1939,7 +2365,10 @@ class Driver(mainred.MainRed):
 
     def keep_branch(self, fid: str, on: list[str]) -> str:
         """A retry continues the failed attempt: fn/<id>'s worktree keeps its commits and gets main merged in.
-        '' when kept, else why the retry starts from main instead (the caller then resets the worktree)."""
+        '' when kept, else why the retry starts from main instead (the caller then resets the worktree).
+
+        tags: retry, branch, keep, commits, merge, main, worktree, leftovers, protected files, stack, reset, continue
+        """
         rec = self.st["functions"][fid]
         if rec["last_reason"].startswith("builder "):  # killed or crashed: its edits may be uncommitted
             self.commit_leftovers(fid)
@@ -1965,7 +2394,10 @@ class Driver(mainred.MainRed):
         return ""
 
     def retry_text(self, fid: str, rec: dict, attempt: int, stat: str, dropped: str) -> str:
-        """The retry brief's top section: attempt N-1's exact failure, its final message and its branch diffstat."""
+        """The retry brief's top section: attempt N-1's exact failure, its final message and its branch diffstat.
+
+        tags: retry, brief, section, failure, summary, diffstat, attempt, reason, final message, continue, dropped work, template
+        """
         summary = rec.get("last_summary") or "(none: it was killed or printed nothing)"
         keep = (f"That work is kept: the worktree is on `fn/{fid}` with {self.main} merged in. Continue from it: "
                 "fix the failure above first, then finish; do not start over." if not dropped else
@@ -1977,6 +2409,10 @@ class Driver(mainred.MainRed):
     def after_build(self, job: Job) -> None:
         # the host streams every builder line, so only a zero-byte run file is a dead host; a slow row with output
         # is a real timeout and spends its attempt (remote-hang-report 2026-11-10: slow rows looped as "offline")
+        """Handle a finished build: record its result, then block, requeue, review or gate it.
+
+        tags: build end, result, tokens, turns, over budget, timeout, trace, remote host, requeue, review, duplicate check, gate, blocked by
+        """
         silent = job.timed_out and not read_text(job.out).strip()
         if job.host and self.remote and self.remote.after(job.fn, job.proc.returncode, job.timed_out,
                                                           job.out.with_suffix(".err"), silent=silent):
@@ -2001,7 +2437,10 @@ class Driver(mainred.MainRed):
         self.gate_async(job)
 
     def owner_module(self, path: str) -> str:
-        """The module whose ARCHITECTURE paths hold path, or ''."""
+        """The module whose ARCHITECTURE paths hold path, or ''.
+
+        tags: module, owner, path, architecture, lookup, overlap, paths, find, file, responsible module, resolve, dependency fix
+        """
         for m in dict.fromkeys(f.module for f in self.order):
             if any(paths_overlap([path], [p]) for p in archmap.read(self.arch).module(m).paths):
                 return m
@@ -2012,7 +2451,10 @@ class Driver(mainred.MainRed):
         no retry of it can fix. The owning module gets one fix pass (fid depfix-<id>, built, reviewed and landed
         like a probe fix) and the function waits for it without spending an attempt. One per function. Before
         that, router.on_blocked routes a missing capability to a plan fix (never a depfix), widens the claim by a
-        file of its own module, and routes a second BLOCKED-BY to a plan fix (never "no committed change")."""
+        file of its own module, and routes a second BLOCKED-BY to a plan fix (never "no committed change").
+
+        tags: blocked by, dependency bug, depfix, builder, acceptance fails, plan fix, contract defect, router, park, stub red, owner module, widen claim
+        """
         m = BLOCKED_BY.search(text or "")
         rec = self.st["functions"][fid]
         if not m:
@@ -2049,7 +2491,10 @@ class Driver(mainred.MainRed):
         return True
 
     def depfix_settled(self, dfid: str, ok: bool, reason: str = "") -> None:
-        """A dependency fix landed or failed: its waiting function builds again, or parks with the reason."""
+        """A dependency fix landed or failed: its waiting function builds again, or parks with the reason.
+
+        tags: dependency fix, settled, landed, failed, waiting, unblock, park, main flake, land queue, blocked on, router, build again
+        """
         router.on_depfix_settled(self, dfid, ok)  # a main-flake fix settled: the lands it held queue again
         if self.red_depfix(dfid, ok, reason):  # the main-red fix, or a second dead depfix in one module
             return
@@ -2065,7 +2510,10 @@ class Driver(mainred.MainRed):
         """land.py found the land's red test failing on clean main too (`main flake: test=.. path=.. module=..`):
         the branch did not cause it, so the test's owner module gets a fix pass (fid depfix-flake-<id>) and the
         function waits at landing, its branch reviewed, to land after the fix. One fix per test per run: the same
-        test failing again parks the function with the reason. False when no owner module is found."""
+        test failing again parks the function with the reason. False when no owner module is found.
+
+        tags: main flake, flaky test, clean main, fix pass, owner module, depfix, landing, wait, park, polish fix, failing test, regex
+        """
         m = MAIN_FLAKE_RE.match(reason)
         if not m:
             return False
@@ -2087,7 +2535,10 @@ class Driver(mainred.MainRed):
         return True
 
     def to_review(self, job: Job, problem: str) -> None:
-        """After a build or conflict pass: review when clean, a conflict pass on a pre-review merge conflict."""
+        """After a build or conflict pass: review when clean, a conflict pass on a pre-review merge conflict.
+
+        tags: review, conflict pass, pre-review, merge conflict, fail, route, after build, start review, problem, gate result, retries, sync
+        """
         if problem == CONFLICT_SYNC:
             if not self.start_conflict(job.fn, f"{CONFLICT_SYNC} {self.main} into fn/{job.fn} before review"):
                 self.fail(job.fn, f"{CONFLICT_SYNC} {self.main} before review; conflict_retries spent")
@@ -2098,7 +2549,10 @@ class Driver(mainred.MainRed):
 
     def sync_problem(self, fid: str) -> str:
         """Merge main into fn/<id> and rerun the gate in its worktree before review, so a land conflict means main
-        moved in the seconds between. '' when clean, CONFLICT_SYNC on a merge conflict, else the failing gate."""
+        moved in the seconds between. '' when clean, CONFLICT_SYNC on a merge conflict, else the failing gate.
+
+        tags: merge, main, sync, gate, worktree, conflict, pre-review, abort, required red, failing gate, land conflict, rerun
+        """
         wt = self.ov / "wt" / fid
         self.log(fid, "sync", f"merge {self.main} before review")
         p = run(["git", "merge", "-q", "--no-edit", "-m", f"{fid}: merge {self.main} before review", self.main], wt)
