@@ -1389,7 +1389,7 @@ class Driver(mainred.MainRed):
                 if self.dirty:
                     self.save()  # a write that had to wait for land.py's lock
                 if not self.busy() and self.reprove_step():
-                    continue  # a held row proven: launch again
+                    continue  # a held row proven or sent planned: launch again
                 if not self.busy() or self.red_done():
                     return self.finish()
                 self.dash_due = self.dash_due or changed
@@ -1410,7 +1410,8 @@ class Driver(mainred.MainRed):
         """With no next landing (nothing in flight, a row `held`), land.py's --reprove: the held rows' proof sets rerun
         on main and the UNCHANGED and PASSED ones are proven, so the last rows never wait for a landing that will not
         come. Once per main sha (land.py writes state["reproved"]): a row still held after it on an unchanged main
-        stops the drive with its reason (finish), never a loop. True when it proved a row.
+        stops the drive with its reason (finish), never a loop. True when a held row's cell moved: proven, or planned
+        by a stub marker keyed to it (N86), so it is built again.
 
         tags: reprove, held, proven, rerun, main, lock, land, proof set, state, retry, unchanged, sha
         """
@@ -1426,7 +1427,7 @@ class Driver(mainred.MainRed):
         proven = [fid for fid in held if fid in self.proven()]  # land_ok each: land's trace_outcome
         if proven:
             self.record_proven()
-        return bool(proven)
+        return any(self.fns[fid].status != land_mod.HELD for fid in held)
 
     def busy(self) -> set[str]:
         """In flight: jobs, the land queue, lands, and functions waiting at landing on a main-flake fix.

@@ -1189,6 +1189,20 @@ class TestManagerCommands(Toy):
         self.assertIn("reprove: proven F1", git(repo, "log", "--format=%s", "main"))
         self.assertEqual(self.cell(repo, "F1"), "proven")
 
+    def test_a_reprove_that_sends_a_marked_held_row_planned_builds_it_again(self):  # N86: builders are offered it
+        repo = self.make_repo()
+        put(repo / "toy.py", "import sys\nprint('ok' if sys.argv[1:] == ['add'] else 'no')\n")
+        put(repo / "src" / "f1.rs", 'pub fn add() -> u32 {\n    todo!("F1: left")\n}\n')
+        git(repo, "add", "toy.py", "src/f1.rs")
+        git(repo, "commit", "-q", "-m", "toy: add, F1 still marked")
+        self.held_f1(repo)
+        self.drive_cli(repo)
+        self.assertIn("reprove: settle F1", git(repo, "log", "--format=%s", "main"))
+        events = self.events(repo)
+        at = next(i for i, e in enumerate(events) if e["event"] == "reprove")
+        self.assertTrue([e for e in events[at:] if e.get("fn") == "F1" and e["event"] in ("claim", "build_start")],
+                        [(e["event"], e.get("fn")) for e in events[at:]])
+
     def test_a_row_still_held_after_reprove_on_an_unchanged_main_stops_the_drive_once(self):
         repo = self.make_repo()
         self.held_f1(repo)  # main has no toy.py: F1's proof test fails, so it stays held
