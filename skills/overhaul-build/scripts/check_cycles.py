@@ -45,7 +45,10 @@ JS_RE = re.compile(r"""(?:\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*|\bimport\s
 
 
 def load_toml(path):
-    """The parsed TOML file, or None when it is missing or invalid."""
+    """The parsed TOML file, or None when it is missing or invalid.
+
+    tags: toml, parse, load, read, file, config, missing, invalid, none, tomllib, safe, settings
+    """
     try:
         with open(path, "rb") as fh:
             return tomllib.load(fh)
@@ -54,23 +57,37 @@ def load_toml(path):
 
 
 def conf_path(repo, key, default):
-    """overhaul.toml [paths].<key>, or the default."""
+    """overhaul.toml [paths].<key>, or the default.
+
+    tags: config, path, overhaul.toml, paths, setting, default, lookup, key, repo, toml, resolve, option
+    """
     val = ((load_toml(os.path.join(repo, "overhaul.toml")) or {}).get("paths") or {}).get(key)
     return val if isinstance(val, str) and val.strip() else default
 
 
 def read(path):
+    """Read a text file as UTF-8, dropping a BOM and replacing bad bytes.
+
+    tags: read, file, text, utf-8, bom, decode, replace errors, io, load, contents, source
+    """
     with open(path, encoding="utf-8-sig", errors="replace") as fh:
         return fh.read()
 
 
 def join(*parts):
-    """Normalised posix join of repo-relative parts; '' is the repo root."""
+    """Normalised posix join of repo-relative parts; '' is the repo root.
+
+    tags: join, path, posix, normalize, repo relative, components, root, empty, slash, normpath, combine
+    """
     path = posixpath.normpath("/".join(p for p in parts if p)) if any(parts) else ""
     return "" if path == "." else path
 
 
 def norm_path(text):
+    """Normalize a path to posix form with no leading ./ and '' for the root.
+
+    tags: normalize, path, backslash, posix, slash, leading dot, repo relative, clean, convert, windows, root
+    """
     path = text.replace("\\", "/")
     while path.startswith("./"):
         path = path[2:]
@@ -78,11 +95,18 @@ def norm_path(text):
 
 
 def first(fset, cands):
+    """Return the first candidate that is in the set, or None.
+
+    tags: first, find, candidates, set, membership, lookup, existing file, pick, choose, next, none
+    """
     return next((c for c in cands if c in fset), None)
 
 
 def walk(repo):
-    """Repo files as posix relative paths, skipping dot dirs, caches, node_modules, venvs and cargo targets."""
+    """Repo files as posix relative paths, skipping dot dirs, caches, node_modules, venvs and cargo targets.
+
+    tags: walk, files, repo, list, directory, traverse, posix, relative paths, skip, dot dirs, node_modules, venv, cargo target, cache, scan
+    """
     out = []
     for root, dirs, files in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if not (
@@ -95,13 +119,19 @@ def walk(repo):
 
 
 def own_paths(mod):
-    """A module's declared Paths, normalised; none when it declares no Paths line."""
+    """A module's declared Paths, normalised; none when it declares no Paths line.
+
+    tags: paths, module, declared, normalize, ownership, architecture, owned files, list, arch map
+    """
     return [norm_path(p) for p in mod.paths] if mod.declared else []
 
 
 def arch_problems(am):
     """[(line, problem)] of the ArchMap's module sections: a twice-defined module, a missing Paths or Depends on
-    line, no paths, a path two modules claim, and a dependency on itself or an unknown module."""
+    line, no paths, a path two modules claim, and a dependency on itself or an unknown module.
+
+    tags: architecture, validate, module, problems, duplicate, missing paths, depends on, unknown module, self dependency, claimed path, lint, check, line numbers
+    """
     mods, probs = am.modules, [(n, f"module {name} is defined twice") for name, n in am.duplicates]
     claimed = {}
     for name, mod in mods.items():
@@ -125,7 +155,10 @@ def arch_problems(am):
 
 
 def owner(mods, rel):
-    """The module whose longest Paths entry matches the repo-relative file, or None."""
+    """The module whose longest Paths entry matches the repo-relative file, or None.
+
+    tags: owner, module, path, longest match, glob, prefix, fnmatch, ownership, architecture, file, lookup, resolve
+    """
     best, size = None, -1
     for name, mod in mods.items():
         for path in own_paths(mod):
@@ -140,7 +173,10 @@ def owner(mods, rel):
 
 
 def cycles(graph):
-    """One cycle [a, b, ..., a] per strongly connected component that has one; graph = {node: successors}."""
+    """One cycle [a, b, ..., a] per strongly connected component that has one; graph = {node: successors}.
+
+    tags: cycle, graph, dependency, strongly connected, tarjan, scc, detect, loop, circular, acyclic, nodes, successors, algorithm
+    """
     index, low, on, stack, found = {}, {}, set(), [], []
     for root in sorted(graph):
         if root in index:
@@ -178,7 +214,10 @@ def cycles(graph):
 
 
 def path_in(graph, comp):
-    """A shortest cycle through the smallest node of a strongly connected component."""
+    """A shortest cycle through the smallest node of a strongly connected component.
+
+    tags: cycle, shortest path, bfs, breadth first, strongly connected component, graph, smallest node, dependency, path, loop, algorithm
+    """
     start = min(comp)
     prev, queue = {start: None}, [start]
     for v in queue:
@@ -196,7 +235,10 @@ def path_in(graph, comp):
 
 
 def py_index(pyfiles):
-    """Dotted module name -> [(root, file)] over the repo root, src/ and every package or script root."""
+    """Dotted module name -> [(root, file)] over the repo root, src/ and every package or script root.
+
+    tags: python, module index, dotted name, import, package roots, src, files, map, resolve, scripts, __init__, lookup
+    """
     fset, roots, idx = set(pyfiles), {"", "src"}, {}
     for f in pyfiles:
         d = posixpath.dirname(f)
@@ -215,7 +257,10 @@ def py_index(pyfiles):
 
 
 def py_resolve(idx, dotted, rel):
-    """The repo file an absolute import reaches (deepest module first), or None for stdlib and third party."""
+    """The repo file an absolute import reaches (deepest module first), or None for stdlib and third party.
+
+    tags: python, import, resolve, dotted name, module, file, stdlib, third party, deepest match, root, lookup, path
+    """
     parts = dotted.split(".")
     if parts[0] in sys.stdlib_module_names:
         return None
@@ -231,7 +276,10 @@ def py_resolve(idx, dotted, rel):
 
 
 def py_edges(rel, text, fset, idx):
-    """([(line, target file, type_only)], parse problem or None) for one Python file."""
+    """([(line, target file, type_only)], parse problem or None) for one Python file.
+
+    tags: python, import, edges, dependency, ast, parse, relative import, type checking, graph, file, from import, syntax error, scan
+    """
     try:
         tree = ast.parse(text, rel)
     except (SyntaxError, ValueError) as err:
@@ -266,7 +314,10 @@ def py_edges(rel, text, fset, idx):
 
 
 def py_public(idx, entry):
-    """(file, name or None) that a dotted Public entry names, or None when it is no module in the tree."""
+    """(file, name or None) that a dotted Public entry names, or None when it is no module in the tree.
+
+    tags: python, public, entry, dotted name, module, resolve, api, file, name, exported, lookup
+    """
     parts = entry.split(".")
     for k in range(len(parts), 0, -1):
         if ".".join(parts[:k]) in idx:
@@ -277,7 +328,10 @@ def py_public(idx, entry):
 
 
 def top_names(text):
-    """Names bound at module level: defs, classes, assignments and imports."""
+    """Names bound at module level: defs, classes, assignments and imports.
+
+    tags: python, names, module level, ast, defs, classes, assignments, imports, bound, symbols, parse, top level
+    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -295,7 +349,10 @@ def top_names(text):
 
 
 def dunder_all(text):
-    """The literal names in a module-level __all__, or None when there is none."""
+    """The literal names in a module-level __all__, or None when there is none.
+
+    tags: python, __all__, exports, literal, ast, parse, public names, module, list, face, api
+    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -308,14 +365,20 @@ def dunder_all(text):
 
 
 def face_all(repo, alls, face):
-    """The cached literal __all__ of a face __init__.py, or None."""
+    """The cached literal __all__ of a face __init__.py, or None.
+
+    tags: python, __all__, face, init, exports, cache, memoize, public api, package, read, lookup
+    """
     if face not in alls:
         alls[face] = dunder_all(read(os.path.join(repo, face)))
     return alls[face]
 
 
 def private_entry(repo, mod, hit, entry, alls):
-    """Why a Public entry exposes a private name: a _name, or a name past a face __all__; None when it is public."""
+    """Why a Public entry exposes a private name: a _name, or a name past a face __all__; None when it is public.
+
+    tags: public api, private name, underscore, face, __all__, entry, validate, export, package, violation, reason, architecture
+    """
     if any(part.startswith("_") and not part.startswith("__") for part in entry.split(".")):
         return "is private (a _name); export a public name instead"
     tgt, name = hit
@@ -332,7 +395,10 @@ def private_entry(repo, mod, hit, entry, alls):
 
 
 def public_problems(repo, mods, idx, arch, py_edges_out):
-    """Python imports into another module that miss its Public entries (or, without them, its face files)."""
+    """Python imports into another module that miss its Public entries (or, without them, its face files).
+
+    tags: public api, imports, boundary, module, violation, architecture, face, entry, python, check, encapsulation, dependency, lint, listed, exports
+    """
     out, listed, alls = [], {}, {}
     for name, mod in mods.items():
         if mod.public:
@@ -368,7 +434,10 @@ def public_problems(repo, mods, idx, arch, py_edges_out):
 
 
 def strip_comments(text, quotes):
-    """Blank // and /* */ comments, keeping strings and line numbers."""
+    """Blank // and /* */ comments, keeping strings and line numbers.
+
+    tags: comments, strip, blank, source, line numbers, strings, quotes, c style, block comment, line comment, lexer, rust, javascript, preprocess
+    """
     out, i, n, q = [], 0, len(text), None
     while i < n:
         c = text[i]
@@ -395,7 +464,10 @@ def strip_comments(text, quotes):
 
 
 def rs_file(fset, src, segs):
-    """The deepest .rs file a module path reaches from the crate's src dir (the crate root when empty)."""
+    """The deepest .rs file a module path reaches from the crate's src dir (the crate root when empty).
+
+    tags: rust, module, file, resolve, crate, src, lib.rs, mod.rs, path, segments, lookup, deepest
+    """
     found, d = first(fset, [f"{src}/lib.rs", f"{src}/main.rs"]), src
     for seg in segs:
         hit = first(fset, [f"{d}/{seg}.rs", f"{d}/{seg}/mod.rs"])
@@ -406,6 +478,10 @@ def rs_file(fset, src, segs):
 
 
 def rs_edges(rel, text, fset, crates):
+    """Find the files a Rust source file depends on through mod, use and crate paths.
+
+    tags: rust, imports, edges, dependency, use, mod, crate, super, self, external crate, graph, scan, parse, workspace
+    """
     code, edges = strip_comments(text, '"'), []
     cdir = posixpath.dirname(rel)
     while cdir and join(cdir, "Cargo.toml") not in fset:
@@ -441,6 +517,10 @@ def rs_edges(rel, text, fset, crates):
 
 
 def js_edges(rel, text, fset, pkgs):
+    """Find the files a JS or TS source file imports, by relative path or package name.
+
+    tags: javascript, typescript, imports, edges, dependency, require, relative, package, index, extension, graph, scan, resolve, workspace
+    """
     code, edges = strip_comments(text, "'\"`"), []
     for m in JS_RE.finditer(code):
         spec = m.group(2)
@@ -458,7 +538,10 @@ def js_edges(rel, text, fset, pkgs):
 
 
 def manifests(repo, files, fset):
-    """Workspace crates by name and by dir (-> lib.rs, or Cargo.toml) and JS packages by name (-> package.json)."""
+    """Workspace crates by name and by dir (-> lib.rs, or Cargo.toml) and JS packages by name (-> package.json).
+
+    tags: manifest, cargo, package.json, workspace, crates, packages, names, dirs, lib.rs, toml, json, map, discover
+    """
     crates, crate_dirs, pkgs = {}, {}, {}
     for f in files:
         base, d = posixpath.basename(f), posixpath.dirname(f)
@@ -480,6 +563,10 @@ def manifests(repo, files, fset):
 
 
 def cargo_edges(rel, text, crates, crate_dirs):
+    """Find the crates a Cargo.toml depends on by path or workspace entry.
+
+    tags: cargo, toml, dependencies, path dependency, workspace dependency, crate, edges, build dependencies, line number, graph, manifest, parse
+    """
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
@@ -503,7 +590,10 @@ def cargo_edges(rel, text, crates, crate_dirs):
 
 
 def check(repo, arch=None, roots=None):
-    """(violations as 'file:line: message', modules, files scanned)."""
+    """(violations as 'file:line: message', modules, files scanned).
+
+    tags: check, architecture, cycles, dependency, modules, violations, validate, lint, imports, ownership, public api, files, repo, report, scan, import graph
+    """
     arch = arch or conf_path(repo, "architecture", "spec/ARCHITECTURE.md")
     apath = os.path.join(repo, arch)
     if not os.path.isfile(apath):
@@ -563,6 +653,10 @@ def check(repo, arch=None, roots=None):
 
 
 def main(argv=None):
+    """Run the dependency cycle check from the command line and print its result.
+
+    tags: command line, entry point, cycles, check, argparse, cli, exit code, report, architecture, repo, print, scan, paths
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help="scan only under these repo-relative paths; unowned source fails")
     ap.add_argument("--repo", default=".")

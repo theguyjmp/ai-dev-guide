@@ -100,7 +100,10 @@ LAND_ENDS = ("land_ok", "land_fail", "land_timeout")  # the one record a functio
 class LandFail(Exception):
     """One reason line; the land stops and main stays untouched. `rule` and `inputs` name what refused it and what it
     read, `step` the check step it came from (check_step sets it): the handler that ends the land emits them once
-    (T2), `rule` defaulting to the type's name and `inputs` to the refs the land read."""
+    (T2), `rule` defaulting to the type's name and `inputs` to the refs the land read.
+
+    tags: error, exception, refuse, land, reason, rule, inputs, step, stop, failure, gate, main untouched, fail closed, type
+    """
 
     def __init__(self, reason: str = "", *, rule: str = "", inputs: tuple[str, ...] = (), step: str = ""):
         super().__init__(reason)
@@ -109,14 +112,20 @@ class LandFail(Exception):
 
 class MissingTarget(LandFail):
     """cargo was asked for a `--test` target that does not exist: an error, never the required red and never a pass
-    (proof-integrity-core ruling 10; resolving a grouped file's target is studio-seams-core B1's)."""
+    (proof-integrity-core ruling 10; resolving a grouped file's target is studio-seams-core B1's).
+
+    tags: cargo, test target, missing, unknown, error, refuse, land failure, not a pass, rust, exception, integration test, type
+    """
 
 
 NO_TARGET = re.compile(r"^error: no test target named `([^`]+)`", re.M)
 
 
 def missing_target(cmd, output):
-    """The MissingTarget reason when `output` (of `cmd`) is cargo refusing an unknown `--test` target, else ''."""
+    """The MissingTarget reason when `output` (of `cmd`) is cargo refusing an unknown `--test` target, else ''.
+
+    tags: cargo, test target, missing, unknown, parse, output, error message, detect, regex, reason, rust, refuse, command
+    """
     m = NO_TARGET.search(output or "")
     return f"`{cmd}`: cargo has no test target `{m.group(1)}`; the command names none of the root Cargo.toml's " \
         "[[test]] targets" if m else ""
@@ -124,12 +133,18 @@ def missing_target(cmd, output):
 
 class NoVerdict(LandFail):
     """A test this host compiles out (its platform cfg is false here): a run of it proves nothing, so it is an error,
-    never the required red and never a pass (proof-integrity-core ruling 12)."""
+    never the required red and never a pass (proof-integrity-core ruling 12).
+
+    tags: compiled out, platform, cfg, host, no verdict, error, refuse, land failure, not a pass, test, exception, type
+    """
 
 
 def gated(wt, nodes) -> dict[str, list[str]]:
     """{node: the platforms of its tests} of each node this host compiles out, as listed in wt's tree
-    (anchors.compiled_out, the one owner); a test file the lister refuses is a LandFail with its reason."""
+    (anchors.compiled_out, the one owner); a test file the lister refuses is a LandFail with its reason.
+
+    tags: platform, cfg, compiled out, tests, nodes, host, gate, os, list, lister, worktree, skip, no verdict
+    """
     try:
         out = anchors.compiled_out(anchors.dir_reader(wt), nodes, anchors.host_os())
     except anchors.ListerError as e:
@@ -139,13 +154,19 @@ def gated(wt, nodes) -> dict[str, list[str]]:
 
 
 def no_verdict(off) -> str:
-    """The one line naming the nodes of gated(): what each needs and what this host is."""
+    """The one line naming the nodes of gated(): what each needs and what this host is.
+
+    tags: message, reason, platform, cfg, compiled out, host os, format, nodes, line, refuse, no verdict, summary
+    """
     return f"no verdict on this host ({anchors.host_os()}): " + "; ".join(
         f"{n} compiles only under cfg({' / '.join(cfgs)})" for n, cfgs in off.items())
 
 
 class LandTimeout(LandFail):
-    """The land ran past [harness] land_timeout_min: logged as land_timeout, naming the slowest test."""
+    """The land ran past [harness] land_timeout_min: logged as land_timeout, naming the slowest test.
+
+    tags: timeout, time budget, land, exception, error, slowest test, minutes, refuse, failure, log, type, deadline
+    """
 
 
 LAND_TIMEOUT = "land timeout:"
@@ -156,27 +177,45 @@ BUDGET = {"end": None, "minutes": 0.0, "times": []}
 
 
 def start_budget(minutes):
+    """Start the land's time budget of the given minutes (0 means none).
+
+    tags: timeout, budget, start, deadline, minutes, land, clock, monotonic, reset, timer, time limit
+    """
     BUDGET.update(end=time.monotonic() + minutes * 60 if minutes > 0 else None, minutes=minutes, times=[])
 
 
 def pause_budget(seconds):
-    """Time spent waiting (for the lock, for stacked lands) is not the land's own: push the deadline back."""
+    """Time spent waiting (for the lock, for stacked lands) is not the land's own: push the deadline back.
+
+    tags: timeout, budget, pause, deadline, extend, wait, lock, stacked, push back, time spent, clock, timer
+    """
     if BUDGET["end"] is not None:
         BUDGET["end"] += max(0.0, seconds)
 
 
 def slowest():
-    """(label, seconds) of the slowest acceptance run so far, or ("", 0)."""
+    """(label, seconds) of the slowest acceptance run so far, or ("", 0).
+
+    tags: slowest, test, acceptance, time, seconds, label, max, budget, timing, profile, report
+    """
     return max(((lbl, s) for s, lbl in BUDGET["times"]), key=lambda x: x[1], default=("", 0.0))
 
 
 def timeout_reason():
+    """Build the land timeout reason naming the slowest test and the fix.
+
+    tags: timeout, reason, message, slowest test, minutes, land, split, heavy tests, format, error text, budget, hint
+    """
     lbl, secs = slowest()
     return (f"{LAND_TIMEOUT} over {BUDGET['minutes']:g} min ([harness] land_timeout_min); slowest test "
             f"{lbl or '?'} ({secs:.0f}s): split it or move it to [harness] heavy_tests")
 
 
 def land_timeout_min(conf):
+    """Read the land timeout in minutes from the config, with a default.
+
+    tags: timeout, config, minutes, land, harness, setting, default, parse, float, read config, limit, toml
+    """
     try:
         return float((conf.get("harness") or {}).get("land_timeout_min", LAND_TIMEOUT_MIN) or 0)
     except (TypeError, ValueError):
@@ -184,10 +223,18 @@ def land_timeout_min(conf):
 
 
 def now_iso():
+    """Return the current local time as an ISO 8601 string to the second.
+
+    tags: time, now, timestamp, iso, local, timezone, seconds, datetime, format, clock, date
+    """
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def git(cwd, *args, check=True, env=None):
+    """Run a git command in a directory and raise LandFail on a nonzero exit.
+
+    tags: git, run, subprocess, command, cwd, output, error, check, exit code, wrapper, capture, utf-8, cli
+    """
     p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env=env)
     if check and p.returncode != 0:
@@ -203,6 +250,10 @@ LOCK_LEGACY = drivelock.Legacy.LAND  # .overhaul/lock's text "<owner> pid N sinc
 
 
 def lock_path(repo, name="lock"):
+    """Return the path of a named lock file under the repo's state folder.
+
+    tags: lock, path, file, overhaul, repo, state folder, name, join, drive lock, location
+    """
     return os.path.join(repo, ".overhaul", name)
 
 
@@ -212,7 +263,10 @@ def lock_path(repo, name="lock"):
 
 def parse_functions(text):
     """{id: {"acceptance": [nodes], "status": str, "line": index, "module": str, "row": FnRow, "files": [paths]}}:
-    land's projection of the one FUNCTIONS reader. Any table problem is a LandFail naming its line (fail closed: no landing)."""
+    land's projection of the one FUNCTIONS reader. Any table problem is a LandFail naming its line (fail closed: no landing).
+
+    tags: parse, functions, table, rows, acceptance, status, module, files, read, fail closed, markdown, project, id, projection
+    """
     try:
         table = fntable.read(text).by_id()
     except fntable.FnTableError as e:
@@ -239,7 +293,10 @@ LAND_SUBJECT = re.compile(
 
 class LandKind(StrEnum):
     """The shapes of land.py's commit subjects. Every kind but MERGE is a tip shape: the last commit of a landing's
-    main update, proving the rows it names; a MERGE proves nothing and passes only below such a tip."""
+    main update, proving the rows it names; a MERGE proves nothing and passes only below such a tip.
+
+    tags: enum, commit subject, kind, proven, held, polish, reprove, merge, land, tip, type, shapes
+    """
     PROVEN = "proven"  # land <fid>: proven[; proven <ids>]
     HELD = "held"  # land <fid>: held (<reason>)[; proven <ids>]
     POLISH = "polish"  # polish <fid>: regenerate INDEX[; proven <ids>]
@@ -249,13 +306,20 @@ class LandKind(StrEnum):
 
 @dataclass(frozen=True)
 class LandSubject:
+    """A parsed land commit subject: its kind, function id and proven rows.
+
+    tags: commit subject, parsed, kind, function id, proven rows, record, land, dataclass, type, tip
+    """
     kind: LandKind
     fid: str | None
     proven: frozenset[str]  # the rows this commit may move to `proven`
 
 
 def land_subject(subject: str) -> LandSubject | None:
-    """The one typed parser of land.py's subjects (periodic, held_rows and hand_proven read it), None for any other."""
+    """The one typed parser of land.py's subjects (periodic, held_rows and hand_proven read it), None for any other.
+
+    tags: parse, commit subject, regex, land, kind, function id, proven ids, merge, held, polish, reprove, typed parser
+    """
     m = LAND_SUBJECT.match(subject or "")
     if not m:
         return None
@@ -271,6 +335,10 @@ def land_subject(subject: str) -> LandSubject | None:
 
 
 class MoveWhy(StrEnum):
+    """Why a row counts as moved to proven: moved, added or kept.
+
+    tags: enum, proven, move, reason, added, kept, status change, hand edit, type, row
+    """
     TO_PROVEN = "to_proven"  # a status cell moved to `proven`
     ADDED_PROVEN = "added_proven"  # a row added as `proven` (a renamed id is an added row)
     KEPT_PROVEN = "kept_proven"  # `proven` kept over an acceptance cell that changed: tests that never ran
@@ -278,6 +346,10 @@ class MoveWhy(StrEnum):
 
 @dataclass(frozen=True)
 class ProvenMove:
+    """One row moved to proven and why it moved.
+
+    tags: record, proven, move, row, reason, status change, dataclass, hand edit, type, detection
+    """
     row: str
     why: MoveWhy
 
@@ -303,7 +375,10 @@ def proven_moves(before: str | None, after: str | None, merged=()) -> tuple[Prov
     """The rows a FUNCTIONS change moves to `proven` (read through fntable only; FnTableError on any problem in any
     text: fail closed). `merged`: a merge commit's other parents' texts; a move holds only against every parent (a
     cell `proven` in any parent is a carried land commit, no move). A demotion, a deleted row and a re-render are no
-    move. None: no such file."""
+    move. None: no such file.
+
+    tags: proven, moves, functions table, diff, before after, status, rows, merge, parents, fail closed, hand edit, detect, demotion
+    """
     rows = _fn_rows(after)
     moves = _moves(_fn_rows(before), rows)
     for other in merged:
@@ -316,7 +391,10 @@ def hand_held(before: str | None, after: str | None, merged=()) -> frozenset[str
     """The rows a FUNCTIONS change moves to `held` (an added row included, against every parent as proven_moves) that
     are not settle's. A move is settle's when stack.settle, over the after table with every moved row back at its cell
     before, holds that row (DEPS): it was proven, and a dep is not, so a chain demoted in one change passes whole and
-    a hand move (a proven row whose deps are proven, a planned or an added row) is returned. FnTableError: fail closed."""
+    a hand move (a proven row whose deps are proven, a planned or an added row) is returned. FnTableError: fail closed.
+
+    tags: held, moves, hand edit, functions table, diff, settle, deps, demotion, rows, merge parents, detect, fail closed, dependency
+    """
     import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
     if after is None:
         return frozenset()
@@ -353,7 +431,10 @@ def hand_proven(repo, old: str, new: str, writer: str) -> list[str]:
     land.py's tip commit (`writer` == "land") may move rows, exactly those its subject names; a move to `held` is
     admitted only as that tip's own `land <fid>: held` row or as stack.settle's (RS1); a land subject on any
     other commit, a MERGE tip and every KEPT_PROVEN are refused; then the net check over old..new. AnchorsGitError,
-    JudgeConfigError or FnTableError on a failure: fail closed."""
+    JudgeConfigError or FnTableError on a failure: fail closed.
+
+    tags: hand edit, proven, refuse, main update, commit range, rev-list, writer, guard, audit, tip commit, subject, net check, fail closed
+    """
     whole = not old or not old.strip("0")
     lines = anchors.git_checked(repo, "rev-list", "--reverse", "--parents", new if whole else f"{old}..{new}")
     commits = [line.split() for line in lines.splitlines() if line.strip()]
@@ -385,7 +466,10 @@ def hand_proven(repo, old: str, new: str, writer: str) -> list[str]:
 
 
 def hand_proven_main(argv) -> int:
-    """`land.py --hand-proven OLD NEW --writer W --repo R`: exit 1 with the refused moves, 2 on a failure."""
+    """`land.py --hand-proven OLD NEW --writer W --repo R`: exit 1 with the refused moves, 2 on a failure.
+
+    tags: command line, hand edit, proven, refuse, guard, argparse, cli, exit code, main update, writer, old new, check
+    """
     ap = argparse.ArgumentParser(description="refuse a main update that moves a row to proven by hand")
     ap.add_argument("--hand-proven", nargs=2, metavar=("OLD", "NEW"), required=True)
     ap.add_argument("--writer", required=True)
@@ -428,6 +512,10 @@ class RowLanding:
 
     @property
     def row(self) -> str:
+        """Return the id of the row this landing is for.
+
+        tags: row, id, function id, landing, accessor, property, judge call, name
+        """
         return self.call.row
 
     @property
@@ -449,6 +537,10 @@ class RowLanding:
 
 @dataclass(frozen=True)
 class LandOutcome:
+    """The result of one landing: new main sha, row landings and proven cell count.
+
+    tags: outcome, landing result, sha, rows, proven cells, record, dataclass, type, land, history, count
+    """
     sha: str
     rows: tuple[RowLanding, ...]  # the landing's own row (none for a polish or --reprove) and every held row
     cells: int  # the proven cells of FUNCTIONS at `sha`: proven_history's count
@@ -473,23 +565,35 @@ def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
 
 
 def held_rows(rows: dict) -> frozenset[str]:
-    """The rows landed `held` (the one reader): their FUNCTIONS cell (RS1)."""
+    """The rows landed `held` (the one reader): their FUNCTIONS cell (RS1).
+
+    tags: held, rows, functions table, status, set, reader, filter, frozenset, cell, list
+    """
     return frozenset(fid for fid, row in rows.items() if row["status"] == HELD)
 
 
 def prop_of(row, fid) -> str:
-    """The row's property file under the kind its first acceptance item names ("" for none)."""
+    """The row's property file under the kind its first acceptance item names ("" for none).
+
+    tags: property, file, row, acceptance, kind, path, lookup, first item, test, function, anchors
+    """
     return anchors.row_property(fid, row["acceptance"])
 
 
 def row_proof(rows, fid, read) -> frozenset[str]:
-    """A row's proof tests in the tree `read` reads: anchors.proof_tests, the one builder of the set."""
+    """A row's proof tests in the tree `read` reads: anchors.proof_tests, the one builder of the set.
+
+    tags: proof tests, row, acceptance, tree, read, set, lookup, anchors, builder, ids, test set
+    """
     return anchors.proof_tests(rows[fid]["acceptance"], prop_of(rows[fid], fid), read)
 
 
 def index_writer(repo, rev, apath):
     """judge_report's index writer for the tree at rev: index_api's generation from its ARCHITECTURE modules, or None
-    (every index path judged OTHER, fail closed) when rev has no ARCHITECTURE file."""
+    (every index path judged OTHER, fail closed) when rev has no ARCHITECTURE file.
+
+    tags: index, generate, capability, architecture, modules, revision, writer, judge report, fail closed, tree, paths, callable
+    """
     arch = anchors.show_at(repo, rev, apath)
     return (lambda: index_api.generated(repo, archmap.read(arch).declared_paths(), rev)) if arch is not None else None
 
@@ -498,7 +602,10 @@ def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
                apath="spec/ARCHITECTURE.md") -> frozenset[str]:
     """The landing's judge (judge-files J1 part 5): an edit of the FUNCTIONS file and a change of any row's proof test
     (its cell ids at main and at the merge base, unioned, and its property fns) refuse; any other judge input lands
-    the row unproven. Returns the bar: gate_bar of the push's report's input_change. Fails closed (LandFail)."""
+    the row unproven. Returns the bar: gate_bar of the push's report's input_change. Fails closed (LandFail).
+
+    tags: judge, gate, functions file, proof test, input change, refuse, edit, bar, merge base, landing, fail closed, report, check
+    """
     if fpath in touched:
         raise LandFail(f"{branch} edits {fpath}")
     try:
@@ -523,7 +630,10 @@ def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
 
 def run_proofs(repo, wt, rows, rids, commands, out_path, timeout):
     """(proof, results): each of `rids`' whole proof set (anchors.proof_tests) at the tree checked out in wt, every id
-    run through run_ids. The one proof run of a landing, a polish and --reprove (the fix-9 ruling)."""
+    run through run_ids. The one proof run of a landing, a polish and --reprove (the fix-9 ruling).
+
+    tags: proof, run, tests, ids, worktree, results, timeout, commands, landing, polish, reprove, checkout, execute
+    """
     read = anchors.Tree(repo, git(wt, "rev-parse", "HEAD").stdout.strip()).read
     try:
         proof = {r: row_proof(rows, r, read) for r in rids}
@@ -536,7 +646,10 @@ def run_proofs(repo, wt, rows, rids, commands, out_path, timeout):
 
 
 def refuse_red(proof, results, own=""):
-    """A proof id reported FAIL refuses: the own row's is still red, a held row's is a regression (a NONE is not)."""
+    """A proof id reported FAIL refuses: the own row's is still red, a held row's is a regression (a NONE is not).
+
+    tags: red, fail, refuse, regression, acceptance, proof ids, held row, merge, still red, check, outcome, land failure
+    """
     for rid, ids in proof.items():
         bad = [i for i in sorted(ids) if results[i].outcome is anchors.IdOutcome.FAIL]
         if bad:
@@ -545,12 +658,19 @@ def refuse_red(proof, results, own=""):
 
 
 def marker_names(markers) -> tuple[str, ...]:
-    """`path:line` of each stub marker, an unkeyed one told how to key it: the names a refusal and HeldWhy.STUB give."""
+    """`path:line` of each stub marker, an unkeyed one told how to key it: the names a refusal and HeldWhy.STUB give.
+
+    tags: stub, markers, names, path line, unkeyed, row id, message, format, refusal, held why, list, label
+    """
     return tuple(f"{m.path}:{m.line}" + ("" if m.row else " (unkeyed: lead its message with its row id)")
                  for m in markers)
 
 
 def stub_refusal(rid, names) -> LandFail:
+    """Build the refusal for a row that still holds stub markers.
+
+    tags: stub, markers, refuse, row, land failure, message, names, error, unfinished, placeholder, reason
+    """
     return LandFail(f"{rid} still holds stub markers: " + ", ".join(names[:5]))
 
 
@@ -560,7 +680,10 @@ def stub_gate(repo, wt, base, rows, own, touched) -> None:
     outcome would be (it never lands, RULES 15), and a change that adds a marker keyed to a proven row is refused as a
     regression, never a demotion (a held row is no regression, N48). Added: more of that row's markers in the changed
     Rust files `touched` than they hold at `base`, so a marker a table carries from before the term refuses no landing
-    (PB18's settle demotes its row). write_proven holds the term for every row a landing would prove. LandFail."""
+    (PB18's settle demotes its row). write_proven holds the term for every row a landing would prove. LandFail.
+
+    tags: stub, markers, gate, refuse, regression, parallel build, rust files, touched, base, row, keyed, added, tree, proven row, check
+    """
     owners = {r: row["files"] for r, row in rows.items()}
     now = rust_tests.stub_rows(wt, owners)
     for rid in own:
@@ -579,13 +702,19 @@ def stub_gate(repo, wt, base, rows, own, touched) -> None:
 
 
 def landed_rows(rids, proof, bar, results) -> tuple[RowLanding, ...]:
-    """Each row's landing: the judge's call under `bar` and whether its proof tests ran and passed, by id."""
+    """Each row's landing: the judge's call under `bar` and whether its proof tests ran and passed, by id.
+
+    tags: rows, landing, judge call, proof ran, results, bar, tuple, build, outcome, tests passed, verdict, collect
+    """
     return tuple(RowLanding(anchors.judge_call(r, proof[r], bar), anchors.proof_ran(r, proof[r], results))
                  for r in rids)
 
 
 def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
-    """`land <fid>: proven` or `land <fid>: held (<reason>)`, plus `; proven <ids>` for the held rows it proves."""
+    """`land <fid>: proven` or `land <fid>: held (<reason>)`, plus `; proven <ids>` for the held rows it proves.
+
+    tags: commit subject, format, land, proven, held, reason, rows, message, build, ids, commit message, tip
+    """
     own, others = rows[0].state, [r.row for r in rows[1:] if r.state.status == PROVEN]
     head = f"land {fid}: proven" if own.status == PROVEN else \
         f"land {fid}: held ({own.held_why.value if own.held_why else anchors.Judge.NO_PROOF_TEST.value})"
@@ -621,11 +750,18 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> 
 
 
 def proven_ids(rows: tuple[RowLanding, ...]) -> list[str]:
+    """List the ids of the landed rows whose state is proven.
+
+    tags: proven, ids, rows, filter, status, landing, list, rows landed, collect, functions
+    """
     return [r.row for r in rows if r.state.status == PROVEN]
 
 
 def proven_cells(wt, fpath) -> int:
-    """The proven cells of FUNCTIONS in wt's tree (a landing's LandOutcome.cells)."""
+    """The proven cells of FUNCTIONS in wt's tree (a landing's LandOutcome.cells).
+
+    tags: proven, count, cells, functions table, worktree, tree, status, rows, sum, read, history, total
+    """
     with open(os.path.join(wt, fpath), encoding="utf-8", newline="") as f:
         return sum(r["status"] == PROVEN for r in parse_functions(f.read()).values())
 
@@ -633,7 +769,10 @@ def proven_cells(wt, fpath) -> int:
 # ---- commands -------------------------------------------------------------------------------------------------------
 
 def passes(cmd, code):
-    """Exit 0 passes; a pytest command that collected no tests (exit 5) passes too."""
+    """Exit 0 passes; a pytest command that collected no tests (exit 5) passes too.
+
+    tags: pass, exit code, command, pytest, no tests collected, success, result, test runner, check, code 5, status
+    """
     return code == 0 or (code == 5 and "pytest" in cmd)
 
 
@@ -652,7 +791,10 @@ def fill(template, quote=True, **values):
 
 
 def kill_tree(proc):
-    """Kill a shell command and its children (cargo under cmd.exe), by PID."""
+    """Kill a shell command and its children (cargo under cmd.exe), by PID.
+
+    tags: kill, process tree, child processes, shell, terminate, pid, timeout, cargo, cmd, stop, abort
+    """
     drivelock.kill_tree(proc)  # the one process-tree killer
 
 
@@ -711,7 +853,10 @@ ACCEPTANCE, ACCEPTANCE_BY, HEAVY_TESTS, HEAVY_RUNNER = anchors.TEMPLATE_KEYS  # 
 def acceptance_template(commands):
     """The acceptance template of a [commands] table: the plain string, or with [commands.acceptance_by] or a
     heavy runner (load_commands) a dict {"default": str, "by": [(glob, str)], "heavy": {...} or None} that
-    tmpl_for resolves per test file."""
+    tmpl_for resolves per test file.
+
+    tags: acceptance, command template, config, commands, acceptance by, heavy runner, glob, default, resolve, per test file, parse, settings, dict
+    """
     by = anchors.conf_value({"commands": commands}, ACCEPTANCE_BY)
     by = [(str(g), str(t)) for g, t in by.items() if str(t).strip()] if isinstance(by, dict) else []
     default = str(anchors.conf_value({"commands": commands}, ACCEPTANCE) or "")
@@ -747,7 +892,10 @@ def load_commands(conf):
 
 
 def heavy_of(template, node):
-    """The heavy runner config when node's test file matches [harness] heavy_tests, else None."""
+    """The heavy runner config when node's test file matches [harness] heavy_tests, else None.
+
+    tags: heavy, runner, template, test file, glob, harness, heavy tests, match, node, config, select, lookup
+    """
     heavy = template.get("heavy") if isinstance(template, dict) else None
     return heavy if heavy and under(anchors.test_file(node).replace("\\", "/"), heavy["globs"]) else None
 
@@ -779,7 +927,10 @@ def heavy_run(template, node, wt, out_path, timeout, rep):
 
 
 def tmpl_for(template, node):
-    """The command template for one test id: the first acceptance_by glob matching its file, else the default."""
+    """The command template for one test id: the first acceptance_by glob matching its file, else the default.
+
+    tags: command template, test id, acceptance by, glob, file match, default, select, resolve, fnmatch, runner, lookup, per test
+    """
     if isinstance(template, str):
         return template
     file = anchors.test_file(node).replace("\\", "/")
@@ -787,13 +938,19 @@ def tmpl_for(template, node):
 
 
 def extra_cmds(commands):
-    """[(name, command)] of [commands.extra]: project gates run after the whole-tree commands."""
+    """[(name, command)] of [commands.extra]: project gates run after the whole-tree commands.
+
+    tags: extra, commands, project gates, whole tree, config, list, name, run after, custom checks, table, gates
+    """
     extra = commands.get("extra")
     return [(f"extra.{k}", str(v)) for k, v in extra.items() if str(v).strip()] if isinstance(extra, dict) else []
 
 
 def gate_cmds(commands, names=WHOLE_TREE):
-    """[(name, command)] the whole-tree gate runs: the named commands that are set, then [commands.extra]."""
+    """[(name, command)] the whole-tree gate runs: the named commands that are set, then [commands.extra].
+
+    tags: gate, commands, whole tree, names, config, extra, list, build, test, lint, run, set commands
+    """
     return [(n, str(commands[n])) for n in names if isinstance(commands.get(n), str) and commands[n]] +         extra_cmds(commands)
 
 
@@ -802,12 +959,18 @@ under = archmap.under  # the one path-pattern match (drive and plan_land read it
 
 
 def touched_modules(arch, touched):
-    """The modules whose Paths hold at least one touched file."""
+    """The modules whose Paths hold at least one touched file.
+
+    tags: modules, touched files, architecture, paths, changed, footprint, match, set, owner, diff, affected
+    """
     return {m for m, pats in archmap.read(arch).declared_paths().items() if any(under(t, pats) for t in touched)}
 
 
 def dependents(arch, mods):
-    """mods plus every module that depends on one of them, directly or through others."""
+    """mods plus every module that depends on one of them, directly or through others.
+
+    tags: dependents, modules, dependency, transitive, architecture, depends on, closure, affected, graph, reverse deps, expand
+    """
     return set(archmap.read(arch).dependents(mods))
 
 
@@ -816,7 +979,10 @@ def regate_rows(repo, old, new, fpath, apath, rows_now, fid):
     row ids, modules) or None for every proven row. The rows are those newly proven between old and new, every
     proven row of a module the newly landed changes touch or of a module depending on one (ARCHITECTURE.md
     `Depends on:`), and every row whose module ARCHITECTURE.md does not list. A newly landed file outside every
-    module's Paths (a lock file, a test, overhaul.toml), other than spec/*.md, means every row."""
+    module's Paths (a lock file, a test, overhaul.toml), other than spec/*.md, means every row.
+
+    tags: regate, rows, rerun, main moved, merge, footprint, modules, proven, depends on, newly proven, base change, every row, affected tests
+    """
     files = [f for f in git(repo, "diff", "--name-only", old, new).stdout.splitlines() if f and f != fpath]
     old_rows = parse_functions(git(repo, "show", f"{old}:{fpath}", check=False).stdout)
     proven = {r for r, row in rows_now.items() if row["status"] == "proven" and r != fid}
@@ -835,7 +1001,10 @@ def regate_rows(repo, old, new, fpath, apath, rows_now, fid):
 def footprint_rows(arch, rows, mods, fid=""):
     """The proven rows (fid aside) a change to modules `mods` can break: rows of those modules or of a module
     depending on one (ARCHITECTURE.md `Depends on:`), and every row whose module it does not list. regate_rows and
-    drive.py pick a footprint this way."""
+    drive.py pick a footprint this way.
+
+    tags: footprint, proven rows, modules, depends on, affected, change, architecture, unlisted, select, rows, rerun, blast radius
+    """
     listed, affected = archmap.read(arch).modules, dependents(arch, mods)
     return {r for r, row in rows.items() if row["status"] == "proven" and r != fid
             and (row.get("module", "") in affected or row.get("module", "") not in listed)}
@@ -886,7 +1055,10 @@ SUMMARY = re.compile(r"^test result: |\b\d+ (?:passed|failed|errors?)\b.* in [\d
 
 def batchable(template):
     """Whether one command can run several tests of a target: cargo test with {test} (libtest takes several exact
-    filters) or pytest with {test} or {node}. Any other runner keeps one command per test id."""
+    filters) or pytest with {test} or {node}. Any other runner keeps one command per test id.
+
+    tags: batch, tests, command, template, cargo test, pytest, filters, one command, runner, node, check, group
+    """
     if CARGO_TEST.search(template):
         return "{test}" in template and "{node}" not in template
     return bool(PYTEST.search(template)) and ("{test}" in template or "{node}" in template)
@@ -899,7 +1071,10 @@ def _joined(template, nodes):
 
 def batch_cmds(template, nodes):
     """[(nodes, command)]: the nodes of one test target (the same command but for the test names) share one
-    command, split only to keep a command line under BATCH_MAX. A lone node gets exactly its per-id command."""
+    command, split only to keep a command line under BATCH_MAX. A lone node gets exactly its per-id command.
+
+    tags: batch, commands, nodes, tests, group, target, command line limit, split, template, dedupe, cargo, pytest, run once
+    """
     nodes = list(dict.fromkeys(nodes))
     if not isinstance(template, str):  # acceptance_by: each template batches its own nodes
         per = {}
@@ -925,7 +1100,10 @@ def batch_cmds(template, nodes):
 
 
 def failed_names(output):
-    """Test names a libtest or pytest run reports as failed."""
+    """Test names a libtest or pytest run reports as failed.
+
+    tags: failed tests, names, parse, output, libtest, pytest, regex, failures, extract, cargo, test report, list
+    """
     names = {a or b for a, b in LIBTEST_FAIL.findall(output)}
     for block in LIBTEST_LIST.findall(output):
         names.update(x.strip() for x in block.splitlines() if x.strip())
@@ -1021,12 +1199,19 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False,
 
 
 def id_verdict(result: anchors.IdResult) -> str:
-    """How a reason names an id's result: `passes`, `fails` or `has no verdict (<why>)`."""
+    """How a reason names an id's result: `passes`, `fails` or `has no verdict (<why>)`.
+
+    tags: test id, result, passes, fails, no verdict, message, outcome, format, reason, text, word
+    """
     return {anchors.IdOutcome.PASS: "passes", anchors.IdOutcome.FAIL: "fails"}.get(
         result.outcome, f"has no verdict ({result.why})")
 
 
 def read_out(path):
+    """Read a command's output file as text, or an empty string if missing.
+
+    tags: read, output, file, bytes, utf-8, decode, replace, missing file, empty, log, text, io
+    """
     try:
         with open(path, "rb") as f:
             return f.read().decode("utf-8", "replace")
@@ -1037,6 +1222,10 @@ def read_out(path):
 # ---- the land -------------------------------------------------------------------------------------------------------
 
 def prepare_worktree(repo, wt):
+    """Create or reset the land worktree at a clean state.
+
+    tags: worktree, prepare, reset, hard, merge abort, clean, git, checkout, create, land, directory, toplevel, reuse
+    """
     if os.path.isdir(wt):
         top = git(wt, "rev-parse", "--show-toplevel", check=False).stdout.strip()
         if top and os.path.normcase(os.path.realpath(top)) == os.path.normcase(os.path.realpath(wt)):
@@ -1054,13 +1243,19 @@ DIRTY_MAIN = "uncommitted changes to tracked files in the main checkout"
 
 
 def dirty_tracked(wt):
-    """Tracked files with uncommitted changes in a worktree (untracked files do not count)."""
+    """Tracked files with uncommitted changes in a worktree (untracked files do not count).
+
+    tags: dirty, tracked, uncommitted, changes, git status, porcelain, worktree, files, list, modified, untracked ignored
+    """
     out = git(wt, "status", "--porcelain", "--untracked-files=no", check=False).stdout
     return [ln[3:].strip() for ln in out.splitlines() if ln.strip()]
 
 
 def checked_out_at(repo, branch):
-    """Path of the worktree that has `branch` checked out, else None."""
+    """Path of the worktree that has `branch` checked out, else None.
+
+    tags: branch, worktree, checked out, path, git, porcelain, lookup, find, list, where, location
+    """
     path = None
     for line in git(repo, "worktree", "list", "--porcelain").stdout.splitlines():
         if line.startswith("worktree "):
@@ -1071,7 +1266,10 @@ def checked_out_at(repo, branch):
 
 
 def advance(repo, branch, new, old):
-    """Fast-forward `branch` from old to new; the worktree holding it (if any) moves with it."""
+    """Fast-forward `branch` from old to new; the worktree holding it (if any) moves with it.
+
+    tags: fast-forward, branch, move, update ref, git, worktree, old new sha, race, merge, land, push, guard
+    """
     if git(repo, "rev-parse", f"refs/heads/{branch}").stdout.strip() != old:
         raise LandFail(f"{branch} moved during land")
     wt = checked_out_at(repo, branch)
@@ -1086,7 +1284,10 @@ def advance(repo, branch, new, old):
 
 
 def land(repo, fid, main, timeout):
-    """The whole land under the caller's lock: gate, then commit and fast-forward."""
+    """The whole land under the caller's lock: gate, then commit and fast-forward.
+
+    tags: land, gate, commit, fast-forward, merge, main, function, branch, tests, whole land, lock, pipeline, deliver
+    """
     return commit_land(repo, gate_branch(repo, fid, main, timeout), main, timeout)
 
 
@@ -1094,7 +1295,10 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
     """Steps 1 to 5 on main as it is now; returns the context commit_land needs. With `stack` (functions whose lands
     are in flight, footprints disjoint from this one) the gate runs on main + their branches + this branch, so this
     land can commit right after theirs without a second gate. Runs without the lock when stacked or `own` (a
-    parallel land: its own worktree and output file, gated on main alone)."""
+    parallel land: its own worktree and output file, gated on main alone).
+
+    tags: gate, branch, merge, main, checks, tests, stack, parallel, worktree, judge, red before, acceptance, steps, context, land
+    """
     ovh = os.path.join(repo, ".overhaul")
     own = own or bool(stack)
     out_path = os.path.join(ovh, f"land-{fid}.out" if own else "land.out")
@@ -1177,7 +1381,10 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
 def gate_tree(ctx, rows, extra, timeout, only=None, near_add=()):
     """Steps 4 and 5 on the tree checked out in ctx's worktree: whole-tree commands, this function's acceptance,
     then every proven row (and every stacked row in `extra`) still passes. With `only` (a re-gate after main
-    moved) just those proven rows rerun, with `near_add` modules added to the [tiers] footprint."""
+    moved) just those proven rows rerun, with `near_add` modules added to the [tiers] footprint.
+
+    tags: gate, tree, whole tree, commands, acceptance, proven rows, regate, rerun, tiers, stacked, tests, worktree, regression, verify
+    """
     wt, out_path, commands, fid = ctx["wt"], ctx["out_path"], ctx["commands"], ctx["fid"]
     base = ctx.get("main_now") or ctx["main_sha"]  # main_now: the main a regate merged
     repo, sha, pid = ctx["repo"], ctx["fn_sha"], ctx["pid"]
@@ -1226,7 +1433,10 @@ def _affected(ctx, rows, keep, near, extra, timeout, acc):
 
 
 def footprint_modules(repo, main_sha, conf, touched):
-    """The modules whose ARCHITECTURE.md Paths hold a file the branch changes (empty without [tiers])."""
+    """The modules whose ARCHITECTURE.md Paths hold a file the branch changes (empty without [tiers]).
+
+    tags: footprint, modules, branch, changed files, architecture, paths, tiers, git show, touched, set, owner
+    """
     if not tier_globs(conf):
         return set()
     apath = conf.get("paths", {}).get("architecture", "spec/ARCHITECTURE.md")
@@ -1235,12 +1445,19 @@ def footprint_modules(repo, main_sha, conf, touched):
 
 
 def arch_path(conf):
+    """Return the architecture file's path from the config, with a default.
+
+    tags: architecture, path, config, default, spec, file, setting, lookup, paths, location
+    """
     return conf.get("paths", {}).get("architecture", "spec/ARCHITECTURE.md")
 
 
 def semantic_dup(repo, conf, main_sha, fn_sha, touched):
     """The semantic duplicate gate (index_api) on what the branch adds against main's tree, or ''. [harness]
-    dup_semantic_min (0 turns it off) is the threshold."""
+    dup_semantic_min (0 turns it off) is the threshold.
+
+    tags: duplicate, semantic, gate, index, similarity, threshold, branch, added code, main tree, config, refuse, near duplicate, check
+    """
     thr = float(conf.get("harness", {}).get("dup_semantic_min", index_api.DUP_SEMANTIC_MIN))
     if thr <= 0:
         return ""
@@ -1250,7 +1467,10 @@ def semantic_dup(repo, conf, main_sha, fn_sha, touched):
 
 def stage_index(wt, apath):
     """Regenerate the capability INDEX files on the merged tree in wt and stage them (S28: generated, never edited
-    by hand). True when they changed."""
+    by hand). True when they changed.
+
+    tags: index, regenerate, capability, stage, git add, merged tree, generated, files, changed, worktree, architecture, never by hand
+    """
     arch = os.path.join(wt, apath)
     if not os.path.isfile(arch):
         return False
@@ -1262,7 +1482,10 @@ def stage_index(wt, apath):
 
 def commit_index(wt, apath, msg):
     """stage_index, then commit the INDEX files alone when they changed: a polish land, and plan_land.py on a plan
-    branch. True when it committed."""
+    branch. True when it committed.
+
+    tags: index, commit, regenerate, stage, generated files, polish, plan branch, git commit, alone, summary, changed, worktree
+    """
     if not stage_index(wt, apath):
         return False
     git(wt, "commit", "-q", "-m", msg, "--", index_api.INDEX_DIR, index_api.SUMMARY)
@@ -1271,7 +1494,10 @@ def commit_index(wt, apath, msg):
 
 def regression(rows, ids, commands, wt, out_path, timeout, tiers=(), near=None, extra=()):
     """(row id, node, reason) of the first of `ids` whose acceptance fails in wt, or None; tests run batched by target. With `near` (a module set), a test whose file matches a
-    [tiers] glob runs only when its row is in `extra` or its module is in `near`."""
+    [tiers] glob runs only when its row is in `extra` or its module is in `near`.
+
+    tags: regression, acceptance, rows, run, batched, tiers, near, failing row, first failure, test target, node, proven, check, wt
+    """
     owner = {}
     for rid in ids:
         for node in rows[rid]["acceptance"]:
@@ -1299,7 +1525,10 @@ ACCEPTANCE_PRIORITY = priority.ABOVE_NORMAL  # land's acceptance runs: ahead of 
 def tier_recovered(bad, template, tiers, owner, wt, out_path, timeout):
     """bad [(id, IdResult)] without the [tiers] tests that pass by id when rerun alone (a timing bench starved by 16
     builders): each reruns by itself through run_ids, serially after the batch, up to TIER_RERUNS times; a PASS drops
-    it and prints `tier rerun passed`. Reruns write <out_path>-tier.out, so land.out keeps the batch's output."""
+    it and prints `tier rerun passed`. Reruns write <out_path>-tier.out, so land.out keeps the batch's output.
+
+    tags: tier, rerun, flaky, timing, bench, retry, serial, pass by id, recover, starved, output file, tests, drop failure
+    """
     keep, rerun_out = [], os.path.splitext(out_path)[0] + "-tier.out"
     for node, result in bad:
         if not under(anchors.test_file(node), tiers):
@@ -1330,7 +1559,10 @@ RUNNING = re.compile(r"^\s*Running (?:unittests )?(\S+) \((?:.*[\\/])?([A-Za-z0-
 def flake_on_main(ctx, test, path, module, cmd, timeout, template=None):
     """A test that failed on the merged tree outside the function's footprint reruns alone on clean main up to
     FLAKE_RUNS times. If it fails there too the branch did not cause it: returns the `main flake:` reason drive.py
-    routes to the owning module; else ''."""
+    routes to the owning module; else ''.
+
+    tags: flaky, flake, main, rerun, clean main, outside footprint, test, not caused, route, module, failure, retry, reason
+    """
     if not test or (path and path in ctx.get("touched", ())):
         return ""
     wt, main = ctx["wt"], ctx.get("main_now") or ctx["main_sha"]
@@ -1349,7 +1581,10 @@ def flake_on_main(ctx, test, path, module, cmd, timeout, template=None):
 
 
 def unit_test_cmd(cmd, name):
-    """The whole-tree test command narrowed to one failed test, when the runner allows it."""
+    """The whole-tree test command narrowed to one failed test, when the runner allows it.
+
+    tags: unit test, command, narrow, one test, exact, cargo, pytest, runner, failed test, filter, rerun, name
+    """
     if CARGO_TEST.search(cmd):
         return f"{cmd} {'' if ' -- ' in cmd else '-- '}--exact {name}"
     m = PYTEST.search(cmd)
@@ -1357,7 +1592,10 @@ def unit_test_cmd(cmd, name):
 
 
 def crate_dir(wt, crate):
-    """The package directory (relative, posix) whose Cargo.toml names `crate` (- and _ alike), or ''."""
+    """The package directory (relative, posix) whose Cargo.toml names `crate` (- and _ alike), or ''.
+
+    tags: crate, cargo, directory, package, Cargo.toml, name, hyphen underscore, find, walk, worktree, relative path, posix
+    """
     want = crate.replace("-", "_")
     for root, dirs, files in os.walk(wt):
         dirs[:] = [d for d in dirs if d not in ("target", ".git", ".overhaul", "node_modules")]
@@ -1375,7 +1613,10 @@ def crate_dir(wt, crate):
 
 def unit_test_path(wt, name, output):
     """Best guess at the source file of a failed unit test: a pytest node id's file, or for libtest the module file
-    of `name` inside the crate whose `Running` line precedes its failure."""
+    of `name` inside the crate whose `Running` line precedes its failure.
+
+    tags: unit test, source file, path, failed test, guess, pytest node, libtest, crate, running line, output, locate, module file
+    """
     if "::" in name and anchors.test_file(name).endswith(".py"):
         return anchors.test_file(name)
     at = output.find(f"---- {name} stdout ----")
@@ -1393,7 +1634,10 @@ def unit_test_path(wt, name, output):
 
 
 def unit_flake(ctx, cmd, output, timeout):
-    """The whole-tree test command failed: route its first failed test through flake_on_main."""
+    """The whole-tree test command failed: route its first failed test through flake_on_main.
+
+    tags: flake, unit test, failed, whole tree, command, route, first failure, output, rerun, main, names, check
+    """
     names = sorted(failed_names(output))
     if not names:
         return ""
@@ -1406,7 +1650,10 @@ def commit_land(repo, ctx, main, timeout):
     """Step 6 under the lock. When main has not moved and nothing was stacked, the gated tree lands as is. When
     main moved, main is merged in: if every stacked function landed and nothing else did, the tree equals the gated
     one (FUNCTIONS.md aside) and no gate reruns; otherwise the branch is merged with main afresh and gated again.
-    main only fast-forwards, and only to a tree the gate passed."""
+    main only fast-forwards, and only to a tree the gate passed.
+
+    tags: commit, land, merge, main moved, fast-forward, lock, gate, regate, stacked, proven, step six, tree, finalize, advance
+    """
     wt, fpath, fid, branch = ctx["wt"], ctx["fpath"], ctx["fid"], ctx["branch"]
     cur = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
     if cur != ctx["main_sha"] or ctx["stacked"]:
@@ -1449,7 +1696,10 @@ def commit_land(repo, ctx, main, timeout):
 
 def stack_ok(before: dict, after: dict, stacked) -> bool:
     """The gated stacked tree stands (no second gate) only when every stacked row landed `proven` and nothing else
-    did: a held lower (its cell stays planned) makes it false, so the upper regates on the new main (judge4 P2-2)."""
+    did: a held lower (its cell stays planned) makes it false, so the upper regates on the new main (judge4 P2-2).
+
+    tags: stack, stacked, landed, proven, rows, held, compare, before after, gate, regate, valid, decision, check
+    """
     newly = {r for r, row in after.items() if row["status"] == PROVEN} - \
         {r for r, row in before.items() if row["status"] == PROVEN}
     return bool(stacked) and newly == set(stacked)
@@ -1457,7 +1707,10 @@ def stack_ok(before: dict, after: dict, stacked) -> bool:
 
 def regate(repo, ctx, cur, now, timeout):
     """The re-merged tree's gate after main moved to `cur`: the whole-tree commands and this function's acceptance,
-    then only the proven rows the newly landed footprints can affect (regate_rows), else every one; ctx["regate"] says which."""
+    then only the proven rows the newly landed footprints can affect (regate_rows), else every one; ctx["regate"] says which.
+
+    tags: regate, gate, merge, main moved, rerun, footprint, whole tree, acceptance, proven rows, base, config, affected
+    """
     gated_base = ctx["main_sha"]
     conf_src = git(repo, "show", f"{cur}:overhaul.toml", check=False).stdout
     try:
@@ -1481,7 +1734,10 @@ def regate(repo, ctx, cur, now, timeout):
 
 def gate_merged(repo, wt, rows, held, commands, out_path, timeout):
     """Whole-tree commands, every held row's whole proof set by id (a FAIL refuses: a polish that breaks a held row
-    is refused like a regression), then every proven row's acceptance, on the merged tree in wt. (proof, results)."""
+    is refused like a regression), then every proven row's acceptance, on the merged tree in wt. (proof, results).
+
+    tags: gate, merged tree, whole tree, held rows, proof set, proven rows, acceptance, polish, regression, commands, refuse
+    """
     for name, cmd in gate_cmds(commands):
         cmd = fill(cmd)
         code, tail = run(cmd, wt, out_path, timeout)
@@ -1499,7 +1755,10 @@ def gate_merged(repo, wt, rows, held, commands, out_path, timeout):
 def land_polish(repo, fid, main, timeout) -> LandOutcome:
     """Land a polish fix: no FUNCTIONS row, no red-before; merge, gate, keep every proven row green, fast-forward.
     A landing with no own row (judge4 P3-1): its outcome re-evaluates the held rows under its report's bar, and the
-    ones UNCHANGED and PASSED are proven in its tip, `polish <fid>: regenerate INDEX; proven <ids>`."""
+    ones UNCHANGED and PASSED are proven in its tip, `polish <fid>: regenerate INDEX; proven <ids>`.
+
+    tags: polish, land, merge, gate, fast-forward, held rows, proven, index, outcome, no row, fix, regenerate, keep green
+    """
     ovh = os.path.join(repo, ".overhaul")
     wt, branch = os.path.join(ovh, "wt", "land"), f"fn/{fid}"
     main_sha = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
@@ -1540,7 +1799,10 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     """A landing with an empty candidate (main itself, `bar` empty): each held row's (or each of `fids`', mark_proven's
     one row, planned or held) whole proof set runs at main by id, and the rows UNCHANGED and PASSED are proven in one
     status commit `reprove: proven <ids>`, never on a file's word. The held rows' run happens once per main sha.
-    The caller holds the lock."""
+    The caller holds the lock.
+
+    tags: reprove, proven, held rows, rerun, proof set, main, status commit, evidence, outcome, lock, rows, planned, mark
+    """
     main_sha = git(repo, "rev-parse", "--verify", f"refs/heads/{main}^{{commit}}").stdout.strip()
     conf = main_conf(repo, main_sha)
     fpath, commands = conf.get("paths", {}).get("functions", "spec/FUNCTIONS.md"), load_commands(conf)
@@ -1578,7 +1840,10 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
 
 def main_reprove(repo, a):
     """--reprove under the lock: the outcome into state.json through apply_outcome, one log line; exit 0 when every
-    row it ran is proven (or none is held), 1 with each still-held row's reason."""
+    row it ran is proven (or none is held), 1 with each still-held row's reason.
+
+    tags: reprove, command line, lock, state.json, outcome, log, exit code, held rows, apply, entry point, status, report
+    """
     start = time.monotonic()
     try:
         spath = state_path(repo)
@@ -1608,7 +1873,10 @@ def main_reprove(repo, a):
 
 
 def trace_path(repo) -> str:
-    """The project's trace file (drive's .overhaul/log.jsonl): the one place land and plan_land name it."""
+    """The project's trace file (drive's .overhaul/log.jsonl): the one place land and plan_land name it.
+
+    tags: trace, log, path, jsonl, overhaul, repo, location, events, file, join, drive
+    """
     return os.path.join(repo, ".overhaul", "log.jsonl")
 
 
@@ -1618,7 +1886,10 @@ def trace(path, kind, fid, event, detail="", seconds=0.0, tokens=None, at=None, 
     tracelog.emit to the trace file at `path`. drive, land and verdict write every claim, build, check, verdict and
     land through it (a refusal, hold or defer through tracelog.emit_why). `fid` is the row too, but `-` (drive's no
     row). `at` is the record's stamp, now by default: a step's end record keeps the moment it ended, its typed `end`,
-    and the start record of the same step (row and attempt) its start."""
+    and the start record of the same step (row and attempt) its start.
+
+    tags: trace, event, record, log, typed, emit, step, patch id, timestamp, tokens, seconds, append, jsonl, land
+    """
     ev = tracelog.typed(kind, event, at, row=fid if fid and fid != "-" else None, fn=fid, detail=detail,
                         seconds=round(seconds, 1), tokens=tokens, **fields)
     tracelog.emit(path, ev)
@@ -1627,7 +1898,10 @@ def trace(path, kind, fid, event, detail="", seconds=0.0, tokens=None, at=None, 
 
 def change_of(repo, main, branch) -> tuple[str | None, str | None]:
     """(tip sha, patch-id) of branch's change against main, read once before a land (T2: T5 joins a refusal to a
-    later land of the same change by it); (None, None) when the branch is gone, the patch-id None for no diff."""
+    later land of the same change by it); (None, None) when the branch is gone, the patch-id None for no diff.
+
+    tags: change, branch, tip sha, patch id, diff, main, read, refusal, join, git, before land, identity
+    """
     sha = git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}", check=False).stdout.strip()
     if not sha:
         return None, None
@@ -1636,21 +1910,30 @@ def change_of(repo, main, branch) -> tuple[str | None, str | None]:
 
 def patch_of(repo, main, sha) -> str | None:
     """The patch-id of sha's change against main (`main...sha`), the one place a change's id is read (T2): None for
-    no diff or a sha git cannot read."""
+    no diff or a sha git cannot read.
+
+    tags: patch id, diff, change, sha, main, git, identity, read, fingerprint, three dot, hash, stable id
+    """
     return tracelog.diff_patch_id(git(repo, "diff", f"refs/heads/{main}...{sha}", check=False).stdout, repo)
 
 
 def proving_patch(repo, outcome: LandOutcome) -> str | None:
     """The id of a landing with no change of its own (a reprove, drive's --mark-proven): the patch-id of the commit
     that wrote its proven cells (`sha^..sha`), stable for that commit and shared by its land and verified records.
-    None when it proved nothing: it wrote no commit, so no change exists to name."""
+    None when it proved nothing: it wrote no commit, so no change exists to name.
+
+    tags: patch id, proving, reprove, mark proven, commit, proven cells, outcome, no change, stable, land, verified, fingerprint
+    """
     if not any(r.state.status == PROVEN for r in outcome.rows):
         return None
     return tracelog.diff_patch_id(git(repo, "diff", f"{outcome.sha}^", outcome.sha, check=False).stdout, repo)
 
 
 def refusal_of(e: LandFail, *read: str | None) -> tuple[str, tuple[str, ...]]:
-    """The rule and inputs a refusal names: its own, else its type's name and the refs the land read."""
+    """The rule and inputs a refusal names: its own, else its type's name and the refs the land read.
+
+    tags: refusal, rule, inputs, reason, exception, land fail, type name, refs, read, extract, tuple, trace
+    """
     return e.rule or type(e).__name__, e.inputs or tuple(r for r in read if r)
 
 
@@ -1658,7 +1941,10 @@ def refusal_of(e: LandFail, *read: str | None) -> tuple[str, tuple[str, ...]]:
 def check_step(repo, fid, step, sha, patch_id):
     """One check step of a land (judge, red_before, stub, gate, own_proof, affected; T2): a check event with its
     start, end and outcome (pass, else red), on the branch's sha and its change's patch-id; a LandFail out of it
-    names the step for the refusal's record."""
+    names the step for the refusal's record.
+
+    tags: check step, land, trace, event, start, end, outcome, pass, red, judge, gate, own proof, timing, refusal, context manager
+    """
     t0, outcome = time.time(), "red"
     try:
         yield
@@ -1703,11 +1989,18 @@ def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, *, pa
 
 
 def log_line(repo, fid, event, detail, start):
+    """Append one event line to the trace log with its elapsed seconds.
+
+    tags: log, event, trace, append, jsonl, elapsed, monotonic, seconds, write, fid, detail
+    """
     tracelog.log_event(trace_path(repo), fid, event, detail, time.monotonic() - start)
 
 
 def main_polish(repo, fid, main, timeout):
-    """--polish under the lock: the held rows' outcome into state.json through apply_outcome, one log line."""
+    """--polish under the lock: the held rows' outcome into state.json through apply_outcome, one log line.
+
+    tags: polish, command line, lock, state.json, outcome, log, held rows, patch id, apply, entry point, land, report
+    """
     start = time.monotonic()
     sha, pid = change_of(repo, main, f"fn/{fid}")  # before the land: after it the diff is empty
     try:
@@ -1735,6 +2028,10 @@ def main_polish(repo, fid, main, timeout):
 # ---- state and log --------------------------------------------------------------------------------------------------
 
 def read_state(path):
+    """Read the state file, returning an empty state when it is missing.
+
+    tags: state, read, json, load, state.json, defaults, cycle, functions, history, file, missing, parse
+    """
     if not os.path.exists(path):
         return {"cycle": 0, "functions": {}, "proven_history": []}
     with open(path, encoding="utf-8") as f:
@@ -1746,6 +2043,10 @@ def read_state(path):
 
 
 def write_state(path, state):
+    """Write the state file atomically through a temporary file.
+
+    tags: state, write, json, atomic, tmp, replace, save, state.json, persist, file, dump
+    """
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=1)
@@ -1753,6 +2054,10 @@ def write_state(path, state):
 
 
 def state_path(repo):
+    """Find the state file's path from the config on HEAD, with a default.
+
+    tags: state, path, config, toml, state.json, git show, default, lookup, overhaul, resolve, location
+    """
     src = git(repo, "show", "HEAD:overhaul.toml", check=False).stdout
     try:
         rel = tomllib.loads(src).get("paths", {}).get("state", ".overhaul/state.json") if src else None
@@ -1765,7 +2070,10 @@ def wait_stack(repo, main, fpath, stack, log_at, timeout, clock=time.monotonic, 
     """Wait, without the lock, until every stacked function landed on main (proven, or `held` by held_rows, the one
     reader: a held lower ends the wait at once, judge4 P2-2) or has a land_fail logged after cursor `log_at` in
     log.jsonl. commit_land checks the outcome (stack_ok); this only avoids taking the lock too early. Tests inject
-    `clock` and `sleep`."""
+    `clock` and `sleep`.
+
+    tags: wait, stack, stacked, lands, main, proven, held, land fail, log cursor, timeout, poll, without lock, injectable clock
+    """
     end, log = clock() + timeout, os.path.join(repo, ".overhaul", "log.jsonl")
     while stack and clock() < end:
         rows = parse_functions(git(repo, "show", f"{main}:{fpath}", check=False).stdout)
@@ -1779,13 +2087,19 @@ def wait_stack(repo, main, fpath, stack, log_at, timeout, clock=time.monotonic, 
 
 def target_dir(repo, given, stacked_fid=""):
     """The cargo target dir this land reuses across lands: never shared with a builder slot or another land that
-    runs at the same time, so a land worktree does not cold-build the workspace."""
+    runs at the same time, so a land worktree does not cold-build the workspace.
+
+    tags: cargo, target dir, build cache, reuse, land, worktree, isolate, path, stacked, absolute, slot, cold build
+    """
     path = given or os.path.join(repo, ".overhaul", "target", f"land-{stacked_fid}" if stacked_fid else "land")
     return os.path.abspath(path if os.path.isabs(path) else os.path.join(repo, path))
 
 
 def proc_mem_gb(repo):
-    """[limits] proc_mem_gb of the working tree's overhaul.toml (default 12; 0 = no cap)."""
+    """[limits] proc_mem_gb of the working tree's overhaul.toml (default 12; 0 = no cap).
+
+    tags: memory, limit, gigabytes, process, config, limits, toml, default, cap, overhaul.toml, setting, read
+    """
     try:
         with open(os.path.join(repo, "overhaul.toml"), "rb") as f:
             lim = tomllib.load(f).get("limits") or {}
@@ -2144,7 +2458,10 @@ def main(argv=None):
 
 
 def main_conf(repo, main):
-    """overhaul.toml on main, parsed ({} when missing or unreadable)."""
+    """overhaul.toml on main, parsed ({} when missing or unreadable).
+
+    tags: config, overhaul.toml, main, parse, toml, git show, empty, read, settings, branch
+    """
     src = git(repo, "show", f"{main}:overhaul.toml", check=False).stdout
     try:
         return tomllib.loads(src) if src else {}
@@ -2153,6 +2470,10 @@ def main_conf(repo, main):
 
 
 def functions_path(repo, main):
+    """Return the FUNCTIONS file's path from main's config, with a default.
+
+    tags: functions, path, config, default, spec, file, main, setting, lookup, location
+    """
     return main_conf(repo, main).get("paths", {}).get("functions", "spec/FUNCTIONS.md")
 
 
@@ -2161,7 +2482,10 @@ def main_stacked(repo, a, stack):
     the stacked lands, then commit under the lock; a base that moved meanwhile is re-merged and re-gated
     (commit_land, regate). If a stacked gate fails, a stacked branch may be the cause: once the stack is done it
     lands alone, gated under the lock on main as it is then (a plain land). A parallel gate's failure is the
-    land's failure."""
+    land's failure.
+
+    tags: stack, parallel, gate, outside lock, wait, stacked lands, commit, regate, base moved, plain land, fallback, command line, entry point
+    """
     start, log = time.monotonic(), os.path.join(repo, ".overhaul", "log.jsonl")
     log_at = tracelog.end(log)
     failed = None
@@ -2198,7 +2522,10 @@ def main_stacked(repo, a, stack):
 
 
 def finish(repo, a, start, step):
-    """Run `step` (the land) under the held lock, record state.json and log.jsonl, then release the lock."""
+    """Run `step` (the land) under the held lock, record state.json and log.jsonl, then release the lock.
+
+    tags: finish, lock, release, state.json, log, land, record, step, run, cleanup, end, outcome, entry point
+    """
     try:
         spath = state_path(repo)
         try:

@@ -56,11 +56,18 @@ ol{margin:0;padding-left:20px}li{margin:4px 0}
 
 
 def esc(v):
+    """Escape a value for HTML, None becoming an empty string.
+
+    tags: escape, html, sanitize, string, text, none, empty, render, dashboard, encode, quote, safe output
+    """
     return html.escape("" if v is None else str(v))
 
 
 def when(t):
-    """Local 12-hour time with a short zone label, e.g. Nov 7 9:45 PM CST."""
+    """Local 12-hour time with a short zone label, e.g. Nov 7 9:45 PM CST.
+
+    tags: time, format, local time, 12-hour, timezone, zone label, date, timestamp, dashboard, render, display, am pm
+    """
     if not t:
         return ""
     lt = t.astimezone()
@@ -70,26 +77,44 @@ def when(t):
 
 
 def fmt_tokens(x):
+    """Format a token count as 1.2M, 3.4k or a plain number.
+
+    tags: format, tokens, count, number, abbreviate, million, thousand, humanize, dashboard, display, cost, usage
+    """
     return f"{x / 1e6:.1f}M" if x >= 1e6 else f"{x / 1e3:.1f}k" if x >= 1e3 else str(round(x))
 
 
 def status_chip(status):
+    """Render a status word as an HTML chip with a safe css class.
+
+    tags: status, chip, badge, label, html, span, css class, render, dashboard, function status, sanitize
+    """
     return f'<span class="st st-{re.sub(r"[^a-z-]", "", status)}">{esc(status)}</span>'
 
 
 def on_host(f):
-    """' on <host>' after the status of a function building on a [harness.remote] host, else ''."""
+    """' on <host>' after the status of a function building on a [harness.remote] host, else ''.
+
+    tags: host, remote, building, annotate, status, html, span, render, dashboard, function row, harness remote
+    """
     return f' <span class="act">on {esc(f["host"])}</span>' if f.get("host") and f["status"] == "building" else ""
 
 
 def table(head, rows, empty):
+    """Render head and rows as an HTML table card with an empty-row message.
+
+    tags: table, html, render, rows, header, columns, card, empty state, dashboard, layout, thead, tbody
+    """
     th = "".join(f'<th class="{c}">{esc(h)}</th>' if c else f"<th>{esc(h)}</th>" for h, c in head)
     body = "".join(f"<tr>{r}</tr>" for r in rows) or f'<tr><td colspan="{len(head)}" class="empty">{esc(empty)}</td></tr>'
     return f'<div class="card"><table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
 def fails_html(f):
-    """The router's failure classes of the last 60 min (verdict.json "failures"), red when one cause dominates."""
+    """The router's failure classes of the last 60 min (verdict.json "failures"), red when one cause dominates.
+
+    tags: failure, classes, router, verdict, last hour, red, dominant cause, render, html, dashboard, summary, report
+    """
     if not isinstance(f, dict) or not f.get("total"):
         return ""
     words = f' <span class="red">{esc(f.get("words"))}</span>' if f.get("red") else ""
@@ -97,6 +122,10 @@ def fails_html(f):
 
 
 def verdict_html(v):
+    """Render the verdict card, its red items and the checks table as HTML.
+
+    tags: verdict, render, html, report, checks, reds, actions, failures, dashboard, pass, fail, card, main branch
+    """
     if not v.get("line"):
         return '<div class="card pad empty">No verdict yet: run the verdict script with --repo R.</div>'
     reds = "".join(f'<li>{esc(r.get("what"))} <span class="act">&rarr; {esc(r.get("action"))}</span></li>'
@@ -122,6 +151,10 @@ def verdict_html(v):
 
 
 def render(p, events, v, t_now):
+    """Render the whole dashboard page as HTML from project state, events and verdict.
+
+    tags: dashboard, render, html, page, progress, proven, rate, tokens, tiles, events, functions, status counts, report, overhaul
+    """
     view, proven, total = p["view"], p["proven"], p["total"]
     rate = vd.rate_per_h(p["state"].get("proven_history"), proven, t_now)
     tokens = sum(n for n in (vd.as_int(e.get("tokens")) for e in events) if n > 0)
@@ -188,6 +221,10 @@ def render(p, events, v, t_now):
 
 
 def main(argv=None):
+    """Write the dashboard HTML page for a project repo.
+
+    tags: dashboard, command line, entry point, write, html, report, atomic, repo, argparse, cli, overhaul, progress page
+    """
     ap = argparse.ArgumentParser(description="write the overhaul v2 dashboard")
     ap.add_argument("--repo", required=True, help="the project repo")
     a = ap.parse_args(argv)
