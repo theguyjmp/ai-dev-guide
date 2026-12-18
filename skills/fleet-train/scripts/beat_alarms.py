@@ -10,7 +10,10 @@ REPEAT_WINDOW = 6
 
 
 def cloud_status(run) -> dict:
-    """`cloud.py status` as a dict; {} when it is missing, crashes or prints anything else."""
+    """`cloud.py status` as a dict; {} when it is missing, crashes or prints anything else.
+
+    tags: cloud, status, subprocess, json, parse, last line, fleet, run, fallback, empty, dict, query
+    """
     try:
         lines = run([sys.executable, "cloud.py", "status"]).stdout.strip().splitlines()
         cs = json.loads(lines[-1])
@@ -20,6 +23,7 @@ def cloud_status(run) -> dict:
 
 
 def known_red(h) -> list:
+    """tags: known red, alarm, tests, main, skipped, quarantine, fix status, gate, report, red tests, lines, beat"""
     kr = h.known_red()
     if not kr:
         return []
@@ -29,12 +33,16 @@ def known_red(h) -> list:
 
 
 def open_requests(h, now: float, lane=lambda rel: "") -> list:
-    """One alarm per open request no live lane (`lane(rel)` -> its name) works on; the dispatcher also skips live agents."""
+    """One alarm per open request no live lane (`lane(rel)` -> its name) works on; the dispatcher also skips live agents.
+
+    tags: requests, open, alarm, lane, no agent, notes, unattended, quarantine, report, beat, stale, lines
+    """
     return [f"REQUEST notes/requests/{p.name}: open over 10 min with no agent on it: read it and fix it as it says"
             for p in quarantine.open_requests(h, now) if not lane(f"notes/requests/{p.name}")]
 
 
 def repeat_test(h, ev: list) -> list:
+    """tags: repeat, failing test, gate stages, acceptance, window, flaky, known red, alarm, count, green alone, interaction, history"""
     gates = [e for e in ev if e.get("event") == "gate_stage" and str(e.get("stage", "")).startswith("acceptance")]
     failed = [t for e in gates[-REPEAT_WINDOW:] for t in set(e.get("failed", []))]
     rep = sorted({t for t in failed if failed.count(t) >= 2} - h.known_red_tests())
@@ -45,7 +53,10 @@ def repeat_test(h, ev: list) -> list:
 
 
 def origin_behind(git_out) -> list:
-    """The train pushes with check=False, so a failed push is silent."""
+    """The train pushes with check=False, so a failed push is silent.
+
+    tags: origin, behind, git, rev-list, commits, push, failed push, alarm, main, unpushed, detect, count
+    """
     out = git_out("rev-list", "--count", "origin/main..main").strip()
     if not out.isdigit() or int(out) == 0:
         return []
@@ -61,7 +72,10 @@ def trunk_marks(events: list) -> list:
     """scaling's input from the trace (tracelog.read's events): trunk.py's landed pushes and verified pushes as
     {event, ts, pushes}, `ts` when it ended. A verified push is one mark however many rows its verified events name, at
     the move (the timed one's end). A refused, held or deferred push is a `push` event too, of another kind: not
-    counted."""
+    counted.
+
+    tags: trunk, marks, events, push, verified, landed, timestamps, trace, scaling input, dedupe sha, extract, throughput
+    """
     marks, verified = [], set()
     for e in events:
         if (e.name, e.kind) == ("push", "land"):
@@ -73,7 +87,10 @@ def trunk_marks(events: list) -> list:
 
 
 def scaling(trunk_events: list, sessions: int, now: float, hours: float = 6.0) -> list:
-    """SCALING when the line is slower than its agents (CYCLE.md "Measure before claiming speed")."""
+    """SCALING when the line is slower than its agents (CYCLE.md "Measure before claiming speed").
+
+    tags: scaling, throughput, pushes, verified, sessions, rate, stall, window, alarm, bottleneck, session hour, slow line
+    """
     t0 = now - hours * 3600
     ev = [e for e in trunk_events if e.get("ts", 0) >= t0]
     verified = [e for e in ev if e.get("event") == "verified"]
@@ -96,7 +113,10 @@ LOST_SHARE = 0.2
 
 
 def lost_work(ev: list, now: float, hours: float = 6.0) -> list:
-    """LOST-WORK when over LOST_SHARE of a lane's sessions ended silent (cloud_<lane state> events in the window)."""
+    """LOST-WORK when over LOST_SHARE of a lane's sessions ended silent (cloud_<lane state> events in the window).
+
+    tags: lost work, silent sessions, cloud lane, share, window, events, landed, salvaged, alarm, queued, count, threshold
+    """
     t0, ends = now - hours * 3600, {}
     for e in ev:
         if e.get("ts", 0) >= t0 and str(e.get("event", "")).startswith("cloud_") and "silent" in e:

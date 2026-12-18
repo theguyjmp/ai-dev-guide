@@ -15,6 +15,7 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Conf:
+    """tags: desk, config, remote, host, ssh, settings, dataclass, lease, project, root, environment, machine"""
     host: str
     root: str
     env: str  # cmd.exe prefix
@@ -24,7 +25,10 @@ class Conf:
 
 
 def load_conf(environ, home: Path) -> Conf:
-    """HARNESS_REMOTE_* beat [desk] host, root, env, path (dirs put first on PATH), lease + project (a shared desk)."""
+    """HARNESS_REMOTE_* beat [desk] host, root, env, path (dirs put first on PATH), lease + project (a shared desk).
+
+    tags: load, config, read, parse, toml, environment variables, desk, remote host, settings, override, path, lease
+    """
     toml = home / "harness.toml"
     t = {}
     if toml.exists():
@@ -69,20 +73,28 @@ LOCAL_ONLY = ("HARNESS_HOME", "HARNESS_REPO", "HARNESS_WT", "HARNESS_DESK", "HAR
 
 
 class Unavailable(Exception):
-    """No desk verdict: never a pass or a fail."""
+    """No desk verdict: never a pass or a fail.
+
+    tags: error, exception, desk, no verdict, unavailable, remote, unreachable, timeout, refusal, fail, not pass
+    """
 
 
 def on(st: Path) -> bool:
+    """tags: desk, enabled, switch, flag, check, on off, environment variable, state file, configured, remote, offload, toggle"""
     env = os.environ.get("HARNESS_DESK", "")
     return env == "1" if env in ("0", "1") else (st / ON).exists() or CONF.configured
 
 
 def offload(h) -> bool:
-    """Every test run goes to the desk (cargo splits acceptance only)."""
+    """Every test run goes to the desk (cargo splits acceptance only).
+
+    tags: offload, send, remote, desk, test run, cargo, acceptance, predicate, decide, delegate, run tests, machine
+    """
     return h.P["accept"] != "cargo" and on(h.ST)
 
 
 def ssh(h, cmd: str, timeout=180) -> subprocess.CompletedProcess:
+    """tags: ssh, remote, command, run, execute, shell, timeout, connect, desk, subprocess, batch mode, host"""
     try:
         return h.sh(["ssh", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30", "-o", "BatchMode=yes", HOST, cmd],
                     check=False, timeout=timeout)
@@ -91,6 +103,7 @@ def ssh(h, cmd: str, timeout=180) -> subprocess.CompletedProcess:
 
 
 def scp(h, src, dst: str, timeout=600) -> bool:
+    """tags: scp, copy, upload, transfer, file, remote, desk, ssh, send, timeout, host, push file"""
     try:
         return h.sh(["scp", "-q", "-o", "ConnectTimeout=20", "-o", "BatchMode=yes", str(src), f"{HOST}:{dst}"],
                     check=False, timeout=timeout).returncode == 0
@@ -99,7 +112,10 @@ def scp(h, src, dst: str, timeout=600) -> bool:
 
 
 def send(h, sha: str) -> str:
-    """main and sha into the desk's bare repo as a bundle (refs/desk/base: its main). "" or why not."""
+    """main and sha into the desk's bare repo as a bundle (refs/desk/base: its main). "" or why not.
+
+    tags: send, bundle, git, upload, sha, remote repo, desk, ref, scp, sync, push commits, incremental
+    """
     work = h.ST / "desk"
     work.mkdir(exist_ok=True)
     h.git("update-ref", "refs/desk/gate", sha)
@@ -128,13 +144,17 @@ def send(h, sha: str) -> str:
 
 
 def kit_files(h) -> dict:
-    """{kit path: source}: this code in the one kit layout (codewatch.kit_layout, N40), harness.toml at the root."""
+    """{kit path: source}: this code in the one kit layout (codewatch.kit_layout, N40), harness.toml at the root.
+
+    tags: kit, files, layout, scripts, harness, toml, map, copy list, desk, package, source, bundle
+    """
     import codewatch
     toml = h.HOME / "harness.toml"
     return codewatch.kit_layout(h.SKILLS, h.kit_skills(), h.HOME) | ({toml.name: toml} if toml.exists() else {})
 
 
 def runner_scripts(h) -> dict:
+    """tags: scripts, generate, cmd, powershell, start, stop, run, environment, desk, windows, process, detached, runner, batch file"""
     keep = {k: v for k, v in os.environ.items() if k.startswith("HARNESS_") and not k.startswith(LOCAL_ONLY)}
     env = "".join(f'set "{k}={v}"\r\n' for k, v in sorted({**keep, "HARNESS_HOME": KIT, "HARNESS_REPO": RREPO,
                                                            "HARNESS_WT": ROOT + "\\vh"}.items()))
@@ -151,19 +171,28 @@ def runner_scripts(h) -> dict:
 
 
 def lease(args: str) -> str:
-    """desk_lease.py from the kit (N40); the lease home holds only config and state."""
+    """desk_lease.py from the kit (N40); the lease home holds only config and state.
+
+    tags: lease, command, build, desk lease, shared desk, project, ssh, priority, home, cli, arguments, kit
+    """
     return f"py -3 {in_kit(SCRIPTS + '/desk_lease.py')} --home {LEASE} {args} --project {PROJECT}"
 
 
 def leased(cmd: str) -> str:
-    """cmd under the desk lease of a shared desk (desk_lease.py run: deferred or yielded = no verdict)."""
+    """cmd under the desk lease of a shared desk (desk_lease.py run: deferred or yielded = no verdict).
+
+    tags: lease, wrap, command, shared desk, deferred, yield, run, result file, job, guard, defer, priority
+    """
     if not LEASE:
         return cmd
     return lease("run") + f" --job %1 --result {KIT}\\runs\\%1.result.json -- {cmd}"
 
 
 def lease_refusal(h) -> str:
-    """Why the desk lease refuses a run now ("" = go), the kit sent first; any exit but not-now resends the kit."""
+    """Why the desk lease refuses a run now ("" = go), the kit sent first; any exit but not-now resends the kit.
+
+    tags: lease, refuse, check, desk, may start, not now, reason, ssh, kit resend, shared desk, gate, decide
+    """
     if not LEASE:
         return ""
     why = kit(h)
@@ -179,11 +208,15 @@ def lease_refusal(h) -> str:
 
 
 def in_kit(rel: str) -> str:
+    """tags: kit, path, join, windows path, backslash, desk, root, file, relative, convert, location, resolve"""
     return KIT + "\\" + rel.replace("/", "\\")
 
 
 def kit(h) -> str:
-    """The kit into <ROOT>\\desk-kit when it changed. "" or why not."""
+    """The kit into <ROOT>\\desk-kit when it changed. "" or why not.
+
+    tags: kit, sync, upload, hash, signature, scp, mkdir, desk, scripts, changed, cache, resend, deploy
+    """
     local = h.ST / "desk" / "kit"
     local.mkdir(parents=True, exist_ok=True)
     for name, text in runner_scripts(h).items():
@@ -202,6 +235,7 @@ def kit(h) -> str:
 
 
 def start(h, rid: str, spec: dict) -> str:
+    """tags: start, launch, run, desk, spec, json, scp, powershell, detached process, remote, job, begin"""
     p = h.ST / "desk" / f"{rid}.json"
     p.parent.mkdir(exist_ok=True)
     p.write_text(json.dumps(spec), encoding="utf-8")
@@ -214,6 +248,7 @@ def start(h, rid: str, spec: dict) -> str:
 
 
 def poll(h, rid: str):
+    """tags: poll, result, read, json, ssh, desk, remote, wait, status, fetch, check done, file"""
     r = ssh(h, f"type {KIT}\\runs\\{rid}.result.json")
     if r.returncode == 0 and r.stdout.strip().startswith("{"):
         try:
@@ -224,7 +259,10 @@ def poll(h, rid: str):
 
 
 def absorb(h, res: dict, head: str) -> str:
-    """Merge a desk result's perf debt and events here. "" or why it is no verdict."""
+    """Merge a desk result's perf debt and events here. "" or why it is no verdict.
+
+    tags: absorb, merge, result, perf debt, events, trace, desk, head check, env fault, validate, import, verdict
+    """
     for line in res.get("perf_debt", []):
         try:
             h.record_perf_debt(h.PerfDebt(**json.loads(line)))
@@ -244,7 +282,10 @@ REMOVED = re.compile(r"Removed (\d+) files")
 
 
 def workspace_packages(h, tree: str) -> dict:
-    """{package or lib crate name: package} of the desk tree's cargo workspace; {} unreadable."""
+    """{package or lib crate name: package} of the desk tree's cargo workspace; {} unreadable.
+
+    tags: cargo, workspace, packages, metadata, crate names, lib targets, map, ssh, desk, rust, parse json, offline
+    """
     r = ssh(h, f'{ENV}&& cd /d "{tree}" && cargo metadata --no-deps --format-version 1 --offline', timeout=300)
     try:
         pkgs = json.loads(r.stdout)["packages"]
@@ -256,7 +297,10 @@ def workspace_packages(h, tree: str) -> dict:
 
 def clean_packages(h, tree: str, target: str, packages: list) -> dict:
     """`cargo clean -p <package> --release` in the desk's target dir: {package: files removed}, whatever the exit
-    code."""
+    code.
+
+    tags: cargo clean, packages, release, target dir, remove files, desk, rebuild, stale, count removed, ssh, rust, cache
+    """
     if not packages or not tree:
         return {p: 0 for p in packages}
     each = " & ".join(f'echo @@{p} & cargo clean -p {p} --release --target-dir "{target}" --offline 2>&1'
@@ -273,7 +317,10 @@ def clean_packages(h, tree: str, target: str, packages: list) -> dict:
 def unit_env(h, res: dict) -> str:
     """An unbuilt unit (build_failed) is an env fault, not a red: event, `cargo clean -p` in the desk's target dir the
     library packages its errors name (a bin's only if its own objects are: that rebuilds every test binary), ENV_UNIT
-    + why; else "". Desk.poll re-runs it once."""
+    + why; else "". Desk.poll re-runs it once.
+
+    tags: env fault, unbuilt unit, build failed, cargo clean, library packages, event, retry, desk, linked, diagnose, stale objects, repair
+    """
     ok = h.P.get("accept") == "cargo" and "tests" in res and res.get("fails") and res.get("target")
     f = h.cf.parse(res.get("log") or "") if ok else h.cf.CargoFailures()
     if not f.build_failed:
@@ -289,6 +336,7 @@ def unit_env(h, res: dict) -> str:
 
 
 def run_op(h, spec: dict) -> dict:
+    """tags: run, operation, tests, cmd, alone, spec, dispatch, desk side, result, unit runs, cargo, solo, fails, timings"""
     op = spec.get("op", "tests")
     if op == "cmd":
         runs = [{"rc": r.returncode, "out": r.stdout + r.stderr}
@@ -308,7 +356,10 @@ def run_op(h, spec: dict) -> dict:
 
 
 def accept(h, rid: str) -> dict:
-    """Desk side: run runs/<rid>.json at its sha, write its result."""
+    """Desk side: run runs/<rid>.json at its sha, write its result.
+
+    tags: accept, desk side, run spec, checkout, sha, worktree, result json, events, perf debt, tests, remote, atomic write, verdict
+    """
     os.environ["HARNESS_DESK"] = "0"  # never offload from here
     runs = h.HOME / "runs"
     spec = json.loads((runs / f"{rid}.json").read_text(encoding="utf-8"))
@@ -336,7 +387,10 @@ def accept(h, rid: str) -> dict:
 
 
 def balance(groups: dict, cost: dict, n: int) -> list:
-    """Longest-first greedy split of {key: [tests]} into at most n bins: [(cost, sorted tests)]. Deterministic."""
+    """Longest-first greedy split of {key: [tests]} into at most n bins: [(cost, sorted tests)]. Deterministic.
+
+    tags: balance, split, partition, greedy, bins, longest first, cost, groups, tests, load balancing, deterministic, scheduling
+    """
     bins = [[0.0, []] for _ in range(max(1, min(n, len(groups))))]
     for g in sorted(groups, key=lambda g: (-cost[g], g)):
         b = min(bins, key=lambda b: b[0])
@@ -346,7 +400,10 @@ def balance(groups: dict, cost: dict, n: int) -> list:
 
 
 def units(tests, solo: set, times: dict, alone: dict, n: int) -> list:
-    """[{"cost", "tests", "solo"}], each test in one: the parallel unit, then up to n - 1 solo units, longest first."""
+    """[{"cost", "tests", "solo"}], each test in one: the parallel unit, then up to n - 1 solo units, longest first.
+
+    tags: units, split, parallel, solo, tests, cost, partition, acceptance, work units, schedule, balance, group
+    """
     par = sorted(t for t in set(tests) if t not in solo)
     sol = {t: [t] for t in sorted(set(tests) & set(solo))}
     out = [{"cost": par_cost(par, times), "tests": par, "solo": []}] if par else []
@@ -358,7 +415,10 @@ def units(tests, solo: set, times: dict, alone: dict, n: int) -> list:
 
 
 def cpu_load(secs: float = LOAD_SECS):
-    """CPU busy % over `secs`, None if unreadable (the idle split). Never raises."""
+    """CPU busy % over `secs`, None if unreadable (the idle split). Never raises.
+
+    tags: cpu, load, busy percent, measure, windows, GetSystemTimes, loadavg, sample, utilization, idle, monitor, system
+    """
     try:
         if os.name != "nt":
             return 100.0 * os.getloadavg()[0] / (os.cpu_count() or 1)
@@ -379,17 +439,26 @@ def cpu_load(secs: float = LOAD_SECS):
 
 
 def local_ok(load) -> bool:
-    """Units may run here: load unknown or at most BUSY_LOAD."""
+    """Units may run here: load unknown or at most BUSY_LOAD.
+
+    tags: local, load, threshold, busy, predicate, run here, cpu, idle, decide, cold start, machine, check
+    """
     return load is None or load <= BUSY_LOAD
 
 
 def par_cost(tests, times: dict) -> float:
-    """A parallel unit's cost: its binaries' recorded seconds (unknown 5.0) plus LINK_SECS each, over POOL."""
+    """A parallel unit's cost: its binaries' recorded seconds (unknown 5.0) plus LINK_SECS each, over POOL.
+
+    tags: cost, estimate, parallel, binaries, link time, seconds, pool, test time, unit cost, compute, schedule, cargo
+    """
     return sum((times.get(s, 5.0) + LINK_SECS) / POOL for s in {Path(t.split("::")[0]).stem for t in tests})
 
 
 def halve(u: dict, times: dict, alone: dict) -> list:
-    """A timed-out unit as two parts of about equal cost (by binary, or by test if solo); [] if smallest."""
+    """A timed-out unit as two parts of about equal cost (by binary, or by test if solo); [] if smallest.
+
+    tags: halve, split, timeout, retry, two parts, equal cost, binary, solo, unit, bisect, balance, divide
+    """
     if u["solo"]:
         groups, cost = {t: [t] for t in u["tests"]}, {t: float(alone.get(t, SOLO_SECS)) for t in u["tests"]}
     else:
@@ -405,11 +474,15 @@ def halve(u: dict, times: dict, alone: dict) -> list:
 
 
 def kind(u: dict) -> str:
+    """tags: kind, unit, solo, parallel, classify, label, type, test unit, par, category, tag, key"""
     return "solo" if u["solo"] else "par"
 
 
 def learn(hist: dict, work: dict, ts: float) -> dict:
-    """hist plus a gate's work {machine: {kind: [wall secs, cost]}}."""
+    """hist plus a gate's work {machine: {kind: [wall secs, cost]}}.
+
+    tags: learn, throughput, history, samples, rate, wall time, cost, keep recent, update, machine, seconds per cost, record
+    """
     out = {m: {k: list(v) for k, v in ks.items()} for m, ks in hist.items()}
     for m, ks in work.items():
         for k, (secs, cost) in ks.items():
@@ -421,7 +494,10 @@ def learn(hist: dict, work: dict, ts: float) -> dict:
 
 def rates(hist: dict, here: bool, now: float) -> dict:
     """{(machine, kind): wall secs per cost-second}: median of fresh samples (here: else its other kind's); cold: desk
-    1.0, here the desk's when idle, else never."""
+    1.0, here the desk's when idle, else never.
+
+    tags: rates, throughput, median, fresh samples, ttl, machine, here, desk, cold start, estimate, speed, fallback
+    """
     def med(m, k):
         xs = [r for ts, r in hist.get(m, {}).get(k, []) if now - ts <= RATE_TTL.get(m, float("inf"))]
         return statistics.median(xs) if xs else None
@@ -436,6 +512,7 @@ def rates(hist: dict, here: bool, now: float) -> dict:
 
 @dataclass(frozen=True)
 class Plan:
+    """tags: plan, placement, units, here, desk, steal, expect, dataclass, schedule, split, assignment, frozen"""
     here: frozenset  # units here; the desk runs the rest
     steal: frozenset  # desk units here may take when idle
     back: frozenset  # units here the idle desk may take
@@ -443,7 +520,10 @@ class Plan:
 
 
 def place(us: list, rate: dict) -> Plan:
-    """Of every split (<= MAX_UNITS units), the one with the earliest later finish; ties: less here."""
+    """Of every split (<= MAX_UNITS units), the one with the earliest later finish; ties: less here.
+
+    tags: place, schedule, assign, units, machines, earliest finish, makespan, brute force, subsets, rates, plan, optimize
+    """
     inf = float("inf")
     t = [{m: u["cost"] * rate[m, kind(u)] if rate[m, kind(u)] != inf else inf for m in MACHINES} for u in us]
 
@@ -461,7 +541,10 @@ def place(us: list, rate: dict) -> Plan:
 def pick(us: list, todo: list, machine: str, desk_up: bool = True, here: bool = True, plan: Plan = None) -> list:
     """Unit indices `machine` ("here" | "desk") runs next in one call; todo: unstarted indices; plan default: cold
     start. Own units first, then steal. Desk out: here takes every whole unit in one call, then parts one by one; the
-    desk takes parts first."""
+    desk takes parts first.
+
+    tags: pick, next units, scheduler, steal, machine, todo, plan, work stealing, desk, here, parts, choose
+    """
     plan = plan or place(us, rates({}, here, 0.0))
     if machine == "here":
         if not desk_up:
@@ -472,7 +555,10 @@ def pick(us: list, todo: list, machine: str, desk_up: bool = True, here: bool = 
 
 
 def remote(h, rid: str, sha: str, spec: dict, limit: float, alive=lambda: True, poll_secs: float = POLL_SECS) -> dict:
-    """`spec` at `sha` on the desk, its result absorbed; Unavailable when late or not alive()."""
+    """`spec` at `sha` on the desk, its result absorbed; Unavailable when late or not alive().
+
+    tags: remote, run, desk, spec, sha, send, poll, timeout, preempt, result, absorb, lease, unavailable, wait
+    """
     t0 = time.time()
     if ssh(h, "echo ok", timeout=60).stdout.strip() != "ok":
         raise Unavailable(f"{HOST} unreachable")
@@ -499,13 +585,17 @@ HELD = "desk-held.json"  # the train's desk job
 
 
 def held(h) -> bool:
+    """tags: held, desk job, pid, live, state file, drivelock, check, claim, process alive, predicate, running, owner"""
     cur = h.load(HELD, None)
     import drivelock  # noqa: PLC0415  overhaul-build's, on the path harness set
     return bool(cur) and drivelock.live(int(cur["pid"]), "")
 
 
 def job(h, op: str, limit: float, **spec) -> dict:
-    """One train test run on the desk at TRAIN's HEAD: op tests, alone or cmd."""
+    """One train test run on the desk at TRAIN's HEAD: op tests, alone or cmd.
+
+    tags: job, desk, train, test run, remote, claim, event, record, rid, sha, held marker, op, execute, timing
+    """
     sha = h.git("rev-parse", "HEAD", cwd=h.TRAIN).stdout.strip()
     rid = f"{op}-{sha[:12]}-{int(time.time()) % 1000000}"
     h.save(HELD, {"pid": os.getpid(), "rid": rid})
@@ -524,27 +614,36 @@ def job(h, op: str, limit: float, **spec) -> dict:
 
 
 def fill_times(h, times: dict, alone: dict) -> None:
-    """Desk seconds fill only gaps here."""
+    """Desk seconds fill only gaps here.
+
+    tags: times, merge, timings, fill gaps, desk, record, acceptance times, save, seconds, history, cache, solo times
+    """
     h.save(h.ACCEPT_TIMES, {**times, **h.load(h.ACCEPT_TIMES, {})})
     h.save(h.ALONE_TIMES, {**alone, **h.load(h.ALONE_TIMES, {})})
 
 
 class Desk:
-    """The desk for one gate, one unit at a time. why != "": not usable."""
+    """The desk for one gate, one unit at a time. why != "": not usable.
+
+    tags: desk, gate, unit runner, remote, poll, start, late, stop, session, one at a time, class, acceptance, state
+    """
 
     def __init__(self, h, gid: str, sha: str):
         self.h, self.gid, self.sha, self.k, self.t0, self.env = h, gid, sha, None, 0.0, set()
         self.why = self.setup()
 
     def setup(self) -> str:
+        """tags: setup, check, ssh, reachable, lease refusal, send, kit, why, ready, desk, prepare, init"""
         if ssh(self.h, "echo ok", timeout=60).stdout.strip() != "ok":
             return f"{HOST} unreachable"
         return lease_refusal(self.h) or send(self.h, self.sha) or kit(self.h)
 
     def rid(self, k: int) -> str:
+        """tags: run id, unit, name, gate id, env retry, suffix, identifier, format, rid, key, desk, label"""
         return f"{self.gid}-{k}" + ("-env" if k in self.env else "")
 
     def start(self, k: int, unit: dict) -> bool:
+        """tags: start, unit, launch, desk, tests, solo, spec, rid, timer, failure reason, run, begin"""
         why = start(self.h, self.rid(k), {"rid": self.rid(k), "sha": self.sha, "tests": unit["tests"],
                                           "solo": unit["solo"]})
         self.why = f"unit {k} did not start: {why}" if why else ""
@@ -553,7 +652,10 @@ class Desk:
         return not why
 
     def poll(self, unit: dict):
-        """None while the unit runs, else (k, result); result None = no verdict (self.why says why)."""
+        """None while the unit runs, else (k, result); result None = no verdict (self.why says why).
+
+        tags: poll, unit, result, late, timeout, stop, env retry, absorb, verify tests, desk, status, verdict
+        """
         k, res = self.k, poll(self.h, self.rid(self.k))
         if res is None:
             if time.time() - self.t0 < LATE[0] * unit["cost"] + LATE[1]:
@@ -575,13 +677,17 @@ class Desk:
 
 
 def run(h, tests, timeout=1800):
-    """Same contract as h.run_tests(tests)."""
+    """Same contract as h.run_tests(tests).
+
+    tags: run, tests, desk, split, acceptance, cargo, minimum tests, dispatch, contract, local fallback, entry, execute
+    """
     if h.P["accept"] != "cargo" or len(set(tests)) < MIN_TESTS:
         return h.run_tests(tests, timeout=timeout)
     return run_desk(h, tests, timeout)
 
 
 def run_desk(h, tests, timeout=1800, desk_cls=Desk):
+    """tags: acceptance, split, desk, parallel, scheduler, timeout, halve, steal, units, throughput, rates, events, cargo, run tests, fails, merge"""
     t0 = time.time()
     load = cpu_load()
     here = local_ok(load)
@@ -728,6 +834,7 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
 
 
 def main():
+    """tags: cli, main, entry, argparse, accept, rid, desk side, subcommand, print json, harness, run, command line"""
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("accept").add_argument("--rid", required=True)

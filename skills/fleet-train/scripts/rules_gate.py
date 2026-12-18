@@ -52,6 +52,7 @@ CLONE_COVER = 0.8
 
 @dataclass(frozen=True)
 class Rule:
+    """tags: rule, definition, id, title, fix, hint, ratchet, gate, lint, quality, record, dataclass"""
     id: str
     title: str
     fix: str
@@ -77,6 +78,7 @@ RULE = {r.id: r for r in RULES}
 
 @dataclass
 class Hit:
+    """tags: hit, finding, match, violation, rule, line, text, scan, result, report, lint, record"""
     rule: str
     line: int
     text: str
@@ -84,12 +86,16 @@ class Hit:
 
 @dataclass
 class Arch:
-    """The owner map: module -> its path prefixes and forbidden type stems, plus the Overlaps exemptions."""
+    """The owner map: module -> its path prefixes and forbidden type stems, plus the Overlaps exemptions.
+
+    tags: owner, map, module, path, prefix, forbidden, stem, overlap, exemption, architecture, ownership, one owner
+    """
     paths: dict = field(default_factory=dict)
     stems: dict = field(default_factory=dict)
     overlaps: set = field(default_factory=set)  # {"<path>::<Name>"}
 
     def module_of(self, rel: str) -> str | None:
+        """tags: module, owner, lookup, path, prefix, longest match, file, find, resolve, architecture, ownership"""
         best = max(((m, p) for m, ps in self.paths.items() for p in ps if rel.startswith(p)),
                    key=lambda mp: len(mp[1]), default=(None, ""))
         return best[0]
@@ -97,7 +103,10 @@ class Arch:
 
 @dataclass(frozen=True)
 class TextCaps:
-    """The [text] caps of overhaul.toml, in words; 0 = that cap is off."""
+    """The [text] caps of overhaul.toml, in words; 0 = that cap is off.
+
+    tags: text, caps, word count, limit, overhaul toml, line, decision, section, prose, config, budget, agent context
+    """
     line_words: int = 0
     decision_line_words: int = 0
     module_section_words: int = 0
@@ -106,25 +115,34 @@ class TextCaps:
 
     @classmethod
     def parse(cls, toml_text: str) -> "TextCaps":
+        """tags: parse, read, toml, text caps, config, table, words, limits, overhaul toml, load, deserialize"""
         t = toml_table(toml_text, "text")
         return cls(**{f.name: int(t.get(f.name) or 0) for f in fields(cls)})
 
     @classmethod
     def of(cls, cwd) -> "TextCaps":
+        """tags: load, read, text caps, overhaul toml, folder, file, config, absent, default off, limits, path"""
         p = Path(cwd) / "overhaul.toml"
         return cls.parse(p.read_text(encoding="utf-8", errors="replace") if p.exists() else "")
 
     def on(self) -> bool:
+        """tags: check, enabled, any cap, text caps, switch, on, off, flag, predicate, limits, config"""
         return any(getattr(self, f.name) for f in fields(self))
 
     def loosened(self, base: "TextCaps") -> list:
-        """The caps this one raises or turns off against `base` (brevity_check.raised: the one comparison)."""
+        """The caps this one raises or turns off against `base` (brevity_check.raised: the one comparison).
+
+        tags: compare, loosen, raise, remove, text caps, base, tighten only, ratchet, diff, cap, config
+        """
         on = lambda c: {f.name: getattr(c, f.name) for f in fields(c) if getattr(c, f.name)}
         return bc.raised(on(base), on(self))
 
 
 def toml_table(toml_text: str | None, name: str) -> dict:
-    """Table `name` of overhaul.toml; {} when absent or unreadable (plan_validate reports a broken file)."""
+    """Table `name` of overhaul.toml; {} when absent or unreadable (plan_validate reports a broken file).
+
+    tags: toml, parse, table, read, overhaul toml, section, config, lookup, tolerant, empty on error, load
+    """
     if tomllib is None or not (toml_text or "").strip():
         return {}
     try:
@@ -134,12 +152,16 @@ def toml_table(toml_text: str | None, name: str) -> dict:
 
 
 def git(cwd, *args) -> subprocess.CompletedProcess:
+    """tags: git, run, subprocess, command, process, cwd, capture, output, shell, helper, wrapper, call"""
     return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
                           errors="replace")
 
 
 def git_out(cwd, *args, ok=(0,)) -> str:
-    """stdout of a git call; RuntimeError on another exit code (no verdict is never a pass)."""
+    """stdout of a git call; RuntimeError on another exit code (no verdict is never a pass).
+
+    tags: git, run, stdout, output, error, raise, exit code, subprocess, fail loud, no verdict, wrapper
+    """
     r = git(cwd, *args)
     if r.returncode not in ok:
         raise RuntimeError(f"git {' '.join(args[:3])} failed in {cwd}: {r.stderr.strip()[-300:]}")
@@ -147,19 +169,26 @@ def git_out(cwd, *args, ok=(0,)) -> str:
 
 
 class Snapshot:
-    """File reads of one tree: the work tree at `cwd` (rev "") or commit `rev`."""
+    """File reads of one tree: the work tree at `cwd` (rev "") or commit `rev`.
+
+    tags: snapshot, tree, read, file, commit, rev, work tree, git, ls-tree, cat-file, grep, text, cache, architecture
+    """
 
     def __init__(self, cwd, rev: str = ""):
         self.cwd = Path(cwd)
         self.rev = git_out(cwd, "rev-parse", "--verify", f"{rev}^{{commit}}").strip() if rev else ""
 
     def files(self, roots) -> list:
+        """tags: list, files, tracked, git, ls-files, ls-tree, roots, commit, work tree, tree, paths, snapshot"""
         if self.rev:
             return git_out(self.cwd, "ls-tree", "-r", "--name-only", self.rev, "--", *roots).splitlines()
         return [f for f in git_out(self.cwd, "ls-files", "--", *roots).splitlines() if (self.cwd / f).is_file()]
 
     def grep(self, words, roots) -> list:
-        """Files under `roots` holding any of `words` as a whole word."""
+        """Files under `roots` holding any of `words` as a whole word.
+
+        tags: search, grep, words, whole word, files, git grep, batch, roots, commit, find, match, snapshot
+        """
         words, out = sorted(words), set()
         for k in range(0, len(words), 100):
             pats = [a for w in words[k:k + 100] for a in ("-e", w)]
@@ -169,7 +198,10 @@ class Snapshot:
         return sorted(out)
 
     def texts(self, rels) -> dict:
-        """{rel: text, None when absent}."""
+        """{rel: text, None when absent}.
+
+        tags: read, texts, files, batch, git cat-file, blob, missing, none, commit, work tree, contents, snapshot
+        """
         rels = list(rels)
         if not self.rev:
             return {f: (self.cwd / f).read_text(encoding="utf-8", errors="replace") if (self.cwd / f).is_file()
@@ -192,27 +224,36 @@ class Snapshot:
 
     @functools.cached_property
     def arch(self) -> Arch:
+        """tags: architecture, owner map, read, cached, property, parse, spec, module, paths, stems, snapshot, ownership"""
         text = self.texts([ARCH])[ARCH]
         return read_arch(text) if text is not None else Arch()
 
 
 def default_state() -> Path:
+    """tags: state, folder, default, harness home, environment, path, debt, cache, location, directory, config"""
     return Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent))) / "state"
 
 
 # ------------------------------------------------------------------ scanning
 class TreeCode:
-    """Product/test classification of the tree at `cwd` (the file rule plus Lang.tree), built per gate call."""
+    """Product/test classification of the tree at `cwd` (the file rule plus Lang.tree), built per gate call.
+
+    tags: classify, product, test, code, tree, language, package, file, rule, cwd, split, gate
+    """
 
     def __init__(self, lang: rl.Lang, cwd):
         self.lang, self.tree = lang, lang.tree(Path(cwd))
 
     def product(self, rel: str) -> bool:
+        """tags: product, code, test, classify, file, predicate, language, package, tree, filter, path"""
         return self.lang.is_product(rel) and not self.tree.test(rel)
 
 
 def scan(lang: rl.Lang, rel: str, text: str, arch: Arch | None, rules=None) -> list:
-    """Every Hit of `rules` (default all) in product file `rel` with contents `text`."""
+    """Every Hit of `rules` (default all) in product file `rel` with contents `text`.
+
+    tags: scan, rules, hits, swallow, expect, panic, allow, owner, regex, statements, comment, exemption, product file, lint, forbidden types
+    """
     if not lang.is_product(rel):
         return []
     want = set(rules or RULE)
@@ -240,11 +281,15 @@ def scan(lang: rl.Lang, rel: str, text: str, arch: Arch | None, rules=None) -> l
 
 
 def is_text(rel: str) -> bool:
+    """tags: text, file, predicate, spec, markdown, claude md, generated, path, regex, match, classify, caps"""
     return bool(TEXT_FILE.match(rel)) and rel not in TEXT_GENERATED
 
 
 def text_hits(rel: str, text: str, caps: TextCaps) -> list:
-    """Every Hit of the text rule in text file `rel`."""
+    """Every Hit of the text rule in text file `rel`.
+
+    tags: text, caps, words, line, decision, module section, prose, claude md, always read, hits, limit, spec, check
+    """
     if not is_text(rel):
         return []
     lines, hits = text.splitlines(), []
@@ -274,27 +319,36 @@ def text_hits(rel: str, text: str, caps: TextCaps) -> list:
 
 
 def text_files(cwd) -> list:
+    """tags: list, text files, spec, claude md, git ls-files, untracked, tracked, exists, sorted, gate, markdown"""
     r = git(cwd, "ls-files", "-co", "--exclude-standard", "--", "spec", "CLAUDE.md")
     return sorted(f for f in r.stdout.split() if is_text(f) and (Path(cwd) / f).exists())
 
 
 def read_arch(text: str) -> Arch:
-    """The rules gate's view of ARCHITECTURE.md, read through archmap (the one reader)."""
+    """The rules gate's view of ARCHITECTURE.md, read through archmap (the one reader).
+
+    tags: read, parse, architecture, owner map, archmap, modules, paths, stems, overlaps, spec, ownership
+    """
     am = archmap.read(text)
     return Arch(am.declared_paths(), {m: list(v.stems) for m, v in am.modules.items()}, set(am.overlaps))
 
 
 def tree_arch(cwd) -> Arch:
+    """tags: architecture, owner map, work tree, read, snapshot, folder, modules, paths, ownership, load, spec"""
     return Snapshot(cwd).arch
 
 
 def product_files(code: TreeCode, cwd, roots=None) -> list:
+    """tags: list, product files, git ls-files, roots, language, test out, exists, sorted, source, tracked, tree"""
     r = git(cwd, "ls-files", "--", *(roots or code.lang.roots))
     return sorted(f for f in r.stdout.split() if code.product(f) and (Path(cwd) / f).exists())
 
 
 def file_hits(code: TreeCode, cwd, rel, arch, caps, rules=None) -> list:
-    """Every Hit of `rules` (default all) in the product or text file `rel` of the tree at `cwd`."""
+    """Every Hit of `rules` (default all) in the product or text file `rel` of the tree at `cwd`.
+
+    tags: hits, file, rules, scan, text, product, read, dispatch, tree, check, lint, violation
+    """
     if not is_text(rel) and not code.product(rel):
         return []
     text = (Path(cwd) / rel).read_text(encoding="utf-8", errors="replace")
@@ -304,7 +358,10 @@ def file_hits(code: TreeCode, cwd, rel, arch, caps, rules=None) -> list:
 
 
 def counts(lang: rl.Lang, cwd, files=None, rules=None) -> dict:
-    """{rule: {file: n}} over `files` (default every tracked product and text file) of the tree at `cwd`."""
+    """{rule: {file: n}} over `files` (default every tracked product and text file) of the tree at `cwd`.
+
+    tags: count, rules, per file, hits, tally, product, text, tree, debt, metric, scan, ratchet
+    """
     arch, caps, code = tree_arch(cwd), TextCaps.of(cwd), TreeCode(lang, cwd)  # no metadata: stricter, never looser
     out = {r: {} for r in (rules or RULE)}
     for rel in files if files is not None else product_files(code, cwd) + text_files(cwd):
@@ -315,12 +372,16 @@ def counts(lang: rl.Lang, cwd, files=None, rules=None) -> dict:
 
 # ------------------------------------------------------------------ the debt file (shrink only)
 def load_debt(st) -> dict:
+    """tags: load, read, debt, rules debt, json, state, ratchet, file, counts, baseline, default empty"""
     p = Path(st) / DEBT
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"rules": {}}
 
 
 def save_debt(st, new: dict, old: dict) -> None:
-    """Write `new`; refused when a count of a rule in `old` grows (a new rule may be added)."""
+    """Write `new`; refused when a count of a rule in `old` grows (a new rule may be added).
+
+    tags: save, write, debt, rules debt, shrink only, refuse growth, atomic, json, ratchet, dups, baseline, replace
+    """
     grown = [f"{r}:{f} {n} > {old['rules'][r].get(f, 0)}" for r, fs in new["rules"].items() if r in old["rules"]
              for f, n in fs.items() if n > old["rules"][r].get(f, 0)]
     if "dups" in old:
@@ -338,7 +399,10 @@ def save_debt(st, new: dict, old: dict) -> None:
 
 
 def init_debt(lang: rl.Lang, st, cwd, note: str) -> dict:
-    """Add the current counts of every rule the debt file lacks (existing rules untouched)."""
+    """Add the current counts of every rule the debt file lacks (existing rules untouched).
+
+    tags: init, record, debt, baseline, counts, missing rules, dups, history, ratchet, state, first run, add
+    """
     old = load_debt(st)
     missing = [r for r in RULE if r not in old["rules"] and (r != "text" or TextCaps.of(cwd).on())]
     new = {**old, "rules": dict(old["rules"])}
@@ -355,7 +419,10 @@ def init_debt(lang: rl.Lang, st, cwd, note: str) -> dict:
 
 def tighten(lang: rl.Lang, st, cwd, files=None) -> list:
     """Lower each debt entry to its count in `cwd` (main after a land) over `files` (default all); the
-    'rule:file old->new' changes."""
+    'rule:file old->new' changes.
+
+    tags: tighten, lower, debt, ratchet, counts, after land, shrink, recount, text caps, dups, changes, main
+    """
     old = load_debt(st)
     if not old["rules"] and "dups" not in old:
         return []
@@ -386,7 +453,10 @@ def tighten(lang: rl.Lang, st, cwd, files=None) -> list:
 
 
 def tighten_dups(lang: rl.Lang, cwd, was: dict, new: dict) -> list:
-    """Lower `was` names to their module counts in `cwd`, drop listed pairs no longer close; sets new["dups"]."""
+    """Lower `was` names to their module counts in `cwd`, drop listed pairs no longer close; sets new["dups"].
+
+    tags: tighten, dups, duplicate names, near copies, clones, debt, lower, drop pairs, module counts, ratchet, sweep
+    """
     code, snap = TreeCode(lang, cwd), Snapshot(cwd)
     now = pub_names(lang, code, snap, set(was.get("names", {})))
     names = {n: min(c, len(now.get(n, ()))) for n, c in was.get("names", {}).items()}
@@ -404,19 +474,26 @@ def tighten_dups(lang: rl.Lang, cwd, was: dict, new: dict) -> list:
 
 # ------------------------------------------------------------------ duplicate items
 class Body(NamedTuple):
+    """tags: body, function, tokens, counter, bag, tuple, clone, comparison, named tuple, record, duplicate"""
     toks: tuple
     bag: Counter
 
 
 def conventions(now: Snapshot, was: Snapshot) -> frozenset:
-    """overhaul.toml [rules] name_conventions of both trees: names every module declares by design."""
+    """overhaul.toml [rules] name_conventions of both trees: names every module declares by design.
+
+    tags: name conventions, overhaul toml, rules, exempt, names, both trees, intersection, duplicate names, config, by design
+    """
     sets = [set(toml_table(s.texts(["overhaul.toml"])["overhaul.toml"], "rules").get("name_conventions") or ())
             for s in (now, was)]
     return frozenset(sets[0] & sets[1])
 
 
 def pub_names(lang: rl.Lang, code: TreeCode, snap: Snapshot, words=None) -> dict:
-    """{name: {module}} of the exported items in the product files of `snap` (only `words`, when given)."""
+    """{name: {module}} of the exported items in the product files of `snap` (only `words`, when given).
+
+    tags: public names, exported, modules, map, duplicate, grep, product files, language, index, declared, owner
+    """
     files = snap.grep(words, lang.roots) if words is not None else snap.files(lang.roots)
     out = {}
     for rel, text in snap.texts(f for f in files if code.product(f) and snap.arch.module_of(f)).items():
@@ -427,7 +504,10 @@ def pub_names(lang: rl.Lang, code: TreeCode, snap: Snapshot, words=None) -> dict
 
 
 def name_problems(lang: rl.Lang, code: TreeCode, now: Snapshot, was: Snapshot, mine, allowed: dict, conv) -> list:
-    """An exported name a module adds while another declares it, past both debt `names` and base's count."""
+    """An exported name a module adds while another declares it, past both debt `names` and base's count.
+
+    tags: duplicate name, exported, public, module, added, allowed, debt, base, check, problem lines, reuse, second owner
+    """
     words = {n for t in now.texts(mine).values() for n in lang.exported(lang.tokens(t or ""))} - conv
     if not words:
         return []
@@ -443,7 +523,10 @@ def name_problems(lang: rl.Lang, code: TreeCode, now: Snapshot, was: Snapshot, m
 
 
 def fn_bodies(lang: rl.Lang, text: str | None) -> dict:
-    """{function name: Body} of a file's product functions, strings blanked."""
+    """{function name: Body} of a file's product functions, strings blanked.
+
+    tags: function bodies, tokens, strings blanked, extract, language, name, counter, clone, parse, product, normalize
+    """
     toks, out = lang.tokens(text or ""), {}
     for name, a, b in lang.functions(toks):
         body = tuple('""' if k == "str" else t for k, t, _ in toks[a:b + 1])
@@ -452,11 +535,15 @@ def fn_bodies(lang: rl.Lang, text: str | None) -> dict:
 
 
 def bodies_of(lang: rl.Lang, snap: Snapshot, files) -> dict:
+    """tags: function bodies, files, snapshot, read, map, tokens, clone, batch, per file, texts, extract"""
     return {f: fn_bodies(lang, t) for f, t in snap.texts(files).items()}
 
 
 def cover(a: Body, b: Body) -> float:
-    """Share of the shorter body the longer holds in order (difflib matching blocks); 0 under CLONE_MIN_TOKENS."""
+    """Share of the shorter body the longer holds in order (difflib matching blocks); 0 under CLONE_MIN_TOKENS.
+
+    tags: cover, similarity, clone, near copy, difflib, matching blocks, token, share, shorter body, ratio, minimum tokens, compare
+    """
     short, long_ = sorted((a, b), key=lambda x: len(x.toks))
     if len(short.toks) < CLONE_MIN_TOKENS or sum((short.bag & long_.bag).values()) < CLONE_COVER * len(short.toks):
         return 0.0
@@ -466,7 +553,10 @@ def cover(a: Body, b: Body) -> float:
 
 def close_pairs(bodies: dict, arch: Arch, mine=None) -> dict:
     """{"<file>::<fn> ~ <file>::<fn>": cover} of the pairs in one module at least CLONE_COVER close; with `mine`
-    ({(file, fn)}) only the pairs holding one of them."""
+    ({(file, fn)}) only the pairs holding one of them.
+
+    tags: clone, near copy, pairs, close, similarity, cover, module, functions, key, compare, duplicate, threshold
+    """
     by = {}
     for rel, fns in sorted(bodies.items()):
         by.setdefault(arch.module_of(rel), []).extend((rel, n, b) for n, b in fns.items())
@@ -483,7 +573,10 @@ def close_pairs(bodies: dict, arch: Arch, mine=None) -> dict:
 
 def clone_problems(lang: rl.Lang, code: TreeCode, now: Snapshot, was: Snapshot, mine, listed) -> list:
     """A function the diff adds or changes now CLONE_COVER close to a sibling in its module, unless the pair was that
-    close at base or debt `clones` lists it."""
+    close at base or debt `clones` lists it.
+
+    tags: near copy, clone, function, sibling, module, changed, base, debt, listed, check, problem lines, duplicate
+    """
     mods = {now.arch.module_of(f) for f in mine}
     files = [f for f in now.files(lang.roots) if code.product(f) and now.arch.module_of(f) in mods]
     have, had = bodies_of(lang, now, files), bodies_of(lang, was, files)
@@ -499,7 +592,10 @@ def clone_problems(lang: rl.Lang, code: TreeCode, now: Snapshot, was: Snapshot, 
 
 def dup_problems(lang: rl.Lang, code: TreeCode, cwd, base, st, changed) -> list:
     """Duplicate names and near copies the diff against `base` adds, and the test helpers it adds that another test
-    file or kit has (overhaul-build helper_copies.py); a failed git call is a problem line."""
+    file or kit has (overhaul-build helper_copies.py); a failed git call is a problem line.
+
+    tags: duplicate, names, near copies, test helpers, diff, base, debt, dups, check, problem lines, no verdict, git failure
+    """
     debt = load_debt(st)
     dups, hint = debt.get("dups", {}), "" if "dups" in debt else " (no dups debt: run rules_gate.py init on main)"
     try:
@@ -518,7 +614,10 @@ def dup_problems(lang: rl.Lang, code: TreeCode, cwd, base, st, changed) -> list:
 
 
 def dup_debt(lang: rl.Lang, cwd) -> dict:
-    """The doubles of the tree at `cwd`: sweep work the debt lists, never room for more."""
+    """The doubles of the tree at `cwd`: sweep work the debt lists, never room for more.
+
+    tags: dups, debt, duplicate names, clones, record, baseline, tree, sweep, near copies, public names, ratchet
+    """
     code, snap = TreeCode(lang, cwd), Snapshot(cwd)
     conv = conventions(snap, snap)
     files = [f for f in snap.files(lang.roots) if code.product(f) and snap.arch.module_of(f)]
@@ -528,11 +627,13 @@ def dup_debt(lang: rl.Lang, cwd) -> dict:
 
 # ------------------------------------------------------------------ the gate
 def changed_files(cwd, base) -> list | None:
+    """tags: changed files, git diff, name only, base, added, modified, no renames, list, branch, failure none"""
     r = git(cwd, "diff", "--name-only", "--no-renames", "--diff-filter=AM", base)
     return None if r.returncode else r.stdout.split()
 
 
 def added_lines(cwd, base, rel) -> set:
+    """tags: added lines, git diff, hunk, line numbers, base, file, parse, regex, new lines, unified, set"""
     r = git(cwd, "diff", "-U0", "--no-renames", base, "--", rel)
     out = set()
     for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", r.stdout, re.M):
@@ -542,7 +643,10 @@ def added_lines(cwd, base, rel) -> set:
 
 
 def flipped(code: TreeCode, cwd, base, scratch) -> tuple:
-    """(product files of the packages test-only at `base` but not in `cwd`, problem lines)."""
+    """(product files of the packages test-only at `base` but not in `cwd`, problem lines).
+
+    tags: flipped, test only, packages, product files, base, worktree, tree, manifest, gone, check in full, classify
+    """
     sha = git(cwd, "rev-parse", base).stdout.strip()
     with tree_at(cwd, sha, scratch) as wt:
         was = code.lang.tree(wt) if wt is not None else None
@@ -553,6 +657,7 @@ def flipped(code: TreeCode, cwd, base, scratch) -> tuple:
 
 
 def count_problems(lang: rl.Lang, code: TreeCode, cwd, base, st, changed, scratch) -> list:
+    """tags: count, rules, problems, debt, allowed, hits, changed, base, text caps, flipped, loosened, fix hint, ratchet"""
     debt = load_debt(st)["rules"]
     arch, caps = tree_arch(cwd), TextCaps.of(cwd)
     files = product_files(code, cwd) if ARCH in changed else [f for f in changed if code.product(f)]
@@ -585,7 +690,10 @@ def count_problems(lang: rl.Lang, code: TreeCode, cwd, base, st, changed, scratc
 
 
 def plan_lines(repo) -> list | None:
-    """plan_validate problem lines (no lint) of the tree at `repo`, line numbers removed; None on a crash."""
+    """plan_validate problem lines (no lint) of the tree at `repo`, line numbers removed; None on a crash.
+
+    tags: plan validate, lines, problems, run, subprocess, no lint, timeout, line numbers removed, tree, crash none, sorted
+    """
     try:
         r = subprocess.run([sys.executable, str(rl.qs() / "plan_validate.py"), "--repo", str(repo), "--no-lint"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
@@ -599,6 +707,7 @@ def plan_lines(repo) -> list | None:
 
 @contextmanager
 def tree_at(cwd, sha, scratch: Path):
+    """tags: worktree, detached, commit, temporary, context manager, git, add, remove, scratch, sha, checkout, cleanup"""
     wt = Path(scratch) / f"pv-{sha[:12]}-{os.getpid()}-{threading.get_ident()}"
     if git(cwd, "worktree", "add", "-q", "--detach", str(wt), sha).returncode:
         yield None
@@ -610,6 +719,7 @@ def tree_at(cwd, sha, scratch: Path):
 
 
 def base_plan_lines(cwd, base, st, scratch: Path) -> list | None:
+    """tags: plan validate, base, lines, cache, tree id, worktree, compute, commit, problems, memoize, sha"""
     sha = git(cwd, "rev-parse", base).stdout.strip()
     key = git(cwd, "rev-parse", f"{sha}^{{tree}}").stdout.strip() or None
 
@@ -620,23 +730,33 @@ def base_plan_lines(cwd, base, st, scratch: Path) -> list | None:
 
 
 def new_plan_lines(now, was, landing=()) -> list:
-    """Lines of `now` that `was` lacks, less each `landing` row's own spent stub (it lands proven)."""
+    """Lines of `now` that `was` lacks, less each `landing` row's own spent stub (it lands proven).
+
+    tags: plan validate, new lines, diff, counter, base, landing row, stub, spent, subtract, problems, filter
+    """
     new = list((Counter(now) - Counter(was or [])).elements())
     return [x for x in new if not ((m := STUB_LINE.search(x)) and m.group(1) in set(landing))]
 
 
 def plan_message(base, new) -> list:
+    """tags: plan validate, message, format, problems, new, base, spec edit, stubs, report, lines, truncate"""
     return [f"plan_validate problems {base} does not have (fix the spec edit, or leave other planned rows' stubs): "
             + "".join(f"\n  {x[:400]}" for x in new[:15])] if new else []
 
 
 def plan_applies(cwd) -> bool:
-    """Only an overhaul.toml repo holds an overhaul plan; another spec format would fail every row."""
+    """Only an overhaul.toml repo holds an overhaul plan; another spec format would fail every row.
+
+    tags: plan, applies, overhaul toml, repo, predicate, spec format, check enabled, file exists, project kind
+    """
     return (Path(cwd) / "overhaul.toml").is_file()
 
 
 def stub_files(cwd) -> set:
-    """The stub files of the rows not yet proven: plan_validate's check_stubs reads them."""
+    """The stub files of the rows not yet proven: plan_validate's check_stubs reads them.
+
+    tags: stub files, unproven rows, functions, plan validate, status, proven, read, rows, spec, set, files
+    """
     path = Path(cwd) / FUNCTIONS
     if not path.is_file():
         return set()
@@ -647,7 +767,10 @@ def stub_files(cwd) -> set:
 
 def plan_problems(cwd, base, st, scratch, changed, landing=(), always=False) -> list:
     """New plan_validate lines of `cwd` over `base`, on a spec/*.md change, a change to a stub file of an unproven
-    row, or `always`."""
+    row, or `always`.
+
+    tags: plan validate, problems, new, base, spec change, stub file, always, parallel, cache, thread pool, check, plan gate
+    """
     if not plan_applies(cwd):
         return []
     if not always and not any(re.fullmatch(r"spec/[^/]+\.md", f) for f in changed) \
@@ -663,7 +786,10 @@ def plan_problems(cwd, base, st, scratch, changed, landing=(), always=False) -> 
 
 def planned_rows(text) -> list:
     """The not-deferred rows of a FUNCTIONS text (none when absent). A table problem of the one reader is a
-    RuntimeError (no verdict), never rows read past it; plan problems are plan_validate's."""
+    RuntimeError (no verdict), never rows read past it; plan problems are plan_validate's.
+
+    tags: rows, functions table, not deferred, parse, read, fntable, plan validate, status, unreadable, runtime error, spec
+    """
     if not text.strip():
         return []
     table = fntable.read(text)
@@ -674,7 +800,10 @@ def planned_rows(text) -> list:
 
 
 def problems(cwd, base="main", st=None, scratch=None, lang=None, plan="spec", landing=()) -> list:
-    """Every rule problem of the tree at `cwd` that `base` does not carry (empty = clean)."""
+    """Every rule problem of the tree at `cwd` that `base` does not carry (empty = clean).
+
+    tags: rule problems, gate, check, tree, base, counts, duplicates, plan, language, debt, state, lint, quality, clean
+    """
     if plan not in PLAN_MODES:
         raise ValueError(f"plan={plan!r}; want one of {PLAN_MODES}")
     st = Path(st or default_state())
@@ -690,6 +819,7 @@ def problems(cwd, base="main", st=None, scratch=None, lang=None, plan="spec", la
 
 
 def main(argv=None) -> int:
+    """tags: cli, main, argparse, check, count, init, tighten, command, rules gate, exit code, debt, entry point, arguments"""
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("cmd", choices=("check", "count", "init", "tighten"))

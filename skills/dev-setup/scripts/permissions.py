@@ -23,15 +23,18 @@ COMMANDS = ["gh pr", "gh api", "gh run", "gh repo", "gh issue",
 
 
 def rules(a):
+    """tags: permissions, rules, allow, bash, powershell, commands, ssh, hosts, tools, settings, build list"""
     cmds = COMMANDS + [f"ssh {h}" for h in a.host] + a.cli
     return TOOLS + [f"{shell}({c}:*)" for shell in ("Bash", "PowerShell") for c in cmds]
 
 
 def settings_path(repo):
+    """tags: settings, path, local, project, claude, json, file, repo, locate, join"""
     return os.path.join(repo, ".claude", "settings.local.json")
 
 
 def load(path):
+    """tags: load, read, json, settings, file, default empty, error, utf-8, bom, parse"""
     try:
         with open(path, encoding="utf-8-sig") as f:
             return json.load(f)
@@ -40,6 +43,7 @@ def load(path):
 
 
 def merged(a):
+    """tags: merge, settings, permissions, allow, directories, hooks, default mode, update, idempotent, json, add"""
     s = load(settings_path(a.repo))
     perm = s.setdefault("permissions", {})
     perm["defaultMode"] = a.mode  # never "auto": its classifier overrides allow rules (merges, own settings)
@@ -52,7 +56,10 @@ def merged(a):
 
 
 def hooks(a):
-    """The (event, matcher, hook) the guards add."""
+    """The (event, matcher, hook) the guards add.
+
+    tags: hooks, guard, stop guard, pre tool use, stop, command, settings, build, event, agent, tuples
+    """
     out = []
     if a.guard:
         out.append(("PreToolUse", "Agent|Task|Workflow", {"type": "command", "command": f'py -3 "{a.guard}"'}))
@@ -62,6 +69,7 @@ def hooks(a):
 
 
 def missing(a):
+    """tags: missing, check, permissions, diff, settings, allow, directories, hooks, default mode, verify, gap"""
     s = load(settings_path(a.repo))
     perm = s.get("permissions", {})
     if perm.get("defaultMode") != a.mode:
@@ -73,6 +81,7 @@ def missing(a):
 
 
 def paste_line(a):
+    """tags: paste, command line, build, cli, arguments, quote, permissions, repo, flags, reproduce, instructions"""
     q = lambda v: '"' + v + '"'
     parts = ["py -3", q(os.path.abspath(__file__)), "--repo", q(a.repo)]
     for flag, vals in (("--dir", a.dir), ("--host", a.host), ("--cli", a.cli)):
@@ -86,6 +95,7 @@ def paste_line(a):
 
 
 def main():
+    """tags: cli, main, entry point, permissions, argparse, apply, check, repo, settings, write, report, mode"""
     p = argparse.ArgumentParser()
     p.add_argument("--repo", required=True)
     p.add_argument("--dir", action="append", default=[])

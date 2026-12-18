@@ -7,6 +7,7 @@ env = Environment()
 
 
 def render(src, **kw):
+    """tags: render, template, jinja, string, environment, acceptance test, helper, keywords, calibration, text output"""
     return env.from_string(src).render(**kw)
 
 

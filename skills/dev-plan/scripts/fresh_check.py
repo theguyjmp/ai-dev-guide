@@ -26,12 +26,16 @@ misses = []
 
 
 def miss(msg):
+    """tags: check, miss, record, report, fail, message, print, plan check, validation, collect"""
     misses.append(msg)
     print("MISS", msg)
 
 
 def rows(path):
-    """Data rows of the markdown tables in `path`, as lists of stripped cells ([] if the file is missing)."""
+    """Data rows of the markdown tables in `path`, as lists of stripped cells ([] if the file is missing).
+
+    tags: markdown, table, rows, parse, read, cells, file, extract, data rows, header, skip separator
+    """
     if not path.is_file():
         return []
     out = []
@@ -42,7 +46,10 @@ def rows(path):
 
 
 def function_ids(path):
-    """The ids of spec/FUNCTIONS.md through the one reader; a table problem is a miss (no ids read past it)."""
+    """The ids of spec/FUNCTIONS.md through the one reader; a table problem is a miss (no ids read past it).
+
+    tags: functions, ids, read, parse, table, spec, FUNCTIONS, set, collect, error, miss, markdown
+    """
     if not path.is_file():
         return set()
     try:
@@ -53,10 +60,12 @@ def function_ids(path):
 
 
 def norm(text):
+    """tags: normalize, text, lowercase, whitespace, strip, markdown, compare, string, clean, regex"""
     return re.sub(r"\s+", " ", re.sub(r"[`*_]", "", text)).strip().lower()
 
 
 def check_plan(repo, argv):
+    """tags: plan, validate, run, subprocess, check, validator, PLAN OK, miss, tool, exit code, spec"""
     tool = Path(argv[argv.index("--plan-validate") + 1]) if "--plan-validate" in argv else QS / "plan_validate.py"
     if not tool.is_file():
         miss(f"plan_validate.py not found at {tool}")
@@ -72,6 +81,7 @@ def check_plan(repo, argv):
 
 
 def check_features(repo):
+    """tags: features, map, check, coverage, spec, functions, ids, now later, compare, table, miss, plan"""
     features = rows(repo / "prep" / "FEATURES.md")  # | System | Function | When | Source | Notes |
     now = [(norm(r[0]), norm(r[1])) for r in features if len(r) > 2 and norm(r[2]) == "now"]
     later = [(norm(r[0]), norm(r[1])) for r in features if len(r) > 2 and norm(r[2]) in ("later", "maybe")]
@@ -119,6 +129,7 @@ def check_features(repo):
 
 
 def main():
+    """tags: cli, main, entry point, fresh check, plan, repo, argv, run, exit code, report, misses"""
     argv = sys.argv[1:]
     args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] != "--plan-validate")]
     if not args:

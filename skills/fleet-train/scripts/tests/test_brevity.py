@@ -1,5 +1,6 @@
 """The brevity mechanisms: `harness.py note`, held rows and brevity_check.py (the write hook, the
 push step, the session-start rules, the full scan, the shipped ratchet). Temp folders and temp git repos only."""
+import ast
 import json
 import os
 import subprocess
@@ -333,6 +334,11 @@ class RuleWords(unittest.TestCase):
         self.assertEqual(bc.rule_words(f"1. {self.words(19)} (enforced: some_check.py x)\n"), 19)
         self.assertEqual(bc.rule_words(f"1. {self.words(10)}\n   {self.words(10)}\n"), 20)
         self.assertEqual(bc.rule_words(f"- {self.words(10)}\n- {self.words(10)}\n"), 10)
+
+    def test_an_items_tags_line_is_search_data_out_of_the_comment_share(self):
+        plain = 'def f():\n    """Does a thing.\n\n    """\n    return 1\n'
+        tagged = 'def f():\n    """Does a thing.\n\n    tags: a, b, c, d, e, f, g, h\n    """\n    return 1\n'
+        self.assertEqual(bc.comment_stats(tagged, ast.parse(tagged)), bc.comment_stats(plain, ast.parse(plain)))
 
     def test_a_prose_sentence_counts_but_headings_tables_code_and_front_matter_do_not(self):
         text = f"---\ndescription: {self.words(40)}\n---\n# {self.words(30)}\n| {self.words(30)} |\n" \

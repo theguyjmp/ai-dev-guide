@@ -12,10 +12,12 @@ LOCAL_WT = os.environ.get("HARNESS_WT", str(Path(REPO).parent / "vh"))
 
 
 def run(cmd, **kw):
+    """tags: run, subprocess, command, capture output, utf-8, text, wrapper, shell, process, helper, remote"""
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
 
 
 def hz(*a):
+    """tags: harness, subcommand, run, python, claim, release, wrapper, cli, subprocess, helper, remote"""
     return run(["py", "-3", str(H / "harness.py"), *a])
 
 
@@ -33,6 +35,7 @@ Finish with `git add -A && git commit -m "<row>: <what>"`. Your last line of out
 
 
 def main():
+    """tags: main, loop, builder, claim, row, ssh, remote machine, claude, worktree, scp, fetch, push, release, desktop"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--slot", type=int, required=True)
     ap.add_argument("--max", type=int, default=40)

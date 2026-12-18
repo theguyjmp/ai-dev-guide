@@ -12,11 +12,13 @@ LANE = "desk"
 
 
 class SeamError(SystemExit):
+    """tags: seam, error, exception, claim check, contract, exit, failure, refusal, harness, project command"""
     pass
 
 
 @dataclass(frozen=True)
 class ClaimAsk:
+    """tags: claim, ask, request, lane, slot, rows, seam, dataclass, json, input, contract"""
     lane: str
     slot: str
     rows: tuple[str, ...]
@@ -24,17 +26,20 @@ class ClaimAsk:
 
 @dataclass(frozen=True)
 class Refusal:
+    """tags: refusal, refused, row, reason, claim check, seam, dataclass, why, answer, contract"""
     row: str
     why: str
 
 
 @dataclass(frozen=True)
 class ClaimAnswer:
+    """tags: claim, answer, response, admitted row, refused, seam, dataclass, json, output, contract, version"""
     row: str | None
     refused: tuple[Refusal, ...]
 
     @classmethod
     def parse(cls, text: str, ask: ClaimAsk) -> ClaimAnswer:
+        """tags: parse, validate, json, answer, claim check, contract, version, row, refused, seam, error, response"""
         try:
             d = json.loads(text)
             ans = cls(d["row"], tuple(Refusal(str(r["row"]), str(r["why"])) for r in d["refused"]))
@@ -46,10 +51,12 @@ class ClaimAnswer:
 
 
 class ClaimCheck(Protocol):
+    """tags: claim check, protocol, callable, ask, answer, seam, interface, type, contract, hook"""
     def __call__(self, ask: ClaimAsk) -> ClaimAnswer: ...
 
 
 def command_check(cmd: str, home: Path) -> ClaimCheck:
+    """tags: command, claim check, subprocess, run, json, stdin, timeout, seam, shell, wrapper, project command, lock holder"""
     def ask_command(ask: ClaimAsk) -> ClaimAnswer:
         try:
             r = subprocess.run(shlex.split(cmd), cwd=str(home), capture_output=True, text=True, encoding="utf-8",
@@ -64,6 +71,7 @@ def command_check(cmd: str, home: Path) -> ClaimCheck:
 
 
 def load(cfg: dict, home: Path) -> ClaimCheck | None:
+    """tags: load, config, seam, claim check, toml, harness, command, validate, optional, setting, read"""
     cmd = (cfg.get("seams") or {}).get("claim_check")
     if cmd is not None and not (isinstance(cmd, str) and cmd.strip()):
         raise SeamError(f"harness.toml [seams] claim_check must be a command line, got {cmd!r}")

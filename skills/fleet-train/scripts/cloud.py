@@ -39,7 +39,10 @@ SESSION_RULES_CHECK = (f"python3 {QA_DIR}/rules_gate.py check --dir . --base ori
 
 
 def qa_files() -> dict:
-    """{name: source}: the train's checks for a session (overhaul-build scripts, rules gate, its debt)."""
+    """{name: source}: the train's checks for a session (overhaul-build scripts, rules gate, its debt).
+
+    tags: qa files, quality scripts, rules gate, debt, cloud session, checks, collect, copy, sources, map, train
+    """
     out = {p.name: p for p in sorted(Path(h.QS).glob("*.py"))}
     here = Path(h.__file__).parent
     out.update({n: here / n for n in ("rules_gate.py", "rules_langs.py", "plan_cache.py")})
@@ -50,27 +53,38 @@ def qa_files() -> dict:
 
 
 def for_session(cmds: str) -> str:
-    """harness.QUALITY_BRIEF as a session runs it."""
+    """harness.QUALITY_BRIEF as a session runs it.
+
+    tags: session, command, rewrite, quality brief, paths, rules check, cloud, replace, translate, python3, scripts, qa dir
+    """
     return cmds.replace(h.RULES_CHECK, SESSION_RULES_CHECK).replace(f"py -3 {h.QS}/", f"python3 {QA_DIR}/")
 
 
 def heads() -> dict:
-    """origin's cloud/* branches: {name under cloud/: sha}."""
+    """origin's cloud/* branches: {name under cloud/: sha}.
+
+    tags: heads, refs, ls remote, origin, cloud branches, sha, list, branch names, git, map, claims, sessions
+    """
     out = h.git("ls-remote", "origin", "refs/heads/cloud/*").stdout
     return {ref.split("refs/heads/cloud/", 1)[1]: sha for sha, ref in (l.split("\t") for l in out.splitlines() if "\t" in l)}
 
 
 def fetch_cloud():
+    """tags: fetch, git, cloud branches, origin, prune, refs, remote tracking, sync, update, cloud, branches"""
     h.git("fetch", "-q", "--prune", "origin", "+refs/heads/cloud/*:refs/remotes/origin/cloud/*", check=False)
 
 
 def delete_refs(names):
+    """tags: delete, refs, origin, push delete, cloud branches, cleanup, remove, git, branches, names, remote"""
     if names:
         h.git("push", "-q", "origin", "--delete", *[f"refs/heads/cloud/{n}" for n in names], check=False)
 
 
 def sync_wt():
-    """Bring the harness-cloud worktree to origin's branch (or start it as an orphan: it carries no repo files)."""
+    """Bring the harness-cloud worktree to origin's branch (or start it as an orphan: it carries no repo files).
+
+    tags: sync, worktree, harness cloud, orphan branch, assign, qa, kit, copy files, fetch, reset, builder kit, git
+    """
     have = h.git("ls-remote", "origin", f"refs/heads/{BR}").stdout.strip()
     if have:
         h.git("fetch", "-q", "origin", f"+refs/heads/{BR}:refs/remotes/origin/{BR}")
@@ -99,6 +113,7 @@ def sync_wt():
 
 
 def publish(msg):
+    """tags: publish, commit, push, harness cloud, worktree, git add, status, assignments, message, cloud, branch, update"""
     h.git("add", "-A", ".", cwd=CW)
     if h.git("status", "--porcelain", cwd=CW).stdout.strip():
         h.git("commit", "-qm", msg, cwd=CW)
@@ -106,7 +121,10 @@ def publish(msg):
 
 
 def write_assignment(slot, info, hd):
-    """assign/<row>.json: the claim fields, where to branch, push and salvage from, and deps to merge first."""
+    """assign/<row>.json: the claim fields, where to branch, push and salvage from, and deps to merge first.
+
+    tags: assignment, write, json, row, claim, branch, base, deps, stack, previous branch, salvage, cloud session, brief
+    """
     row = info["row"]
     stack = []
     for q in h.load("queue.json", []):
@@ -126,11 +144,15 @@ def write_assignment(slot, info, hd):
 
 
 def cloud_claims() -> dict:
-    """{row: (slot, claim)} for every cloud slot in claims.json."""
+    """{row: (slot, claim)} for every cloud slot in claims.json.
+
+    tags: cloud claims, slots, claims json, rows, owner, cloud slot, map, load, assigned, sessions, state
+    """
     return {c["row"]: (int(k), c) for k, c in h.load("claims.json", {}).items() if h.is_cloud(k)}
 
 
 def free_slot(claims) -> int:
+    """tags: free slot, slot, cloud, claims, find, next, lowest, number, allocate, unused, id, first free"""
     s = h.CLOUD_SLOT0
     while str(s) in claims:
         s += 1
@@ -138,12 +160,16 @@ def free_slot(claims) -> int:
 
 
 def deps_on_origin(origin_rows, rows, queue):
-    """Sessions branch from origin/cloud-base: deps are read there, queued ones stacked."""
+    """Sessions branch from origin/cloud-base: deps are read there, queued ones stacked.
+
+    tags: dependencies, origin, cloud base, startable, queued, rows, claimable, predicate, spec, stack, ready, check
+    """
     queued = {q["row"] for q in queue}
     return lambda r: h.startable(rows[r], origin_rows, queued)
 
 
 def cmd_assign(a):
+    """tags: assign, claim, frontier, rows, cloud, slots, publish, assignment, lock, paused, command, rebuild, session"""
     with h.lock("cloud"):
         sync_wt()
         origin_rows = h.parse_spec(h.git("show", f"origin/{BASE}:{h.SPEC}").stdout)
@@ -171,7 +197,10 @@ def cmd_assign(a):
 
 
 def review_dup(sha) -> str:
-    """Duplicate-capability refusal for a cloud row's tip (h.submit_dup), else ""; read in a scratch worktree."""
+    """Duplicate-capability refusal for a cloud row's tip (h.submit_dup), else ""; read in a scratch worktree.
+
+    tags: review, duplicate, capability, cloud row, tip, scratch worktree, submit dup, refusal, checkout, detach, sha, check
+    """
     wt = h.WT / "cloud-review"
     if (wt / ".git").exists():
         h.git("checkout", "-q", "-f", "--detach", sha, cwd=wt)
@@ -181,16 +210,23 @@ def review_dup(sha) -> str:
 
 
 def release(slot, row, reason):
+    """tags: release, row, slot, reason, claim, give back, cloud, harness, command, drop, unclaim, namespace"""
     h.cmd_release(argparse.Namespace(slot=slot, row=row, reason=reason))
 
 
 def lane_owned(row) -> bool:
-    """True for a row its fix lane owns (CLEAN-*). Never sent to rebasers: a rebase rewrites the lane's gated sha."""
+    """True for a row its fix lane owns (CLEAN-*). Never sent to rebasers: a rebase rewrites the lane's gated sha.
+
+    tags: lane owned, fix lane, clean rows, prefix, rebase, never rebased, gated sha, predicate, quarantine, cloud, check
+    """
     return row.startswith(h.quarantine.FIX_PREFIX)
 
 
 def drop_lane_owned_rebases(hd, st, gone):
-    """Clear lane-owned rows' rebase marks and drop their rebase refs. Caller holds the cloud lock."""
+    """Clear lane-owned rows' rebase marks and drop their rebase refs. Caller holds the cloud lock.
+
+    tags: rebase, lane owned, clear marks, drop refs, rebase sent, cloud, state, cleanup, fix lane, refs, collect
+    """
     for row, r in st["rows"].items():
         if lane_owned(row):
             r.pop("rebase_sent", None)
@@ -198,7 +234,10 @@ def drop_lane_owned_rebases(hd, st, gone):
 
 
 def send_rebase(row, sha, st) -> bool:
-    """Push sha as cloud/rebase-<row> for the rebasers; record it only if the push worked (never a lane-owned row)."""
+    """Push sha as cloud/rebase-<row> for the rebasers; record it only if the push worked (never a lane-owned row).
+
+    tags: rebase, send, push, ref, cloud rebase, rebasers, queued row, sha, record, lane owned skip, conflict, force push
+    """
     if lane_owned(row):
         r = st["rows"].setdefault(row, {})
         if r.get("rebase_skip") != sha:
@@ -212,7 +251,10 @@ def send_rebase(row, sha, st) -> bool:
 
 
 def export_conflicts(hd, st):
-    """Queued rows that no longer merge onto main go out for rebase (send_rebase)."""
+    """Queued rows that no longer merge onto main go out for rebase (send_rebase).
+
+    tags: conflicts, queued rows, merge tree, main, rebase, export, send rebase, detect, sha, cloud, count, queue
+    """
     sent = 0
     for q in h.load("queue.json", []):
         row, sha = q["row"], q["sha"]
@@ -227,7 +269,10 @@ REBASE_CLAIM_TTL = 60 * 60  # a rebaser claim with no rebased-<row> answer for t
 
 
 def expire_rebase_claims(hd, st, gone) -> list:
-    """Drop rebase claims unanswered for REBASE_CLAIM_TTL so the row is published again; counts expiries."""
+    """Drop rebase claims unanswered for REBASE_CLAIM_TTL so the row is published again; counts expiries.
+
+    tags: expire, rebase claims, ttl, unanswered, abandoned, republish, claim seen, count, cloud, rebaser, timeout, drop
+    """
     queued, t, out = {q["row"] for q in h.load("queue.json", [])}, h.now(), []
     claims = {n.removeprefix("rebase-claim-") for n in hd if n.startswith("rebase-claim-")}
     for row, r in st["rows"].items():
@@ -249,7 +294,10 @@ def expire_rebase_claims(hd, st, gone) -> list:
 
 
 def take_rebased(row, sha, st):
-    """Swap a waiting queued row's sha for its cloud rebase (never a lane-owned row)."""
+    """Swap a waiting queued row's sha for its cloud rebase (never a lane-owned row).
+
+    tags: rebased, take, queue, swap sha, rebase answer, branch force, lock, state, event, cloud, row, update
+    """
     old = st["rows"].get(row, {}).get("rebase_sent")
     if not old or lane_owned(row):
         return False
@@ -267,6 +315,7 @@ def take_rebased(row, sha, st):
 
 
 def collect():
+    """tags: collect, cloud, branches, claims, queue, release, expire, timeout, rebase, assignments, refs, duplicate review, sessions, sync"""
     with h.lock("cloud"):
         sync_wt()
         st = h.load(STATE, {"rows": {}})
@@ -385,6 +434,7 @@ MERGES_CLEAN = (  # git < 2.38 has no --write-tree (exit 129): the old merge-tre
 
 @dataclass(frozen=True)
 class Lane:
+    """tags: lane, cloud, task, kind, refs, stamp, todo, order, queue, front, brief, dataclass, fix lane, claim"""
     kind: str                            # refs cloud/<kind>-claim-<task>, cloud/wip-<kind>-<task>, <kind>/cloud-<task>
     task_re: re.Pattern                  # a task id
     todo: Callable[[dict], dict]         # cloud state -> {open task: [anything it covers]}
@@ -399,12 +449,16 @@ class Lane:
     branch = property(lambda s: f"{s.kind}/cloud-")
 
     def row(self, task: str) -> str:
+        """tags: row, lane, task, name, prefix, clean, queue, fix, id, map, kind, cloud"""
         return f"{h.quarantine.FIX_PREFIX}{self.kind}-{task}"
 
 
 def fix_tasks(st: dict) -> dict:
     """{task: []} of state/fix-tasks.txt (manager-owned: one id per line, `#` comments), less tasks landed through
-    this lane (st fix_landed)."""
+    this lane (st fix_landed).
+
+    tags: fix tasks, manager list, task ids, comments, landed, file, parse, open tasks, lane todo, cloud, claimable, read
+    """
     p = h.ST / "fix-tasks.txt"
     ids = [l.split("#", 1)[0].strip() for l in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
     landed = st.get("fix_landed", {})
@@ -412,6 +466,7 @@ def fix_tasks(st: dict) -> dict:
 
 
 def fix_brief(task: str) -> str:
+    """tags: fix brief, task, markdown, read file, fallback, manager, fix tasks, brief, text, lane, cloud, text file"""
     p = h.ST / "fix-tasks" / f"{task}.md"
     return p.read_text(encoding="utf-8") if p.exists() else f"# {task}\n\nno state/fix-tasks/{task}.md: ask the manager.\n"
 
@@ -422,7 +477,10 @@ LANES = (FIX,)
 
 
 def lane_heads(lane: Lane) -> dict:
-    """origin's <kind>/cloud-<task> branches: {task: sha}."""
+    """origin's <kind>/cloud-<task> branches: {task: sha}.
+
+    tags: lane heads, branches, ls remote, task, sha, cloud, origin, pushed, task ids, regex, map, lane
+    """
     out = h.git("ls-remote", "origin", f"refs/heads/{lane.branch}*").stdout
     refs = (l.split("\t") for l in out.splitlines() if "\t" in l)
     tasks = ((ref.rsplit(lane.branch, 1)[1], sha) for sha, ref in refs)
@@ -430,25 +488,37 @@ def lane_heads(lane: Lane) -> dict:
 
 
 def stamped(sha: str, stamp: str) -> bool:
-    """True when sha's message carries `<stamp><its own tree>` (the lane's check script passed on exactly this tree)."""
+    """True when sha's message carries `<stamp><its own tree>` (the lane's check script passed on exactly this tree).
+
+    tags: stamped, check stamp, tree, commit message, trailer, lane, passing, verify, sha, rev parse, check script, git
+    """
     tree = h.git("rev-parse", f"{sha}^{{tree}}", check=False).stdout.strip()
     msg = h.git("log", "-1", "--format=%B", sha, check=False).stdout
     return bool(tree) and f"{stamp}{tree}" in msg.splitlines()
 
 
 def commit_time(sha: str) -> int | None:
-    """None when sha is not here (a fetch failed): unknown is never silent."""
+    """None when sha is not here (a fetch failed): unknown is never silent.
+
+    tags: commit time, timestamp, sha, git log, unknown, none, fetch failed, epoch, age, cloud, helper, format
+    """
     out = h.git("log", "-1", "--format=%ct", sha, check=False).stdout.strip()
     return int(out) if out.isdigit() else None
 
 
 def drop_ref(ref: str, sha: str) -> None:
-    """Delete origin's ref only while it still holds sha (a session may have claimed the task again since)."""
+    """Delete origin's ref only while it still holds sha (a session may have claimed the task again since).
+
+    tags: drop, ref, delete, origin, force with lease, sha, safe delete, branch, cloud, push, race, session
+    """
     h.git("push", "-q", "origin", f"--force-with-lease={ref}:{sha}", f":{ref}", check=False)
 
 
 def salvage(lane: Lane, task: str, sha: str, why: str) -> bool:
-    """Hand a branch back to the lane: sha becomes cloud/wip-<kind>-<task>, the reason <kind>-rejects/<task>.md."""
+    """Hand a branch back to the lane: sha becomes cloud/wip-<kind>-<task>, the reason <kind>-rejects/<task>.md.
+
+    tags: salvage, branch, wip, reject, reason, lane, give back, push, rejects note, event, cloud, markdown, return
+    """
     if h.git("push", "-q", "-f", "origin", f"{sha}:refs/heads/cloud/{lane.wip}{task}", check=False).returncode:
         return False
     (CW / f"{lane.kind}-rejects").mkdir(parents=True, exist_ok=True)
@@ -459,7 +529,10 @@ def salvage(lane: Lane, task: str, sha: str, why: str) -> bool:
 
 
 def lane_left_queue(lane: Lane, st: dict, queue: dict, hd: dict, out: dict, freed: set) -> None:
-    """A queued task that left the queue: landed (recorded in st <kind>_landed), or back to the lane."""
+    """A queued task that left the queue: landed (recorded in st <kind>_landed), or back to the lane.
+
+    tags: lane, queue, landed, salvaged, left queue, ancestor, main, record, freed, task, wip, cloud, reconcile
+    """
     queued = st.setdefault(lane.state, {})
     for task, p in list(queued.items()):
         if lane.row(task) in queue:
@@ -480,7 +553,10 @@ def lane_left_queue(lane: Lane, st: dict, queue: dict, hd: dict, out: dict, free
 
 
 def lane_pushed(lane: Lane, st: dict, todo: dict, out: dict, freed: set) -> None:
-    """Queue each pushed <kind>/cloud-<task> branch stamped for its own tree; send the others back with the reason."""
+    """Queue each pushed <kind>/cloud-<task> branch stamped for its own tree; send the others back with the reason.
+
+    tags: lane, pushed branches, queue, stamp, salvage, reject, clean, task open, ahead, drop ref, cloud, check, front
+    """
     queued = st.setdefault(lane.state, {})
     for task, sha in lane_heads(lane).items():
         if queued.get(task, {}).get("sha") == sha:
@@ -518,7 +594,10 @@ def lane_pushed(lane: Lane, st: dict, todo: dict, out: dict, freed: set) -> None
 
 
 def lane_publish(lane: Lane, tasks: list) -> None:
-    """<kind>-tasks.txt, <kind>-check.sh and the task briefs on harness-cloud (LF: sessions read them with bash)."""
+    """<kind>-tasks.txt, <kind>-check.sh and the task briefs on harness-cloud (LF: sessions read them with bash).
+
+    tags: lane, publish, tasks, check script, briefs, harness cloud, files, tasks txt, lf, markdown, cloud, write
+    """
     (CW / f"{lane.kind}-tasks.txt").write_text("".join(f"{t}\n" for t in tasks), encoding="utf-8", newline="\n")
     (CW / f"{lane.kind}-check.sh").write_text(check_script(lane), encoding="utf-8", newline="\n")
     if lane.brief:
@@ -533,7 +612,10 @@ def lane_publish(lane: Lane, tasks: list) -> None:
 
 def collect_lane(lane: Lane, hd: dict, st: dict) -> dict:
     """Queue stamped branches, salvage unstamped, unlisted and rejected ones, release silent or finished claims, and
-    publish the lane (lane_publish). Caller holds the cloud lock, which each lane marks as making progress."""
+    publish the lane (lane_publish). Caller holds the cloud lock, which each lane marks as making progress.
+
+    tags: collect, lane, queue, salvage, release, claims, silent, ttl, publish, status, events, cloud, fix lane, claim, stale
+    """
     h.beat("cloud")
     out = {"queued": [], "salvaged": [], "landed": [], "released": [], "silent": []}
     if lane_heads(lane):
@@ -579,18 +661,27 @@ CHANGED = f"$(git diff --name-only --diff-filter=AM origin/{BASE}...HEAD)"  # th
 
 
 def session_cmd(c: str) -> str:
-    """A train command as the check script runs it: quality scripts from QA_DIR, file placeholders = the branch's files."""
+    """A train command as the check script runs it: quality scripts from QA_DIR, file placeholders = the branch's files.
+
+    tags: session command, train command, changed files, placeholders, quality scripts, qa dir, rewrite, check script, cloud, git diff, files
+    """
     return for_session(c).replace("{changed}", CHANGED).replace("{files}", CHANGED)
 
 
 def check_label(c: str) -> str:
-    """The script a check runs (dup_blocks.py), else its first word (npx)."""
+    """The script a check runs (dup_blocks.py), else its first word (npx).
+
+    tags: check label, script, command, name, python file, first word, label, quality, check, parse, display
+    """
     words = c.split()
     return next((Path(w).name for w in words if w.endswith(".py")), words[0] if words else "check")
 
 
 def check_script(lane: Lane) -> str:
-    """<kind>-check.sh from the harness's own commands; a passing clean commit is stamped `<stamp><tree>`."""
+    """<kind>-check.sh from the harness's own commands; a passing clean commit is stamped `<stamp><tree>`.
+
+    tags: check script, generate, bash, lane, strict lint, unit tests, quality, rules check, merge base, stamp, tree, commit trailer
+    """
     checks = [("strict lint", session_cmd(h.CLIPPY_STRICT)), ("unit tests", h.P["unit"]),
               *((check_label(c), session_cmd(c)) for c in h.QUALITY_CMDS),
               ("rules check", SESSION_RULES_CHECK), ("merges with the base", MERGES_CLEAN)]
@@ -611,23 +702,33 @@ def check_script(lane: Lane) -> str:
 
 
 def cmd_lane(a):
-    """A lane's tasks as the last collect saw them; claimable = the useful number of concurrent sessions."""
+    """A lane's tasks as the last collect saw them; claimable = the useful number of concurrent sessions.
+
+    tags: lane, status, claimable, command, json, sessions, concurrent, tasks, print, cloud, kind, state
+    """
     kind = next(l.kind for l in LANES if l.state == a.cmd)
     s = h.load(STATE, {}).get(f"{kind}_status", {})
     print(json.dumps({"claimable_now": len(s.get("claimable", [])), **s}))
 
 
 def rebase_row(name: str) -> str:
-    """The queued row of a rebase-<row> or rebase-claim-<row> ref (a row may hold dashes: CLEAN-fix-CU-102)."""
+    """The queued row of a rebase-<row> or rebase-claim-<row> ref (a row may hold dashes: CLEAN-fix-CU-102).
+
+    tags: rebase row, ref name, parse, prefix, claim, strip, queued row, dashes, cloud, name, helper, map
+    """
     return name.removeprefix("rebase-claim-") if name.startswith("rebase-claim-") else name.removeprefix("rebase-")
 
 
 def refresh_cloud_base():
-    """origin/cloud-base = local main: sessions start from what the harness holds (origin/main can lag)."""
+    """origin/cloud-base = local main: sessions start from what the harness holds (origin/main can lag).
+
+    tags: cloud base, refresh, push, force, main, origin, sessions start, branch, update, sync, cloud, git
+    """
     h.git("push", "-q", "-f", "origin", f"main:refs/heads/{BASE}", check=False)
 
 
 def cmd_collect(a):
+    """tags: collect, command, scheduled task, refresh base, assign, target, outstanding rows, cloud, error log, event, top up, cli"""
     try:
         refresh_cloud_base()
         out = collect()
@@ -643,6 +744,7 @@ def cmd_collect(a):
 
 
 def cmd_status(a):
+    """tags: status, cloud, counts, assigned, claimed, pushed, landed, released, json, waiting, lanes, report"""
     owned = cloud_claims()
     hd = heads()
     rows = h.main_spec()
@@ -660,6 +762,7 @@ def cmd_status(a):
 
 
 def main():
+    """tags: main, cli, argparse, subcommands, assign, collect, status, lanes, cloud, dispatch, entry point, builder bridge"""
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("assign").add_argument("--n", type=int, required=True)

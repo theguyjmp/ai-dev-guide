@@ -21,17 +21,22 @@ POLL = 20
 
 
 class NotSubmitted(Exception):
+    """tags: not submitted, error, exception, finish, refusal, gate, branch, check failed, reason, lane, push"""
     pass
 
 
 def train_compiling() -> str:
+    """tags: train, compile, stage, running, pid, live, mark, clippy, unit, quality, status, wait"""
     mark = h.load(h.TRAIN_STAGE, {})
     stage = mark.get("stage", "")
     return stage if stage in COMPILE_STAGES and mark.get("pid") and drivelock.live(int(mark["pid"]), "") else ""
 
 
 def run(cmd: str, cwd: Path, log: Path, slots, sleep=time.sleep, compiling=train_compiling) -> int:
-    """cmd's exit code, output in log: after the train's compile stage (bounded) and inside one machine-wide slot."""
+    """cmd's exit code, output in log: after the train's compile stage (bounded) and inside one machine-wide slot.
+
+    tags: run, command, shell, log, slot, cargo, wait, train, compile stage, exit code, subprocess, machine wide
+    """
     waited = 0
     while compiling() and waited < TRAIN_WAIT:
         sleep(POLL)
@@ -56,6 +61,7 @@ def run(cmd: str, cwd: Path, log: Path, slots, sleep=time.sleep, compiling=train
 
 
 def changed(cwd: Path, base: str) -> list:
+    """tags: changed, files, git diff, name status, rename, base, branch, list, sorted, merge base, source"""
     names = h.git("diff", "--name-only", f"{base}...HEAD", cwd=cwd).stdout.split()
     status = h.git("diff", "--name-status", f"{base}...HEAD", cwd=cwd).stdout.splitlines()
     return sorted(set(names) | {ln.split("\t")[1] for ln in status if ln.startswith("R")})
@@ -69,7 +75,10 @@ def _parents(f: str):
 
 
 def pinned_tests(cwd: Path, files: list) -> list:
-    """Test files under pin_dirs quoting a changed source file, or a directory holding one (below a source root)."""
+    """Test files under pin_dirs quoting a changed source file, or a directory holding one (below a source root).
+
+    tags: pinned tests, test files, changed source, quote, directories, pin dirs, search, scan, select, affected, finish
+    """
     src = [f for f in files if h.in_src(f) and f.endswith(tuple(h.P["src_exts"]))]
     roots = {d.rstrip("/") for d in h.P["src_dirs"]}
     dirs = {d for f in src for d in _parents(f) if d not in roots}
@@ -83,13 +92,17 @@ def pinned_tests(cwd: Path, files: list) -> list:
 
 
 def scope_pkgs(files: list) -> str:
+    """tags: scope, packages, crates, cargo, selector, changed files, pkg, flags, workspace, rust, narrow, sort"""
     pk = {f"-p {h.CRATE}-{f.split('/')[1]}" if f.startswith("crates/") else f"-p {h.CRATE}"
           for f in files if f.startswith(("crates/", "src/", "tests/"))}
     return " ".join(sorted(pk))
 
 
 def unit_red(cmd: str, cwd: Path, log: Path, slots) -> str:
-    """'' or the new failures; main's own (the train's cached baseline) never count."""
+    """'' or the new failures; main's own (the train's cached baseline) never count.
+
+    tags: unit, red, tests, failures, baseline, new failures, cargo, verdict, log, known red, run, finish
+    """
     rc = run(cmd, cwd, log, slots)
     text = log.read_text(encoding="utf-8", errors="replace")
     base = cf.from_keys(h.load("unit-baseline.json", {}).get("fails", []))
@@ -101,7 +114,10 @@ def unit_red(cmd: str, cwd: Path, log: Path, slots) -> str:
 
 def limits_problems(cwd: Path, base: str) -> str:
     """What the push breaks of the project's size and rule limits, by `base`'s own limits; the checker also refuses a
-    push that deletes the limits file ('' when neither `base` nor the push has one)."""
+    push that deletes the limits file ('' when neither `base` nor the push has one).
+
+    tags: limits, brevity, size, rules, check, push, base, problems, limits file, subprocess, refuse, quality
+    """
     chk = Path(__file__).with_name("brevity_check.py")
     r = subprocess.run([sys.executable, str(chk), "--tree", str(cwd), "--base", base, "--also", str(h.REPO)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -109,7 +125,10 @@ def limits_problems(cwd: Path, base: str) -> str:
 
 
 def ready_to_submit(cwd) -> None:
-    """A clean tree that fetches main and merges with it."""
+    """A clean tree that fetches main and merges with it.
+
+    tags: ready, submit, clean tree, fetch, merge tree, conflicts, main, dirty, git, precheck, refuse, branch
+    """
     if h.git("status", "--porcelain", cwd=cwd).stdout.strip():
         raise NotSubmitted("dirty tree")
     if h.git("fetch", "-q", "origin", "main", cwd=cwd, check=False).returncode:
@@ -119,6 +138,7 @@ def ready_to_submit(cwd) -> None:
 
 
 def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
+    """tags: finish, gates, lane, checks, self review, static, limits, tests, ratchets, unit, lint, quality, submit"""
     cwd, logs = h.slot_wt(slot), h.ST / "finish"
     step = lambda s: logs / f"{name}-{s}.txt"
     tmp = h.WT / "tmp" / f"{name}-{os.getpid()}"
@@ -158,6 +178,7 @@ def finish(slot: int, name: str, tests: list, scope: str, slots) -> None:
 
 
 def main() -> int:
+    """tags: main, cli, argparse, finish, slot, name, tests, entry point, exit code, gates ok, not submitted"""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--slot", type=int, required=True)
     ap.add_argument("--name", required=True)

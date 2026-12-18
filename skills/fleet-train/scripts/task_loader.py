@@ -15,6 +15,7 @@ _ID = re.compile(r"[A-Za-z][\w./-]*")
 
 @dataclass(frozen=True)
 class Footprint:
+    """tags: footprint, packet, areas, deps, class, gate, dataclass, plan, task, overlap, absorbs"""
     task: str
     areas: frozenset = frozenset()
     deps: tuple = ()
@@ -23,22 +24,26 @@ class Footprint:
     absorbs: tuple = ()
 
     def overlap(self, other: "Footprint") -> frozenset:
+        """tags: overlap, areas, intersection, packets, shared, conflict, footprint, set, compare, collide"""
         return self.areas & other.areas
 
 
 @dataclass(frozen=True)
 class ClassPlan:
+    """tags: class plan, classes, groups, packets, gates, plan, dataclass, areas, footprints, parsed, model"""
     classes: dict = field(default_factory=dict)  # class id -> frozenset of gate names
     groups: dict = field(default_factory=dict)  # area -> group
     packets: tuple = ()  # Footprints in plan order
 
     @property
     def gate_packets(self) -> tuple:
+        """tags: gate packets, class, gate, plan, task ids, filter, packets, property, tuple, select"""
         return tuple(p.task for p in self.packets if p.klass == GATE)
 
 
 @dataclass
 class Listing:
+    """tags: listing, packets, listed, held, release, unknown, claimable, dataclass, result, loader, claims"""
     listed: list = field(default_factory=list)  # claimable now, plus claimed packets (a claim is never displaced)
     held: dict = field(default_factory=dict)  # packet -> why it is not listed
     release: list = field(default_factory=list)  # claims to drop: their push is on the published base
@@ -50,7 +55,10 @@ def _cells(line: str) -> list:
 
 
 def tables(text: str) -> list:
-    """[(header cells lower-cased, [row cell lists])] of every Markdown table in text."""
+    """[(header cells lower-cased, [row cell lists])] of every Markdown table in text.
+
+    tags: tables, markdown, parse, header, rows, cells, separator, plan, extract, lower case, text
+    """
     out, lines = [], text.splitlines()
     i = 0
     while i < len(lines):
@@ -70,6 +78,7 @@ def _ids(cell: str, own: str = "") -> tuple:
 
 
 def read_plan(text: str) -> ClassPlan:
+    """tags: read, parse, plan, markdown, tables, packets, classes, groups, footprints, areas, deps, load"""
     classes, groups, packets = {}, {}, []
     for head, rows in tables(text):
         cols = set(head)
@@ -87,7 +96,10 @@ def read_plan(text: str) -> ClassPlan:
 
 
 def class_refusal(fp: Footprint, plan: ClassPlan, on_main: Callable[[str], bool]) -> str:
-    """Why the packet's own class and gate cells refuse it, or ""."""
+    """Why the packet's own class and gate cells refuse it, or "".
+
+    tags: refusal, class, gate, packet, check, one off, validate, cells, on main, deps, plan, reason, reject
+    """
     if not fp.klass:
         return "no class cell: fix by class (CYCLE.md); a per-instance packet is never published"
     if fp.klass == ONE_OFF:
@@ -107,7 +119,10 @@ def class_refusal(fp: Footprint, plan: ClassPlan, on_main: Callable[[str], bool]
 
 
 def class_problems(plan: ClassPlan, open_ids: list, on_main: Callable[[str], bool]) -> dict:
-    """{open packet: why refused}: its cells, or a later packet of one class on a shared group (unless deps link them)."""
+    """{open packet: why refused}: its cells, or a later packet of one class on a shared group (unless deps link them).
+
+    tags: problems, refused, class, packets, duplicate, shared group, deps, validate, plan, open ids, check, conflict
+    """
     fps = {p.task: p for p in plan.packets}
     out = {t: why for t in open_ids if t in fps and (why := class_refusal(fps[t], plan, on_main))}
     groups = lambda fp: {plan.groups.get(a, a) for a in fp.areas}  # noqa: E731
@@ -128,7 +143,10 @@ def class_problems(plan: ClassPlan, open_ids: list, on_main: Callable[[str], boo
 def listing(plan: ClassPlan, claimed: set, unbased: set, done: set, previous: set,
             on_main: Callable[[str], bool]) -> Listing:
     """`done` = pushes the published base holds: not in flight, claims released. Lease order: gate packet, the last
-    publish's packets, plan order."""
+    publish's packets, plan order.
+
+    tags: listing, claimable, packets, claims, overlap, lease, done, held, waits, deps, order, plan, scheduler, release
+    """
     fps = {p.task: p for p in plan.packets}
     order = [p.task for p in plan.packets]
     flying = (set(claimed) - set(done)) | set(unbased)
@@ -157,7 +175,10 @@ def listing(plan: ClassPlan, claimed: set, unbased: set, done: set, previous: se
 
 
 def git_on_main(repo: str, gate_dir: str) -> Callable[[str], bool]:
-    """True when main's gate_dir names the gate as a word; a failed grep raises (no verdict is no pass)."""
+    """True when main's gate_dir names the gate as a word; a failed grep raises (no verdict is no pass).
+
+    tags: git grep, main, gate, name, word, on main, check, callable, repo, gate dir, error, search
+    """
     def on_main(name: str) -> bool:
         r = subprocess.run(["git", "-C", repo, "grep", "-q", "-w", "-F", name, "main", "--", gate_dir],
                            capture_output=True, text=True)
@@ -168,6 +189,7 @@ def git_on_main(repo: str, gate_dir: str) -> Callable[[str], bool]:
 
 
 def main(argv=None) -> int:
+    """tags: main, cli, argparse, plan, state, check, listing, json, task loader, packets, exit code, entry point"""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--plan", required=True)
     ap.add_argument("--state")

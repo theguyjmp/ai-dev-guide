@@ -15,20 +15,26 @@ REPLACE_WAIT = 5
 
 
 class Full(Exception):
+    """tags: full, error, exception, cargo, slots, cap, limit, machine wide, exhausted, refusal"""
     pass
 
 
 class CargoSlots:
+    """tags: cargo, slots, cap, lock, holders, concurrency, limit, machine wide, json, pid, semaphore, fleet"""
     def __init__(self, alive: Callable[[int, str], bool], path: Path | None = None, cap: int | None = None):
         self.alive = alive
         self.path = Path(path or os.environ.get("FLEET_CARGO_SLOTS") or DEFAULT_PATH)
         self.cap = int(cap if cap is not None else os.environ.get("FLEET_CARGO_CAP") or DEFAULT_CAP)
 
     def holders(self) -> list[dict]:
+        """tags: holders, live, slots, cargo, pid, alive, read, process, dropped, list, check"""
         return [x for x in self._read() if self.alive(x["pid"], x.get("start", ""))]
 
     def claim(self, fleet: str, tag: str, spawn: Callable[[], tuple[int, str]]) -> tuple[int, str]:
-        """Spawn and record a holder under the lock; Full at the cap."""
+        """Spawn and record a holder under the lock; Full at the cap.
+
+        tags: claim, spawn, slot, cargo, lock, cap, record, holder, full, pid, acquire, concurrency
+        """
         with self._locked():
             live = self.holders()
             if len(live) >= self.cap:

@@ -70,24 +70,33 @@ DRY = False
 
 
 def data_dir() -> Path:
-    """The user's devping data (config.json, state/): never inside the skill folder."""
+    """The user's devping data (config.json, state/): never inside the skill folder.
+
+    tags: data, directory, config, state, home, path, environment variable, user, folder, locate, outside skill, settings
+    """
     return Path(os.environ.get("DEVPING_HOME") or CLAUDE_HOME / "devping")
 
 
 def cfg_path() -> Path:
+    """tags: config, path, json, file, data directory, locate, settings, devping, read, join, user"""
     return data_dir() / "config.json"
 
 
 def state_dir() -> Path:
+    """tags: state, directory, path, folder, data directory, locate, cache, devping, join, per project, user"""
     return data_dir() / "state"
 
 
 def safe(name: str) -> str:
-    """The file stem of a project's state and lock files."""
+    """The file stem of a project's state and lock files.
+
+    tags: safe, file name, stem, sanitize, regex, project name, state, lock, replace characters, slug, filesystem, escape
+    """
     return re.sub(r"[^A-Za-z0-9_-]", "_", name)
 
 
 def jload(p: Path, default):
+    """tags: json, load, read, file, default, error, parse, utf-8, tolerant, state, config, fallback"""
     try:
         return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -95,6 +104,7 @@ def jload(p: Path, default):
 
 
 def jsave(p: Path, d) -> None:
+    """tags: json, save, write, atomic, replace, temp file, file, state, config, persist, indent, mkdir"""
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
@@ -102,7 +112,10 @@ def jsave(p: Path, d) -> None:
 
 
 def log(msg: str) -> None:
-    """stderr when there is one (pythonw has none), and always state/devping.log."""
+    """stderr when there is one (pythonw has none), and always state/devping.log.
+
+    tags: log, write, stderr, file, timestamp, message, append, devping, debug, output, utc, trace
+    """
     line = "%s %s" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), msg)
     if sys.stderr:
         print(line, file=sys.stderr)
@@ -119,11 +132,15 @@ def log(msg: str) -> None:
 
 # ---------------------------------------------------------------- the stats contract
 class ContractError(ValueError):
-    """The stats adapter printed something outside the contract."""
+    """The stats adapter printed something outside the contract.
+
+    tags: error, exception, contract, stats adapter, invalid, output, validation, class, parse failure, json, schema, reject
+    """
 
 
 @dataclass(frozen=True)
 class Field:
+    """tags: field, card, embed, name, value, inline, discord, data model, dataclass, display, short, column"""
     name: str
     value: str
     inline: bool = True
@@ -132,12 +149,14 @@ class Field:
 
 @dataclass(frozen=True)
 class Link:
+    """tags: link, url, name, card, button, discord, data model, dataclass, reference, display, hyperlink, anchor"""
     name: str
     url: str
 
 
 @dataclass(frozen=True)
 class Alert:
+    """tags: alert, notify, urgent, cooldown, key, text, mention, data model, dataclass, discord, warning, throttle"""
     key: str
     text: str
     cooldown_min: float = 120.0
@@ -188,6 +207,7 @@ def _tile(t: list) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class Stats:
+    """tags: stats, adapter, health, headline, progress, fields, tiles, alerts, data model, dataclass, card, contract, report"""
     health: str = "green"
     headline: str = ""
     progress: tuple[int, int] | None = None
@@ -202,6 +222,7 @@ class Stats:
 
     @classmethod
     def parse(cls, d: object) -> Stats:
+        """tags: parse, validate, stats, json, adapter output, health, contract, error, decode, fields, tiles, class method"""
         if not isinstance(d, dict):
             raise ContractError("not a JSON object")
         health = d.get("health", "green")
@@ -230,19 +251,26 @@ class Stats:
 
     @classmethod
     def failed(cls, reason: str) -> Stats:
+        """tags: stats, failed, red, error, adapter, reason, headline, fallback, health, truncate, class method, status"""
         return cls(health="red", headline="Stats adapter failed: %s" % reason.strip()[:80])
 
 
 # ---------------------------------------------------------------- config and state
 def known(cls: type, d: dict) -> dict:
-    """The keys of `d` that dataclass `cls` models."""
+    """The keys of `d` that dataclass `cls` models.
+
+    tags: dataclass, fields, filter, keys, known, model, dict, unknown keys, ignore, schema, reflection, constructor
+    """
     names = {f.name for f in dataclasses.fields(cls)} - {"raw"}
     return {k: v for k, v in d.items() if k in names}
 
 
 def record(obj: object, keep_empty: tuple[str, ...] = ()) -> dict:
     """A dataclass as its JSON dict, on top of the dict it was loaded from: keys this version does not model stay as
-    they are, and an empty value is written only when the key was there before or is in keep_empty."""
+    they are, and an empty value is written only when the key was there before or is in keep_empty.
+
+    tags: dataclass, serialize, dict, json, raw, keep unknown keys, empty values, round trip, save, record, fields, preserve
+    """
     out = dict(obj.raw)
     for f in dataclasses.fields(obj):
         v = getattr(obj, f.name)
@@ -253,6 +281,7 @@ def record(obj: object, keep_empty: tuple[str, ...] = ()) -> dict:
 
 @dataclass
 class Project:
+    """tags: project, config, data model, dataclass, chat dir, idle, active, webhook, stats command, settings, devping, entry"""
     name: str
     dir: str
     chat_dir: str
@@ -267,14 +296,17 @@ class Project:
 
     @classmethod
     def from_dict(cls, d: dict) -> Project:
+        """tags: project, from dict, load, config, deserialize, known keys, raw, constructor, class method, parse, json, model"""
         return cls(**known(cls, d), raw=d)
 
     def to_dict(self) -> dict:
+        """tags: project, to dict, serialize, config, record, required, json, save, model, write, export, round trip"""
         return record(self, self.REQUIRED)
 
 
 @dataclass
 class Config:
+    """tags: config, settings, webhook, bot token, channel, owner id, projects, data model, dataclass, discord, devping, file"""
     webhook: str = ""
     bot_token: str = ""
     channel_id: str = ""
@@ -284,21 +316,25 @@ class Config:
 
     @classmethod
     def load(cls) -> Config:
+        """tags: config, load, read, json, projects, deserialize, file, class method, settings, raw, parse, from disk"""
         d = jload(cfg_path(), {})
         projects = {n: Project.from_dict(p) for n, p in (d.get("projects") or {}).items()}
         return cls(**{k: str(v or "") for k, v in known(cls, d).items() if k != "projects"}, projects=projects, raw=d)
 
     def save(self) -> None:
+        """tags: config, save, write, json, projects, serialize, file, persist, settings, record, to disk, store"""
         d = record(self)
         d["projects"] = {n: p.to_dict() for n, p in self.projects.items()}
         jsave(cfg_path(), d)
 
     def hook(self, p: Project) -> str:
+        """tags: webhook, config, project, default, fallback, url, discord, lookup, resolve, override, hook, select"""
         return p.webhook or self.webhook
 
 
 @dataclass
 class CardState:
+    """tags: card, state, dashboard, id, url, signature, channel, alerts, data model, dataclass, persist, discord, message"""
     dash_id: str = ""
     dash_url: str = ""
     dash_ts: float = 0.0
@@ -314,10 +350,12 @@ class CardState:
 
     @staticmethod
     def path(name: str) -> Path:
+        """tags: state, path, file, json, project, name, locate, safe name, per project, static method, store, join"""
         return state_dir() / (safe(name) + ".json")
 
     @classmethod
     def load(cls, name: str) -> CardState:
+        """tags: state, load, read, json, card, project, class method, strings, known keys, default, deserialize, from disk"""
         d = jload(cls.path(name), {})
         model = known(cls, d)
         for k in ("dash_id", "dash_url", "dash_sig", "dash_channel", "note"):
@@ -326,12 +364,16 @@ class CardState:
         return cls(**model, raw=d)
 
     def save(self, name: str) -> None:
+        """tags: state, save, write, json, card, project, record, persist, file, serialize, to disk, store"""
         jsave(self.path(name), record(self))
 
 
 @contextlib.contextmanager
 def locked(name: str, wait_s: float):
-    """Yields True while this process holds the project's lock, False when another run held it for wait_s."""
+    """Yields True while this process holds the project's lock, False when another run held it for wait_s.
+
+    tags: lock, file lock, context manager, wait, timeout, project, mutual exclusion, concurrent run, yield, retry, guard, exclusive
+    """
     lock = state_dir() / (safe(name) + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     end = time.time() + wait_s
@@ -354,6 +396,7 @@ def locked(name: str, wait_s: float):
 
 # ---------------------------------------------------------------- Discord
 def post(url: str, payload: dict, method: str = "POST", path: str = "") -> dict:
+    """tags: post, http, discord, webhook, request, payload, dry run, json, send, edit, api, network, message"""
     if DRY:
         print(json.dumps({"method": method, "path": path, "payload": payload}, ensure_ascii=False))
         return {"id": ""}
@@ -382,7 +425,10 @@ def post(url: str, payload: dict, method: str = "POST", path: str = "") -> dict:
 
 def buried(cfg: Config, url: str, mid: str) -> bool:
     """True when at least BURY messages that are not devping cards sit below card `mid`. With bot_token and
-    channel_id it asks Discord, so people talking count; without them only devping's own non-card posts count."""
+    channel_id it asks Discord, so people talking count; without them only devping's own non-card posts count.
+
+    tags: card, buried, discord, messages below, bot token, channel, repost, check, count, newest, chat, visibility
+    """
     cards = {str(jload(f, {}).get("dash_id")) for f in state_dir().glob("*.json") if f.name != LAST_POST}
     if cfg.bot_token and cfg.channel_id and not DRY:
         try:
@@ -399,13 +445,17 @@ def buried(cfg: Config, url: str, mid: str) -> bool:
 
 
 def rel(ts: float) -> str:
+    """tags: time, relative, discord, timestamp, format, never, epoch, ago, markup, display, format time, tag"""
     return "<t:%d:R>" % int(ts) if ts else "never"
 
 
 def tile_block(tiles: tuple[tuple[str, str], ...]) -> str:
     """The tiles as one code block, one row each: the names in a padded column, the values after them, markdown
     stripped (a code block shows it raw) and line breaks joined; the adapter's own spacing stays, so its columns
-    line up. Owner 12-09: aligned and better spaced, each item on its own row."""
+    line up. Owner 12-09: aligned and better spaced, each item on its own row.
+
+    tags: tiles, code block, format, align, padding, columns, markdown strip, rows, card, display, render, text layout
+    """
     rows = [(k[:TILE_NAME_W], re.sub(r"\*\*|__|`", "", re.sub(r"\s*\n\s*", " ", v.strip())) or "-")
             for k, v in tiles[:MAX_TILES]]
     width = max(len(k) for k, _ in rows)
@@ -413,7 +463,10 @@ def tile_block(tiles: tuple[tuple[str, str], ...]) -> str:
 
 
 def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dict:
-    """The card embed. With tiles: progress bar, the tiles' code block, note, last alert and last edited."""
+    """The card embed. With tiles: progress bar, the tiles' code block, note, last alert and last edited.
+
+    tags: card, embed, discord, build, progress bar, tiles, note, last alert, health, color, render, dashboard, status
+    """
     health = s.health if p.active else "grey"
     head = s.headline or ("Cycle running" if p.active else "Cycle stopped")
     lines = []
@@ -452,13 +505,19 @@ def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dic
 
 
 def signature(e: dict) -> str:
-    """What makes a card different, without Discord relative times, which move every tick."""
+    """What makes a card different, without Discord relative times, which move every tick.
+
+    tags: signature, card, compare, change detection, hash, embed, relative times, strip, json, difference, dedupe, edit check
+    """
     return re.sub(r"<t:\d+(:\w)?>", "", "%s|%s|%s|%s" % (e.get("title"), e.get("description"), e.get("color"),
                                                           json.dumps(e.get("fields", []), sort_keys=True)))
 
 
 def refresh(cfg: Config, p: Project, st: CardState, payload: dict, now: float) -> None:
-    """Edit the card in place (never notifies); repost it, silently, only when it is buried or its webhook changed."""
+    """Edit the card in place (never notifies); repost it, silently, only when it is buried or its webhook changed.
+
+    tags: refresh, card, edit in place, repost, discord, buried, webhook changed, signature, update, message, silent, dashboard
+    """
     url = cfg.hook(p)
     sig = signature(payload["embeds"][0])
     changed, same_hook = st.dash_sig != sig, url == st.dash_url
@@ -501,14 +560,20 @@ def refresh(cfg: Config, p: Project, st: CardState, payload: dict, now: float) -
 def ping(cfg: Config, p: Project, al: Alert) -> None:
     """An urgent alert's own message, @-mentioning the owner (owner 12-09: "if something is that urgent, you should @
     me in discord"; a Windows Update restart had stopped the desk for 9.5 h and only the card said so). Only the
-    owner can be pinged (allowed_mentions), and only when setup --owner-id set who that is."""
+    owner can be pinged (allowed_mentions), and only when setup --owner-id set who that is.
+
+    tags: ping, mention, urgent, alert, owner, discord, message, allowed mentions, notify, webhook, owner id, user
+    """
     if cfg.owner_id:
         post(cfg.hook(p), {"content": "<@%s> **%s**: %s" % (cfg.owner_id, p.name, al.text),
                            "allowed_mentions": {"users": [cfg.owner_id]}})
 
 
 def send_alert(st: CardState, al: Alert, now: float) -> bool:
-    """Record an alert for the card's 'last alert' line; False when its key is in cooldown or the hourly cap is hit."""
+    """Record an alert for the card's 'last alert' line; False when its key is in cooldown or the hourly cap is hit.
+
+    tags: alert, send, cooldown, rate limit, hourly cap, suppress, record, key, state, throttle, notify, dedupe
+    """
     if now - st.keys.get(al.key, 0) < al.cooldown_min * 60:
         return False
     if sum(1 for x in st.sent if now - x["ts"] < 3600) >= MAX_ALERTS_PER_HOUR:
@@ -521,6 +586,7 @@ def send_alert(st: CardState, al: Alert, now: float) -> bool:
 
 # ---------------------------------------------------------------- one tick
 def collect(p: Project) -> Stats:
+    """tags: collect, stats, adapter, subprocess, command, run, parse, json, timeout, failure, project, read, shell"""
     if not p.stats_cmd:
         return Stats()
     try:
@@ -536,7 +602,10 @@ def collect(p: Project) -> Stats:
 
 
 def with_pace(s: Stats, st: CardState, now: float) -> Stats:
-    """The stats plus pace tiles, the low-pace alert and amber health."""
+    """The stats plus pace tiles, the low-pace alert and amber health.
+
+    tags: pace, stats, tiles, alert, amber, health, evaluate, low pace, merge, state, progress rate, add
+    """
     if s.pace is None:
         st.pace = {}
         return s
@@ -547,6 +616,7 @@ def with_pace(s: Stats, st: CardState, now: float) -> Stats:
 
 
 def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
+    """tags: tick, update, cycle, card, refresh, alerts, stats, chat activity, grace, idle, schedule, step, devping"""
     s = with_pace(collect(p), st, now) if p.active else Stats()
     chat_ts = chat_activity(p.chat_dir)
     if p.active and now - p.cycle_ts > GRACE_S:
@@ -570,6 +640,7 @@ def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
 
 
 def run_one(cfg: Config, p: Project, a: argparse.Namespace) -> bool:
+    """tags: run, project, lock, tick, command, state, load, save, concurrent, skip, devping, execute, dispatch"""
     with locked(p.name, 0 if a.cmd == "tick" else LOCK_WAIT_S) as got:
         if not got:
             log("%s: another devping run holds its lock" % p.name)
@@ -599,11 +670,15 @@ def run_one(cfg: Config, p: Project, a: argparse.Namespace) -> bool:
 
 # ---------------------------------------------------------------- commands
 def slug(path: Path) -> str:
-    """Claude Code's transcript folder name for a working directory."""
+    """Claude Code's transcript folder name for a working directory.
+
+    tags: slug, path, transcript folder, claude code, working directory, name, regex, sanitize, chat dir, convert, dash, folder name
+    """
     return re.sub(r"[^A-Za-z0-9-]", "-", str(path).rstrip("\\/"))
 
 
 def schedule_help() -> str:
+    """tags: schedule, help, tick, cron, schtasks, windows, task scheduler, pythonw, instructions, text, every five minutes, setup"""
     if os.name == "nt":
         exe = Path(sys.executable).with_name("pythonw.exe")
         out = ("Schedule tick every 5 min, windowless (paste into Command Prompt, not PowerShell):\n"
@@ -619,6 +694,7 @@ def schedule_help() -> str:
 
 
 def setup(cfg: Config, a: argparse.Namespace) -> int:
+    """tags: setup, config, webhook, bot token, channel id, owner id, validate, https, save, command, discord, subcommand"""
     for k in ("webhook", "bot_token", "channel_id", "owner_id"):
         if getattr(a, k):
             setattr(cfg, k, getattr(a, k).strip())
@@ -636,6 +712,7 @@ def setup(cfg: Config, a: argparse.Namespace) -> int:
 
 
 def add(cfg: Config, a: argparse.Namespace) -> int:
+    """tags: add, project, config, register, folder, name, chat dir, validate, name clash, save, command, subcommand"""
     d = Path(a.dir or os.getcwd()).resolve()
     if not d.is_dir():
         sys.exit("no such folder: %s" % d)
@@ -658,6 +735,7 @@ def add(cfg: Config, a: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """tags: cli, parser, argparse, subcommands, arguments, dry run, options, build, command line, help, devping, flags"""
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--dry", "--dry-run", dest="dry", action="store_true",
                         help="print each Discord payload as one JSON line instead of sending it; save nothing")
@@ -696,6 +774,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """tags: main, entry point, cli, dispatch, command, setup, add, tick, dry run, argparse, exit code, run"""
     global DRY
     if sys.stdout:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

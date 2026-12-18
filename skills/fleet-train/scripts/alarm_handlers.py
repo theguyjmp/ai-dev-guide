@@ -14,7 +14,10 @@ NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def alarm_id(text: str) -> str:
-    """First word; BREVITY split by what code can fix."""
+    """First word; BREVITY split by what code can fix.
+
+    tags: alarm id, first word, parse, brevity, classify, text, copies, notes, handler key, split, dispatch, identify
+    """
     head = text.split(" ", 1)[0]
     if head == "BREVITY":
         if text.startswith("BREVITY copies"):
@@ -26,6 +29,7 @@ def alarm_id(text: str) -> str:
 
 # ---------------------------------------------------------------- auto fixes
 def push_origin(ctx, a) -> str:
+    """tags: git push, origin, main, auto fix, remote, behind, sync, publish, dry run, failed, subprocess, branch"""
     if ctx.dry:
         return "would push origin main"
     r = subprocess.run(["git", "push", "-q", "origin", "main"], cwd=str(ctx.h.REPO), capture_output=True, text=True,
@@ -38,7 +42,10 @@ def push_origin(ctx, a) -> str:
 
 
 def newest_mtime(d: Path) -> float:
-    """Newest mtime of a cargo target and the dirs every build rewrites."""
+    """Newest mtime of a cargo target and the dirs every build rewrites.
+
+    tags: mtime, newest, cargo target, modification time, debug release, directories, age, stat, max, build dir, freshness, disk
+    """
     times = [d.stat().st_mtime]
     for prof in ("debug", "release"):
         for sub in ("", "deps", ".fingerprint", "incremental", "build"):
@@ -51,7 +58,10 @@ def newest_mtime(d: Path) -> float:
 def drop_stale_fingerprints(root: Path) -> int:
     """Delete cargo fingerprints whose library output is gone, so cargo rebuilds the crate instead of failing with
     'extern location does not exist'. Any prune of deps/ by age leaves such fingerprints: mtime is not use, an rlib
-    the gate links can be days old. Run it after every deps prune."""
+    the gate links can be days old. Run it after every deps prune.
+
+    tags: cargo, fingerprint, stale, delete, rlib, deps, prune, rebuild, extern location, cache repair, rust, target dir
+    """
     n = 0
     for prof in ("debug", "release"):
         fp, deps = root / prof / ".fingerprint", root / prof / "deps"
@@ -70,7 +80,10 @@ def drop_stale_fingerprints(root: Path) -> int:
 
 
 def fix_cache(ctx, a) -> str:
-    """CACHE-BROKEN: drop the stale fingerprints in the train target so the next gate rebuilds those crates."""
+    """CACHE-BROKEN: drop the stale fingerprints in the train target so the next gate rebuilds those crates.
+
+    tags: fix, cache, broken, fingerprints, train target, rebuild, cargo, auto fix, stale, drop, land, alarm handler
+    """
     n = 0 if ctx.dry else drop_stale_fingerprints(Path(ctx.h.TARGETS) / "land-0")
     if not n:
         raise Failed("no stale fingerprint in land-0: the missing rlib has another cause (read last-gate.txt)")
@@ -78,6 +91,7 @@ def fix_cache(ctx, a) -> str:
 
 
 def slots_in_use(h, now: float, alive=None) -> set:
+    """tags: slots, in use, claims, dispatch attempts, lane briefs, regex, cargo target, set, active, busy, free check, live"""
     used = {str(k) for k in h.load("claims.json", {})}
     # a queued row never builds in its slot (the train builds in its own target): its slot target is free to delete
     used |= {str(x.get("slot")) for e in h.load("dispatch.json", {}).values() for x in e.get("attempts", [])
@@ -91,6 +105,7 @@ LANE_CLOSED = ("done", "paused", "retired")  # DISPATCH.md status words whose br
 
 
 def open_lane_briefs(h) -> list:
+    """tags: lane, briefs, dispatch notes, open, status, parse table, markdown, closed words, files, paths, read, list"""
     disp = Path(h.HOME) / "notes" / "DISPATCH.md"
     out = []
     for line in disp.read_text(encoding="utf-8", errors="replace").splitlines() if disp.exists() else []:
@@ -101,7 +116,10 @@ def open_lane_briefs(h) -> list:
 
 
 def rm_tree(p: Path, deadline: float) -> tuple[float, bool]:
-    """(GB freed, all gone): bottom-up until deadline."""
+    """(GB freed, all gone): bottom-up until deadline.
+
+    tags: delete, directory tree, bottom up, deadline, disk, freed gb, remove, time box, walk, unlink, rmdir, cleanup
+    """
     before = shutil.disk_usage(str(p.anchor)).free
     done = True
     for root, dirs, files in os.walk(p, topdown=False):
@@ -121,7 +139,10 @@ def rm_tree(p: Path, deadline: float) -> tuple[float, bool]:
 
 
 def free_disk(ctx, a) -> str:
-    """Finished slot targets and qc-other; under EMERGENCY_GB the train's incremental cache (do_disk owns land-0 ageing)."""
+    """Finished slot targets and qc-other; under EMERGENCY_GB the train's incremental cache (do_disk owns land-0 ageing).
+
+    tags: disk, free space, delete, slot targets, finished, emergency, incremental cache, cargo, cleanup, auto fix, age, gigabytes
+    """
     h, t = ctx.h, ctx.now
     used = slots_in_use(h, t, ctx.alive)
     free = shutil.disk_usage(str(Path(h.TARGETS).anchor)).free / 1e9
@@ -149,7 +170,10 @@ def free_disk(ctx, a) -> str:
 
 
 def finished_briefs(h) -> list:
-    """Done in DISPATCH.md, or answered with no open lane; never _runbooks or INDEX."""
+    """Done in DISPATCH.md, or answered with no open lane; never _runbooks or INDEX.
+
+    tags: briefs, finished, done, handbacks, dispatch status, notes, answers, archive candidates, filter, markdown, lane, list
+    """
     import notes_index
     home = Path(h.HOME)
     hbs = sorted(p.stem for p in (home / "notes" / "handbacks").glob("*.md"))
@@ -169,6 +193,7 @@ def finished_briefs(h) -> list:
 
 
 def archive_briefs(ctx, a) -> str:
+    """tags: archive, briefs, move, git commit, finished, notes, cleanup, trim, auto fix, dry run, commit, handbacks"""
     h = ctx.h
     home = Path(h.HOME)
     done = finished_briefs(h)
@@ -192,7 +217,10 @@ def archive_briefs(ctx, a) -> str:
 
 
 def manual_lane(h, a, handler) -> str:
-    """An open DISPATCH.md lane, or a fresh brief with no hand-back, naming this alarm's subject or hint."""
+    """An open DISPATCH.md lane, or a fresh brief with no hand-back, naming this alarm's subject or hint.
+
+    tags: lane, manual, brief, open, hand back, subject, hint, match, needle, dispatch notes, fresh, conflict check
+    """
     needle = Path(a.subject.split("::")[0]).stem if a.subject else getattr(handler, "hint", "")
     if not needle:
         return ""
@@ -209,7 +237,10 @@ def manual_lane(h, a, handler) -> str:
 
 
 def release_stale(ctx, a) -> str:
-    """Release claims held STALE_CLAIM with nothing queued (harness.py release: the row goes back to the frontier)."""
+    """Release claims held STALE_CLAIM with nothing queued (harness.py release: the row goes back to the frontier).
+
+    tags: release, stale claims, queue, claim age, harness release, frontier, row, auto fix, slot, cleanup, hold, subprocess
+    """
     h = ctx.h
     queued = {q["row"] for q in h.load("queue.json", [])}
     stale = [(k, c["row"]) for k, c in h.load("claims.json", {}).items()
@@ -227,7 +258,10 @@ def release_stale(ctx, a) -> str:
 
 
 def request_lane(h, rel: str) -> str:
-    """A live lane (open DISPATCH row or fresh brief with no hand-back) that names this request file."""
+    """A live lane (open DISPATCH row or fresh brief with no hand-back) that names this request file.
+
+    tags: request, lane, live, brief, file, open dispatch row, hand back, match, check, notes, handler, lookup
+    """
     from types import SimpleNamespace
     return manual_lane(h, SimpleNamespace(subject=rel), SimpleNamespace(hint=""))
 

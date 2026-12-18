@@ -11,11 +11,13 @@ HERE = Path(__file__).resolve().parent
 
 
 def run(*cmd: str, cwd: Path) -> str:
+    """tags: run, command, subprocess, git, stdout, capture, folder, cwd, helper, check, shell, execute"""
     done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=True)
     return done.stdout
 
 
 def main(folder: Path, task: str) -> None:
+    """tags: calibration, prepare, clone, git, checkout, commit, task, setup, folder, empty, benchmark, main, entry point"""
     folder.mkdir(parents=True, exist_ok=True)
     if any(folder.iterdir()):
         sys.exit("the folder must be empty")

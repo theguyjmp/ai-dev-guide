@@ -75,6 +75,7 @@ WINDOW = 8
 
 
 def is_test(rel):
+    """tags: test, file, path, detect, predicate, regex, filename, directory, classify, spec, language, python rust js"""
     r = rel.lower().replace("\\", "/")
     name = r.rsplit("/", 1)[-1]
     return bool(re.search(r"(^|/)(tests?|__tests__|spec|specs|e2e|testing)/", r) or
@@ -82,11 +83,13 @@ def is_test(rel):
 
 
 def module_of(rel, depth):
+    """tags: module, folder, path, depth, group, directory, prefix, split, repo relative, aggregate, locate, parent"""
     parts = rel.replace("\\", "/").split("/")[:-1]
     return "/".join(parts[:depth]) or "."
 
 
 def func_lengths(lines, lang):
+    """tags: function, length, lines, measure, size, python, parse, indentation, brace, lines of code, language, statistics, report"""
     out = []
     if lang == "python":
         for i, line in enumerate(lines):
@@ -136,7 +139,10 @@ def func_lengths(lines, lang):
 
 
 def imports_of(rel, text, lang, files_set):
-    """Return repo-relative files this file imports (best effort)."""
+    """Return repo-relative files this file imports (best effort).
+
+    tags: imports, dependencies, module graph, files, resolve, relative import, regex, javascript, python, edges, scan, best effort
+    """
     res, base = [], Path(rel).parent
     if lang in ("js", "ts", "vue", "svelte"):
         for spec in re.findall(r"""(?:from|import|require\()\s*['"](\.{1,2}/[^'"]+)['"]""", text):
@@ -173,6 +179,7 @@ def imports_of(rel, text, lang, files_set):
 
 
 def tarjan(graph):
+    """tags: tarjan, graph, cycles, strongly connected, components, algorithm, dependencies, module graph, recursion, scc, detect cycle, traversal"""
     idx, low, stack, on, out, n = {}, {}, [], set(), [], [0]
     sys.setrecursionlimit(100000)
 
@@ -204,6 +211,7 @@ def tarjan(graph):
 
 
 def git_stats(repo, days):
+    """tags: git, history, stats, commits, churn, fix share, days, log, measure, repository, authors, subprocess, metrics"""
     def run(*a):
         return subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=300).stdout
@@ -243,6 +251,7 @@ def git_stats(repo, days):
 
 
 def main():
+    """tags: main, entry point, measure, repo, report, json, summary, cli, quality, size, duplication, cycles, write output"""
     a = sys.argv[1:]
     if not a or a[0].startswith("--"):
         print(__doc__)

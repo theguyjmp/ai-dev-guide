@@ -13,7 +13,10 @@ from pathlib import Path
 
 
 def count_key(line: str) -> str | None:
-    """Key of a `<count> <key>` or `<key> <count>` line, else None."""
+    """Key of a `<count> <key>` or `<key> <count>` line, else None.
+
+    tags: count, key, line, parse, number, digit, tally, split, line set, merge, comment, optional
+    """
     parts = line.split()
     if len(parts) != 2 or line.lstrip().startswith("#"):
         return None
@@ -24,6 +27,7 @@ def count_key(line: str) -> str | None:
 
 
 def counts(lines: list[str]) -> dict[str, int]:
+    """tags: counts, keys, lines, parse, dict, tally, numbers, line set, merge, extract, count key"""
     out = {}
     for line in lines:
         k = count_key(line)
@@ -33,7 +37,10 @@ def counts(lines: list[str]) -> dict[str, int]:
 
 
 def merge(base: list[str], ours: list[str], theirs: list[str]) -> list[str] | None:
-    """Merged lines (ours' order, then theirs' additions), or None when ambiguous. Counts sum each side's delta."""
+    """Merged lines (ours' order, then theirs' additions), or None when ambiguous. Counts sum each side's delta.
+
+    tags: merge, three way, line set, counts, delta, sum, ours, theirs, ambiguous, removed line, additions, order free
+    """
     cb, co, ct = counts(base), counts(ours), counts(theirs)
     merged = {}
     for k in set(cb) | set(co) | set(ct):
@@ -71,18 +78,23 @@ def merge(base: list[str], ours: list[str], theirs: list[str]) -> list[str] | No
 
 
 def read(path: str) -> tuple[list[str], str, bool]:
+    """tags: read, file, lines, eol, newline, utf-8, decode, splitlines, line ending, helper, bytes"""
     text = Path(path).read_bytes().decode("utf-8")
     eol = "\r\n" if "\r\n" in text else "\n"
     return text.splitlines(), eol, text.endswith(("\n", "\r"))
 
 
 def text_merge(base: str, ours: str, theirs: str) -> int:
-    """git merge-file into ours: 0 when clean, else 1."""
+    """git merge-file into ours: 0 when clean, else 1.
+
+    tags: text merge, git merge file, fallback, conflict, ours, theirs, base, subprocess, exit code, three way, driver
+    """
     r = subprocess.run(["git", "merge-file", "-L", "ours", "-L", "base", "-L", "theirs", ours, base, theirs], check=False)
     return 0 if r.returncode == 0 else 1
 
 
 def main(argv: list[str]) -> int:
+    """tags: main, git merge driver, cli, lineset, merge, txt, ours, theirs, base, write result, exit code, fallback"""
     base, ours, theirs, path = argv[1:5]
     if not path.endswith(".txt"):
         return text_merge(base, ours, theirs) or 1  # never clean

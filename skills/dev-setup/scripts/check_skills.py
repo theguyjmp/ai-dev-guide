@@ -16,6 +16,7 @@ MAX_SECONDS = LS_REMOTE_TIMEOUT + CLONE_TIMEOUT + 45  # the hook's timeout
 
 
 def load():
+    """tags: load, read, state, json, stamp, file, install, skills, cache, default empty"""
     try:
         with open(STAMP, encoding="utf-8") as f:
             return json.load(f)
@@ -24,6 +25,7 @@ def load():
 
 
 def save(state):
+    """tags: save, write, state, json, stamp, file, install, skills, persist, store"""
     os.makedirs(SKILLS, exist_ok=True)
     with open(STAMP, "w", encoding="utf-8") as f:
         json.dump(state, f)
@@ -31,7 +33,10 @@ def save(state):
 
 def install_dir(src, dst):
     """Replace the installed folder dst with src without ever leaving it empty: stage the copy beside it and swap it in,
-    or write it over dst when a running process holds dst (rmtree then copytree once emptied overhaul-build)."""
+    or write it over dst when a running process holds dst (rmtree then copytree once emptied overhaul-build).
+
+    tags: install, directory, replace, copy, swap, stage, atomic, skills, folder, rmtree, copytree, update
+    """
     new, old = dst + ".new", dst + ".old"
     for d in (new, old):
         shutil.rmtree(d, ignore_errors=True)
@@ -48,17 +53,24 @@ def install_dir(src, dst):
 
 
 def git(*args, cwd=None, timeout=CLONE_TIMEOUT):
-    """Stdout of a git command; it never waits on a credential prompt."""
+    """Stdout of a git command; it never waits on a credential prompt.
+
+    tags: git, run, command, subprocess, stdout, no prompt, timeout, clone, cli, wrapper
+    """
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, check=True,
                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout
 
 
 def remote_head():
+    """tags: git, remote, head, sha, ls-remote, main, branch, version, check, update, fetch"""
     return git("ls-remote", REPO, "refs/heads/main", timeout=LS_REMOTE_TIMEOUT).split()[0]
 
 
 def install(tmp):
-    """Clone the repo to tmp and install its skills and subagents; the installed skill names."""
+    """Clone the repo to tmp and install its skills and subagents; the installed skill names.
+
+    tags: install, clone, skills, subagents, copy, git, repo, names, update, folders, setup
+    """
     git("clone", "-q", "--depth", "1", REPO, tmp)
     src = os.path.join(tmp, "skills")
     names = sorted(n for n in os.listdir(src) if os.path.isfile(os.path.join(src, n, "SKILL.md")))
@@ -73,18 +85,21 @@ def install(tmp):
 
 
 def parse(argv):
+    """tags: cli, parse, arguments, argparse, force, reinstall, options, flags, skills, command line"""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--force", action="store_true", help="reinstall every repo skill even when the version is unchanged")
     return ap.parse_args(argv)
 
 
 def report(state, result):
+    """tags: report, print, save, result, state, status, skills, message, persist, output"""
     state["result"] = result
     save(state)
     print("skills: " + result)
 
 
 def main(argv=None):
+    """tags: cli, main, entry point, skills, update, check, sha, offline, force, install, version, session start"""
     force = parse(argv).force
     state = load()
     try:

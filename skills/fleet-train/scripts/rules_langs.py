@@ -14,14 +14,20 @@ import rust_src  # noqa: E402  overhaul-build's Rust tokenizer
 
 @dataclass(frozen=True)
 class TreeTests:
-    """Test code found from the whole tree: `test(rel)`, test-only package dirs, and `error` if metadata failed."""
+    """Test code found from the whole tree: `test(rel)`, test-only package dirs, and `error` if metadata failed.
+
+    tags: test code, tree, classify, test only, packages, error, metadata, dataclass, language, product, split, gate
+    """
     test: Callable[[str], bool] = lambda rel: False
     packages: tuple = ()
     error: str = ""
 
 
 class Decl(NamedTuple):
-    """A public declaration; `exported`: plain public at module level, so other modules can name it."""
+    """A public declaration; `exported`: plain public at module level, so other modules can name it.
+
+    tags: declaration, public, exported, name, line, kind, type, function, value, named tuple, module level, language
+    """
     name: str
     line: int
     kind: str  # type, fn or value
@@ -30,6 +36,7 @@ class Decl(NamedTuple):
 
 @dataclass(frozen=True)
 class Lang:
+    """tags: language, scanner, tokenizer, rules, regex, comments, declarations, product, test, plugin, extension seam, roots, rust, javascript"""
     name: str
     roots: tuple  # git ls-files pathspecs
     is_product: Callable[[str], bool]
@@ -45,14 +52,19 @@ class Lang:
     functions: Callable[[list], list] = lambda toks: []  # [(name, body first token, body last token)]
 
     def items(self, toks: list) -> list:
+        """tags: types, names, declarations, lines, tokens, filter, language, items, struct, class, list"""
         return [(d.name, d.line) for d in self.decls(toks) if d.kind == "type"]
 
     def exported(self, toks: list) -> list:
+        """tags: exported, public, names, declarations, tokens, module level, language, list, filter, api"""
         return [d.name for d in self.decls(toks) if d.exported]
 
 
 def statements(lang: Lang, text: str) -> list:
-    """[(compact text, first line, last line)] of the product part of a file."""
+    """[(compact text, first line, last line)] of the product part of a file.
+
+    tags: statements, split, tokens, compact text, lines, skip test code, brackets depth, semicolon, braces, flush, scan, normalize
+    """
     toks = lang.tokens(text)
     skip = {k for a, b in lang.skip_spans(toks) for k in range(a, b + 1)}
     out, cur = [], []
@@ -97,6 +109,7 @@ DECODE = r"\b(?:parse|from_value|from_str|from_slice|from_reader)(?:::<.*?>)?\([
 
 
 def rust_product(rel: str) -> bool:
+    """tags: rust, product, source, path, predicate, test out, benches, crates, src, classify, file"""
     parts = rel.split("/")
     if not rel.endswith(".rs") or {"tests", "benches"} & set(parts[:-1]) or RUST_TEST_NAME.search(parts[-1]):
         return False
@@ -104,7 +117,10 @@ def rust_product(rel: str) -> bool:
 
 
 def dev_only_crates(cwd) -> tuple:
-    """Workspace crate dirs used only as [dev-dependencies], from `cargo metadata --no-deps`; RuntimeError if none."""
+    """Workspace crate dirs used only as [dev-dependencies], from `cargo metadata --no-deps`; RuntimeError if none.
+
+    tags: cargo metadata, dev dependencies, crates, workspace, test only, packages, rust, subprocess, offline, path, directories, detect
+    """
     root = Path(cwd).resolve()
     if not (root / "Cargo.toml").exists():
         return ()
@@ -135,7 +151,10 @@ def dev_only_crates(cwd) -> tuple:
 
 
 class RustModules:
-    """Out-of-line test modules of the tree at `cwd`: a `#[cfg(test)] mod x;` file and its submodules."""
+    """Out-of-line test modules of the tree at `cwd`: a `#[cfg(test)] mod x;` file and its submodules.
+
+    tags: rust, modules, test module, cfg test, mod declaration, out of line, submodule, file, cache, parents, classify, tokens
+    """
 
     def __init__(self, cwd):
         self.cwd, self._mods, self._test = Path(cwd), {}, {}
@@ -150,7 +169,10 @@ class RustModules:
         return self._test[rel]
 
     def decls(self, rel: str) -> dict:
-        """{module name: [under #[cfg(test)]]} of the `mod x;` declarations in `rel`."""
+        """{module name: [under #[cfg(test)]]} of the `mod x;` declarations in `rel`.
+
+        tags: rust, mod declarations, cfg test, parse, tokens, module name, file, cache, attribute, test flag, read
+        """
         if rel not in self._mods:
             p, out = self.cwd / rel, {}
             if p.is_file():
@@ -172,7 +194,10 @@ class RustModules:
 
 
 def module_parents(rel: str) -> tuple:
-    """(module name, [files that may declare it]) of a .rs file; ("", []) for a crate root."""
+    """(module name, [files that may declare it]) of a .rs file; ("", []) for a crate root.
+
+    tags: rust, module, parents, file path, mod rs, lib rs, main rs, crate root, declare, name, resolve, src
+    """
     parts = rel.split("/")
     src = parts.index("src") if "src" in parts else -1
     rest = parts[src + 1:]
@@ -185,7 +210,10 @@ def module_parents(rel: str) -> tuple:
 
 
 def rust_tree(cwd) -> TreeTests:
-    """Rust test code: out-of-line `#[cfg(test)]` module files and dev-only crates."""
+    """Rust test code: out-of-line `#[cfg(test)]` module files and dev-only crates.
+
+    tags: rust, test code, tree, cfg test, module files, dev only crates, classify, cargo, error, package, product, split
+    """
     try:
         dev, err = dev_only_crates(cwd), ""
     except RuntimeError as e:
@@ -200,10 +228,12 @@ RUST_MODS = ("async", "unsafe", "extern")
 
 
 def rust_test_tokens(toks: list) -> set:
+    """tags: rust, test, tokens, cfg test, spans, indexes, set, skip, product, attribute, tokenizer"""
     return {k for a, b in rust_src.cfg_test_spans(toks) for k in range(a, b + 1)}
 
 
 def rust_decls(toks: list) -> list:
+    """tags: rust, declarations, public, pub, struct, enum, trait, fn, const, exported, tokens, parse, visibility"""
     rs, skip = rust_src, rust_test_tokens(toks)
     out, depth = [], 0
     for i, (kind, t, line) in enumerate(toks):
@@ -224,6 +254,7 @@ def rust_decls(toks: list) -> list:
 
 
 def rust_functions(toks: list) -> list:
+    """tags: rust, functions, body, span, tokens, test out, cfg test, name, extract, product, list"""
     skip = rust_test_tokens(toks)
     return [(f["name"], *f["body"]) for f in rust_src.functions(toks)
             if f["body"] and not f["test"] and f["start"] not in skip]
@@ -258,7 +289,10 @@ JS_TOKEN = re.compile(r"""(?P<comment>//[^\n]*|/\*.*?\*/)
 
 
 def js_lex(text: str) -> list:
-    """[(kind, text, line)] with comments; regex literals are not recognised."""
+    """[(kind, text, line)] with comments; regex literals are not recognised.
+
+    tags: javascript, typescript, lexer, tokens, comments, strings, identifiers, regex, line numbers, tokenize, scan, template literal
+    """
     out, line, pos = [], 1, 0
     for m in JS_TOKEN.finditer(text):
         line += text.count("\n", pos, m.start())
@@ -273,6 +307,7 @@ JS_KINDS = {"class": "type", "interface": "type", "type": "type", "enum": "type"
 
 
 def js_decls(toks: list) -> list:
+    """tags: javascript, typescript, export, declarations, class, interface, function, const, enum, tokens, parse, public, module level"""
     out, depth = [], 0
     for i, (kind, t, _) in enumerate(toks):
         if kind == "punct" and t in ("{", "}"):
@@ -290,7 +325,10 @@ def js_decls(toks: list) -> list:
 
 
 def js_functions(toks: list) -> list:
-    """`function f(..) {..}`, `const f = (..) => {..}` and `const f = function (..) {..}`; methods are not read."""
+    """`function f(..) {..}`, `const f = (..) => {..}` and `const f = function (..) {..}`; methods are not read.
+
+    tags: javascript, typescript, functions, arrow, function expression, body span, tokens, extract, name, const, braces, parse
+    """
     rs, out = rust_src, []
     at = lambda k: toks[k][1] if 0 <= k < len(toks) else ""  # noqa: E731
     for i, (kind, t, _) in enumerate(toks):
@@ -335,5 +373,8 @@ LANGS = {lang.name: lang for lang in (RUST, NODE)}
 
 
 def detect(cwd) -> str:
-    """node with a package.json and no Cargo.toml, else rust."""
+    """node with a package.json and no Cargo.toml, else rust.
+
+    tags: detect, language, node, rust, package json, cargo toml, project kind, folder, default, choose, manifest
+    """
     return "node" if (Path(cwd) / "package.json").exists() and not (Path(cwd) / "Cargo.toml").exists() else "rust"

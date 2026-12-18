@@ -33,7 +33,10 @@ _TYPED = frozenset(f.name for f in fields(TraceEvent)) - {"kind", "name", "start
 
 
 class Rule(StrEnum):
-    """Why trunk refused, held or deferred: each event's `rule`, one name per decision in this module."""
+    """Why trunk refused, held or deferred: each event's `rule`, one name per decision in this module.
+
+    tags: rule, refuse, hold, defer, reason, trace event, enum, trunk, revert, decision, name, landing
+    """
     HOLD = "trunk.hold"
     REVERTING = "trunk.reverting"
     CHECK_LOG = "trunk.check_log"
@@ -49,6 +52,7 @@ class Rule(StrEnum):
 
 @dataclass(frozen=True)
 class Receipt:
+    """tags: receipt, push, record, sha, base, patch id, rows, kind, revert, lane, verifier, landing, dataclass"""
     id: str
     base: str
     sha: str
@@ -64,6 +68,7 @@ class Receipt:
 
 @dataclass
 class Round:
+    """tags: round, verifier, result, pushes, verified, culprit, unrecorded, no verdict, held, dataclass, landing"""
     pushes: list = field(default_factory=list)
     verified: str = ""  # where `verified` moved; "" if not
     culprit: str = ""  # the one push a red isolated (reverted)
@@ -73,34 +78,45 @@ class Round:
 
 
 class Trunk:
+    """tags: trunk, landing, push, verify, revert, hold, receipts, verified, main, integ, git refs, cas, mirror, merge first"""
     def __init__(self, repo: str | Path, state: str | Path, trace: str | Path | None = None):
         self.repo, self.state = Path(repo), Path(state)
         self.trace = Path(trace) if trace else self.state.parent / "events.jsonl"
         self.state.mkdir(parents=True, exist_ok=True)
 
     def git(self, *args: str, check: bool = True, input: str | None = None) -> str:
+        """tags: git, run, subprocess, repo, stdout, command, check, error, runtime error, helper, wrapper, input"""
         r = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, input=input)
         if check and r.returncode:
             raise RuntimeError(f"git {' '.join(args[:3])}: {r.stderr.strip()[-300:]}")
         return r.stdout.strip() if r.returncode == 0 else ""
 
     def rev(self, ref: str) -> str:
+        """tags: rev parse, resolve, ref, commit, sha, git, verify, quiet, lookup, branch, empty"""
         return self.git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}", check=False)
 
     def ancestor(self, a: str, b: str) -> bool:
+        """tags: ancestor, merge base, is ancestor, commit, git, linear, history, compare, predicate, descendant, check"""
         return subprocess.run(["git", "-C", str(self.repo), "merge-base", "--is-ancestor", a, b]).returncode == 0
 
     def cas(self, ref: str, new: str, old: str) -> bool:
-        """Moves refs/heads/<ref> only while it holds `old`."""
+        """Moves refs/heads/<ref> only while it holds `old`.
+
+        tags: compare and swap, cas, update ref, branch, move, atomic, old value, git, lock free, race, push, ref
+        """
         r = subprocess.run(["git", "-C", str(self.repo), "update-ref", f"refs/heads/{ref}", new, old or "0" * 40],
                            capture_output=True, text=True)
         return r.returncode == 0
 
     def patch_id(self, base: str, sha: str) -> str:
-        """The change base..sha's id: tracelog.diff_patch_id's (the one owner); "empty" for no change."""
+        """The change base..sha's id: tracelog.diff_patch_id's (the one owner); "empty" for no change.
+
+        tags: patch id, diff, change, base, sha, binary, hash, empty, identity, tracelog, compare, commit
+        """
         return tracelog.diff_patch_id(self.git("diff", "--binary", base, sha) + "\n", cwd=self.repo) or "empty"
 
     def receipts(self) -> dict:
+        """tags: receipts, read, jsonl, load, sha, map, records, state, push history, parse, deserialize, trunk"""
         p = self.state / "receipts.jsonl"
         if not p.exists():
             return {}
@@ -112,11 +128,15 @@ class Trunk:
             f.write(json.dumps(asdict(r)) + "\n")
 
     def hold(self) -> str:
+        """tags: hold, read, reason, hold txt, state, trunk, stopped, frozen, status, text, check"""
         p = self.state / "hold.txt"
         return p.read_text(encoding="utf-8").strip() if p.exists() else ""
 
     def mirror(self, plan: list) -> list:
-        """Fast-forwards each remote's refs; returns the failures."""
+        """Fast-forwards each remote's refs; returns the failures.
+
+        tags: mirror, remote, push, fast forward, refs, failures, integ, main, verified, replicate, git, lag
+        """
         bad = []
         for remote, refs in plan:
             pairs = [(r.split(":", 1) + [""])[:2] for r in refs]  # "integ" or "integ:refs/trunk/integ" (no CI trigger)
@@ -128,6 +148,7 @@ class Trunk:
         return bad
 
     def unhold(self, why: str) -> None:
+        """tags: unhold, clear, release, hold, overrule, trace event, reason, why, owner, resume, delete, trunk"""
         held = self.hold()
         (self.state / "hold.txt").unlink(missing_ok=True)
         self._event("unhold", Kind.OVERRULE, rule=Rule.UNHOLD, inputs=("hold.txt", f"why: {why}"), outcome=held or None)
@@ -149,7 +170,10 @@ class Trunk:
         return ev
 
     def follow_main(self) -> bool:
-        """`main` fast-forwards to the trunk; a lost swap is lag, never a hold."""
+        """`main` fast-forwards to the trunk; a lost swap is lag, never a hold.
+
+        tags: main, fast forward, follow, trunk, integ, hold, diverged, ancestor, cas, lag, advance, branch
+        """
         head, main = self.rev(TRUNK), self.rev(MAIN)
         if not head or head == main:
             return True
@@ -160,7 +184,10 @@ class Trunk:
         return self.cas(MAIN, head, main)
 
     def reverting(self) -> dict:
-        """The revert in progress ({specs, t, pid}); {} when none, stale or its writer is gone."""
+        """The revert in progress ({specs, t, pid}); {} when none, stale or its writer is gone.
+
+        tags: revert, in progress, marker, stale, pid, alive, state, reverting json, check, busy, lock, writer gone
+        """
         try:
             busy = json.loads((self.state / "reverting.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -169,14 +196,20 @@ class Trunk:
         return {} if gone or time.time() - busy.get("t", 0) >= REVERT_STALE else busy
 
     def wait_revert(self, poll: float = REVERT_POLL, sleep=time.sleep) -> bool:
-        """Waits out a revert; True once pushes may go on, False when held."""
+        """Waits out a revert; True once pushes may go on, False when held.
+
+        tags: wait, revert, poll, sleep, hold, push, block, loop, landing, in progress, return, delay
+        """
         while self.reverting() and not self.hold():
             sleep(poll)
         return not self.hold()
 
     def push(self, sha: str, base: str, log: str, kind: str = "lane", name: str = "", rows: tuple = (),
              reverts: tuple = (), selection: str = "") -> tuple:
-        """(code, message). The log's first line is `CHECKED <sha> <patch-id>` and its last `GATES OK`."""
+        """(code, message). The log's first line is `CHECKED <sha> <patch-id>` and its last `GATES OK`.
+
+        tags: push, land, lane, check log, receipt, cas, trunk, hold, refuse, race, recheck, trace event, linear, rebase
+        """
         start = time.time()
         code, msg, rule, inputs, pid = self._push(sha, base, log, kind, name, rows, reverts, selection)
         if pid is None:
@@ -218,7 +251,10 @@ class Trunk:
         return PUSHED, r.id, None, (), pid
 
     def pushes(self) -> tuple:
-        """([(sha, Receipt)] after `verified`, [unrecorded shas])."""
+        """([(sha, Receipt)] after `verified`, [unrecorded shas]).
+
+        tags: pushes, unverified, receipts, first parent, rev list, verified, trunk, unrecorded, validate chain, base, patch id, list
+        """
         v, head = self.rev(VERIFIED), self.rev(TRUNK)
         shas = self.git("rev-list", "--first-parent", "--reverse", f"{v}..{head}" if v else head).split() if head else []
         recs, out, bad, pending = self.receipts(), [], [], []
@@ -238,6 +274,7 @@ class Trunk:
         return out, bad + pending
 
     def move_verified(self, sha: str) -> bool:
+        """tags: verified, move, advance, ref, cas, ancestor, trunk, forward only, promote, green, landing, release"""
         old = self.rev(VERIFIED)
         if old and not self.ancestor(old, sha):
             return False
@@ -245,7 +282,10 @@ class Trunk:
 
     def revert(self, specs: list, reason: str) -> str:
         """One recorded revert of `specs` (shas or `base..tip`, oldest first); "" and a hold on failure. Lane pushes
-        wait meanwhile."""
+        wait meanwhile.
+
+        tags: revert, undo, commits, specs, worktree, marker, retries, hold, record, trunk, git revert, red, culprit
+        """
         marker = self.state / "reverting.json"
         marker.write_text(json.dumps({"specs": specs, "t": time.time(), "pid": os.getpid()}), encoding="utf-8")
         try:
@@ -283,7 +323,10 @@ class Trunk:
 
     def verify(self, gate: Callable[[str], bool | None], max_pushes: int = MAX_PUSHES) -> Round:
         """Reverts unrecorded commits, then gates closed prefixes n, n/2 ... longest first: `verified` takes the longest
-        green, a red single push is reverted. gate(sha): True, False or None."""
+        green, a red single push is reverted. gate(sha): True, False or None.
+
+        tags: verify, gate, verifier, prefix, halving, longest green, revert, red, unrecorded, no verdict, round, move verified, bisect, sharded
+        """
         if why := self.hold():
             self._event("verify", Kind.HELD, rule=Rule.HOLD, inputs=("hold.txt",), outcome=why)
             return Round(held=why)
@@ -333,13 +376,19 @@ class Trunk:
 
 
 def closed(pushes: list, size: int) -> bool:
-    """False when a push in the first `size` is undone by a revert after them."""
+    """False when a push in the first `size` is undone by a revert after them.
+
+    tags: closed, prefix, revert, undone, pushes, size, chain, check, verifier, predicate, landing
+    """
     undone = {spec.split("..")[-1] for _, r in pushes[size:] if r.kind == "revert" for spec in r.reverts}
     return not undone & {s for s, _ in pushes[:size]}
 
 
 def mirror_plan(home: Path) -> list:
-    """[(remote, refs)] from harness.toml `[trunk] mirrors`."""
+    """[(remote, refs)] from harness.toml `[trunk] mirrors`.
+
+    tags: mirror, plan, remotes, refs, harness toml, config, trunk, default origin, read, toml, list
+    """
     p = Path(home) / "harness.toml"
     if p.exists():
         import tomllib
@@ -350,6 +399,7 @@ def mirror_plan(home: Path) -> list:
 
 
 def run_gate(cmd: str) -> Callable[[str], bool | None]:
+    """tags: gate, run, shell, command, sha, exit code, green, red, no verdict, verifier, closure, subprocess, placeholder"""
     def gate(sha: str) -> bool | None:
         rc = subprocess.run(cmd.replace("{sha}", shlex.quote(sha)), shell=True).returncode
         return {0: True, 1: False}.get(rc)
@@ -357,6 +407,7 @@ def run_gate(cmd: str) -> Callable[[str], bool | None]:
 
 
 def main(argv=None) -> int:
+    """tags: cli, main, argparse, push, verify, status, unhold, wait revert, mirror, patch id, trunk, exit code, entry point"""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("HARNESS_REPO", "."))
     ap.add_argument("--state", default=str(Path(os.environ.get("HARNESS_HOME", ".")) / "state" / "trunk"))

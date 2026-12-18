@@ -27,16 +27,23 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 class ReadError(Exception):
-    """A source the card cannot be right without is unreadable."""
+    """A source the card cannot be right without is unreadable.
+
+    tags: error, exception, read, unreadable, source, stats, card, failure, class, refuse, report, project
+    """
 
 
 # ---------------------------------------------------------------- counting (pure)
 def clean_id(cell: str) -> str:
+    """tags: clean, id, strip, markdown, cell, normalize, backticks, brackets, text, table, identifier"""
     return cell.strip().strip("`*[] ")
 
 
 def table_rows(text: str) -> list[dict[str, str]]:
-    """Every row of every markdown table, as {lower-case header: cell}."""
+    """Every row of every markdown table, as {lower-case header: cell}.
+
+    tags: markdown, table, rows, parse, header, cells, dict, read, lower case, extract, text, records
+    """
     rows, head = [], None
     for line in text.lstrip(fntable.BOM).splitlines():
         if not line.strip().startswith("|"):
@@ -52,7 +59,10 @@ def table_rows(text: str) -> list[dict[str, str]]:
 
 def plan_index(text: str) -> dict[str, dict[str, str]]:
     """{id: {column: cell}} of the FUNCTIONS rows through overhaul-build's one reader. A table problem (a repeated id
-    included) is a ReadError: the card is never counted from a table it cannot read."""
+    included) is a ReadError: the card is never counted from a table it cannot read.
+
+    tags: plan, index, functions, rows, id, table, read, by id, error, reader, columns, lookup
+    """
     try:
         rows = fntable.read(text).by_id()
     except fntable.FnTableError as e:
@@ -62,17 +72,22 @@ def plan_index(text: str) -> dict[str, dict[str, str]]:
 
 @dataclass(frozen=True)
 class Total:
+    """tags: total, count, platform, planned, roadmap, track, rows, data model, dataclass, progress, sum, whole"""
     planned: int
     roadmap_open: int
     track: int
 
     @property
     def whole(self) -> int:
+        """tags: total, whole, sum, planned, roadmap, track, rows, count, property, platform, progress, add"""
         return self.planned + self.roadmap_open + self.track
 
 
 def moved_marker(plan_file: str) -> re.Pattern:
-    """A roadmap cell saying its row moved into the plan: "moved to FUNCTIONS" for spec/FUNCTIONS.md."""
+    """A roadmap cell saying its row moved into the plan: "moved to FUNCTIONS" for spec/FUNCTIONS.md.
+
+    tags: roadmap, moved, marker, regex, compile, plan file, cell, row, stem, match, pattern, functions
+    """
     stem = plan_file.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
     return re.compile(r"\bmoved to %s\b" % re.escape(stem), re.I)
 
@@ -81,12 +96,18 @@ LETTERED = re.compile(r"([A-Z]+\d+)[a-z]+")  # a plan row planned from a roadmap
 
 
 def lettered_parents(plan: dict) -> set:
-    """Roadmap ids the plan holds lettered parts of (R10 for R10a, R10zb): planned under other ids."""
+    """Roadmap ids the plan holds lettered parts of (R10 for R10a, R10zb): planned under other ids.
+
+    tags: roadmap, ids, lettered, parents, plan, parts, set, split, regex, match, id suffix, group
+    """
     return {m.group(1) for m in map(LETTERED.fullmatch, plan) if m}
 
 
 def platform_total(plan: dict, roadmap_rows: list[dict[str, str]], moved: re.Pattern) -> Total:
-    """The whole platform, each row once: the plan, the roadmap rows still open, and the separate track."""
+    """The whole platform, each row once: the plan, the roadmap rows still open, and the separate track.
+
+    tags: platform, total, count, plan, roadmap, open, track, rows, ids, dedupe, whole, progress, moved
+    """
     open_ids, track_ids, parents = set(), set(), lettered_parents(plan)
     for r in roadmap_rows:
         rid = clean_id(r.get("id", ""))
@@ -100,12 +121,16 @@ def platform_total(plan: dict, roadmap_rows: list[dict[str, str]], moved: re.Pat
 
 
 def split_ids(cell: str) -> list[str]:
+    """tags: split, ids, cell, comma, semicolon, whitespace, parse, clean, none, list, text, tokens"""
     return [i for i in (clean_id(x) for x in re.split(r"[,;\s]+", cell or "")) if i and i not in ("-", "none")]
 
 
 def work_units(plan: dict) -> dict[str, frozenset[str]]:
     """{unit: the ids whose landing closes it}: each plan row closes itself; an older id a row absorbs (its
-    `replaces` cell) is closed by its own landing or by any row absorbing it, so a re-plan keeps landed work."""
+    `replaces` cell) is closed by its own landing or by any row absorbing it, so a re-plan keeps landed work.
+
+    tags: work units, plan, ids, replaces, closers, landing, absorb, re-plan, map, close, rows, progress
+    """
     units = {rid: {rid} for rid in plan}
     for rid, row in plan.items():
         for old in split_ids(row.get("replaces", "")):
@@ -114,11 +139,15 @@ def work_units(plan: dict) -> dict[str, frozenset[str]]:
 
 
 def units_done(units: dict[str, frozenset[str]], done: set[str]) -> int:
+    """tags: units, done, count, work units, closers, landed, ids, set, intersect, progress, sum, complete"""
     return sum(1 for closers in units.values() if closers & done)
 
 
 def landings(log: str, tag_re: str = TAG_RE) -> tuple[set[str], tuple[float, ...]]:
-    """(ids tagged on main, time of every tagged push, any plan) from `git log --format='%ct %s'` lines."""
+    """(ids tagged on main, time of every tagged push, any plan) from `git log --format='%ct %s'` lines.
+
+    tags: landings, git log, parse, tagged, ids, push, times, regex, subject, main, commits, timestamps
+    """
     ids, times = set(), []
     for line in log.splitlines():
         ts, _, subject = line.partition(" ")
@@ -130,7 +159,10 @@ def landings(log: str, tag_re: str = TAG_RE) -> tuple[set[str], tuple[float, ...
 
 
 def gate_count(text: str) -> int:
-    """Problems in a shrink-only gate list: the sum of its `path count` lines."""
+    """Problems in a shrink-only gate list: the sum of its `path count` lines.
+
+    tags: gate, count, problems, shrink only, list, sum, path count, lines, parse, baseline, total, text
+    """
     n = 0
     for line in text.splitlines():
         s = line.strip()
@@ -143,6 +175,7 @@ def gate_count(text: str) -> int:
 # ---------------------------------------------------------------- snapshot
 @dataclass(frozen=True)
 class Snapshot:
+    """tags: snapshot, state, data model, dataclass, progress, units, proven, pushes, verified, main, stats, project"""
     now: float
     total: Total
     proven: int
@@ -158,11 +191,15 @@ class Snapshot:
     problems_left: int | None = None      # None: the gate list is not on main yet (not measured)
 
     def since(self, hours: float) -> int:
+        """tags: pushes, since, count, hours, window, recent, times, throughput, rate, snapshot, filter, activity"""
         return sum(1 for t in self.pushes if t >= self.now - hours * 3600)
 
 
 def git(repo: str, *args: str) -> str | None:
-    """stdout, or None when git fails: a failed probe is unknown, never empty."""
+    """stdout, or None when git fails: a failed probe is unknown, never empty.
+
+    tags: git, run, command, subprocess, stdout, probe, unknown, timeout, repo, none on failure, wrapper, no window
+    """
     try:
         r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=60, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
@@ -172,11 +209,13 @@ def git(repo: str, *args: str) -> str | None:
 
 
 def last_move(repo: str, ref: str) -> float | None:
+    """tags: git, log, commit, time, timestamp, ref, last, newest, move, probe, epoch, branch"""
     out = git(repo, "log", "-1", "--format=%ct", ref)
     return float(out) if out and out.strip().isdigit() else None
 
 
 def read(a: argparse.Namespace, now: float | None = None) -> Snapshot:
+    """tags: read, snapshot, git, show, plan, functions, roadmap, landings, main, verified, gates, stats, collect, state"""
     def show(path: str) -> str | None:
         return git(a.repo, "show", "%s:%s" % (a.main, path))
 
@@ -210,7 +249,10 @@ def read(a: argparse.Namespace, now: float | None = None) -> Snapshot:
 
 # ---------------------------------------------------------------- verdicts and card
 def health(s: Snapshot) -> str:
-    """Amber when a probe is unknown or verified has trailed main too long; red only when reading fails."""
+    """Amber when a probe is unknown or verified has trailed main too long; red only when reading fails.
+
+    tags: health, status, amber, green, red, verified, main, stale, probe, unknown, trailing, check, card
+    """
     if s.main_ts is None or (s.verified_ref and (s.verified_ts is None or s.unverified is None)):
         return "amber"
     if s.unverified and s.oldest_unverified_ts and s.now - s.oldest_unverified_ts > STALE_VERIFIED_S:
@@ -219,12 +261,18 @@ def health(s: Snapshot) -> str:
 
 
 def quiet_ok(s: Snapshot) -> bool:
-    """The chat may sit quiet only while main measurably moves, never on red or on an unknown probe."""
+    """The chat may sit quiet only while main measurably moves, never on red or on an unknown probe.
+
+    tags: quiet, ok, health, green, main, moving, chat, predicate, recent, unknown probe, silence, activity
+    """
     return health(s) == "green" and s.main_ts is not None and s.now - s.main_ts < MOVING_S
 
 
 def headline(s: Snapshot) -> str:
-    """Facts only: a relative time here would edit the card every tick."""
+    """Facts only: a relative time here would edit the card every tick.
+
+    tags: headline, summary, card, text, facts, work units, main, verified, format, status, relative time, title
+    """
     if s.main_ts is None:
         return "main unknown: git probe failed"
     if not s.verified_ref:
@@ -235,6 +283,7 @@ def headline(s: Snapshot) -> str:
 
 
 def problems_text(s: Snapshot) -> str:
+    """tags: problems, text, format, baseline, left, count, card, thousands, display, gate, remaining, message"""
     if s.problems_left is None:
         return "%s (day-one baseline, not measured yet)" % format(s.problems_base, ",")
     if s.problems_base is None:
@@ -243,6 +292,7 @@ def problems_text(s: Snapshot) -> str:
 
 
 def card(s: Snapshot) -> dict:
+    """tags: card, dashboard, build, fields, snapshot, total, plan, health, headline, alerts, render, devping, status"""
     t = s.total
     fields = [
         ("Total", "**%d of %d** rows proven (plan %d, roadmap not planned yet %d, track %d)"
@@ -268,6 +318,7 @@ def card(s: Snapshot) -> dict:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """tags: cli, parse, arguments, argparse, repo, main, verified, functions, options, flags, command line, stats"""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo", default=".")
     ap.add_argument("--main", default="main")
@@ -282,6 +333,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> dict:
+    """tags: main, entry point, stats, card, read, red, error, project, cli, health, report, dashboard"""
     try:
         return card(read(parse_args(argv)))
     except ReadError as e:

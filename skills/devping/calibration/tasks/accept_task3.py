@@ -13,11 +13,13 @@ SHOW = "{% for g in users|groupby('city'" + "{opts}" + ") %}{{ g.grouper }}={{ g
 
 
 def render(env, opts):
+    """tags: render, template, jinja, options, users, missing, replace, acceptance test, calibration, environment, text output"""
     users = MISSING if "z" in opts else USERS
     return env.from_string(SHOW.replace("{opts}", opts)).render(users=users)
 
 
 def groups(text):
+    """tags: split, groups, semicolon, text, parse, filter empty, string, helper, acceptance test, calibration, tokens"""
     return [g for g in text.split(";") if g]
 
 

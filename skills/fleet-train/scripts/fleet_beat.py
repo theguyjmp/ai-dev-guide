@@ -12,6 +12,7 @@ TIMEOUTS = []
 
 
 def run(cmd, timeout=120, **kw):
+    """tags: run, subprocess, timeout, command, capture output, heartbeat, hang, expired, record, safe, wrapper"""
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
     except subprocess.TimeoutExpired:

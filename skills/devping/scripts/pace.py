@@ -39,7 +39,10 @@ def _show(v: object) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Pace:
-    """What an adapter feeds; lines_per_unit is the project's measured median of finished lines."""
+    """What an adapter feeds; lines_per_unit is the project's measured median of finished lines.
+
+    tags: pace, input, adapter, data model, dataclass, remaining, approved times, agents, lines per unit, window, project, progress
+    """
     left: int
     approved_times: tuple[float, ...]
     agents: int
@@ -49,6 +52,7 @@ class Pace:
 
     @classmethod
     def parse(cls, d: object) -> Pace:
+        """tags: parse, validate, json, pace, decode, number, range, list, error, input, class method, epoch"""
         if not isinstance(d, dict):
             raise ValueError("pace must be an object")
         times = d.get("approved_times", [])
@@ -69,20 +73,27 @@ def _bad(key: str, value: object):
 
 @dataclass(frozen=True)
 class Verdict:
+    """tags: verdict, result, tiles, alert, amber, notes, pace, dashboard, data model, dataclass, status, output"""
     tiles: tuple[tuple[str, str], ...]
     alert: str = ""
     amber: bool = False
     notes: tuple[str, ...] = ()
 
     def shown(self, tiles: tuple, lines: tuple) -> dict:
-        """Tiles after the adapter's, or all as lines when it has none."""
+        """Tiles after the adapter's, or all as lines when it has none.
+
+        tags: verdict, tiles, lines, format, display, adapter, dashboard, merge, notes, render, show, fallback
+        """
         if tiles:
             return {"tiles": tiles + self.tiles, "lines": lines + self.notes}
         return {"lines": lines + tuple("**%s** %s" % t for t in self.tiles) + self.notes}
 
 
 def clock(ts: float, now: float) -> str:
-    """'7:05 PM CST' today, 'Dec 14 5:30 AM CST' another day, 'Mar 2043' past a year."""
+    """'7:05 PM CST' today, 'Dec 14 5:30 AM CST' another day, 'Mar 2043' past a year.
+
+    tags: clock, time, format, timezone, CST, date, today, human readable, strftime, epoch, display, 12 hour
+    """
     dt, today = datetime.fromtimestamp(ts, TZ), datetime.fromtimestamp(now, TZ)
     if dt - today > timedelta(days=365):
         return dt.strftime("%b %Y")
@@ -91,17 +102,26 @@ def clock(ts: float, now: float) -> str:
 
 
 def agent_rate(lines_per_unit: float) -> float:
-    """Units per agent-hour."""
+    """Units per agent-hour.
+
+    tags: rate, agent, units per hour, lines, throughput, pace, estimate, speed, compute, median, division
+    """
     return AGENT_LINES_H / lines_per_unit
 
 
 def human_rate(lines_per_unit: float) -> float:
-    """Units per working hour of one developer."""
+    """Units per working hour of one developer.
+
+    tags: rate, human, developer, units per hour, working hours, lines per day, pace, estimate, speed, compute
+    """
     return HUMAN["lines_per_day"] / HUMAN["hours_per_day"] / lines_per_unit
 
 
 def finish(now: float, left: int, rate_h: float, working_days_only: bool = False) -> float | None:
-    """Epoch of the finish at rate_h; a human's calendar stretches to its working days."""
+    """Epoch of the finish at rate_h; a human's calendar stretches to its working days.
+
+    tags: finish, estimate, eta, forecast, remaining, rate, epoch, working days, calendar, hours, pace, completion
+    """
     if rate_h <= 0 or left / rate_h > MAX_HOURS:
         return None
     hours = left / rate_h
@@ -111,17 +131,26 @@ def finish(now: float, left: int, rate_h: float, working_days_only: bool = False
 
 
 def sample(samples: list, now: float, agents: int, window_h: float) -> list:
-    """The window's [time, agents] samples plus this tick's."""
+    """The window's [time, agents] samples plus this tick's.
+
+    tags: sample, window, agents, time series, trim, append, history, rolling, samples, pace, tick, filter
+    """
     return [s for s in samples if s[0] >= now - window_h * 3600 and s[0] < now] + [[now, agents]]
 
 
 def agent_hours(samples: list) -> float:
-    """Each count holds until the next sample, at most MAX_GAP_S."""
+    """Each count holds until the next sample, at most MAX_GAP_S.
+
+    tags: agent hours, integrate, samples, gap cap, sum, time, workload, area, pace, usage, duration, compute
+    """
     return sum(a[1] * min(b[0] - a[0], MAX_GAP_S) for a, b in zip(samples, samples[1:])) / 3600
 
 
 def wall_rate(lines_per_unit: float) -> float:
-    """Units per calendar hour of one developer."""
+    """Units per calendar hour of one developer.
+
+    tags: rate, calendar, wall clock, developer, units per hour, working days, week, pace, estimate, human, convert
+    """
     return human_rate(lines_per_unit) * HUMAN["hours_per_day"] / 24 * HUMAN["workdays_per_week"] / 7
 
 
@@ -157,7 +186,10 @@ def _standing(p: Pace, state: dict, now: float, exp_unit: float) -> tuple:
 
 
 def evaluate(p: Pace, state: dict, now: float) -> Verdict:
-    """Tiles, alert and causes line; `state` keeps the samples and when the pace first read low."""
+    """Tiles, alert and causes line; `state` keeps the samples and when the pace first read low.
+
+    tags: evaluate, pace, verdict, tiles, alert, compare, expected, actual, approved, agents, low, state, forecast, finish
+    """
     exp_unit, hum_wall = agent_rate(p.lines_per_unit), wall_rate(p.lines_per_unit)
     exp_rate, actual = p.agents * exp_unit, sum(1 for t in p.approved_times if t >= now - p.window_h * 3600) / p.window_h
     pace_text, low, approved, want, spent = _standing(p, state, now, exp_unit)

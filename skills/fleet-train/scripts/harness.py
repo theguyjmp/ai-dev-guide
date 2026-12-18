@@ -40,10 +40,12 @@ WT.mkdir(parents=True, exist_ok=True)
 
 
 def now() -> float:
+    """tags: time, clock, now, timestamp, seconds, epoch, current time, helper"""
     return time.time()
 
 
 def iso() -> str:
+    """tags: time, format, iso, timestamp, utc, date, string, clock, event log"""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -51,7 +53,10 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console windows for
 
 
 def kill_tree(pid: int, sig: int = 9) -> None:
-    """Kill pid and its tree: taskkill /T on Windows, else its process group (sh() children lead one) or pid."""
+    """Kill pid and its tree: taskkill /T on Windows, else its process group (sh() children lead one) or pid.
+
+    tags: kill, process, tree, terminate, taskkill, process group, pid, child processes, signal, cleanup, windows
+    """
     if os.name == "nt":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, creationflags=NO_WINDOW)
         return
@@ -65,7 +70,10 @@ def kill_tree(pid: int, sig: int = 9) -> None:
 
 
 def sh(cmd, cwd=REPO, check=True, env=None, timeout=None, stdin=None, low=False, on_start=None) -> subprocess.CompletedProcess:
-    """Run cmd; a timeout kills its tree. low: below-normal priority; on_start(pid) once it runs."""
+    """Run cmd; a timeout kills its tree. low: below-normal priority; on_start(pid) once it runs.
+
+    tags: run, shell, command, subprocess, timeout, kill, priority, capture, stdout, stderr, cwd, process, execute
+    """
     flags = NO_WINDOW | (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if low else 0)
     p = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                          errors="replace", env=env, shell=isinstance(cmd, str),
@@ -95,12 +103,16 @@ def sh(cmd, cwd=REPO, check=True, env=None, timeout=None, stdin=None, low=False,
 
 
 def git(*a, cwd=REPO, check=True):
+    """tags: git, run, command, wrapper, subprocess, repo, cwd, check, vcs, execute"""
     return sh(["git", *a], cwd=cwd, check=check)
 
 
 @contextmanager
 def lock(name: str, wait: float = 600):
-    """state/<name>.lock via drivelock (the one lock owner), in the old pid text; hung past 120 s (state) or 3600 s."""
+    """state/<name>.lock via drivelock (the one lock owner), in the old pid text; hung past 120 s (state) or 3600 s.
+
+    tags: lock, mutex, state, file lock, wait, stale, timeout, context manager, acquire, release, concurrency
+    """
     p = ST / f"{name}.lock"
     try:
         drivelock.take(p, "fleet-train", wait=wait, stale=120 if name == "state" else 3600, legacy=drivelock.Legacy.FLEET)
@@ -116,11 +128,15 @@ def lock(name: str, wait: float = 600):
 
 
 def beat(name: str) -> None:
-    """Marks the holder of state/<name>.lock as making progress: its mtime."""
+    """Marks the holder of state/<name>.lock as making progress: its mtime.
+
+    tags: heartbeat, lock, progress, mtime, touch, liveness, holder, stale, keepalive, state
+    """
     drivelock.beat(ST / f"{name}.lock")
 
 
 def load(name, default):
+    """tags: load, read, json, state, file, parse, default, persist, deserialize, store"""
     p = ST / name
     if p.exists():
         return json.loads(p.read_text(encoding="utf-8"))
@@ -128,6 +144,7 @@ def load(name, default):
 
 
 def save(name, obj):
+    """tags: save, write, json, state, file, atomic, persist, temp file, replace, store, serialize"""
     p = ST / name
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(obj, indent=1), encoding="utf-8")
@@ -135,6 +152,7 @@ def save(name, obj):
 
 
 def event(name, /, *, started: float | None = None, **kw):
+    """tags: event, log, trace, record, append, jsonl, emit, telemetry, timestamp, audit"""
     tracelog.emit(ST / "events.jsonl",
                   tracelog.typed(kw.pop("kind"), name, now() if started is None else started, **kw)
                   if kw.get("kind") in tracelog.Kind.__members__.values()
@@ -146,6 +164,7 @@ ROW_RE = re.compile(r"^[A-Z]\d")
 
 
 def parse_spec(text: str) -> dict:
+    """tags: parse, spec, functions, rows, table, dependencies, tests, files, acceptance, status, plan, read"""
     if not text.strip():
         return {}
     rows = {}
@@ -162,10 +181,12 @@ def parse_spec(text: str) -> dict:
 
 
 def main_spec() -> dict:
+    """tags: spec, rows, git show, main, read, parse, functions, plan, load, ref"""
     return parse_spec(git("show", f"{SPEC_REF}:{SPEC}").stdout)
 
 
 def old_state() -> dict:
+    """tags: state, legacy, json, read, rows, old harness, reason, load, fallback, history"""
     p = REPO / ".overhaul" / "state.json"
     try:
         return json.loads(p.read_text(encoding="utf-8")).get("functions", {})
@@ -174,7 +195,10 @@ def old_state() -> dict:
 
 
 def blockers(rows) -> dict:
-    """How many open rows each open row (transitively) unblocks."""
+    """How many open rows each open row (transitively) unblocks.
+
+    tags: dependencies, graph, transitive, unblock, rows, count, reverse edges, traversal, priority, rank, blockers
+    """
     rev = {i: [] for i in rows}
     for r in rows.values():
         for d in r["deps"]:
@@ -196,11 +220,15 @@ DEFAULT_CAP = 6
 
 
 def settled(rows) -> set:
+    """tags: rows, status, settled, proven, deferred, filter, set, done, spec, ids"""
     return {r for r, v in rows.items() if v["status"] in SETTLED}
 
 
 def held_rows() -> set:
-    """Rows a ruling holds back from builders (state/held-rows.txt)."""
+    """Rows a ruling holds back from builders (state/held-rows.txt).
+
+    tags: held, rows, ruling, hold back, builders, file, set, read, state, exclude
+    """
     p = ST / "held-rows.txt"
     return set(p.read_text(encoding="utf-8").split()) if p.exists() else set()
 
@@ -209,13 +237,17 @@ SETTLED = ("proven", "deferred")  # statuses a row never leaves: nothing left to
 
 
 def startable(row, source, queued) -> bool:
+    """tags: dependencies, startable, row, buildable, queued, stack, state, check, ready, predicate"""
     import stack
     deps = stack.states(row["deps"], lambda d: stack.dep_state(source.get(d, {}).get("status"), d in queued))
     return stack.buildable(deps, stack.StackMode.REVIEWED)
 
 
 def ready_rows(rows, claims, queue, attempts, pri, held) -> list:
-    """Rows startable by dependencies (open, not held or in flight), best first."""
+    """Rows startable by dependencies (open, not held or in flight), best first.
+
+    tags: ready, rows, frontier, order, sort, priority, attempts, blockers, dependencies, queue, claims, schedule
+    """
     import stack
     busy = {c["row"] for c in claims.values()} | landing_ids(queue) | held
     queued = {q["row"] for q in queue}
@@ -229,7 +261,10 @@ def ready_rows(rows, claims, queue, attempts, pri, held) -> list:
 
 def batch_cut(rows, ready, claims, queue, held, teams, claimable=None, admit=True) -> list:
     """`ready` cut to the open hourly batches' rows (all when off). A row the footprint check or `claimable` delays
-    keeps its batch place; only claimable rows join or are listed. `admit` False only reads; `teams` updates in place."""
+    keeps its batch place; only claimable rows join or are listed. `admit` False only reads; `teams` updates in place.
+
+    tags: batch, cut, filter, ready rows, hourly, teams, admit, pool, team, schedule, switch, limit
+    """
     switch = batch.parse_switch((ST / batch.FLAG).read_text(encoding="utf-8") if (ST / batch.FLAG).exists() else None)
     if switch is None:
         return ready
@@ -247,7 +282,10 @@ def batch_cut(rows, ready, claims, queue, held, teams, claimable=None, admit=Tru
 
 
 def frontier(rows, claims, queue, attempts, claimable=None, admit=True, teams=None):
-    """Claimable ready rows in the open batches, within the module cap and clear of files in flight."""
+    """Claimable ready rows in the open batches, within the module cap and clear of files in flight.
+
+    tags: frontier, claimable, rows, module cap, file overlap, in flight, batch, pick, schedule, limit, builders, concurrency
+    """
     inflight, busy_files = {}, set()
     for i in {c["row"] for c in claims.values()} & rows.keys():  # only claims count against the cap and overlap
         inflight[rows[i]["module"]] = inflight.get(rows[i]["module"], 0) + 1
@@ -267,11 +305,15 @@ def frontier(rows, claims, queue, attempts, claimable=None, admit=True, teams=No
 
 # ---------------------------------------------------------------- worktrees
 def slot_wt(slot: int) -> Path:
+    """tags: slot, worktree, path, builder, directory, per slot, location, git, fixed path"""
     return WT / f"s{slot}"
 
 
 def copy_assets(dst: Path, src: Path = None, globs=None) -> int:
-    """Copy the profile's `copy_ignored` globs from the main checkout into a worktree; the count."""
+    """Copy the profile's `copy_ignored` globs from the main checkout into a worktree; the count.
+
+    tags: copy, assets, ignored files, globs, worktree, sync, gitignored, size, mtime, count, build cache
+    """
     src = Path(src or REPO).resolve()
     n = 0
     for g in (P["copy_ignored"] if globs is None else globs):
@@ -289,6 +331,7 @@ def copy_assets(dst: Path, src: Path = None, globs=None) -> int:
 
 
 def ensure_wt(slot: int, branch: str, base: str):
+    """tags: worktree, create, reset, checkout, branch, slot, git, clean, base, merge drivers, assets, prepare"""
     ensure_merge_drivers()  # push.sh's rebase needs them
     p = slot_wt(slot)
     if not (p / ".git").exists():
@@ -301,7 +344,10 @@ def ensure_wt(slot: int, branch: str, base: str):
 
 
 def stack_env(tmpl: dict, **kw) -> dict:
-    """Resolve a profile env dict: "{targets}/x" -> TARGETS / x, "{repo}/x" -> REPO / x ({slot} etc. filled in)."""
+    """Resolve a profile env dict: "{targets}/x" -> TARGETS / x, "{repo}/x" -> REPO / x ({slot} etc. filled in).
+
+    tags: environment, env, template, resolve, placeholders, targets, repo, profile, variables, format, expand, paths
+    """
     out = {}
     for k, v in tmpl.items():
         for tok, root in (("{targets}/", TARGETS), ("{repo}/", REPO.resolve())):
@@ -312,10 +358,12 @@ def stack_env(tmpl: dict, **kw) -> dict:
 
 
 def env_for(slot) -> dict:
+    """tags: environment, env, slot, profile, variables, target dir, builder, resolve, cargo, build"""
     return stack_env(P["slot_env"], slot=slot)
 
 
 def cmd_frontier(a):
+    """tags: frontier, command, cli, rows, json, status counts, batches, progress, print, report, buildable"""
     rows = main_spec()
     claims, queue, attempts = load("claims.json", {}), load("queue.json", []), load("attempts.json", {})
     teams = load(batch.FILE, {}).get("teams", {})
@@ -332,11 +380,15 @@ CLOUD_SLOT0 = int(os.environ.get("HARNESS_CLOUD_SLOT0", "1000"))  # cloud.py slo
 
 
 def is_cloud(slot) -> bool:
+    """tags: cloud, slot, predicate, number, threshold, builder, claim, expiry, check"""
     return str(slot).isdigit() and int(slot) >= CLOUD_SLOT0
 
 
 def previous_branch(rid):
-    """An earlier attempt's branch still ahead of main (h/<row> or fn/<row>), or None."""
+    """An earlier attempt's branch still ahead of main (h/<row> or fn/<row>), or None.
+
+    tags: branch, previous, attempt, git, ahead, commits, rev-list, row, retry, resume, history
+    """
     for cand in (f"h/{rid}", f"fn/{rid}"):
         if git("rev-parse", "-q", "--verify", cand, check=False).returncode == 0:
             ahead = git("rev-list", "--count", f"main..{cand}", check=False).stdout.strip()
@@ -346,7 +398,10 @@ def previous_branch(rid):
 
 
 def take_row(slot, rid, rows, claims, attempts) -> dict:
-    """Record slot's claim of rid (caller holds the state lock); return the claim fields every builder gets."""
+    """Record slot's claim of rid (caller holds the state lock); return the claim fields every builder gets.
+
+    tags: claim, row, slot, record, attempt, branch, brief, builder, state, save, assign, quality brief
+    """
     r = rows[rid]
     branch = f"h/{rid}-s{slot}"
     claims[str(slot)] = {"row": rid, "ts": now(), "branch": branch}
@@ -364,6 +419,7 @@ def take_row(slot, rid, rows, claims, attempts) -> dict:
 
 
 def admit(slot, f) -> str | None:
+    """tags: admit, claim, seam, check, refuse, candidates, slot, lane, row, select, policy, event"""
     check = claim_seam.load(harness_toml(), HOME)
     if check is None:
         return f[0]
@@ -374,6 +430,7 @@ def admit(slot, f) -> str | None:
 
 
 def cmd_claim(a):
+    """tags: claim, command, cli, slot, row, worktree, wait, expire, stacked, merge, lock, builder, assign"""
     t0 = now()
     while True:
         with lock("state"):
@@ -400,12 +457,18 @@ def cmd_claim(a):
 
 
 class QueueRefused(SystemExit):
-    """queue_sha / queue_clean refused a sha (replace_refusal); cloud.py catches it."""
+    """queue_sha / queue_clean refused a sha (replace_refusal); cloud.py catches it.
+
+    tags: queue, refused, exception, submit, replace, packet, error, sha, row, exit, cloud
+    """
 
 
 def replace_refusal(row, sha, slot, replace=False) -> str:
     """Why `slot` may not queue `sha` over row's queued entry, else "" (caller holds the state lock): allowed when sha
-    contains the queued sha, the same slot queued it, or --replace."""
+    contains the queued sha, the same slot queued it, or --replace.
+
+    tags: queue, replace, refusal, ancestor, sha, slot, row, submit, merge-base, packet, conflict, reason
+    """
     q = next((q for q in load("queue.json", []) if q["row"] == row), None)
     if replace or not q or q.get("slot") == slot or git("merge-base", "--is-ancestor", q["sha"], sha, check=False).returncode == 0:
         return ""
@@ -415,7 +478,10 @@ def replace_refusal(row, sha, slot, replace=False) -> str:
 
 def queue_sha(slot, row, sha, since, replace=False) -> int:
     """Queue sha as slot's submission of row and drop slot's claim (caller holds the state lock); the queue length.
-    QueueRefused when another slot's packet holds the row."""
+    QueueRefused when another slot's packet holds the row.
+
+    tags: queue, submit, sha, row, slot, claim, branch, drop claim, event, enqueue, land, train
+    """
     if why := replace_refusal(row, sha, slot, replace):
         raise QueueRefused(why)
     git("branch", "-f", f"h/{row}", sha)
@@ -429,6 +495,7 @@ def queue_sha(slot, row, sha, since, replace=False) -> int:
 
 
 def cmd_release(a):
+    """tags: release, command, cli, claim, slot, row, reject, reason, builder, give up, drop, state"""
     with lock("state"):
         claims = load("claims.json", {})
         c = claims.pop(str(a.slot), None)
@@ -553,14 +620,20 @@ STACKS = {
 
 
 def derive_unit_one(unit: str, template: str) -> str:
-    """The one-test rerun for an overridden `unit`: a `node --test` unit gets the name filter, any other ""."""
+    """The one-test rerun for an overridden `unit`: a `node --test` unit gets the name filter, any other "".
+
+    tags: unit test, rerun, node, test name pattern, derive, template, command, override, filter, single test
+    """
     if unit.startswith("node --test") and "--test-name-pattern=" in template:
         return f"{unit} --test-name-pattern=" + template.split("--test-name-pattern=", 1)[1]
     return ""
 
 
 def harness_toml() -> dict:
-    """The project's harness.toml, {} when it has none."""
+    """The project's harness.toml, {} when it has none.
+
+    tags: config, toml, harness, read, parse, project, settings, file, load, profile
+    """
     if not (HOME / "harness.toml").exists():
         return {}
     import tomllib
@@ -568,6 +641,7 @@ def harness_toml() -> dict:
 
 
 def load_profile() -> tuple:
+    """tags: profile, stack, config, rust, node, override, toml, npm, prettier, eslint, load, select, tools"""
     cfg = harness_toml()
     name = os.environ.get("HARNESS_STACK") or cfg.get("stack") or "rust"
     if name not in STACKS:
@@ -594,14 +668,20 @@ STACK, P = load_profile()
 
 
 def changed_files(cwd, base: str, dirs=None, exts=None) -> list:
-    """Repo paths under `dirs` with one of `exts` added or modified at `cwd` against `base`."""
+    """Repo paths under `dirs` with one of `exts` added or modified at `cwd` against `base`.
+
+    tags: git diff, changed files, added, modified, base, source extensions, dirs, filter, list, worktree
+    """
     r = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", base, "--", *(dirs or []), cwd=cwd, check=False)
     exts = tuple(exts or P["src_exts"])
     return [f for f in r.stdout.split() if f.endswith(exts) and (Path(cwd) / f).exists()]
 
 
 def expand(cmd: str, files: list) -> list:
-    """The command(s) to run for a profile string: {QS} filled, {files} once over all, {file} once per file; [] = skip."""
+    """The command(s) to run for a profile string: {QS} filled, {files} once over all, {file} once per file; [] = skip.
+
+    tags: command, template, placeholders, expand, files, batch, chunk, per file, substitute, argv, profile
+    """
     cmd = cmd.replace("{QS}", str(QS)).replace("{changed}", "{files}")
     if "{file}" in cmd:
         return [cmd.replace("{file}", f'"{f}"') for f in files]
@@ -619,13 +699,17 @@ TRAIN_ENV = {os.environ.get("HARNESS_FIXTURE_VAR", "APP_FIXTURE_CACHE"): str(FIX
 
 
 def run_env(extra):
+    """tags: environment, env, merge, variables, copy, process, extra, subprocess, os environ"""
     e = dict(os.environ)
     e.update(extra)
     return e
 
 
 def run_tests(tests, timeout=1800, solo=None):
-    """Acceptance tests 'file::name' failing on the train tree (or the desk); empty = pass."""
+    """Acceptance tests 'file::name' failing on the train tree (or the desk); empty = pass.
+
+    tags: acceptance tests, run, train tree, desk, offload, failures, cargo, solo, gate, execute, fails
+    """
     if desk.offload(sys.modules[__name__]):
         res = desk.job(sys.modules[__name__], "tests", timeout, tests=sorted(set(tests)), solo=sorted(solo or []))
         lg = ST / "last-gate.txt"
@@ -637,7 +721,10 @@ def run_tests(tests, timeout=1800, solo=None):
 
 
 def unit_runs(cmds, timeout=1800, first_fail=False, cwd=None) -> list:
-    """[CompletedProcess] of each unit command, in order, in the train tree (or the desk), or in `cwd` here."""
+    """[CompletedProcess] of each unit command, in order, in the train tree (or the desk), or in `cwd` here.
+
+    tags: unit tests, run, commands, train tree, desk, first fail, timeout, completed process, execute, offload
+    """
     if cwd is None and desk.offload(sys.modules[__name__]):
         res = desk.job(sys.modules[__name__], "cmd", timeout * len(cmds), cmds=list(cmds), timeout=timeout,
                        first_fail=first_fail)
@@ -651,6 +738,7 @@ def unit_runs(cmds, timeout=1800, first_fail=False, cwd=None) -> list:
 
 
 def acceptance_tests(tests):
+    """tags: acceptance tests, run, stage, desk, train, gate, execute, mark stage, failures"""
     with train_stage("acceptance"):
         return desk.run(sys.modules[__name__], tests) if desk.on(ST) else run_tests(tests)
 
@@ -659,7 +747,10 @@ BUILD_FAILED = "test build failed: "  # run_alone's tail when a test exe did not
 
 
 def run_alone(tests, timeout=1800) -> dict:
-    """{test: failure tail} of the tests failing alone in the train tree (or the desk)."""
+    """{test: failure tail} of the tests failing alone in the train tree (or the desk).
+
+    tags: tests, run alone, serial, isolate, failing, tails, build, perf debt, desk, flaky, retry, train
+    """
     if desk.offload(sys.modules[__name__]):
         return desk.job(sys.modules[__name__], "alone", timeout + 900 * len(tests), tests=sorted(tests))["red"]
     env = run_env(TRAIN_ENV)
@@ -677,20 +768,29 @@ def run_alone(tests, timeout=1800) -> dict:
 
 @dataclass(frozen=True)
 class PerfDebt:
-    """One perf-budget miss: a record of state/perf-debt.jsonl, a typed ledger (solo_tests reads it)."""
+    """One perf-budget miss: a record of state/perf-debt.jsonl, a typed ledger (solo_tests reads it).
+
+    tags: perf debt, record, ledger, budget miss, dataclass, test, output, timestamp, typed, jsonl
+    """
     t: str
     test: str
     out: str
 
 
 def record_perf_debt(d: PerfDebt) -> None:
-    """The one writer of state/perf-debt.jsonl (this host's misses and the desk's, absorbed)."""
+    """The one writer of state/perf-debt.jsonl (this host's misses and the desk's, absorbed).
+
+    tags: perf debt, record, write, ledger, jsonl, append, budget miss, state, desk, absorb
+    """
     with open(ST / "perf-debt.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(asdict(d)) + chr(10))
 
 
 def perf_debt(t, out) -> bool:
-    """A perf budget failed: meaningless under load, so record it for a quiet machine."""
+    """A perf budget failed: meaningless under load, so record it for a quiet machine.
+
+    tags: perf, budget, debt, detect, regex, record, load, quiet machine, benchmark, failure, event
+    """
     if not re.search(r"over budget|under floor|over the budget|over limit|^BENCH ", out, re.M):
         return False
     record_perf_debt(PerfDebt(iso(), t, out[-400:]))
@@ -699,6 +799,7 @@ def perf_debt(t, out) -> bool:
 
 
 def run_cmd_test(f, names, env) -> tuple:
+    """tags: test, run, command, accept, names, regex, node, timeout, failures, parse, output, profile"""
     argv = []
     for tok in P["accept"].split():
         if tok == "{names}":
@@ -719,7 +820,10 @@ def run_cmd_test(f, names, env) -> tuple:
 
 def run_tests_cmd(tests, timeout=1800):
     """One profile `accept` run per test file, in parallel, failures parsed by `accept_fail_re`; each re-runs alone,
-    serially, before it counts (perf tests fail under load)."""
+    serially, before it counts (perf tests fail under load).
+
+    tags: acceptance, tests, run, parallel, thread pool, retry, alone, serial, per file, perf debt, failures, log
+    """
     if not tests:
         return []
     from concurrent.futures import ThreadPoolExecutor
@@ -741,6 +845,7 @@ def run_tests_cmd(tests, timeout=1800):
 
 
 def build_test_exes(stems, env, timeout=1800) -> tuple:
+    """tags: cargo, build, test executables, release, json messages, no-run, parse, stems, compile, map, binaries"""
     cmd = ["cargo", "test", "--release", "--no-run", "--message-format=json", "-q"] + sum((["--test", s] for s in stems), [])
     r = sh(cmd, cwd=TRAIN, check=False, env=env, timeout=timeout)
     exes = {}
@@ -757,7 +862,10 @@ CAPPED = "capped.json"  # {test: tail} the last acceptance run's time-capped tes
 
 
 def run_one_alone(exes, t, env) -> str:
-    """Failure tail of one test run alone; "" on a pass or perf debt; TIME_CAP... when killed by its cap."""
+    """Failure tail of one test run alone; "" on a pass or perf debt; TIME_CAP... when killed by its cap.
+
+    tags: test, run alone, single, executable, timeout, time cap, fixture lock, retry, perf debt, failure tail, serial
+    """
     stem, name = Path(t.split("::")[0]).stem, t.split("::")[1]
     if stem not in exes:
         return "no executable"
@@ -786,7 +894,10 @@ SOLO_DAYS = 2  # a test with a perf-budget miss this recent runs alone only (see
 
 def solo_tests(tests) -> set:
     """Tests with a perf-budget miss (state/perf-debt.jsonl) within SOLO_DAYS: they fail under load, so run alone
-    only."""
+    only.
+
+    tags: solo, tests, perf debt, recent, days, ledger, read, filter, run alone, load sensitive, budget
+    """
     p = ST / "perf-debt.jsonl"
     if not p.exists():
         return set()
@@ -803,13 +914,19 @@ def solo_tests(tests) -> set:
 
 
 def longest_first(stems, known: dict) -> list:
-    """`stems` in start order: unknown (new) binaries, then longest recorded time first, so no slow tail."""
+    """`stems` in start order: unknown (new) binaries, then longest recorded time first, so no slow tail.
+
+    tags: sort, order, longest first, schedule, binaries, recorded time, start order, parallel, scheduling, stems
+    """
     return sorted(stems, key=lambda s: (-known.get(s, float("inf")), s))
 
 
 def run_tests_cargo(tests, timeout=1800, solo=None):
     """Build the test binaries once (release, incremental) and run them in parallel, longest first; `solo` tests
-    (default solo_tests) alone. Failed 'file::name' (empty = pass)."""
+    (default solo_tests) alone. Failed 'file::name' (empty = pass).
+
+    tags: cargo, acceptance tests, build once, parallel, thread pool, longest first, solo, retry alone, timing, event, failures, log
+    """
     if not tests:
         return []
     from concurrent.futures import ThreadPoolExecutor
@@ -877,7 +994,10 @@ def run_tests_cargo(tests, timeout=1800, solo=None):
 
 def fmt_tree(cwd):
     """rustfmt each workspace target root in batches and commit (`cargo fmt --all` overflows Windows' command line);
-    other stacks: the profile's `fmt` on files changed vs main."""
+    other stacks: the profile's `fmt` on files changed vs main.
+
+    tags: format, rustfmt, prettier, commit, batches, worktree, auto-fix, changed files, style, train, windows command line
+    """
     if P["fmt"] != "rustfmt":
         for c in expand(P["fmt"], changed_files(cwd, "main")):
             sh(c, cwd=cwd, check=False, timeout=600)
@@ -894,7 +1014,10 @@ def fmt_tree(cwd):
 
 def regen_tree(cwd) -> str:
     """Run the profile's `regen` commands in the train tree and commit them ("train: regen"): generated files come
-    from the merged batch. "" or the failure text."""
+    from the merged batch. "" or the failure text.
+
+    tags: regenerate, generated files, commands, commit, train tree, timeout, failure text, drift, merged batch, run
+    """
     for c in P.get("regen") or []:
         try:
             r = sh(c, cwd=cwd, check=False, timeout=600)
@@ -911,7 +1034,10 @@ def regen_tree(cwd) -> str:
 
 
 def unit_failures(out: str) -> cf.CargoFailures:
-    """The one reading of a unit run: names, and (cargo) each failed target no name accounts for."""
+    """The one reading of a unit run: names, and (cargo) each failed target no name accounts for.
+
+    tags: unit tests, failures, parse, output, cargo, regex, names, targets, read, failing tests, report
+    """
     if P["unit_parser"] == "cargo":
         return cf.parse(out)
     return cf.CargoFailures(tuple(sorted(set().union(*(re.findall(p, out, re.M) for p in P["unit_fail_re"])))))
@@ -922,7 +1048,10 @@ UNIT_BLOCK_CAP = 12000  # chars of a failing test's captured output in a red uni
 
 def unit_red_log(out: str, new: "cf.CargoFailures | None" = None) -> str:
     """Output tail, each new failing test's own output (cargo: its captured block; main's failures never feed blame),
-    names last (reject reasons)."""
+    names last (reject reasons).
+
+    tags: unit tests, red, log, failing output, captured, blocks, tail, truncate, names, reject reason, build log
+    """
     failing = unit_failures(out)
     if not failing.found:
         return out[-6000:]
@@ -945,7 +1074,10 @@ def unit_red_log(out: str, new: "cf.CargoFailures | None" = None) -> str:
 
 def unit_flaky(failing: cf.CargoFailures, cwd=None) -> bool:
     """True when each failing test, and each target crashed naming none, passes alone on one thread. A cargo rerun
-    must pass a test (`--exact` matching nothing exits 0). cwd as unit_runs."""
+    must pass a test (`--exact` matching nothing exits 0). cwd as unit_runs.
+
+    tags: flaky, unit tests, rerun alone, single thread, failing, detect, verdict, pass, retry, event, cargo exact
+    """
     keys = failing.keys()
     if not keys or len(keys) > 5 or not P["unit_one"] or (failing.unnamed and not P["unit_target"]):
         return False
@@ -961,7 +1093,10 @@ def unit_flaky(failing: cf.CargoFailures, cwd=None) -> bool:
 
 def unit_verdict(r, base, cwd=None) -> tuple:
     """(red, failing) of unit run r, the gate's one rule: green when it passed, when every failure is main's own
-    (base(), called only after a failure) or the others pass alone (unit_flaky). A failed run naming none is red."""
+    (base(), called only after a failure) or the others pass alone (unit_flaky). A failed run naming none is red.
+
+    tags: unit tests, verdict, red, baseline, main failures, flaky, gate, green, failing, decide, compare
+    """
     if r.returncode == 0:
         return False, cf.from_keys([])
     failing = unit_failures(r.stdout + r.stderr)
@@ -976,7 +1111,10 @@ def unit_verdict(r, base, cwd=None) -> tuple:
 
 @contextmanager
 def at_main():
-    """The train tree at BASE_REF for a baseline run, restored after."""
+    """The train tree at BASE_REF for a baseline run, restored after.
+
+    tags: checkout, main, base ref, baseline, train tree, restore, detached, context manager, git, sha
+    """
     sha = git("rev-parse", BASE_REF).stdout.strip()
     cur = git("rev-parse", "HEAD", cwd=TRAIN).stdout.strip()
     git("checkout", "-q", "--detach", "-f", sha, cwd=TRAIN)
@@ -987,7 +1125,10 @@ def at_main():
 
 
 def main_unit_baseline() -> cf.CargoFailures:
-    """Unit failures on BASE_REF itself (cached per sha)."""
+    """Unit failures on BASE_REF itself (cached per sha).
+
+    tags: unit tests, baseline, main, failures, cache, sha, run, known failures, event, compare, cached
+    """
     sha = git("rev-parse", BASE_REF).stdout.strip()
     cache = load("unit-baseline.json", {})
     if cache.get("sha") != sha:
@@ -1032,7 +1173,10 @@ MERGE_DRIVERS = {  # name -> (description, command) of each .gitattributes drive
 
 
 def ensure_merge_drivers() -> None:
-    """Register each MERGE_DRIVERS driver in the repo config, which every worktree shares (SKILL.md)."""
+    """Register each MERGE_DRIVERS driver in the repo config, which every worktree shares (SKILL.md).
+
+    tags: git config, merge driver, register, lineset, keyed, repo config, worktree, setup, merge, ensure
+    """
     for name, (description, command) in MERGE_DRIVERS.items():
         if git("config", "--get", f"merge.{name}.driver", check=False).stdout.strip() != command:
             git("config", f"merge.{name}.name", description)
@@ -1040,6 +1184,7 @@ def ensure_merge_drivers() -> None:
 
 
 def quality_on() -> bool:
+    """tags: quality, gate, switch, enabled, flag, always on, check, predicate, stage"""
     return True  # never optional: removing it takes a code change
 
 
@@ -1048,7 +1193,10 @@ OWNED_FN = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?fn\s+(unit|unit_above|unit
 
 
 def owner_copies(cwd) -> set:
-    """`file::fn` for every fn outside crates/core named like a capability core owns (math, params, refusals)."""
+    """`file::fn` for every fn outside crates/core named like a capability core owns (math, params, refusals).
+
+    tags: owner, second copy, duplicate, capability, core, functions, scan, rust files, regex, math, params, refusals
+    """
     found = set()
     if not P["owner_fns"]:
         return found
@@ -1062,13 +1210,19 @@ def owner_copies(cwd) -> set:
 
 
 def file_line_cap(rel: str) -> int:
-    """The S8 cap for repo path `rel`: test files (profile test_file_re) get TEST_FILE_LINES."""
+    """The S8 cap for repo path `rel`: test files (profile test_file_re) get TEST_FILE_LINES.
+
+    tags: size cap, lines, file, test file, limit, module size, regex, standards, source, gate
+    """
     return TEST_FILE_LINES if re.search(P["test_file_re"], rel) else FILE_LINES
 
 
 def oversized_files(cwd, base: str) -> list:
     """Size gate: source files (src_exts under size_dirs) the tree at `cwd` adds or grows past the cap against
-    `base`. A file over at `base` is grandfathered until split; renames count as adds."""
+    `base`. A file over at `base` is grandfathered until split; renames count as adds.
+
+    tags: size gate, oversized, files, line count, cap, grew, git diff, base, grandfathered, split, source, modules
+    """
     r = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", base, "--", *P["size_dirs"],
             cwd=cwd, check=False)
     if r.returncode != 0:
@@ -1089,7 +1243,10 @@ def oversized_files(cwd, base: str) -> list:
 
 
 def quality_problems(cwd, base: str = "main", landing=(), plan: str = "spec") -> str:
-    """Output of every failing quality check (empty = clean); the size gate measures growth from `base`."""
+    """Output of every failing quality check (empty = clean); the size gate measures growth from `base`.
+
+    tags: quality, problems, lint, clippy, static checks, size gate, report, failing checks, base, lock, strict, run
+    """
     static = static_problems(cwd, base, plan, landing)
     out = [static] if static else []
     env = run_env(qc_env(cwd))
@@ -1102,7 +1259,10 @@ def quality_problems(cwd, base: str = "main", landing=(), plan: str = "spec") ->
 
 
 def qc_env(cwd) -> dict:
-    """TRAIN_ENV for linting cwd: train target, caller's CARGO_TARGET_DIR, slot target, else qc-other (hold its lock)."""
+    """TRAIN_ENV for linting cwd: train target, caller's CARGO_TARGET_DIR, slot target, else qc-other (hold its lock).
+
+    tags: environment, cargo target dir, lint, slot, train, qc-other, lock, build cache, quality check, resolve
+    """
     env = dict(TRAIN_ENV)
     if "CARGO_TARGET_DIR" not in env or Path(cwd).resolve() == TRAIN.resolve():
         return env
@@ -1114,7 +1274,10 @@ def qc_env(cwd) -> dict:
 
 
 def static_problems(cwd, base: str = "main", plan: str = "spec", landing=()) -> str:
-    """quality_problems without the lint (no build); plan="off" skips the plan check (minutes)."""
+    """quality_problems without the lint (no build); plan="off" skips the plan check (minutes).
+
+    tags: static checks, quality, owner copies, size gate, rules ratchet, quality scripts, no build, plan check, problems, report
+    """
     out = []
     allow = set((ST / "owner-allowlist.txt").read_text(encoding="utf-8").split()) if (ST / "owner-allowlist.txt").exists() else set()
     new_copies = sorted(owner_copies(cwd) - allow)
@@ -1139,7 +1302,10 @@ def static_problems(cwd, base: str = "main", plan: str = "spec", landing=()) -> 
 
 
 def cmd_quality_check(a):
-    """Used by <repo>/.git/hooks/pre-push: refuse to publish a tree with quality problems."""
+    """Used by <repo>/.git/hooks/pre-push: refuse to publish a tree with quality problems.
+
+    tags: quality check, pre-push, hook, command, cli, regen, refuse, publish, problems, base, print, exit
+    """
     d = Path(a.dir) if a.dir else REPO
     # --regen: regenerate first, as the train does, so its fixable drift does not fail
     if getattr(a, "regen", False):
@@ -1156,25 +1322,33 @@ def cmd_quality_check(a):
 
 
 def cmd_clean_start(a):
+    """tags: clean start, command, cli, worktree, branch, slot, env prefix, json, cleanup, begin"""
     p = ensure_wt(a.slot, f"clean/{a.name}-s{a.slot}", "main")
     e = env_for(a.slot)
     print(json.dumps({"worktree": str(p).replace(chr(92), "/"), "env_prefix": " ".join(f"{k}={v}" for k, v in e.items()).replace(chr(92), "/")}))
 
 
 def cmd_cloud_kit(a):
-    """Write the cloud kit's generated files into --out (review_prompt.md); the kit's other files are static."""
+    """Write the cloud kit's generated files into --out (review_prompt.md); the kit's other files are static.
+
+    tags: cloud kit, command, cli, review prompt, generate, write, output dir, files, print, cloud builder
+    """
     for f in dup_review.write_cloud_kit(Path(a.out), review_spec(P)):
         print(f"cloud kit: {f.name} written to {f.parent}")
 
 
 def cmd_review_prompt(a):
+    """tags: review prompt, command, cli, duplicate, added functions, print, reviewer, base, tree, diff"""
     d = Path(a.dir) if a.dir else REPO
     print(review_prompt(added_functions(d, a.base or "main")), end="")
 
 
 def cmd_unit_baseline(a):
     """Main's unit failures for the tree --dir (at main) to --out as {"sha", "fails"}: `unit-check`'s baseline. A
-    builder outside the train caches it per main sha."""
+    builder outside the train caches it per main sha.
+
+    tags: unit tests, baseline, command, cli, main, failures, write, json, atomic, sha, cache, builder
+    """
     d = Path(a.dir)
     r = unit_runs([P["unit"]], cwd=d)[0]
     data = {"sha": git("rev-parse", "HEAD", cwd=d).stdout.strip(), "fails": unit_failures(r.stdout + r.stderr).keys()}
@@ -1186,7 +1360,10 @@ def cmd_unit_baseline(a):
 
 def cmd_unit_check(a):
     """unit_verdict on the tree --dir against --baseline. Prints MAIN-RED <names> for main's own failures, then RED
-    <names> and exit 1 when the tree fails tests main passes that also fail alone, else UNIT OK."""
+    <names> and exit 1 when the tree fails tests main passes that also fail alone, else UNIT OK.
+
+    tags: unit tests, check, command, cli, baseline, verdict, red, main red, print, exit, builder, compare
+    """
     base = cf.from_keys(json.loads(Path(a.baseline).read_text(encoding="utf-8"))["fails"])
     if base.found:
         print("MAIN-RED " + "; ".join(base.keys()[:20]))
@@ -1200,7 +1377,10 @@ def cmd_unit_check(a):
 
 
 def cmd_self_review(a):
-    """Run the land train's duplicate-capability reviewer on a slot's branch (functions it adds vs main)."""
+    """Run the land train's duplicate-capability reviewer on a slot's branch (functions it adds vs main).
+
+    tags: self review, command, cli, duplicates, reviewer, branch, slot, merge-base, print, json, builder, capability
+    """
     wt = slot_wt(a.slot)
     base = git("merge-base", "main", "HEAD", cwd=wt).stdout.strip() or "main"
     try:
@@ -1212,7 +1392,10 @@ def cmd_self_review(a):
 
 def queue_clean(name, sha, slot, front=False, absorbs=None, replace=False) -> None:
     """Queue sha as row CLEAN-<name> (caller holds the state lock). front: ahead of every row. absorbs: rows it lands
-    too, each verified against sha; None keeps the queued entry's."""
+    too, each verified against sha; None keeps the queued entry's.
+
+    tags: queue, clean, submit, absorb, rows, front, verify, replace, sha, event, state lock, enqueue
+    """
     row = f"CLEAN-{name}"
     if why := replace_refusal(row, sha, slot, replace):  # QueueRefused: another slot's packet holds the row
         raise QueueRefused(why)
@@ -1233,12 +1416,18 @@ def queue_clean(name, sha, slot, front=False, absorbs=None, replace=False) -> No
 
 
 def known_red() -> dict:
-    """Known-red entries (quarantine.py); the rule is known_red_tests()."""
+    """Known-red entries (quarantine.py); the rule is known_red_tests().
+
+    tags: known red, quarantine, entries, tests, load, state, flaky, failing, read, ledger
+    """
     return load(quarantine.KNOWN, {})
 
 
 def known_red_tests() -> set:
-    """The one known-red rule: never gated, never a failure, blame input, probe target or pick red."""
+    """The one known-red rule: never gated, never a failure, blame input, probe target or pick red.
+
+    tags: known red, tests, set, rule, skip, never gated, quarantine, names, failing, exclude
+    """
     return set(known_red())
 
 
@@ -1247,7 +1436,10 @@ TRAIN_STAGE = "train-stage.json"
 
 @contextmanager
 def train_stage(stage: str):
-    """Mark `stage` (alarm_dispatch waits out acceptance; finish.py and priority_keeper.ps1 the compile stages)."""
+    """Mark `stage` (alarm_dispatch waits out acceptance; finish.py and priority_keeper.ps1 the compile stages).
+
+    tags: train, stage, mark, state, context manager, acceptance, unit, quality, pid, progress, wait
+    """
     save(TRAIN_STAGE, {"stage": stage, "pid": os.getpid(), "t": iso()})
     try:
         yield
@@ -1256,7 +1448,10 @@ def train_stage(stage: str):
 
 
 def gate_tests(new_rows, rows) -> list:
-    """Both gate paths' acceptance tests: landing and proven rows', less known_red_tests()."""
+    """Both gate paths' acceptance tests: landing and proven rows', less known_red_tests().
+
+    tags: gate, acceptance tests, landing rows, proven rows, known red, skip, collect, event, sort, select
+    """
     tests = {t for i in new_rows for t in rows[i]["tests"]}
     tests |= {t for r_ in rows.values() if r_["status"] == "proven" for t in r_["tests"]}
     if skipped := sorted(tests & known_red_tests()):
@@ -1265,7 +1460,10 @@ def gate_tests(new_rows, rows) -> list:
 
 
 def gate(new_rows, rows, quick=False):
-    """Return (ok, failed_tests, log)."""
+    """Return (ok, failed_tests, log).
+
+    tags: gate, verdict, unit tests, quality, acceptance, clippy, lint, format, regen, train, red, green, quick, failures
+    """
     env = run_env(TRAIN_ENV)
     fmt_tree(TRAIN)  # auto-fix formatting, never fail on it
     bad = regen_tree(TRAIN)  # a failing regen fails the batch
@@ -1325,18 +1523,25 @@ def gate(new_rows, rows, quick=False):
 
 
 def in_src(rel: str) -> bool:
+    """tags: source, directory, path, predicate, src dirs, profile, prefix, repo, check, filter"""
     return any(d in (".", "") or rel.startswith(d.rstrip("/") + "/") for d in P["src_dirs"])
 
 
 def dup_text(dups) -> str:
-    """The one refusal text for duplicates (pick time, submit time, cloud collect)."""
+    """The one refusal text for duplicates (pick time, submit time, cloud collect).
+
+    tags: duplicate, capability, refusal, text, message, reviewer, format, reuse, owner, standards, reject
+    """
     why = "; ".join(f"{d['file']}::{d['fn']} duplicates {d['existing']} ({d.get('why', '')[:120]})" for d in dups)
     return ("duplicate capability (STANDARDS S1/S6): reuse or extend the owner, delete your copy: " + why) if why else ""
 
 
 def submit_dup(cwd) -> str:
     """Refusal text when the branch in cwd adds a duplicate capability (batch_review on merge-base..HEAD), else "".
-    An unavailable reviewer warns and lets the row queue: the pick-time review still guards it."""
+    An unavailable reviewer warns and lets the row queue: the pick-time review still guards it.
+
+    tags: duplicate, submit, review, refuse, capability, branch, merge-base, reviewer unavailable, warn, queue, check
+    """
     base = git("merge-base", "main", "HEAD", cwd=cwd).stdout.strip() or "main"
     try:
         return dup_text(batch_review([], cwd=cwd, base=base))
@@ -1346,7 +1551,10 @@ def submit_dup(cwd) -> str:
 
 
 def review_spec(profile: dict) -> dup_review.ReviewSpec:
-    """The train's reviewer for a stack profile (dup_review.py owns the text: one template, one renderer)."""
+    """The train's reviewer for a stack profile (dup_review.py owns the text: one template, one renderer).
+
+    tags: review, spec, profile, duplicate reviewer, template, stack, factory, prompt, build, reviewer
+    """
     return dup_review.ReviewSpec.from_profile(profile)
 
 
@@ -1356,11 +1564,17 @@ REVIEW_MAX_FNS = 300
 
 
 class ReviewUnavailable(Exception):
-    """The reviewer gave no usable answer twice: the batch waits, never landing unreviewed."""
+    """The reviewer gave no usable answer twice: the batch waits, never landing unreviewed.
+
+    tags: review, unavailable, exception, reviewer, failure, defer, batch, error, retry, fail-closed
+    """
 
 
 def added_functions(cwd, base: str) -> list:
-    """`file: signature` of each function HEAD at `cwd` adds against `base` (review_skip_re files left out)."""
+    """`file: signature` of each function HEAD at `cwd` adds against `base` (review_skip_re files left out).
+
+    tags: added functions, git diff, signatures, regex, review, base, head, source dirs, skip tests, list, new code
+    """
     diff = git("diff", "-U0", base, "HEAD", "--", *P["src_dirs"], cwd=cwd, check=False).stdout
     added, cur = [], ""
     for line in diff.splitlines():
@@ -1372,13 +1586,19 @@ def added_functions(cwd, base: str) -> list:
 
 
 def review_prompt(added: list) -> str:
-    """The one duplicate-review prompt for `added`; "" when nothing is added."""
+    """The one duplicate-review prompt for `added`; "" when nothing is added.
+
+    tags: review, prompt, duplicate, added functions, cap, render, reviewer, text, build, template
+    """
     return dup_review.review_prompt(review_spec(P), added[:REVIEW_MAX_FNS])
 
 
 def batch_review(merged, cwd=None, base="main") -> list:
     """Headless reviewer over the functions this batch adds, fail-CLOSED: an empty or unparseable answer is retried
-    once, then ReviewUnavailable defers the batch. Builders run it as `self-review --slot N`."""
+    once, then ReviewUnavailable defers the batch. Builders run it as `self-review --slot N`.
+
+    tags: review, duplicates, reviewer, headless, claude, retry, fail-closed, json, added functions, batch, event, capability
+    """
     cwd = cwd or TRAIN
     added = added_functions(cwd, base)
     if not added:
@@ -1405,18 +1625,27 @@ CLOUD_STATE = "cloud.json"  # owned here, written by cloud.py
 
 def lands_rows(q) -> list:
     """The rows queue entry q lands: its own, then its `absorbs` (the one answer). In a train gate_rows adds `proves`
-    (memory only): rows the branch's spec marks proven and main's does not."""
+    (memory only): rows the branch's spec marks proven and main's does not.
+
+    tags: queue, rows, land, absorbs, proves, entry, list, ids, train, landing, one answer
+    """
     return [q["row"], *q.get("absorbs", []), *q.get("proves", [])]
 
 
 def landing_ids(entries) -> set:
-    """Every row the queue entries land (lands_rows)."""
+    """Every row the queue entries land (lands_rows).
+
+    tags: queue, landing, rows, ids, set, entries, absorbs, collect, union, train
+    """
     return {i for q in entries for i in lands_rows(q)}
 
 
 def absorbs_unverified(sha: str, absorbs) -> list:
     """`absorbs` rows sha does not verify: it must carry commits under the row's subject (main..sha) and, if h/<row>
-    exists, descend from its tip."""
+    exists, descend from its tip.
+
+    tags: absorb, rows, verify, commits, subject, ancestor, git, sha, branch tip, unverified, check, queue
+    """
     if not absorbs:
         return []
     spec = {**main_spec(), **parse_spec(git("show", f"{sha}:{SPEC}", check=False).stdout)}
@@ -1431,20 +1660,29 @@ def absorbs_unverified(sha: str, absorbs) -> list:
 
 def carried_rows(q, spec: dict) -> set:
     """Rows other than q's own (lands_rows) whose unlanded commits q's branch carries, by subject (`<row id>:` or
-    `stack: <row id>`); landing without them fails the plan check."""
+    `stack: <row id>`); landing without them fails the plan check.
+
+    tags: carried, rows, commits, subject, git log, branch, unlanded, stack, plan check, queue, ids, detect
+    """
     subj = git("log", "--no-merges", "--format=%s", f"main..{q['sha']}", check=False).stdout
     return {i for i in subject_ids(subj) if i in spec or i.startswith("CLEAN-")} - set(lands_rows(q))
 
 
 def subject_ids(subj: str) -> list:
-    """The row ids commit subjects name (`<row id>: ...` or `stack: <row id>`), first seen first."""
+    """The row ids commit subjects name (`<row id>: ...` or `stack: <row id>`), first seen first.
+
+    tags: commit subject, row ids, parse, regex, stack, git log, order, unique, extract, ids
+    """
     return list(dict.fromkeys(m.group(1).rstrip(":") for m in re.finditer(r"^(?:stack: )?(\S+)", subj, re.M)))
 
 
 def own_spec_rows(q: dict, queue: list) -> list:
     """Rows q should absorb: the spec rows of its own commits (main..sha minus the queued entries' it stacks on) that
     main does not mark proven, no other entry lands (landing_ids) and absorbs_unverified passes. None while they carry
-    another CLEAN-* row."""
+    another CLEAN-* row.
+
+    tags: absorb, spec rows, own commits, queue, stacked, proven, unlanded, verify, subjects, git log, clean, detect
+    """
     sha, others = q["sha"], [o for o in queue if o["row"] != q["row"]]
     mine = set(git("rev-list", f"main..{sha}", check=False).stdout.split())
     own = lambda under: subject_ids(git("log", "--reverse", "--no-merges", "--format=%s", sha, "--not", "main", *under,
@@ -1467,7 +1705,10 @@ def own_spec_rows(q: dict, queue: list) -> list:
 
 def absorb_own_rows(q: dict, queue: list) -> list:
     """Add own_spec_rows to q's absorbs and log absorbs_auto (caller holds the state lock, saves the queue); the ids
-    added."""
+    added.
+
+    tags: absorb, own rows, queue entry, event, add, auto, state lock, clean row, record, update
+    """
     add = own_spec_rows(q, queue)
     if add:
         q["absorbs"] = [*q.get("absorbs", []), *add]
@@ -1476,23 +1717,33 @@ def absorb_own_rows(q: dict, queue: list) -> list:
 
 
 def proc_start(pid: int) -> str:
-    """pid's start time ('' if gone), from overhaul-build's drivelock."""
+    """pid's start time ('' if gone), from overhaul-build's drivelock.
+
+    tags: process, start time, pid, drivelock, identity, liveness, lookup, string, stale, os
+    """
     import drivelock
     return drivelock.proc_start(pid) or ""
 
 
 def read_events(archived: bool = False) -> list:
     """events.jsonl (the live 48 h; `archived` adds the archives) as each record's keys, through tracelog.read.
-    Polling loops read the live file only."""
+    Polling loops read the live file only.
+
+    tags: events, read, log, jsonl, tracelog, archived, records, polling, history, trace, load
+    """
     return [e.record() for e in tracelog.read(ST / "events.jsonl", archived=archived).events]
 
 
 def landed_pushes(ev: list, secs: float, t: float) -> int:
-    """Pushes `verified` moved over in the last secs (trunk.py's verified events): the landed count."""
+    """Pushes `verified` moved over in the last secs (trunk.py's verified events): the landed count.
+
+    tags: landed, pushes, events, verified, count, window, seconds, rate, trunk, throughput, sum
+    """
     return sum(e.get("pushes", 0) for e in ev if e.get("event") == "verified" and t - e.get("ts", 0) < secs)
 
 
 def cmd_status(a):
+    """tags: status, command, cli, rate, landed, proven, claimed, queued, rejects, json, report, throughput"""
     ev = read_events()
     t = now()
     landed = lambda h: landed_pushes(ev, h * 3600, t)
@@ -1508,7 +1759,10 @@ NOTE_MAX_CHARS = 300
 
 
 def append_note(text: str, at: datetime | None = None) -> Path:
-    """Append one timestamped line to this month's log without reading it."""
+    """Append one timestamped line to this month's log without reading it.
+
+    tags: note, log, append, timestamp, monthly, markdown, line, cap, validate, write, append-only, harness log
+    """
     line = " ".join(text.split())
     if not line:
         raise ValueError("empty note")
@@ -1524,17 +1778,20 @@ def append_note(text: str, at: datetime | None = None) -> Path:
 
 
 def kit_skills() -> list:  # this skill and its Requires: skills, in every kit (N40)
+    """tags: kit, skills, requires, list, names, lint, cloud, bundle, dependencies, skill folders"""
     import skill_lint
     here = Path(__file__).resolve().parents[1]
     return [here.name, *skill_lint.requires(here).skills]
 
 
 def cmd_pin(a):
+    """tags: pin, command, cli, skills, codewatch, print, path, push script, snapshot, pinned"""
     import codewatch
     print(codewatch.pin(SKILLS, kit_skills(), HOME).as_posix())
 
 
 def cmd_note(a):
+    """tags: note, command, cli, append, log, refuse, print, text, dated log, harness"""
     try:
         print(append_note(a.text))
     except ValueError as e:
@@ -1542,6 +1799,7 @@ def cmd_note(a):
 
 
 def main():
+    """tags: cli, main, entry, argparse, subcommands, dispatch, claim, release, status, frontier, parse arguments"""
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("frontier")

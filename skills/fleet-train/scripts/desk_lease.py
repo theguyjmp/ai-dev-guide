@@ -39,6 +39,7 @@ CONSOLE_HOST = re.compile(r"(?i)\\(conhost|openconsole)\.exe")  # a console's ho
 
 @dataclass(frozen=True)
 class Probe:
+    """tags: probe, process, patterns, match, ignore, children, regex, detect work, dataclass, desk, command line, config"""
     match: tuple = ()
     ignore: tuple = ()
     children_of: tuple = ()
@@ -46,6 +47,7 @@ class Probe:
 
 @dataclass(frozen=True)
 class Project:
+    """tags: project, priority, probe, desk, shared, config, dataclass, name, rank, tenant, lease, entry"""
     name: str
     priority: int
     probe: Probe = Probe()
@@ -53,6 +55,7 @@ class Project:
 
 @dataclass(frozen=True)
 class Hold:
+    """tags: hold, lease, job, pid, process start, since, dataclass, record, claim, desk, owner, record"""
     project: str
     job: str
     pid: int
@@ -62,6 +65,7 @@ class Hold:
 
 @dataclass(frozen=True)
 class Want:
+    """tags: want, request, desk, reservation, ttl, reason, until, dataclass, priority, yield, project, signal"""
     project: str
     why: str
     until: float
@@ -70,17 +74,20 @@ class Want:
 
 @dataclass
 class State:
+    """tags: state, holds, wants, json, persist, lease, dataclass, desk, read, write, store, record"""
     holds: list = field(default_factory=list)
     wants: list = field(default_factory=list)
 
     @classmethod
     def read(cls, p: Path) -> State:
+        """tags: read, load, state, json, file, holds, wants, deserialize, lease, parse, missing empty, desk"""
         if not p.exists():
             return cls()
         d = json.loads(p.read_text(encoding="utf-8"))
         return cls([Hold(**h) for h in d.get("holds", [])], [Want(**w) for w in d.get("wants", [])])
 
     def write(self, p: Path) -> None:
+        """tags: write, save, state, atomic, temp file, replace, json, lease, holds, wants, serialize, persist"""
         tmp = p.with_name(p.name + f".tmp-{os.getpid()}")
         tmp.write_text(json.dumps({"holds": [asdict(h) for h in self.holds], "wants": [asdict(w) for w in self.wants]},
                                   indent=1), encoding="utf-8")
@@ -88,6 +95,7 @@ class State:
 
 
 def read_projects(home: Path) -> dict:
+    """tags: read, projects, config, json, priority, probe, validate regex, parse, desk lease, load, error, mapping"""
     d = json.loads((home / "projects.json").read_text(encoding="utf-8"))
     out = {}
     for name, v in d["projects"].items():
@@ -103,7 +111,10 @@ def read_projects(home: Path) -> dict:
 
 
 class Desk:
-    """The lease over one home dir; table, liveness and clock injectable."""
+    """The lease over one home dir; table, liveness and clock injectable.
+
+    tags: lease, shared desk, priority, locking, holds, wants, probe, blockers, acquire, release, injectable, class, scheduling
+    """
 
     def __init__(self, home: Path, table: Callable[[], list] = drivelock.process_table,
                  live: Callable[[int, str], bool] = drivelock.live, now: Callable[[], float] = time.time):
@@ -131,12 +142,16 @@ class Desk:
             drivelock.drop(path)
 
     def project(self, name: str) -> Project:
+        """tags: project, lookup, config, name, key error, projects.json, get, desk, resolve, validate, find, entry"""
         if name not in self.projects:
             raise KeyError(f"{name} is not in {self.home / 'projects.json'}")
         return self.projects[name]
 
     def probe_hits(self, q: Project, rows: list, mine: set) -> list:
-        """(pid, command line) showing q's work, never the caller's own tree."""
+        """(pid, command line) showing q's work, never the caller's own tree.
+
+        tags: probe, process table, match, ignore, descendants, command line, pids, detect running work, regex, hits, children, console host
+        """
         if not (q.probe.match or q.probe.children_of):
             return []
         ign = [re.compile(x) for x in q.probe.ignore] + [CONSOLE_HOST]
@@ -148,7 +163,10 @@ class Desk:
         return sorted((pid, cmds[pid]) for pid in hit - idle - set(mine))
 
     def blockers(self, name: str, st: State, mine: set = frozenset()) -> list:
-        """Why `name` may not run now ([] = it may)."""
+        """Why `name` may not run now ([] = it may).
+
+        tags: blockers, reasons, priority, holds, wants, probe, fail closed, may run, not now, process table, higher priority, check
+        """
         p = self.project(name)
         above = [q for q in self.projects.values() if q.name != name and q.priority <= p.priority]
         why = []
@@ -167,9 +185,11 @@ class Desk:
         return why
 
     def may(self, name: str) -> list:
+        """tags: may, allowed, start, blockers, lease, check, lock, not now, project, query, predicate, desk"""
         return self._locked(lambda st: self.blockers(name, st))
 
     def want(self, name: str, ttl: float, why: str) -> None:
+        """tags: want, reserve, request, ttl, reason, lease, lock, signal, yield, project, record, priority"""
         self.project(name)
 
         def add(st: State) -> None:
@@ -177,10 +197,14 @@ class Desk:
         self._locked(add)
 
     def unwant(self, name: str) -> None:
+        """tags: unwant, withdraw, remove, want, cancel, lease, lock, project, clear, release, desk, undo"""
         self._locked(lambda st: setattr(st, "wants", [w for w in st.wants if w.project != name]))
 
     def acquire(self, name: str, job: str, pid: int, mine: set = frozenset()) -> list:
-        """[] and the lease recorded, or why not."""
+        """[] and the lease recorded, or why not.
+
+        tags: acquire, take lease, hold, job, pid, blockers, record, lock, atomic, desk, start, claim
+        """
         def take(st: State) -> list:
             why = self.blockers(name, st, mine)
             if not why:
@@ -190,9 +214,11 @@ class Desk:
         return self._locked(take)
 
     def release(self, name: str, job: str) -> None:
+        """tags: release, drop, hold, lease, job, project, lock, free, desk, end, remove, unclaim"""
         self._locked(lambda st: setattr(st, "holds", [h for h in st.holds if (h.project, h.job) != (name, job)]))
 
     def status(self) -> dict:
+        """tags: status, report, holds, wants, may, json, lease, desk, summary, inspect, view, state"""
         def show(st: State) -> dict:
             return {"holds": [asdict(h) for h in st.holds], "wants": [asdict(w) for w in st.wants],
                     "may": {n: self.blockers(n, st) for n in sorted(self.projects)}}
@@ -200,7 +226,10 @@ class Desk:
 
 
 def write_result(path: str, why: str) -> None:
-    """Ends a caller's poll of `path` at once when the job wrote nothing."""
+    """Ends a caller's poll of `path` at once when the job wrote nothing.
+
+    tags: write, result, error, json, caller poll, deferred, yield, file, desk lease, notify, unblock, path
+    """
     p = Path(path)
     if path and not p.exists():
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -209,7 +238,10 @@ def write_result(path: str, why: str) -> None:
 
 def run(desk: Desk, name: str, job: str, cmd: list, tick: float = TICK, result: str = "",
         spawn: Callable[[list], subprocess.Popen] | None = None, say=print) -> int:
-    """Run cmd under the lease; a higher priority's hold, want or work kills its tree at the next tick."""
+    """Run cmd under the lease; a higher priority's hold, want or work kills its tree at the next tick.
+
+    tags: run, command, lease, subprocess, yield, kill tree, tick, defer, acquire, release, exit code, higher priority, supervise
+    """
     why = desk.acquire(name, job, os.getpid())
     if why:
         say(f"DEFERRED {job}: {why[0]}")
@@ -240,6 +272,7 @@ def run(desk: Desk, name: str, job: str, cmd: list, tick: float = TICK, result: 
 
 
 def main(argv=None) -> int:
+    """tags: cli, main, entry, argparse, subcommand, status, may, want, acquire, release, run, fail closed, exit code, desk lease"""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--home", default=os.environ.get("DESK_LEASE_HOME", str(_HERE)))
     sub = ap.add_subparsers(dest="cmd", required=True)

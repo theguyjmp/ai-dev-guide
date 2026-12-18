@@ -8,7 +8,10 @@ PLAN_CACHE = "plan-validate-base.json"
 
 
 def tree_id(cwd) -> str | None:
-    """The cache key: tree id with uncommitted files; None if git fails."""
+    """The cache key: tree id with uncommitted files; None if git fails.
+
+    tags: tree id, git, cache key, write tree, index, uncommitted, temporary index, hash, plan, snapshot, key
+    """
     with tempfile.TemporaryDirectory(prefix="pv-idx-") as d:
         env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
         run = lambda *a: subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8")
@@ -22,7 +25,10 @@ _CACHE_LOCK = threading.Lock()
 
 
 def cached_plan_lines(key: str | None, st, compute) -> list | None:
-    """The lines cached for tree id `key` in `st`, else `compute()`."""
+    """The lines cached for tree id `key` in `st`, else `compute()`.
+
+    tags: cache, plan, lines, tree id, json, compute, lock, atomic write, prune, lookup, memoize, validate
+    """
     p = Path(st) / PLAN_CACHE
 
     def load():

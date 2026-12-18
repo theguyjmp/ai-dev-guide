@@ -30,12 +30,16 @@ Lines = tuple[str, ...]
 
 @dataclass(frozen=True)
 class Unit:
+    """tags: unit, merge, key, lines, spec file, dataclass, three way, table row, block, element, git driver"""
     key: Key | None  # None: aligned by content
     lines: Lines
 
 
 class Unmergeable(Exception):
-    """git's text merge decides."""
+    """git's text merge decides.
+
+    tags: unmergeable, error, exception, merge, fallback, text merge, conflict, git driver, refusal, ambiguous, keyed
+    """
 
 
 HEADING = re.compile(r"#{1,6}\s")
@@ -45,6 +49,7 @@ TEST_NAME = re.compile(r'name\s*=\s*"([^"]+)"')
 
 
 def split_markdown(lines: list[str]) -> list[Unit]:
+    """tags: split, markdown, units, table row, key, bullet, heading, continuation, parse, spec, functions table, occurrence"""
     units: list[Unit] = []
     seen: dict[tuple, int] = {}
     heading: tuple = ("", 0)
@@ -81,6 +86,7 @@ def split_markdown(lines: list[str]) -> list[Unit]:
 
 
 def split_toml(lines: list[str]) -> list[Unit]:
+    """tags: split, toml, units, test block, name, key, parse, table, config, array of tables, spec, error"""
     units: list[Unit] = []
     i = 0
     while i < len(lines):
@@ -103,7 +109,10 @@ SPLITTERS = {".md": split_markdown, ".toml": split_toml}
 
 
 def split(path: str, lines: list[str]) -> list[Unit]:
-    """The units of a file; a repeated key carries its occurrence, so every key is unique."""
+    """The units of a file; a repeated key carries its occurrence, so every key is unique.
+
+    tags: split, units, file, suffix, splitter, key, occurrence, markers, conflict markers, unique, parse, dispatch
+    """
     splitter = SPLITTERS.get(Path(path).suffix)
     if splitter is None:
         raise Unmergeable(f"no splitter for {path}")
@@ -120,12 +129,16 @@ def split(path: str, lines: list[str]) -> list[Unit]:
 
 
 def ids(units: list[Unit]) -> Counter:
-    """{key without occurrence: count}."""
+    """{key without occurrence: count}.
+
+    tags: ids, keys, count, units, counter, occurrence, tally, duplicate, check, keyed, merge, uniqueness
+    """
     return Counter(u.key[:-1] for u in units if u.key is not None)
 
 
 @dataclass
 class Side:
+    """tags: side, merge, state, added, replaces, base, dataclass, three way, deleted, gap, view, diff"""
     state: list[Lines | None]  # per base unit; None: deleted
     added: dict[int, list[Unit]] = field(default_factory=dict)  # gap (after base unit g; -1 = first) -> units
     replaces: set[int] = field(default_factory=set)  # gaps whose additions replace deleted units
@@ -133,7 +146,10 @@ class Side:
 
 def align(base: list[Unit], side: list[Unit]) -> dict[int, int]:
     """side index -> base index: keyed units by key as anchors, then unkeyed units between anchors by content; an
-    equal-length changed unkeyed run is an edit of each."""
+    equal-length changed unkeyed run is an edit of each.
+
+    tags: align, match, units, base, side, anchors, keys, sequence matcher, diff, content, moved key, three way
+    """
     at = {u.key: i for i, u in enumerate(base) if u.key is not None}
     anchors = [(j, at[u.key]) for j, u in enumerate(side) if u.key in at]
     if any(i1 >= i2 for (_, i1), (_, i2) in zip(anchors, anchors[1:])):
@@ -156,6 +172,7 @@ def align(base: list[Unit], side: list[Unit]) -> dict[int, int]:
 
 
 def view(base: list[Unit], side: list[Unit]) -> Side:
+    """tags: view, side, state, added units, align, base, gap, replaces, diff, three way, merge, edits"""
     match = align(base, side)
     v = Side(state=[None] * len(base))
     anchor = -1
@@ -170,7 +187,10 @@ def view(base: list[Unit], side: list[Unit]) -> Side:
 
 
 def merge(base: list[Unit], ours: list[Unit], theirs: list[Unit], marker: int = 7) -> tuple[list[str], int]:
-    """(merged lines, conflict count)."""
+    """(merged lines, conflict count).
+
+    tags: merge, three way, units, conflicts, ours, theirs, base, markers, additions, key clash, deletion, git driver
+    """
     o, t = view(base, ours), view(base, theirs)
     out: list[str] = []
     conflicts = 0
@@ -222,6 +242,7 @@ def merge(base: list[Unit], ours: list[Unit], theirs: list[Unit], marker: int = 
 
 
 def main(argv: list[str]) -> int:
+    """tags: main, git merge driver, cli, keyed, merge, ours, theirs, base, write result, exit code, fallback, text merge"""
     base, ours, theirs, size, path = argv[1:6]
     try:
         (b, _, _), (a, eol, tail), (t, _, _) = read(base), read(ours), read(theirs)

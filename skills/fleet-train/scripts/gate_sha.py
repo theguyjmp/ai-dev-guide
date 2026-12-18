@@ -15,6 +15,7 @@ VERIFIED = "verified"
 
 
 def checkout(sha: str) -> None:
+    """tags: checkout, git, worktree, detach, sha, reset, train, assets, trunk, verify, gate, clean"""
     if not (h.TRAIN / ".git").exists():
         h.git("worktree", "add", "-f", "--detach", str(h.TRAIN), sha)
     h.git("reset", "-q", "--hard", cwd=h.TRAIN, check=False)
@@ -24,7 +25,10 @@ def checkout(sha: str) -> None:
 
 
 def verdict(ok: bool, fails: list, log: str, capped: set = frozenset(), slow_at_base: set = frozenset()) -> int:
-    """Capped at the candidate only: no verdict; capped at the base too: pre-existing slow (CYCLE.md)."""
+    """Capped at the candidate only: no verdict; capped at the base too: pre-existing slow (CYCLE.md).
+
+    tags: verdict, gate, exit code, green, red, no verdict, unit failures, known red, slow, cap, env failure, decide
+    """
     if h.P["env_fail_re"] and re.search(h.P["env_fail_re"], log or ""):
         return NO_VERDICT
     kept = [t for t in fails if t not in h.known_red_tests() and t not in slow_at_base]
@@ -36,7 +40,10 @@ def verdict(ok: bool, fails: list, log: str, capped: set = frozenset(), slow_at_
 
 
 def judge(sha: str, base: str) -> tuple:
-    """(code, fails): the duplicate review, then harness.gate."""
+    """(code, fails): the duplicate review, then harness.gate.
+
+    tags: judge, gate, result, verdict, sha, baseline, failures, capped, slow, compare, trunk, verify
+    """
     if h.desk.offload(h) and (why := h.desk.lease_refusal(h)):  # cargo falls back to local units instead
         return NO_VERDICT, [why]
     checkout(sha)
@@ -62,6 +69,7 @@ def judge(sha: str, base: str) -> tuple:
 
 
 def main(argv: list) -> int:
+    """tags: main, cli, gate, sha, verify, entry point, exit code, trunk, checkout, run stages, verdict, argv"""
     if len(argv) != 1:
         print(__doc__)
         return NO_VERDICT

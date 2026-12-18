@@ -39,11 +39,15 @@ SUBJECT = re.compile(r"tests/\S+?\.rs::\w+|notes/(?:requests|briefs)/[\w.-]+\.md
 
 
 class Failed(Exception):
-    """An auto fix could not do its job."""
+    """An auto fix could not do its job.
+
+    tags: error, exception, auto fix, failed, alarm, dispatch, raise, time box, fix, handler
+    """
 
 
 @dataclass(frozen=True)
 class Alarm:
+    """tags: alarm, id, key, subject, text, dataclass, parsed, health detail, lock key, record, dispatch, item"""
     id: str
     key: str  # id, or id:subject
     text: str
@@ -52,6 +56,7 @@ class Alarm:
 
 @dataclass(frozen=True)
 class Auto:
+    """tags: handler, auto fix, idempotent, time box, patience, budget, dataclass, alarm, callable, fix, dispatch, kind"""
     fix: Callable  # (ctx, alarm) -> what it did
     patience: float = 3 * 3600
     budget_s: float = 120
@@ -59,12 +64,14 @@ class Auto:
 
 @dataclass(frozen=True)
 class Owned:
+    """tags: handler, owned, owner, patience, escalate, alarm, dataclass, delegate, dispatch, kind, wait, existing process"""
     owner: str
     patience: float = 3 * 3600
 
 
 @dataclass(frozen=True)
 class Agent:
+    """tags: handler, agent, template, model, slot, calls cap, cooldown, covered by, per subject, dataclass, claude, dispatch"""
     template: str
     model: str = "opus"
     slot: bool = False
@@ -78,11 +85,15 @@ class Agent:
 
 @dataclass(frozen=True)
 class Manager:
+    """tags: handler, manager, escalate, action, alarm, dataclass, owner attention, dispatch, kind, human, notify, report"""
     action: str
 
 
 class Launcher:
-    """Headless claude through overhaul-build's supervise.py modules."""
+    """Headless claude through overhaul-build's supervise.py modules.
+
+    tags: launcher, headless, claude, spawn, process, detach, kill, alive, result, supervise, agent, wrapper
+    """
 
     def __init__(self):
         import drive, drivelock, memcap, worker  # noqa: E401  overhaul-build's, beside supervise.py
@@ -90,6 +101,7 @@ class Launcher:
         self.base = memcap.resolve(["claude"])
 
     def start(self, brief: Path, cwd: Path, out: Path, model: str, calls: int) -> tuple[int, str]:
+        """tags: start, spawn, agent, claude, brief, output, model, max turns, detach, pid, process start, launch"""
         cmd = [*self.base, "-p", "--dangerously-skip-permissions", "--output-format", "json",
                *self.worker.lean_flags(self.base[0], "build"), "--model", model,
                *(["--max-turns", str(calls + 20)] if self.drive.supports_max_turns(self.base[0]) else []),
@@ -102,12 +114,15 @@ class Launcher:
         return proc.pid, self.lock.proc_start(proc.pid) or ""
 
     def alive(self, pid: int, start: str) -> bool:
+        """tags: alive, running, pid, start time, process check, liveness, agent, predicate, lock, status, exact process, probe"""
         return self.lock.live(pid, start)
 
     def kill(self, pid: int) -> None:
+        """tags: kill, terminate, process tree, pid, agent, stop, drivelock, cancel, timeout, cleanup, end, force"""
         self.lock.kill_pid(pid, tree=True)
 
     def result(self, out: Path) -> str:
+        """tags: result, read, agent output, tail, json, last message, error, summary, parse, out file, outcome, no result"""
         try:
             return (self.drive.read_result(out)[2] or "").strip()[-300:]
         except Exception as e:  # noqa: BLE001
@@ -116,6 +131,7 @@ class Launcher:
 
 @dataclass
 class Ctx:
+    """tags: context, auto fix, dry run, deadline, time box, alive, state, dataclass, handler, parameter, harness, budget"""
     h: object
     now: float
     dry: bool = False
@@ -123,6 +139,7 @@ class Ctx:
     alive: Callable[[int, str], bool] | None = None  # the launcher's pid check; None = unknown, so assume alive
 
     def left(self, cap: float = 600) -> float:
+        """tags: time box, remaining, deadline, seconds, timeout cap, failed, budget, clamp, left, fix, limit, subprocess timeout"""
         rest = self.deadline - time.time()
         if rest <= 0:
             raise Failed("time box spent")
@@ -130,6 +147,7 @@ class Ctx:
 
 
 def classify(text: str, table: dict, alarm_id: Callable) -> Alarm:
+    """tags: classify, parse, alarm, id, subject, key, regex, handler, per subject, lock key, text, build"""
     aid = alarm_id(text)
     handler = table.get(aid)
     subject = ""
@@ -140,23 +158,30 @@ def classify(text: str, table: dict, alarm_id: Callable) -> Alarm:
 
 
 def hhmm(ts: float) -> str:
+    """tags: format, time, hhmm, utc, timestamp, strftime, clock, string, display, gmtime, render, short"""
     return time.strftime("%H:%MZ", time.gmtime(ts))
 
 
 def holding(at: dict) -> bool:
+    """tags: holding, attempt, unclosed, end, running, predicate, check, agent, lock, open, pending, status"""
     return not at.get("end")
 
 
 def live_attempt(at: dict, now: float, alive: Callable[[int, str], bool] | None) -> bool:
-    """An unclosed attempt still runs: pid alive and deadline not past (reap closes it later, or never with dispatch off)."""
+    """An unclosed attempt still runs: pid alive and deadline not past (reap closes it later, or never with dispatch off).
+
+    tags: live attempt, running, pid, deadline, alive, unclosed, lock, agent, predicate, process check, reap, status
+    """
     return holding(at) and now < at.get("deadline", float("inf")) and (alive is None or alive(at["pid"], at.get("start", "")))
 
 
 def failed(entry: dict) -> list:
+    """tags: failed, attempts, filter, outcome, entry, list, agent, dispatch, count, history, select, errors"""
     return [x for x in entry.get("attempts", []) if x.get("outcome") == "failed"]
 
 
 def cooling(entry: dict, handler, now: float) -> float:
+    """tags: cooldown, failed attempt, until, delay, minutes, handler, retry, wait, backoff, time, agent, throttle"""
     at = entry.get("attempts", [])
     if not at or at[-1].get("outcome") != "failed":
         return 0.0
@@ -165,6 +190,7 @@ def cooling(entry: dict, handler, now: float) -> float:
 
 
 def working(entry: dict, handler, now: float) -> bool:
+    """tags: working, handled, in progress, agent, auto, owned, escalated, attempts, predicate, cover, check, status"""
     if not entry or entry.get("escalated"):
         return False
     if isinstance(handler, Agent):
@@ -176,6 +202,7 @@ def working(entry: dict, handler, now: float) -> bool:
 
 
 def status(entry: dict | None, handler, now: float) -> str:
+    """tags: status, text, escalate, handled by, cooldown, since, handler, alarm, render, line, report, summary"""
     if handler is None:
         return "ESCALATE: no handler"
     if isinstance(handler, Manager):
@@ -200,6 +227,7 @@ def status(entry: dict | None, handler, now: float) -> str:
 
 
 class Dispatcher:
+    """tags: dispatcher, alarms, handlers, agents, auto fix, escalate, reap, cooldown, state, launch, slots, orchestrate"""
     def __init__(self, h, table: dict, alarm_id: Callable, launcher=None, dry: bool = False,
                  briefs: Path = HERE / "alarm_briefs", slots: tuple = (300, 301), busy: Callable | None = None,
                  cargo: cargo_slots.CargoSlots | None = None, fleet: str = ""):
@@ -209,11 +237,13 @@ class Dispatcher:
         self.log: list[str] = []
 
     def act(self, action: str, key: str, **kw) -> None:
+        """tags: act, log, event, dispatch, action, key, record, dry run, emit, trace, audit, note"""
         self.log.append(f"{action} {key} " + " ".join(f"{k}={v}" for k, v in kw.items()))
         if not self.dry:
             self.h.event("dispatch", action=action, key=key, **kw)
 
     def run(self, texts: list[str], now: float | None = None) -> dict:
+        """tags: run, dispatch, round, alarms, classify, reap, handlers, escalate, agents, resolve, state, save, forget, tick"""
         now = self.h.now() if now is None else now
         st = self.h.load(STATE, {})
         alarms = {a.key: a for a in (classify(t, self.table, self.alarm_id) for t in texts)}
@@ -252,6 +282,7 @@ class Dispatcher:
         return st
 
     def reap(self, st: dict, alarms: dict, now: float) -> None:
+        """tags: reap, attempts, kill, overdue, deadline, outcome, cleared, progress, failed, fingerprint, result, close, cleanup"""
         for key, e in st.items():
             for at in e.get("attempts", []):
                 if not holding(at):
@@ -271,10 +302,12 @@ class Dispatcher:
                 self.act("end", key, tag=at["tag"], outcome=at["outcome"], killed=alive, result=at["result"][-160:])
 
     def escalate(self, e: dict, key: str, why: str) -> None:
+        """tags: escalate, mark, reason, event, alarm, manager, owner attention, flag, give up, notify, state, key"""
         e["escalated"] = why
         self.act("escalate", key, why=why)
 
     def auto(self, a: Alarm, handler: Auto, e: dict, now: float) -> None:
+        """tags: auto fix, run, retry gap, failures, escalate, time box, overran, patience, history, outcome, handler, execute"""
         runs = e.setdefault("auto", [])
         fails = 0
         for r in reversed(runs):
@@ -303,6 +336,7 @@ class Dispatcher:
         self.act("auto", a.key, ok=ok, secs=round(secs, 1), did=did[:160])
 
     def agent(self, st: dict, a: Alarm, handler: Agent, e: dict, now: float) -> None:
+        """tags: agent, decide, launch, cooldown, cover, max agents, slot, lane, escalate, attempts, guard, schedule"""
         at = e["attempts"]
         if at and holding(at[-1]):
             return
@@ -344,6 +378,7 @@ class Dispatcher:
             e["note"] = f"waiting: {x}"
 
     def cargo_hold(self) -> str:
+        """tags: cargo, hold, wait, train stage, acceptance, slots, machine wide, cap, guard, build, reason, gate"""
         if train_stage(self.h, self.launcher.alive) == "acceptance":
             return "waiting: the train is in its acceptance stage (no cargo-building dispatch)"
         if self.cargo is not None:
@@ -353,6 +388,7 @@ class Dispatcher:
         return ""
 
     def launch(self, a: Alarm, handler: Agent, e: dict, slot, now: float) -> None:
+        """tags: launch, brief, render, template, rule zero, spawn, claim slot, attempt, record, deadline, agent, headless"""
         h = self.h
         tag = re.sub(r"[^a-z0-9]+", "-", f"{a.key}".lower()).strip("-")[:40] + f"-{len(e['attempts']) + 1}"
         work = h.ST / "dispatch"
@@ -381,6 +417,7 @@ class Dispatcher:
 
 
 def annotate(h, texts: list, table: dict, alarm_id: Callable, now: float) -> list:
+    """tags: annotate, status, alarms, texts, pairs, report, handler, classify, state, label, decorate, list"""
     st = h.load(STATE, {})
     out = []
     for t in texts:
@@ -390,27 +427,36 @@ def annotate(h, texts: list, table: dict, alarm_id: Callable, now: float) -> lis
 
 
 def train_stage(h, alive: Callable[[int, str], bool]) -> str:
-    """The gate stage the train marked in state/train-stage.json ('' when none, or its process is gone)."""
+    """The gate stage the train marked in state/train-stage.json ('' when none, or its process is gone).
+
+    tags: train stage, gate, state file, pid alive, acceptance, marker, read, status, process check, mark, stage name, cargo
+    """
     mark = h.load(TRAIN_STAGE, {})
     return mark.get("stage", "") if mark.get("pid") and alive(mark["pid"], "") else ""
 
 
 def fingerprint(text: str) -> str:
-    """The alarm without its numbers, so it stays the same alarm as it ages."""
+    """The alarm without its numbers, so it stays the same alarm as it ages.
+
+    tags: fingerprint, normalize, numbers, regex, alarm text, identity, same alarm, compare, mask digits, signature, hash, dedupe
+    """
     return re.sub(r"\d+(\.\d+)?", "#", text)[:300]
 
 
 def render(template: str, values: dict) -> str:
+    """tags: render, template, placeholders, substitute, regex, values, brief, format, interpolate, mustache, string, fill"""
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), template)
 
 
 def run_beat(h) -> None:
+    """tags: run, beat, fleet beat, subprocess, health, timeout, no window, refresh, alarms, python, execute, check"""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     py = sys.executable.replace("pythonw", "python")
     subprocess.run([py, "fleet_beat.py"], cwd=str(h.HOME), capture_output=True, timeout=BEAT_TIMEOUT, creationflags=flags)
 
 
 def main(argv=None) -> int:
+    """tags: cli, main, entry, argparse, dispatch, dry run, reset key, lock, beat, handlers, cargo slots, launcher, supervisor"""
     import harness as h
     import alarm_handlers
     ap = argparse.ArgumentParser()

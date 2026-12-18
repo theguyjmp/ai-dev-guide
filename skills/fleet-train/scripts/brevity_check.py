@@ -48,25 +48,35 @@ LEGACY = {"brief_words": ("notes/briefs/*.md", "words"), "handback_words": ("not
 
 @dataclass
 class Ctx:
-    """The rules a doc may not restate, the folders a file it names may be in, the rules file's name."""
+    """The rules a doc may not restate, the folders a file it names may be in, the rules file's name.
+
+    tags: context, rules, refs, rules file, restate, brevity, folders, doc, dataclass, lookup, limits
+    """
     rules: list[str] = field(default_factory=list)
     refs: tuple = ()
     rules_file: str = "RULES.md"
 
 
 def read(p: Path) -> str:
+    """tags: read, file, text, utf-8, path, load, replace errors, helper, io, contents"""
     return p.read_text(encoding="utf-8", errors="replace")
 
 
 def strict_json(text: str) -> dict:
-    """JSON with no NaN or Infinity, which no comparison can judge."""
+    """JSON with no NaN or Infinity, which no comparison can judge.
+
+    tags: json, parse, strict, nan, infinity, refuse, limits file, load, loads, validate, constants
+    """
     def refuse(name: str) -> None:
         raise ValueError(f"{name} in a limits file")
     return json.loads(text, parse_constant=refuse)
 
 
 def legacy_caps(own: dict) -> list[dict]:
-    """The caps of an old flat file (no `caps`): the defaults edited by its folder keys."""
+    """The caps of an old flat file (no `caps`): the defaults edited by its folder keys.
+
+    tags: legacy, caps, old format, flat file, migrate, defaults, limits, brevity, folder keys, state, convert, budget
+    """
     caps = [dict(c) for c in DEFAULT_CAPS]
     st = own.get("state", {})
     edits = [LEGACY[k] + (v,) for k, v in own.items() if k in LEGACY]
@@ -81,7 +91,10 @@ def legacy_caps(own: dict) -> list[dict]:
 
 
 def resolve(own: dict) -> dict:
-    """A limits file's content over the defaults; an old flat file's `code_ratchet` becomes `ratchet`."""
+    """A limits file's content over the defaults; an old flat file's `code_ratchet` becomes `ratchet`.
+
+    tags: resolve, limits, budget, defaults, merge, ratchet, caps, code ratchet, normalize, legacy, rules file, exclude, totals
+    """
     ratchet = {k: dict(v) for k, v in own.get("ratchet", {}).items()}
     for name, rec in own.get("code_ratchet", {}).items():
         ratchet[name] = {"comment_share": rec.get("share", 0), "dated_comments": rec.get("dated", 0)}
@@ -92,21 +105,29 @@ def resolve(own: dict) -> dict:
 
 
 def load_budget(root: Path) -> dict:
+    """tags: load, read, budget, limits, brevity budget json, resolve, project root, defaults, config, caps, parse"""
     p = root / BUDGET
     return resolve(strict_json(read(p)) if p.is_file() else {})
 
 
 def norm(text: str) -> str:
+    """tags: normalize, lowercase, words, alphanumeric, text, tokens, compare, regex, canonical, whitespace, restatement"""
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
 def rules_of(text: str) -> list[str]:
-    """The numbered rules long enough to recognise elsewhere, normalized."""
+    """The numbered rules long enough to recognise elsewhere, normalized.
+
+    tags: rules, numbered, list, extract, normalize, minimum words, enforced tag, restate, rules file, parse, regex
+    """
     return [r for r in (norm(TAG.sub("", m)) for m in RULE_LINE.findall(text)) if len(r.split()) >= RULE_MIN_WORDS]
 
 
 def rule_parts(text: str) -> tuple[list[str], list[str]]:
-    """(list items with their indented lines, prose sentences); tags, headings, tables, code and front matter dropped."""
+    """(list items with their indented lines, prose sentences); tags, headings, tables, code and front matter dropped.
+
+    tags: rules, list items, prose, sentences, split, markdown, front matter, code blocks, tables, headings, parse, continuation lines
+    """
     items, prose, open_ = [], [], False
     for line in NOT_RULE.sub("", TAG.sub("", text.replace("\r\n", "\n"))).splitlines():
         m = LIST_ITEM.match(line)
@@ -122,25 +143,35 @@ def rule_parts(text: str) -> tuple[list[str], list[str]]:
 
 
 def rule_words(text: str) -> int:
-    """The most words in one rule (a list item or a prose sentence; inline code is one word)."""
+    """The most words in one rule (a list item or a prose sentence; inline code is one word).
+
+    tags: rule, words, count, longest, list item, sentence, inline code, brevity, measure, maximum, prose
+    """
     items, sentences = rule_parts(text)
     return max((len(CODE_SPAN.sub("code", x).split()) for x in items + sentences), default=0)
 
 
 def glob_re(glob: str) -> re.Pattern:
-    """`**/` spans folders, `*` and `?` stay within one; case is ignored (Windows paths)."""
+    """`**/` spans folders, `*` and `?` stay within one; case is ignored (Windows paths).
+
+    tags: glob, regex, convert, path, pattern, double star, wildcard, case insensitive, windows, compile, match, folders
+    """
     parts = re.split(r"(\*\*/|\*|\?)", glob)
     tr = {"**/": "(?:.*/)?", "*": "[^/]*", "?": "[^/]"}
     return re.compile("".join(tr.get(p, re.escape(p)) for p in parts) + r"\Z", re.IGNORECASE)
 
 
 def matches(b: dict, kind: str, rel: str) -> bool:
+    """tags: match, glob, path, budget, list, exclude, closed, no hand writes, predicate, any, pattern"""
     return any(glob_re(x).match(rel) for x in b[kind])
 
 
 def caps_for(b: dict, rel: str) -> dict:
     """The lowest cap per measure over the entries matching a file; {} when not covered. The rules file states
-    the rules, so it has no `restated` cap."""
+    the rules, so it has no `restated` cap.
+
+    tags: caps, limits, file, glob, lowest cap, minimum, exclude, rules file, restated, covered, lookup, per file
+    """
     if matches(b, "exclude", rel):
         return {}
     out: dict = {}
@@ -153,7 +184,10 @@ def caps_for(b: dict, rel: str) -> dict:
 
 
 def fn_lines(tree: ast.AST) -> dict:
-    """{`fn:<qualified name>`: lines}; a name defined twice keeps its longest."""
+    """{`fn:<qualified name>`: lines}; a name defined twice keeps its longest.
+
+    tags: function lines, length, ast, qualified name, python, walk, longest, class, nested, measure, line count, size
+    """
     out: dict = {}
 
     def walk(node: ast.AST, prefix: str) -> None:
@@ -168,9 +202,15 @@ def fn_lines(tree: ast.AST) -> dict:
     return out
 
 
+TAGS_LINE = re.compile(r"tags:", re.I)  # search data (tags.md): not comment
+
+
 def comment_stats(src: str, tree: ast.AST) -> tuple[float, int]:
-    """(comment and docstring share of words, their dated lines)."""
-    comment_words, dated = 0, 0
+    """(comment and docstring share of words, their dated lines); `tags:` lines are out.
+
+    tags: comment share, docstring, words, dated lines, python, tokenize, ast, ratio, measure, comments, date, statistics
+    """
+    comment_words, dated, tag_words = 0, 0, 0
     for tok in tokenize.generate_tokens(io.StringIO(src).readline):
         if tok.type == tokenize.COMMENT:
             comment_words += len(tok.string.lstrip("#").split())
@@ -178,19 +218,25 @@ def comment_stats(src: str, tree: ast.AST) -> tuple[float, int]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             doc = ast.get_docstring(node, clean=False) or ""
-            comment_words += len(doc.split())
+            tags = [x for x in doc.splitlines() if TAGS_LINE.match(x.strip())]
+            tag_words += sum(len(x.split()) for x in tags)
+            comment_words += len(doc.split()) - sum(len(x.split()) for x in tags)
             dated += sum(bool(DATED.search(x)) for x in doc.splitlines())
-    total = len(src.split())
+    total = len(src.split()) - tag_words
     return (round(comment_words / total, 3) if total else 0.0), dated
 
 
 def restated(text: str, ctx: Ctx) -> int:
-    """Rules this doc states verbatim (a pointer names the rule's number, never its words)."""
+    """Rules this doc states verbatim (a pointer names the rule's number, never its words).
+
+    tags: restated, rules, verbatim, doc, duplicate, normalize, count, pointer, rules file, copy, brevity
+    """
     body = f" {norm(text)} "
     return sum(f" {r} " in body for r in ctx.rules)
 
 
 def read_whole(text: str, ctx: Ctx) -> list[str]:
+    """tags: read whole, referenced files, regex, doc, refs, folders, load, read first, brief, lookup, texts"""
     found = (next((d / r for d in ctx.refs if (d / r).is_file()), None) for r in READ_WHOLE.findall(text))
     return [read(p) for p in found if p]
 
@@ -212,7 +258,10 @@ SIMPLE = {
 
 
 def measure(text: str, caps: dict, ctx: Ctx) -> dict:
-    """The measures `caps` names; Python that does not parse counts a parse error, its code measures unknown."""
+    """The measures `caps` names; Python that does not parse counts a parse error, its code measures unknown.
+
+    tags: measure, caps, text, words, lines, function lines, comment share, parse error, python, ast, metrics, brevity, size
+    """
     out = {m: SIMPLE[m](text, ctx) for m in caps if m in SIMPLE}
     if not caps.keys() & {"function_lines", "comment_share", "dated_comments", "parse_errors"}:
         return out
@@ -229,11 +278,15 @@ def measure(text: str, caps: dict, ctx: Ctx) -> dict:
 
 
 def cap_of(caps: dict, m: str) -> float | None:
+    """tags: cap, limit, measure, lookup, function lines, fn prefix, caps, brevity, name, value, get"""
     return caps.get("function_lines" if m.startswith("fn:") else m)
 
 
 def judge(key: str, now: dict, caps: dict, listed: dict, before: dict | None) -> list[str]:
-    """Over the cap, unlisted and not shrinking; or past its listed size (or, held above it, past its size before)."""
+    """Over the cap, unlisted and not shrinking; or past its listed size (or, held above it, past its size before).
+
+    tags: judge, breach, cap, ratchet, listed offender, shrink only, new offender, before, now, compare, brevity, verdict, refuse
+    """
     out = []
     for m, v in now.items():
         cap = cap_of(caps, m)
@@ -252,12 +305,18 @@ def judge(key: str, now: dict, caps: dict, listed: dict, before: dict | None) ->
 
 
 def raised(old: dict, new: dict) -> list[str]:
-    """The caps of `old` that `new` raises or drops."""
+    """The caps of `old` that `new` raises or drops.
+
+    tags: raised, caps, compare, old, new, loosen, removed, ratchet, tighten only, difference, limits
+    """
     return [m for m, v in old.items() if m not in new or new[m] > v]
 
 
 def loosened(old: dict, new: dict) -> list[str]:
-    """How the resolved limits `new` loosen `old`."""
+    """How the resolved limits `new` loosen `old`.
+
+    tags: loosened, limits, compare, old, new, caps, exclude, ratchet, totals, rules file, refuse, tighten only, changes, breaches
+    """
     out, by_glob = [], {c["glob"]: c for c in new["caps"]}
     for c in old["caps"]:
         out += [f"BREVITY limits {c['glob']} {m} raised or removed"
@@ -273,22 +332,30 @@ def loosened(old: dict, new: dict) -> list[str]:
 
 
 def locate(path: Path) -> tuple[Path, str] | None:
-    """(project folder, path in it): the nearest folder above the file holding the limits file."""
+    """(project folder, path in it): the nearest folder above the file holding the limits file.
+
+    tags: locate, project folder, limits file, parents, nearest, relative path, budget, root, find, search upward, resolve
+    """
     p = path.resolve()
     return next(((d, p.relative_to(d).as_posix()) for d in p.parents if (d / BUDGET).is_file()), None)
 
 
 def ctx_for(b: dict, root: Path, rules_texts: list[str], also: tuple = ()) -> Ctx:
+    """tags: context, rules, build, project root, rules texts, refs, also folders, rules file, restate, sorted, brevity"""
     return Ctx(sorted({r for t in rules_texts for r in rules_of(t)}), (root, *also), b["rules_file"])
 
 
 def root_ctx(b: dict, root: Path, also: tuple = ()) -> Ctx:
+    """tags: context, rules file, project root, read, rules, build, brevity, refs, also, load, default empty"""
     rules = root / b["rules_file"]
     return ctx_for(b, root, [read(rules)] if rules.is_file() else [], also)
 
 
 def check_text(b: dict, rel: str, new: str, old: str | None, ctx: Ctx) -> list[str]:
-    """Breaches of a file whose next text is `new` (`old`: None for a new file)."""
+    """Breaches of a file whose next text is `new` (`old`: None for a new file).
+
+    tags: check, text, breaches, file, new text, old text, limits file, loosen, measure, judge, caps, ratchet, brevity
+    """
     if rel == BUDGET:
         return loosened(resolve(strict_json(old)), resolve(strict_json(new))) if old else []
     caps = caps_for(b, rel)
@@ -299,7 +366,10 @@ def check_text(b: dict, rel: str, new: str, old: str | None, ctx: Ctx) -> list[s
 
 
 def next_text(tool: str, inp: dict, path: Path) -> tuple[str, str | None]:
-    """(text after, text before) a Write or Edit; an Edit with no old text creates the file."""
+    """(text after, text before) a Write or Edit; an Edit with no old text creates the file.
+
+    tags: write, edit, replay, tool input, new text, old text, replace, content, hook, create file, preview, diff
+    """
     old = read(path) if path.is_file() else None
     if tool == "Write":
         return inp.get("content", ""), old
@@ -312,7 +382,10 @@ def next_text(tool: str, inp: dict, path: Path) -> tuple[str, str | None]:
 
 
 def deny(reason: str) -> int:
-    """The reason as JSON and on stderr; exit 2 blocks."""
+    """The reason as JSON and on stderr; exit 2 blocks.
+
+    tags: deny, refuse, hook, pretooluse, permission decision, json, stderr, exit code 2, block, reason, claude code
+    """
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}))
     print(reason, file=sys.stderr)
@@ -320,6 +393,7 @@ def deny(reason: str) -> int:
 
 
 def hook_breaches(event: dict) -> list[str]:
+    """tags: hook, breaches, write, edit, tool event, limits, no hand writes, check, path, pretooluse, brevity, locate"""
     inp = event.get("tool_input") or {}
     if event.get("tool_name") not in ("Write", "Edit") or not inp.get("file_path"):
         return []
@@ -336,7 +410,10 @@ def hook_breaches(event: dict) -> list[str]:
 
 
 def hook(stdin) -> int:
-    """Silent outside covered files; a breach, or any failure to judge, refuses."""
+    """Silent outside covered files; a breach, or any failure to judge, refuses.
+
+    tags: hook, pretooluse, write, edit, stdin, json, refuse, fail closed, breach, deny, brevity, claude code, silent
+    """
     try:
         found = hook_breaches(json.load(stdin))
     except Exception as e:  # fail closed
@@ -348,7 +425,10 @@ def hook(stdin) -> int:
 
 
 def session_start(stdin) -> int:
-    """In a project with limits, print its rules file into the context."""
+    """In a project with limits, print its rules file into the context.
+
+    tags: session start, hook, print, rules file, context, stdin, cwd, project, limits, inject, claude code
+    """
     raw = stdin.read()
     loc = locate(Path((json.loads(raw) if raw.strip() else {}).get("cwd") or ".") / "_")
     if loc and (rules := loc[0] / load_budget(loc[0])["rules_file"]).is_file():
@@ -357,12 +437,16 @@ def session_start(stdin) -> int:
 
 
 def git(folder: Path, *args: str) -> subprocess.CompletedProcess:
+    """tags: git, run, subprocess, command, folder, capture, output, utf-8, wrapper, process, helper"""
     return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True, encoding="utf-8",
                           errors="replace")
 
 
 def changes(name_status_z: str) -> list[tuple[str, str | None, str]]:
-    """(status, path at base or None, path now) per file of `git diff --name-status -z`."""
+    """(status, path at base or None, path now) per file of `git diff --name-status -z`.
+
+    tags: git diff, name status, parse, renamed, copied, added, deleted, paths, nul separated, changes, base path, status
+    """
     f, out = name_status_z.split("\0"), []
     while len(f) > 1:
         st = f[0][:1]
@@ -376,18 +460,23 @@ def changes(name_status_z: str) -> list[tuple[str, str | None, str]]:
 
 
 def covered(b: dict, folder: Path) -> list[Path]:
+    """tags: covered, files, glob, caps, project, folder, git excluded, list, sorted, limits, scan, brevity"""
     found = {p for c in b["caps"] for p in folder.glob(c["glob"]) if p.is_file() and ".git" not in p.parts}
     return sorted(p for p in found if caps_for(b, p.relative_to(folder).as_posix()))
 
 
 def base_text(top: Path, base: str, rel: str) -> str | None:
+    """tags: git show, base, commit, file, text, content, absent none, revision, read, history, previous version"""
     shown = git(top, "show", f"{base}:{rel}")
     return shown.stdout if shown.returncode == 0 else None
 
 
 def tree_breaches(folder: Path, base: str, also: tuple = ()) -> list[str]:
     """The push step: covered files changed since `base`, each against its text there, judged by `base`'s own
-    limits and rules (a push never loosens the limits it is judged by); every doc when the rules file changes."""
+    limits and rules (a push never loosens the limits it is judged by); every doc when the rules file changes.
+
+    tags: tree, push, breaches, diff, base, changed files, limits, ratchet, rules file, closed folder, deleted, renamed, git, loosen refused
+    """
     top = Path(git(folder, "rev-parse", "--show-toplevel").stdout.strip() or folder)
     was_text = base_text(top, base, BUDGET)
     if not (top / BUDGET).is_file():
@@ -416,14 +505,20 @@ def tree_breaches(folder: Path, base: str, also: tuple = ()) -> list[str]:
 
 
 def scan(b: dict, root: Path, also: tuple = ()) -> dict:
-    """{path: (caps, measures)} of every covered file."""
+    """{path: (caps, measures)} of every covered file.
+
+    tags: scan, covered files, caps, measures, project, root, per file, brevity, metrics, map, measure, rules context
+    """
     ctx = root_ctx(b, root, also)
     rels = {p.relative_to(root).as_posix(): p for p in covered(b, root)}
     return {rel: (caps_for(b, rel), measure(read(p), caps_for(b, rel), ctx)) for rel, p in rels.items()}
 
 
 def totals_breaches(b: dict, root: Path) -> list[str]:
-    """The stray copies, the events log's size, the words of the live notes."""
+    """The stray copies, the events log's size, the words of the live notes.
+
+    tags: totals, stray copies, events log, size, bytes, notes, live words, archive, breach, copy globs, brevity, limits
+    """
     copies = sorted({p.relative_to(root).as_posix() for g in COPY_GLOBS for p in root.glob(g)})
     out = [f"BREVITY copies {len(copies)} > 0 ({', '.join(copies[:3])}): delete them, git history keeps them"] \
         if copies else []
@@ -437,6 +532,7 @@ def totals_breaches(b: dict, root: Path) -> list[str]:
 
 
 def breaches(root: Path, also: tuple = ()) -> list[str]:
+    """tags: breaches, scan, project, judge, totals, limits, brevity, offenders, full scan, ratchet, report"""
     b = load_budget(root)
     out = [x for rel, (caps, now) in scan(b, root, also).items() for x in judge(rel, now, caps, b["ratchet"].get(rel, {}), None)]
     return out + totals_breaches(b, root)
@@ -444,7 +540,10 @@ def breaches(root: Path, also: tuple = ()) -> list[str]:
 
 def tighten(root: Path) -> int:
     """Lower each ratchet value to today's; drop values within their cap and the files that are gone. An old flat
-    file is rewritten in the caps format."""
+    file is rewritten in the caps format.
+
+    tags: tighten, ratchet, lower, today's sizes, never raises, limits file, drop, within cap, gone files, write json, brevity
+    """
     p = root / BUDGET
     if not p.is_file():
         return 0
@@ -471,6 +570,7 @@ def tighten(root: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
+    """tags: cli, main, argparse, hook, session start, tighten, tree, base, root, also, scan, brevity, exit code, entry point"""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--hook", action="store_true")

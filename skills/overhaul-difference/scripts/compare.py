@@ -33,10 +33,12 @@ NOT_BUILT = "not built: NEW has no code yet"
 
 
 def now():
+    """tags: time, now, utc, timestamp, iso 8601, format, clock, current, string, date, datetime, stamp"""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def read(p):
+    """tags: read, file, text, utf-8, error tolerant, none on missing, path, load, io, content, helper, open"""
     try:
         return Path(p).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -44,6 +46,7 @@ def read(p):
 
 
 def load_json(p):
+    """tags: json, load, read, file, parse, none on error, path, decode, io, helper, tolerant, data"""
     t = read(p)
     if t is None:
         return None
@@ -54,6 +57,7 @@ def load_json(p):
 
 
 def run_measure(repo, out):
+    """tags: measure, run, subprocess, repo, metrics, json, output, tool, execute, report, error, quality"""
     if not MEASURE.exists():
         return None, f"measure.py not found at {MEASURE}"
     r = subprocess.run([sys.executable, "-I", str(MEASURE), str(repo), "--out", str(out)],
@@ -64,6 +68,7 @@ def run_measure(repo, out):
 
 
 def get(d, path, default=None):
+    """tags: get, dict, nested, dotted path, lookup, default, key, safe access, json, path, traverse, value"""
     for k in path.split("."):
         if not isinstance(d, dict) or k not in d:
             return default
@@ -72,7 +77,10 @@ def get(d, path, default=None):
 
 
 def md_table(text, first_header):
-    """Rows of the first markdown table whose first header cell is first_header."""
+    """Rows of the first markdown table whose first header cell is first_header.
+
+    tags: markdown, table, rows, header, first header, parse, cells, extract, text, find table, read, records
+    """
     rows, on = [], False
     for line in (text or "").splitlines():
         s = line.strip()
@@ -91,7 +99,10 @@ def md_table(text, first_header):
 
 
 def section(text, heading_re):
-    """Body of the first markdown section whose heading matches heading_re."""
+    """Body of the first markdown section whose heading matches heading_re.
+
+    tags: markdown, section, heading, regex, body, extract, text, find, parse, first match, headings, slice
+    """
     out, on = [], False
     for line in (text or "").splitlines():
         if line.startswith("#"):
@@ -105,6 +116,7 @@ def section(text, heading_re):
 
 
 def files_of(root, skip_top=()):
+    """tags: files, walk, list, directory, tree, skip, ignore, relative paths, os.walk, filter, scan, repo, top level"""
     found = []
     root = Path(root)
     for base, dirs, names in os.walk(root):
@@ -117,11 +129,15 @@ def files_of(root, skip_top=()):
 # ---------- scoring (overhaul-check Step 5, the parts a script can measure) ----------
 
 def band(v, t1, t2, t3):
+    """tags: band, bucket, threshold, score, level, classify, value, compare, grade, rank, number, tier"""
     return 3 if v >= t3 else 2 if v >= t2 else 1 if v >= t1 else 0
 
 
 def score(m, has_ci, patterns_count=None):
-    """{dim: (score or None, numbers, note)} from a measure.json."""
+    """{dim: (score or None, numbers, note)} from a measure.json.
+
+    tags: score, dimensions, measurements, architecture, quality, duplication, tests, cycles, rating, measure json, band, grade, compare
+    """
     s = {}
     cyc = get(m, "module_graph.cycle_count", 0)
     big_cycle = max((len(c) for c in get(m, "module_graph.cycles", []) or []), default=0)
@@ -169,6 +185,7 @@ def score(m, has_ci, patterns_count=None):
 
 
 def old_scores_from_report(text):
+    """tags: scores, report, parse, markdown, table, dimensions, old, read back, names, extract, previous, overhaul check"""
     out = {}
     names = {n.lower(): d for d, n in DIMS}
     for line in (text or "").splitlines():
@@ -197,6 +214,7 @@ def old_scores_from_report(text):
 # ---------- metrics ----------
 
 def metric_rows(om, nm, built):
+    """tags: metrics, rows, compare, old, new, loc, files, functions, duplication, cycles, percent, build table, measurements, code metrics"""
     def pct(a, b):
         return round(100 * a / b, 1) if b else 0
 
@@ -266,6 +284,7 @@ def metric_rows(om, nm, built):
 
 
 def change(o, n, better):
+    """tags: change, compare, old, new, better, worse, same, direction, label, metric, neutral, not measured"""
     if o is None or n is None:
         return "not measured"
     if better == "neutral":
@@ -276,7 +295,10 @@ def change(o, n, better):
 
 
 def rel(o, n, better):
-    """Signed improvement as a fraction of OLD (positive = better)."""
+    """Signed improvement as a fraction of OLD (positive = better).
+
+    tags: relative, change, improvement, fraction, old, new, signed, better, lower, higher, ratio, compare
+    """
     if o is None or n is None or better == "neutral" or o == n:
         return None
     if o == 0:
@@ -292,6 +314,7 @@ STATUS = {"landed": "proven", "proven": "proven", "done": "proven", "building": 
 
 
 def functions(new, fleet):
+    """tags: functions, table, spec, status, read, fleet, dashboard, proven, rows, merge, parse, system, rebuild"""
     try:  # the one FUNCTIONS reader; a table problem stops the report (no count read past it)
         rows = fntable.read(read(Path(new) / "spec" / "FUNCTIONS.md") or "").by_id().values()
     except fntable.FnTableError as e:
@@ -311,6 +334,7 @@ def functions(new, fleet):
 
 
 def parity(fns):
+    """tags: parity, functions, systems, status, count, proven, building, blocked, missing, group, summary, coverage, tally"""
     by = {}
     for f in fns:
         s = by.setdefault(f["system"], {"system": f["system"], "total": 0, "proven": 0,
@@ -321,6 +345,7 @@ def parity(fns):
 
 
 def standards(new):
+    """tags: standards, rules, spec, lint, parse, STANDARDS, ids, regex, read, extract, requirements, conventions"""
     rules = {}
     for line in (read(Path(new) / "spec" / "STANDARDS.md") or "").splitlines():
         m = re.match(r"\s*(?:[-*]\s*)?\**(S\d+)\**[.:]\s*(.*)", line)
@@ -332,6 +357,7 @@ def standards(new):
 
 
 def lint_index(new, built):
+    """tags: lint, index, files, config, paths, content, lower case, scan, rules, cache, search, tools, build"""
     if not built:
         return None
     paths = files_of(new, skip_top={"spec"})
@@ -346,12 +372,14 @@ def lint_index(new, built):
 
 
 def lint_present(name, idx):
+    """tags: lint, present, rule, name, search, regex, index, paths, content, match, predicate, check, lookup"""
     pat = re.compile("[-_ ]".join(re.escape(p) for p in re.split(r"[-_ ]", name.lower())))
     low, content = idx
     return any(pat.search(p) for p in low) or bool(pat.search(content))
 
 
 def git_subjects(repo):
+    """tags: git, log, commit, subjects, messages, list, repo, history, subprocess, read, titles, fix commits"""
     try:
         r = subprocess.run(["git", "-C", str(repo), "log", "--format=%s"], capture_output=True,
                            text=True, timeout=120)
@@ -361,6 +389,7 @@ def git_subjects(repo):
 
 
 def find_ledger(root, given=None):
+    """tags: find, ledger, bug, file, locate, path, search, project, root, given, bug list, discover"""
     if given:
         return Path(given) if Path(given).exists() else None
     if not root or not Path(root).exists():
@@ -377,7 +406,10 @@ def find_ledger(root, given=None):
 
 
 def ledger_counts(p):
-    """(rows, open, pattern-id counts) of a bug ledger."""
+    """(rows, open, pattern-id counts) of a bug ledger.
+
+    tags: ledger, bug, counts, rows, open, pattern ids, parse, markdown, csv, count, bug patterns, tally
+    """
     text = read(p) or ""
     if p.suffix.lower() == ".md":
         rows = [r for r in md_table_any(text)]
@@ -401,6 +433,7 @@ def ledger_counts(p):
 
 
 def md_table_any(text):
+    """tags: markdown, table, rows, cells, parse, all tables, text, extract, split, read, records, pipe"""
     rows = []
     for line in text.splitlines():
         s = line.strip()
@@ -412,6 +445,7 @@ def md_table_any(text):
 
 
 def cost_rows(new, fleet):
+    """tags: cost, rows, fleet, status, dashboard, proven, rate per hour, finish hour, labels, json, build table, usage"""
     rows = []
     status = load_json(Path(fleet) / "dash" / "status.json")
     s = status[0] if isinstance(status, list) and status else status if isinstance(status, dict) else None
@@ -471,6 +505,7 @@ def cost_rows(new, fleet):
 
 
 def survived(old, new, fns, check_text, built):
+    """tags: survived, salvage, plan, files, kept data, rewritten, status, in new, architecture, check, rows, compare, port"""
     rows = []
     newpaths = files_of(new, skip_top={"spec"}) if built else []
     newfiles = {Path(p).name.lower() for p in newpaths}
@@ -528,6 +563,7 @@ _dirs_cache = {}
 
 
 def owners_dirs(new):
+    """tags: directories, names, tree, walk, depth, cache, owners, lower case, skip, scan, set, folders"""
     if new not in _dirs_cache:
         found = set()
         for base, dirs, _ in os.walk(new):
@@ -541,6 +577,7 @@ def owners_dirs(new):
 # ---------- main ----------
 
 def main():
+    """tags: main, entry point, compare, old, new, difference, report, cli, scores, metrics, parity, write json, rebuild, argparse"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--old", required=True)
     ap.add_argument("--new", required=True)
@@ -712,6 +749,7 @@ def main():
 
 
 def fmt(v):
+    """tags: format, value, number, thousands, float, none, not measured, text, display, report, table, round"""
     if v is None:
         return "not measured"
     if isinstance(v, float):

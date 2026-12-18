@@ -5,7 +5,10 @@ import os
 
 
 def chat_activity(chat_dir: str) -> float:
-    """Newest write in the latest session (main transcript and subagents)."""
+    """Newest write in the latest session (main transcript and subagents).
+
+    tags: chat, activity, newest, write, mtime, session, transcript, jsonl, subagents, scan, timestamp, directory, latest
+    """
     try:
         sessions = [e for e in os.scandir(chat_dir) if e.name.endswith(".jsonl")]
     except OSError:

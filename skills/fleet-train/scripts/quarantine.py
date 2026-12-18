@@ -15,14 +15,19 @@ TAIL = 1500
 
 
 class MainBroken(Exception):
-    """More than CAP tests red on main: a human fix of main is needed (the verifier gives no verdict)."""
+    """More than CAP tests red on main: a human fix of main is needed (the verifier gives no verdict).
+
+    tags: main broken, error, exception, quarantine, cap, red tests, main, no verdict, human fix, verifier, failure
+    """
 
 
 def stem(test: str) -> str:
+    """tags: stem, test, name, file, path, split, basename, id, helper, quarantine, parse"""
     return Path(test.split("::")[0]).stem
 
 
 def request_path(h, test: str) -> Path:
+    """tags: request, path, fix request, notes, test, file, markdown, quarantine, location, stem, home"""
     return h.HOME / "notes" / "requests" / f"fix-test-{stem(test)}.md"
 
 
@@ -31,7 +36,10 @@ REQUEST_OWNED = ("split-",)  # prefixes another alarm owns
 
 
 def open_requests(h, now: float, min_age: float = REQUEST_MIN_AGE) -> list:
-    """notes/requests/*.md older than min_age that no other alarm owns (done ones move to notes/archive/)."""
+    """notes/requests/*.md older than min_age that no other alarm owns (done ones move to notes/archive/).
+
+    tags: requests, open, notes, fix requests, age, alarm, glob, unowned, stale, list, archive, quarantine
+    """
     out = []
     for p in sorted((h.HOME / "notes" / "requests").glob("*.md")):
         if p.name.startswith(REQUEST_OWNED + ("_", "README")) or now - p.stat().st_mtime < min_age:
@@ -41,18 +49,27 @@ def open_requests(h, now: float, min_age: float = REQUEST_MIN_AGE) -> list:
 
 
 def unowned(fails, rows: dict, ids) -> list:
-    """Failing tests no batch row owns."""
+    """Failing tests no batch row owns.
+
+    tags: unowned, failing tests, rows, owner, batch, filter, tests, acceptance, ids, not owned, quarantine
+    """
     own = {t for i in ids for t in rows.get(i, {}).get("tests", [])}
     return sorted({t for t in fails if "::" in t and t not in own})
 
 
 def on_main(h, test: str) -> bool:
-    """A test file only the batch adds is its own test, never quarantined."""
+    """A test file only the batch adds is its own test, never quarantined.
+
+    tags: on main, test file, git cat file, base ref, exists, added by batch, own test, check, quarantine, tracked
+    """
     return h.git("cat-file", "-e", f"{h.BASE_REF}:{test.split('::')[0]}", check=False).returncode == 0
 
 
 def main_baseline(h, tests) -> tuple:
-    """({test: tail} red alone on main, {test: tail} unbuilt there: no verdict, never cached)."""
+    """({test: tail} red alone on main, {test: tail} unbuilt there: no verdict, never cached).
+
+    tags: baseline, main, red alone, run alone, cache, sha, unbuilt, build failed, tests, quarantine, green, event
+    """
     sha = h.git("rev-parse", h.BASE_REF).stdout.strip()
     cache = h.load(BASELINE, {})
     if cache.get("sha") != sha:
@@ -73,7 +90,10 @@ def main_baseline(h, tests) -> tuple:
 
 
 def heal(h, rows: dict, fails, cause: str, ids=()) -> frozenset:
-    """Quarantine and return the failing tests no `ids` row owns that are red alone on BASE_REF; MainBroken past CAP."""
+    """Quarantine and return the failing tests no `ids` row owns that are red alone on BASE_REF; MainBroken past CAP.
+
+    tags: heal, quarantine, red tests, main, unowned, known red, cap, main broken, fix request, verifier, baseline, record
+    """
     cand = [t for t in unowned(fails, rows, ids) if on_main(h, t)]
     known = h.known_red()
     red, _ = main_baseline(h, [t for t in cand if t not in known])
@@ -98,7 +118,10 @@ def heal(h, rows: dict, fails, cause: str, ids=()) -> frozenset:
 
 
 def slow(h, tests: dict, sha: str) -> None:
-    """Quarantine tests whose alone re-run hit its time cap ({test: tail}): no verdict, never red (slow-tests class)."""
+    """Quarantine tests whose alone re-run hit its time cap ({test: tail}): no verdict, never red (slow-tests class).
+
+    tags: slow, quarantine, time cap, alone re-run, no verdict, known red, fix request, tests, state lock, record, event
+    """
     if not tests:
         return
     with h.lock("state"):
@@ -131,6 +154,7 @@ Failure on main (tail):
 
 
 def write_request(h, test: str, tail: str, sha: str) -> None:
+    """tags: write, request, fix request, note, markdown, quarantine, test, tail, template, file, append, failing test"""
     p = request_path(h, test)
     p.parent.mkdir(parents=True, exist_ok=True)
     file, name = test.split("::", 1)
@@ -143,7 +167,10 @@ def write_request(h, test: str, tail: str, sha: str) -> None:
 
 
 def release(h) -> list:
-    """Release the quarantined tests now green alone on main; returns them."""
+    """Release the quarantined tests now green alone on main; returns them.
+
+    tags: release, unquarantine, green, recheck, known red, main baseline, request done, quarantine, event, lock, interval
+    """
     known = h.known_red()
     checks = h.load(CHECKS, {})
     due = [t for t in sorted(known) if h.now() - checks.get(t, 0) >= RECHECK_SECS]
@@ -174,7 +201,10 @@ DISPATCH_RE = re.compile(r"^\s*([\w.-]+)\s*\|\s*\w+\s*\|\s*(\S+)\s*\|\s*(\w+)")
 
 
 def fix_status(h, test: str) -> str:
-    """Alarm text: the fix request or brief for `test`, and whether a DISPATCH.md lane works it."""
+    """Alarm text: the fix request or brief for `test`, and whether a DISPATCH.md lane works it.
+
+    tags: fix status, alarm, fix request, brief, dispatch, lane, quarantine, red test, parse, notes, worker, report
+    """
     rel = request_path(h, test).relative_to(h.HOME).as_posix()
     briefs = {rel} | set(re.findall(r"notes/(?:briefs|requests)/[\w.-]+\.md", str(h.known_red().get(test, ""))))
     disp = h.HOME / "notes" / "DISPATCH.md"

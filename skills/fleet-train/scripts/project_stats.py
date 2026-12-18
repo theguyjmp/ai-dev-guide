@@ -7,6 +7,7 @@ FN = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?(?:const\s+|async\s+)?fn\s+\w+",
 
 
 def measure(paths):
+    """tags: measure, count, lines of code, functions, todo, stubs, source files, git show, regex, rust, stats, metrics"""
     loc = fns = todo = 0
     for p in paths:
         t = git("show", "main:" + p)

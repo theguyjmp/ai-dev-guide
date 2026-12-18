@@ -28,6 +28,7 @@ SELECTOR = "-p "
 
 @dataclass(frozen=True)
 class CargoFailures:
+    """tags: cargo, test, failures, parse, rust, targets, unnamed, crashes, unbuilt, dataclass, result"""
     tests: tuple = ()  # sorted
     targets: tuple = ()  # selectors ("-p crate --lib"), cargo's order
     unnamed: tuple = ()  # failed targets no test name explains
@@ -38,24 +39,33 @@ class CargoFailures:
 
     @property
     def found(self) -> bool:
+        """tags: found, failed, tests, unnamed, cargo, red, check, property, boolean, result"""
         return bool(self.tests or self.unnamed)
 
     @property
     def build_failed(self) -> bool:
-        """A build or link error, not a red."""
+        """A build or link error, not a red.
+
+        tags: build failed, compile error, link error, unbuilt, cargo, not red, check, property, rust, boolean
+        """
         return bool(self.unbuilt) and not self.found
 
     def keys(self) -> list:
-        """Plain strings for JSON."""
+        """Plain strings for JSON.
+
+        tags: keys, json, strings, failures, tests, unnamed, serialize, list, cargo, plain, export
+        """
         return list(self.tests) + list(self.unnamed)
 
     def without(self, known: CargoFailures) -> CargoFailures:
+        """tags: without, subtract, known, failures, tests, unnamed, filter, baseline, difference, cargo, new red"""
         unnamed = tuple(t for t in self.unnamed if t not in known.unnamed)
         return CargoFailures(tuple(t for t in self.tests if t not in known.tests), self.targets, unnamed,
                              {t: c for t, c in self.crashes.items() if t in unnamed}, self.unbuilt, self.lib_packages,
                              self.linked)
 
     def describe(self, cap: int = 5) -> str:
+        """tags: describe, summary, text, failures, failing tests, cap, unnamed, crash, message, render, cargo"""
         if not self.found:
             return "unit: no failed test target in the output (a build error?)"
         more = f" (+{len(self.tests) - cap} more)" if len(self.tests) > cap else ""
@@ -66,6 +76,7 @@ class CargoFailures:
 
 
 def parse(out: str) -> CargoFailures:
+    """tags: parse, cargo, test, output, log, regex, failed tests, targets, crashes, unbuilt, rust, extract"""
     out = (out or "").replace("\r\n", "\n")
     names = set(QUIET.findall(out)) | set(VERBOSE.findall(out)) | set(CAPTURED.findall(out))
     for block in LISTED.findall(out):
@@ -82,6 +93,7 @@ def parse(out: str) -> CargoFailures:
 
 
 def captured(out: str) -> dict:
+    """tags: captured, stdout, blocks, failed test, parse, cargo, log, output, extract, regex, test name"""
     out = (out or "").replace("\r\n", "\n")
     blocks = {}
     for m in CAPTURED.finditer(out):
@@ -91,7 +103,10 @@ def captured(out: str) -> dict:
 
 
 def linked_crates(out: str) -> tuple:
-    """Crates a link error blames: reference owners, then symbols' crates (std and registry included)."""
+    """Crates a link error blames: reference owners, then symbols' crates (std and registry included).
+
+    tags: link error, crates, linker, unresolved symbol, rlib, mangling, blame, owner, parse, rust, cargo
+    """
     out = (out or "").replace("\\r\\n", "\n").replace("\\n", "\n")
     found =[a or o for a, o in LINK_OWNER.findall(out)]
     for sym in UNRESOLVED.findall(out):
@@ -102,12 +117,14 @@ def linked_crates(out: str) -> tuple:
 
 
 def from_keys(keys) -> CargoFailures:
+    """tags: from keys, rebuild, deserialize, failures, selectors, tests, load, json, cargo, restore, sort"""
     keys = list(keys or [])
     sel = tuple(k for k in keys if k.startswith(SELECTOR))
     return CargoFailures(tuple(sorted(k for k in keys if not k.startswith(SELECTOR))), sel, sel)
 
 
 def passed(out: str) -> int:
+    """tags: passed, count, tests, cargo, output, parse, sum, result, regex, total, rust"""
     return sum(int(n) for n in PASSED.findall((out or "").replace("\r\n", "\n")))
 
 

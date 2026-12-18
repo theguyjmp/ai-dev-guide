@@ -5,6 +5,7 @@ TOTAL, BASE, BAR = 425, 79, 10
 
 
 def jf(p, d):
+    """tags: json, read, load, file, default, fallback, parse, safe, dashboard, state, helper, error handling"""
     try:
         return json.load(open(p, encoding='utf-8'))
     except Exception:

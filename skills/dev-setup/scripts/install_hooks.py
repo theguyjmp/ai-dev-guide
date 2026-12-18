@@ -24,11 +24,15 @@ exec '{py}' -I "$leaf" --pre-push "$1"
 
 
 def entry(script: Path, *args: str, timeout: int = 30, **extra) -> dict:
-    """A command hook running `script` with this installer's python, no shell."""
+    """A command hook running `script` with this installer's python, no shell.
+
+    tags: hook, command, entry, build, settings, python, script, args, timeout, no shell, claude code, config
+    """
     return {"type": "command", "command": sys.executable, "args": ["-I", str(script), *args], "timeout": timeout, **extra}
 
 
 def wanted(skills: Path) -> list[tuple[str, str | None, dict]]:
+    """tags: hooks, wanted, list, settings, session start, pre tool use, limits, check, matcher, install, desired"""
     check, limits = skills / CHECK[0] / "scripts" / CHECK[1], skills / LIMITS[0] / "scripts" / LIMITS[1]
     return [("SessionStart", None, entry(check, timeout=MAX_SECONDS)),
             ("SessionStart", None, entry(limits, "--session-start")),
@@ -37,7 +41,10 @@ def wanted(skills: Path) -> list[tuple[str, str | None, dict]]:
 
 
 def ours(hook: dict, want: dict) -> bool:
-    """The same script and mode, wherever installed."""
+    """The same script and mode, wherever installed.
+
+    tags: hook, compare, match, same script, mode, key, settings, installed, identify, own, dedupe
+    """
     def key(h: dict) -> tuple:
         args = h.get("args") or []
         return (Path(args[1]).name if len(args) > 1 else h.get("command"), tuple(args[2:]))
@@ -45,7 +52,10 @@ def ours(hook: dict, want: dict) -> bool:
 
 
 def merge(settings: dict, items: list) -> int:
-    """Put each (event, matcher, hook) into settings["hooks"] (permissions.py shares it); the entries changed."""
+    """Put each (event, matcher, hook) into settings["hooks"] (permissions.py shares it); the entries changed.
+
+    tags: merge, hooks, settings, update, add, replace, idempotent, event, matcher, json, install, changed count
+    """
     changed = 0
     for event, matcher, want in items:
         groups = settings.setdefault("hooks", {}).setdefault(event, [])
@@ -64,13 +74,19 @@ def merge(settings: dict, items: list) -> int:
 
 
 def pipe_test(hook: dict) -> str:
-    """"" when the hook passes an empty event silently, else why not."""
+    """"" when the hook passes an empty event silently, else why not.
+
+    tags: hook, test, pipe, empty event, subprocess, exit code, stdin, verify, silent, smoke test, failure reason
+    """
     r = subprocess.run([hook["command"], *hook["args"]], input="{}", capture_output=True, text=True, timeout=60)
     return "" if r.returncode == 0 and not r.stdout.strip() else f"exit {r.returncode}: {(r.stdout + r.stderr).strip()[:200]}"
 
 
 def dump(settings: dict, original: str) -> str:
-    """The settings as JSON in the file's indent and line endings."""
+    """The settings as JSON in the file's indent and line endings.
+
+    tags: json, dump, serialize, settings, indent, line endings, format, preserve, write, crlf, text
+    """
     indent = re.search(r'^\{\r?\n( +)"', original)
     text = json.dumps(settings, indent=len(indent.group(1)) if indent else 2, ensure_ascii=False) \
         + ("\n" if original.endswith("\n") or not original else "")
@@ -78,6 +94,7 @@ def dump(settings: dict, original: str) -> str:
 
 
 def install(settings_file: Path, skills: Path) -> str:
+    """tags: install, hooks, settings, json, write, claude code, session, backup, pipe test, missing, update, file"""
     items = wanted(skills)
     missing = [str(h["args"][1]) for _, _, h in items if not Path(h["args"][1]).is_file()]
     if missing:
@@ -102,7 +119,10 @@ def install(settings_file: Path, skills: Path) -> str:
 
 
 def repo_globs(url: str = REPO) -> list[str]:
-    """`hasconfig:remote.*.url` globs for the repo's clones, its url written as https or ssh, with or without .git."""
+    """`hasconfig:remote.*.url` globs for the repo's clones, its url written as https or ssh, with or without .git.
+
+    tags: git, glob, remote url, includeIf, https, ssh, repo, clones, config, patterns, match, hasconfig
+    """
     path = re.sub(r"\.git$", "", url.split("://", 1)[-1].split("/", 1)[1])
     return [f"{lead}{path}{tail}" for lead in ("**/", "*:") for tail in ("", ".git")]
 
@@ -110,7 +130,10 @@ def repo_globs(url: str = REPO) -> list[str]:
 def git_hook(skills: Path, config: Path, gitconfig: Path | None = None) -> str:
     """A pre-push hook under <config>/githooks/ai-dev-guide that runs leaks.py --pre-push (refusing when leaks.py is
     gone), and git includeIf entries (global, or `gitconfig`) giving the skill repo's clones that hooks folder, plus
-    leaks.terms when VH_LEAK_TERMS names the private term list. A second run rewrites the same entries."""
+    leaks.terms when VH_LEAK_TERMS names the private term list. A second run rewrites the same entries.
+
+    tags: git, hook, pre-push, install, leak check, includeIf, gitconfig, config, write, rewrite, scan, safety
+    """
     hooks, leaf = config / "githooks" / "ai-dev-guide", skills / LEAKS[0] / "scripts" / LEAKS[1]
     hooks.mkdir(parents=True, exist_ok=True)
     (hooks / "pre-push").write_text(PRE_PUSH.format(leaf=leaf.as_posix(), py=Path(sys.executable).as_posix()),
@@ -131,6 +154,7 @@ def git_hook(skills: Path, config: Path, gitconfig: Path | None = None) -> str:
 
 
 def main(argv: list[str]) -> int:
+    """tags: cli, main, entry point, install, hooks, settings, skills, argparse, git hook, exit code, setup"""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--settings", type=Path, default=CONFIG / "settings.json")
     ap.add_argument("--skills", type=Path, default=Path.home() / ".claude" / "skills")

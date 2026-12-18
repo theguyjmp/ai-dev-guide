@@ -13,6 +13,7 @@ NO_WINDOW = 0x08000000
 
 @dataclass(frozen=True)
 class Proc:
+    """tags: process, watched, name, command, cwd, dataclass, keepalive, config, entry, definition, daemon, service"""
     name: str
     cmd: tuple
     cwd: str = "."
@@ -20,18 +21,23 @@ class Proc:
 
 @dataclass(frozen=True)
 class Config:
+    """tags: config, processes, disk, thresholds, dataclass, json, keepalive, watchdog, settings, prune, alarm, read"""
     procs: tuple = ()
     disk: dict = field(default_factory=dict)
 
     @classmethod
     def read(cls, p: Path) -> "Config":
+        """tags: read, parse, json, config, processes, disk, load, file, keepalive, classmethod, deserialize, settings"""
         d = json.loads(p.read_text(encoding="utf-8"))
         return cls(tuple(Proc(x["name"], tuple(x["cmd"]), x.get("cwd", ".")) for x in d.get("processes", [])),
                    d.get("disk", {}))
 
 
 def alive(pid: int) -> bool | None:
-    """True runs, False gone, None unknown (a failed probe is no evidence)."""
+    """True runs, False gone, None unknown (a failed probe is no evidence).
+
+    tags: alive, process, pid, running, tasklist, kill zero, probe, unknown, windows, check, liveness, status
+    """
     if os.name != "nt":
         try:
             os.kill(pid, 0)
@@ -46,7 +52,10 @@ def alive(pid: int) -> bool | None:
 
 
 def run_file(p: Proc, home: Path) -> Path:
-    """<state>/<name>.run.cmd: p's command, quoted for cmd.exe, appending to <name>.out."""
+    """<state>/<name>.run.cmd: p's command, quoted for cmd.exe, appending to <name>.out.
+
+    tags: run file, cmd script, quote, cmd.exe, append output, log, write, process, windows, wrapper, percent escape, state dir
+    """
     f = home / "state" / f"{p.name}.run.cmd"
     line = subprocess.list2cmdline(list(p.cmd)).replace("%", "%%")
     out = home / "state" / f"{p.name}.out"
@@ -55,7 +64,10 @@ def run_file(p: Proc, home: Path) -> Path:
 
 
 def start_detached(p: Proc, home: Path) -> int:
-    """Starts p outside the caller's job, with no console window; returns its pid."""
+    """Starts p outside the caller's job, with no console window; returns its pid.
+
+    tags: start, detached, process, no window, powershell, cim, windows, popen, new session, pid, background, daemon
+    """
     out = home / "state" / f"{p.name}.out"
     cwd = str((home / p.cwd).resolve())
     if os.name == "nt":
@@ -73,7 +85,10 @@ def start_detached(p: Proc, home: Path) -> int:
 
 
 def tick(home: Path, cfg: Config, start=start_detached, probe=alive) -> list:
-    """Restarts what is positively gone or never started; returns the log lines."""
+    """Restarts what is positively gone or never started; returns the log lines.
+
+    tags: tick, watchdog, restart, down process, pid file, disk, prune, alarm, free space, log, keepalive, supervise
+    """
     st, lines = home / "state", []
     st.mkdir(parents=True, exist_ok=True)
     for p in cfg.procs:
@@ -98,6 +113,7 @@ def tick(home: Path, cfg: Config, start=start_detached, probe=alive) -> list:
 
 
 def main(argv=None) -> int:
+    """tags: cli, main, entry, argparse, home, keepalive, tick, print, config, watchdog, command line, run"""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--home", default=os.environ.get("HARNESS_HOME", "."))
     home = Path(ap.parse_args(argv).home)
