@@ -827,8 +827,9 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], reprove=False) -> Writ
     (parallel-build term 1, PB12: rust_tests.stub_rows, the lister's one pass), so settle's terms decide every cell
     and the table is settled in the same commit. A row a marker keeps from proven, whatever its prior state, refuses a
     landing or a polish (StubRefused, to its builder); a reprove's write (`reprove`) writes it planned STUB and the
-    rest prove (N48), and never writes a row held: a planned row whose proof is red keeps its cell and is reported
-    planned. A row whose dep is not proven lands held DEPS. A NO_PROOF_TEST row is written planned. Returns the rows
+    rest prove (N48), and never writes a row held: a row not held whose proof is red keeps its cell and is reported
+    as it (planned: never proven, nothing to hold). A row whose dep is not proven lands held DEPS. A held
+    NO_PROOF_TEST row is written planned; no other cell is asked planned. Returns the rows
     as landed (each one's state its cell, outcome_at's invariant), every other row the writes demoted, the rows whose
     cell changed and the text written.
     tags: status writer, stack.mark, cells, proven, held, stub, deps, reprove, landing, pb18"""
@@ -839,10 +840,11 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], reprove=False) -> Writ
     before = stack.table(text).cells
     marks = rust_tests.stub_rows(wt, {r: row["files"] for r, row in parse_functions(text).items()})
     settings = stack.MarkSettings(stubs={r: marker_names(ms) for r, ms in marks.items() if ms})
-    unwritten = {r.row for r in rows if reprove and r.asked.status == HELD and before[r.row] == PLANNED}
+    unwritten = {r.row for r in rows if reprove and r.asked.status == HELD and before[r.row] != HELD}
     writes = []
-    for status in (HELD, PLANNED, PROVEN):
-        ids = [r.row for r in rows if r.asked.status == status and r.row not in unwritten]
+    for status in (HELD, PLANNED, PROVEN):  # PLANNED: a held row with no proof test; no other cell is asked planned
+        ids = [r.row for r in rows if r.asked.status == status and r.row not in unwritten
+               and (status != PLANNED or before[r.row] == HELD)]
         writes.append(stack.mark(writes[-1].text if writes else text, ids, status, settings))
     done = writes[-1]
     if (stuck := [r.row for r in rows if r.row in done.kept.planned]) and not reprove:
@@ -850,7 +852,7 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], reprove=False) -> Writ
     cells = stack.table(done.text).cells
     rows = tuple(replace(r, kept=RowState(cells[r.row], h.why, h.names))
                  if (h := done.kept.planned.get(r.row) or done.kept.held.get(r.row)) else
-                 replace(r, kept=RowState(PLANNED)) if r.row in unwritten else r for r in rows)
+                 replace(r, kept=RowState(before[r.row])) if r.row in unwritten else r for r in rows)
     demoted = tuple(Demotion(r, RowState(cells[r], h.why, h.names)) for m in writes
                     for r, h in (*m.demoted.planned.items(), *m.demoted.held.items()))
     with open(fp, "w", encoding="utf-8", newline="") as f:
