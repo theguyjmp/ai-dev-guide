@@ -174,12 +174,13 @@ class LockOwner(unittest.TestCase):
         self.assertGreater(when, time.time() - 86_400)
 
     def test_the_adapter_grep_lists_the_fleet_train_files(self):
-        """The plan's recorded adapter grep, `(\\bh\\.|with )lock\\(` over *.py, tests excluded: this repo's five files
-        (the harness's nine are recorded in its own test)."""
+        """The plan's recorded adapter grep, `(\\bh\\.|with )lock\\(` over *.py, tests excluded: this repo's six files,
+        each a lock adapter over drivelock (the harness's nine are recorded in its own test). account_switch.lock
+        brought its own lock file engine (b48b12f); it takes drivelock's now."""
         pat = re.compile(r"(\bh\.|with )lock\(")
         hits = sorted(p.relative_to(SKILLS).as_posix() for p in SKILLS.rglob("*.py")
                       if "tests" not in p.parts and pat.search(p.read_text(encoding="utf-8", errors="replace")))
-        self.assertEqual(hits, [f"fleet-train/scripts/{n}.py"
+        self.assertEqual(hits, ["account-switch/scripts/account_switch.py"] + [f"fleet-train/scripts/{n}.py"
                                 for n in ("alarm_dispatch", "cloud", "gate_sha", "harness", "quarantine")])
 
 

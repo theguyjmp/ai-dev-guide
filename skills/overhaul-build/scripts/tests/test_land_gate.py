@@ -143,7 +143,7 @@ class GateTest(unittest.TestCase):
         repo = self.make_repo()
         code, out = self.run_land(repo, "--reprove", "--fn", "F2", "--evidence", "review.md")
         self.assertEqual(code, 1, out)  # main has no mul: F2's proof test fails
-        self.assertIn("F2 held", out)
+        self.assertIn("F2 planned (red: tests/acceptance/test_mul.py::test_mul: fail)", out)  # its cell, never held
         with open(os.path.join(repo, ".overhaul", "state.json"), encoding="utf-8") as f:
             self.assertNotIn("F2", json.load(f)["functions"])  # refused: no record made, never `held`
         git(repo, "merge", "-q", "--no-edit", "fn/F2")

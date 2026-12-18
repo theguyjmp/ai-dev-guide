@@ -22,10 +22,13 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # skills' shared code
+import drivelock  # noqa: E402  overhaul-build's one exclusive-file lock
+
 VERSION = 2
 READS = (1, 2)  # record versions this launcher reads; 1 had no cloud fields
 HOLD_S = 3600  # a limit whose message names no reset (credit, quota, billing): tried again after this, the re-probe
-LOCK_STALE_S = 180  # a lock its holder has not touched for this long is dead (the holder touches it every POLL_S)
+LOCK_STALE_S = 180  # a lock its holder has not beaten for this long is hung and taken over (it beats every POLL_S)
 POLL_S = 1.0
 LIMIT_ERRORS = ("rate_limit", "billing_error")  # StopFailure `error` values that mean the account is out
 UNTYPED_ERRORS = ("unknown", "")  # StopFailure `error` values read by their message (a typed other error is no limit)
@@ -349,39 +352,16 @@ def hook_settings(marker: Path) -> str:
 
 @contextmanager
 def lock(p: Path, wait_s: float = 0.0):
-    """One holder at a time: yields True when held (the holder touches it via touch_lock), False when busy.
-    tags: lock, mutex, exclusive, lock file, stale, pid, one tick at a time, context manager, wait"""
-    end, held = time.time() + wait_s, False
-    while True:
-        try:
-            fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, f"{os.getpid()} {time.time():.0f}".encode())
-            os.close(fd)
-            held = True
-            break
-        except FileExistsError:
-            try:
-                if time.time() - p.stat().st_mtime > LOCK_STALE_S:
-                    p.unlink()
-                    continue
-            except FileNotFoundError:
-                continue
-            if time.time() >= end:
-                break
-            time.sleep(POLL_S)
+    """One holder at a time, through drivelock (the one lock owner): yields True when held (the holder beats it with
+    drivelock.beat), False when a live holder keeps it past `wait_s`. A dead holder's lock, or one not beaten for
+    LOCK_STALE_S, is taken over.
+    tags: lock, mutex, exclusive, lock file, stale, pid, one tick at a time, context manager, wait, drivelock"""
+    held = drivelock.try_take(p, "account-switch", wait=wait_s, stale=LOCK_STALE_S) is not None
     try:
         yield held
     finally:
         if held:
-            p.unlink(missing_ok=True)
-
-
-def touch_lock(p: Path) -> None:
-    """tags: touch, lock heartbeat, mtime, holder alive, stale guard, utime, lock file, progress"""
-    try:
-        os.utime(p)
-    except OSError:
-        pass  # the lock went stale and was taken: the next tick sees it
+            drivelock.drop(p)
 
 
 @dataclass
@@ -430,7 +410,7 @@ def run_session(cfg: Config, s: Session, headless: bool, lock_path: Path, popen=
                 if marker.exists() and (until := hook_limit(json.loads(marker.read_text(encoding="utf-8")), now())):
                     end(child)
                     break
-                touch_lock(lock_path)
+                drivelock.beat(lock_path)
                 time.sleep(POLL_S)
         s.started = True
         reply = out_file.read_text(encoding="utf-8", errors="replace") if headless else ""
