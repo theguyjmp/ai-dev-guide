@@ -209,6 +209,16 @@ class FullTrigger(Tree):
         self.assertEqual(got.nodes["tests/property/test_a1.py::test_prop_a1"], Pick.FULL)
         self.assertEqual(got.nodes["tests/property/test_a1.py"], Pick.CHANGED_TEST)
 
+    def test_a_test_file_of_an_isolated_dir_is_its_own_node_not_full(self):
+        s = affected.Settings(isolated=("tests/property",))
+        got = self.change({"tests/property/test_a1.py": "def test_prop_a1():\n    assert 1\n"}, settings=s)
+        self.assertFalse(got.full)
+        self.assertEqual(got.nodes["tests/property/test_a1.py"], Pick.CHANGED_TEST)
+        self.assertNotIn("tests/property/test_a1.py::test_prop_a1", got.nodes)
+        self.assertTrue(self.change({"tests/property/data.json": "{}\n"}, settings=s).full)  # no test file: full
+        self.assertEqual(affected.Settings.from_conf({"affected": {"isolated": ["tests/property"]}}).isolated,
+                         ("tests/property",))
+
     def test_spec_text_and_functions_are_not_full(self):
         got = self.change({"spec/NOTES.md": "more\n", "spec/FUNCTIONS.md": functions() + "\n"})
         self.assertFalse(got.full)

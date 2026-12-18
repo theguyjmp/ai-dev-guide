@@ -11,8 +11,8 @@ Each rule is decided once, in `select`:
   module is touched or holds an own or newly proven row;
 - held rows: exactly the ones the caller passes (J1's INPUTS and NO_VERDICT rows; with PB18 stack.ready_held's DEPS
   rows), whole; readiness is the caller's, and no held row enters by closure;
-- the full trigger: a changed path outside every module's Paths other than spec/*.md and the FUNCTIONS file
-  (.overhaul/ and tests/ included); then every proven row is picked;
+- the full trigger: a changed path outside every module's Paths other than spec/*.md, the FUNCTIONS file and a test
+  file under `isolated` (.overhaul/ and tests/ included); then every proven row is picked;
 - a changed test file present at head is a node of its own (its whole file);
 - N81: a change that selects no node is NO_UNITS when it changes no code file ([select] docs: docs, notes, specs),
   else UNCOVERED, refused naming its code files (`Affected.cover`);
@@ -20,7 +20,7 @@ Each rule is decided once, in `select`:
   none; a full selection runs every indexed file but a [tiers] file that reaches no module of the closure;
 - `full_tests`: test files every full selection runs, [tiers] notwithstanding (a smoke set).
 A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs, reach,
-full_tests. N82: `settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
+full_tests, isolated. N82: `settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
@@ -129,7 +129,8 @@ class Settings:
     row. full_on_public_api: dirs where a public item (`public_item`, a -U0 diff line) added or removed selects every
     row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
     or a quoted dir holding one below those roots. reach: the test index (`Reach`), off by default. full_tests:
-    test files (paths or globs) every full selection runs.
+    test files (paths or globs) every full selection runs. isolated: dirs whose test files break only themselves (each
+    its own target): a changed one there is its own node, never the full trigger.
     tags: settings, config, overhaul-toml, select, tiers, docs, stems, units, pins, full-trigger"""
     functions: str = anchors.FUNCTIONS_DEFAULT
     architecture: str = ARCHITECTURE_DEFAULT
@@ -145,6 +146,7 @@ class Settings:
     docs: tuple[str, ...] = DOCS
     reach: Reach = Reach()
     full_tests: tuple[str, ...] = ()
+    isolated: tuple[str, ...] = ()
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
@@ -166,7 +168,8 @@ class Settings:
                    pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), units=Units(sel.get("units", Units.ROWS)),
                    stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()),
                    docs=tuple(str(g) for g in sel.get("docs", DOCS) if str(g).strip()),
-                   reach=Reach.from_conf(own.get("reach", {})), full_tests=strs("full_tests"))
+                   reach=Reach.from_conf(own.get("reach", {})), full_tests=strs("full_tests"),
+                   isolated=strs("isolated"))
 
 
 def settings_at(repo, base: str) -> Settings:
@@ -308,13 +311,14 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
         raise AffectedError(f"rows not in the FUNCTIONS table at head: {', '.join(unknown)}")
     touched, full, tests, paths = set(), list(full_why), [], {c.path for c in changes}
     for c in changes:
-        hit = arch.modules_of(c.path)
+        hit, test = arch.modules_of(c.path), anchors.is_test(c.path, settings.kinds)
         touched |= hit
-        if not hit and c.path != settings.functions and not (c.path.startswith("spec/") and c.path.endswith(".md")):
+        if not hit and c.path != settings.functions and not (c.path.startswith("spec/") and c.path.endswith(".md")) \
+                and not (test and archmap.under(c.path, settings.isolated)):
             full.append(f"outside every module: {c.path}")
         if archmap.under(c.path, settings.full_on_files):
             full.append(f"full_on_files: {c.path}")
-        if c.present and anchors.is_test(c.path, settings.kinds):
+        if c.present and test:
             tests.append(c.path)
     touched |= {now[r].module for r in own} - {""}
     proven = [r for r in now.values() if r.status == PROVEN]
