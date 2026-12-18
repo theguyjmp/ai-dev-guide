@@ -17,7 +17,7 @@ batch land train is deleted.
 ## Parts
 | Part | What it does |
 |---|---|
-| `scripts/harness.py` (no LLM) | `claim --slot N --wait S` hands out the highest-impact buildable row; `release`, `status`, `frontier`; `self-review --slot N` runs the duplicate reviewer; `review-prompt --dir D --base B` prints its prompt for a reviewer the harness does not start (a cloud session's fresh subagent) |
+| `scripts/harness.py` (no LLM) | `claim --slot N --wait S` hands out the highest-impact buildable row; `release`, `status`, `frontier`; `self-review --slot N` runs the duplicate reviewer; `cloud-kit --out D` writes the cloud kit's generated review_prompt.md (the reviewer's text, template and verdict parser: `scripts/dup_review.py`); `review-prompt --dir D --base B` prints its prompt for a reviewer the harness does not start (a cloud session's fresh subagent) |
 | `scripts/trunk.py`, `gate_sha.py`, `push.sh`, `verify_loop.sh`, `task_loader.py`, `keepalive.py`, `batch.py` | the cycle |
 | `scripts/finish.py` | a lane's local check (FINISH_NO_SUBMIT=1) |
 | `workflows/builders.js` | N worker loops, each spawning a FRESH builder per row (args: {slots, max, idle, home, slot_list, push}; `push` is the project's push command with `{slot}` and `{row}`) |

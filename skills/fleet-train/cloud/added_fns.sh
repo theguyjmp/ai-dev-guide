@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The functions this branch adds outside tests (file: signature): the list review_prompt.md checks. Same rule as the
+# The functions this branch adds outside tests (file: signature): the list review_prompt.md (made by `harness.py cloud-kit`) checks. Same rule as the
 # verifier's duplicate reviewer (harness.py batch_review).
 base=$(git merge-base "origin/${CLOUD_BASE:-cloud-base}" HEAD)
 git diff -U0 "$base" HEAD -- crates src | awk '

@@ -20,6 +20,8 @@ SKILLS = QS.parents[1]
 
 import batch, cargo_failures as cf, desk, quarantine, rules_gate
 import fntable
+import dup_review
+from dup_review import review_verdict  # noqa: F401  (submit and the tests read it here)
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -1231,6 +1233,12 @@ def cmd_clean_start(a):
     print(json.dumps({"worktree": str(p).replace(chr(92), "/"), "env_prefix": " ".join(f"{k}={v}" for k, v in e.items()).replace(chr(92), "/")}))
 
 
+def cmd_cloud_kit(a):
+    """Write the cloud kit's generated files into --out (review_prompt.md); the kit's other files are static."""
+    for f in dup_review.write_cloud_kit(Path(a.out), review_spec(P)):
+        print(f"cloud kit: {f.name} written to {f.parent}")
+
+
 def cmd_review_prompt(a):
     d = Path(a.dir) if a.dir else REPO
     print(review_prompt(added_functions(d, a.base or "main")), end="")
@@ -1410,16 +1418,14 @@ def submit_dup(cwd) -> str:
         return ""
 
 
-REVIEW_PROMPT = """You are the duplicate-capability reviewer for the rebuild (@LANG@). Your cwd is the merged train tree.
-These functions were ADDED by the batch about to land (file: signature):
-{added}
-For each one, decide whether the codebase ALREADY has a function doing the same job (same input meaning, same output,
-possibly different name/wording): search spec/index/*.md and grep @GREP@, and read both bodies before deciding.
-Owners to prefer: @OWNERS@
-spec/ARCHITECTURE.md. Report ONLY verified duplicates. Thin wrappers that call the owner are fine. Be fast: at most 40 tool calls.
-Final answer: ONLY a JSON object {{"duplicates": [{{"file": "<path of the NEW copy>", "fn": "<name>", "existing": "<file:line>", "why": "<short>"}}]}}"""
-REVIEW_PROMPT = (REVIEW_PROMPT.replace("@LANG@", P["lang"]).replace("@OWNERS@", P["owners"])
-                 .replace("@GREP@", " ".join(d.rstrip("/") + "/" for d in P["src_dirs"])))
+def review_spec(profile: dict) -> dup_review.ReviewSpec:
+    """The train's reviewer for a stack profile (dup_review.py owns the text: one template, one renderer)."""
+    return dup_review.ReviewSpec.from_profile(profile)
+
+
+def cloud_review_prompt(profile: dict) -> str:
+    """The cloud kit's review_prompt.md for a stack profile."""
+    return dup_review.cloud_review_prompt(review_spec(profile))
 
 
 CLAUDE_BIN = (shutil.which("claude.exe") or shutil.which("claude")
@@ -1445,20 +1451,7 @@ def added_functions(cwd, base: str) -> list:
 
 def review_prompt(added: list) -> str:
     """The one duplicate-review prompt for `added`; "" when nothing is added."""
-    return REVIEW_PROMPT.format(added=chr(10).join(added[:REVIEW_MAX_FNS])) if added else ""
-
-
-def review_verdict(answer: str) -> dict:
-    """The first JSON object in the reviewer's answer holding "duplicates"; braces before it (quoted code) are skipped."""
-    decoder = json.JSONDecoder()
-    for m in re.finditer(r"\{", answer):
-        try:
-            obj, _ = decoder.raw_decode(answer, m.start())
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and "duplicates" in obj:
-            return obj
-    raise ValueError("no JSON verdict in the reviewer's answer: " + answer[-200:])
+    return dup_review.review_prompt(review_spec(P), added[:REVIEW_MAX_FNS])
 
 
 def batch_review(merged, cwd=None, base="main") -> list:
@@ -1471,7 +1464,7 @@ def batch_review(merged, cwd=None, base="main") -> list:
     t0, last = now(), ""
     for attempt in (1, 2):
         try:
-            r = sh([CLAUDE_BIN, "-p", "--output-format", "json", "--model", "sonnet", "--max-turns", "60",
+            r = sh([CLAUDE_BIN, "-p", "--output-format", "json", "--model", "sonnet", "--max-turns", str(dup_review.TURNS),
                     "--dangerously-skip-permissions"], cwd=cwd, check=False, timeout=1500,
                    stdin=review_prompt(added))
             res = json.loads(r.stdout).get("result", "")
@@ -1651,6 +1644,7 @@ def main():
     p = sp.add_parser("quality-check"); p.add_argument("--dir", default=""); p.add_argument("--base", default="")
     p.add_argument("--regen", action="store_true", help="run the profile's regen commands first, as the train does")
     p = sp.add_parser("clean-start"); p.add_argument("--slot", type=int, required=True); p.add_argument("--name", required=True)
+    p = sp.add_parser("cloud-kit"); p.add_argument("--out", required=True)
     p = sp.add_parser("self-review"); p.add_argument("--slot", type=int, required=True)
     p = sp.add_parser("review-prompt", help="print the duplicate reviewer's prompt for a tree's added functions")
     p.add_argument("--dir", default=""); p.add_argument("--base", default="")
@@ -1663,7 +1657,8 @@ def main():
     a = ap.parse_args()
     {"frontier": cmd_frontier, "claim": cmd_claim, "release": cmd_release, "status": cmd_status, "note": cmd_note,
      "pin": cmd_pin, "clean-start": cmd_clean_start, "self-review": cmd_self_review, "review-prompt": cmd_review_prompt,
-     "unit-baseline": cmd_unit_baseline, "unit-check": cmd_unit_check, "quality-check": cmd_quality_check}[a.cmd](a)
+     "cloud-kit": cmd_cloud_kit, "unit-baseline": cmd_unit_baseline, "unit-check": cmd_unit_check,
+     "quality-check": cmd_quality_check}[a.cmd](a)
 
 
 if __name__ == "__main__":
