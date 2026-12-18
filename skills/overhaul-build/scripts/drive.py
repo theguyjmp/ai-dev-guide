@@ -67,6 +67,7 @@ import mainred  # noqa: E402  beside this script: main red, systemic failures, d
 import memcap  # noqa: E402  beside this script: [limits] proc_mem_gb
 import periodic  # noqa: E402  beside this script: [gates.periodic]
 import priority  # noqa: E402  beside this script: Windows process priority classes
+import host_seam  # noqa: E402  beside this script: the one host record (Host), its loader and the hub
 import remote  # noqa: E402  beside this script: [harness.remote] builder slots on a second machine
 import router  # noqa: E402  beside this script: failure classes routed to their fix
 import stack  # noqa: E402  beside this script: [harness] stacked_starts, builds on reviewed dep branches
@@ -782,7 +783,11 @@ class Driver(mainred.MainRed):
         self.width_since: float | None = None  # monotonic time ready rows first fell under free slots
         self.last_width = float("-inf")
         self.wait_cache: tuple[object, dict[str, int]] = (None, {})
-        self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
+        try:
+            self.remote = remote.Pool.from_harness(har, self.log, self.say)  # slots on top of max_parallel
+        except host_seam.HostError as e:
+            self.refuse_hosts("hosts_refused", e)
+            raise DriveError(f"{e} ({e.reason.value})") from None
         self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
@@ -876,6 +881,21 @@ class Driver(mainred.MainRed):
         change it decided on (T5 joins on it); each caller names it, None for a decision on no change (a reload, a
         reset, a request, a revert of polish fixes)."""
         tracelog.emit_why(self.ov / "log.jsonl", kind, rule, inputs, fn, event, detail, patch_id=patch_id, **typed)
+
+    def refuse_hosts(self, event: str, e: host_seam.HostError) -> None:
+        """A host config the seam refused, as a refuse trace event naming its typed reason and the hosts it read."""
+        tracelog.emit(self.ov / "log.jsonl", tracelog.TraceEvent(
+            tracelog.Kind.REFUSE, host=self.hub.id, rule=e.reason.value, inputs=e.inputs or ("overhaul.toml",),
+            name=event, extra={"detail": str(e)[:300]}))
+
+    @property
+    def hub(self) -> host_seam.Host:
+        """This machine, where drive runs, as the host seam's record: its id is the trace's host id."""
+        try:
+            os_ = anchors.host_os()
+        except ValueError:  # a platform no cfg value is known for: it takes no platform-gated job
+            os_ = ""
+        return host_seam.hub(tracelog.host_id(), os_, self.max_parallel)
 
     @staticmethod
     def say(msg: str) -> None:
@@ -1041,7 +1061,7 @@ class Driver(mainred.MainRed):
 
     # ---- disk guard ----
     def free_gb(self) -> float:
-        b = remote.free_bytes(self.repo)
+        b = host_seam.free_bytes(self.repo)
         return float("inf") if b is None else b / 1e9
 
     def incremental_dirs(self) -> list[Path]:
@@ -4018,9 +4038,9 @@ class Driver(mainred.MainRed):
         return ""
 
     def reload_slots(self) -> None:
-        """Re-read [harness] max_parallel, land_parallel and [harness.remote] slots from overhaul.toml, so the manager moves build
-        load between machines without a restart (pilot 2026-11-10: 24 cold laptop slots at 94% CPU, desktop idle).
-        Running jobs finish where they are; new starts follow the new numbers."""
+        """Re-read [harness] max_parallel, land_parallel and the build host's lanes (host_seam.load_hosts) from
+        overhaul.toml, so the manager moves build load between machines without a restart (pilot 2026-11-10: 24 cold
+        laptop slots at 94% CPU, desktop idle). Running jobs finish where they are; new starts follow the new numbers."""
         try:
             har = load_config(self.repo)["harness"]
         except Exception as e:  # noqa: BLE001 - a bad edit must not stop the run; the old numbers stay
@@ -4028,7 +4048,11 @@ class Driver(mainred.MainRed):
                          ("overhaul.toml [harness]",), step="slots_reload", patch_id=None)
             return
         local = max(1, int(har.get("max_parallel") or self.max_parallel))
-        rem = int((har.get("remote") or {}).get("slots", 0) or 0)
+        try:
+            rem = self.remote.lanes_in(har) if self.remote else 0
+        except host_seam.HostError as e:  # a refused host config: the old numbers stay
+            self.refuse_hosts("slots_reload_refused", e)
+            return
         lands = max(1, int(har.get("land_parallel") or har.get("max_lands") or self.max_lands))
         before = (self.max_parallel, self.remote.slots if self.remote else 0, self.max_lands)
         self.max_parallel, self.max_lands = local, lands

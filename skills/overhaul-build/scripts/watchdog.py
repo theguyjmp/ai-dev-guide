@@ -39,6 +39,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import host_seam  # noqa: E402
 import remote  # noqa: E402
 import tracelog  # noqa: E402  beside this script: the one trace writer (log.jsonl)
 
@@ -143,7 +144,7 @@ class Watchdog:
     def free_gb(self) -> float:
         if self._free_gb:
             return self._free_gb()
-        b = remote.free_bytes(self.repo)
+        b = host_seam.free_bytes(self.repo)
         return float("inf") if b is None else b / 1e9
 
     def load_conf(self) -> dict:
@@ -530,7 +531,7 @@ class Watchdog:
 
     def hold(self, hosts: list[str]) -> str:
         for h in hosts:
-            path = remote.hold_path(self.repo, h)
+            path = host_seam.hold_path(self.repo, h)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"until": self.now() + HOLD_S, "why": "offline twice in 30 min"}),
                             encoding="utf-8")
