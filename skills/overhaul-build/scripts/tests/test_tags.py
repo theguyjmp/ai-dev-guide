@@ -84,14 +84,16 @@ class TestParse(unittest.TestCase):
         self.assertEqual(len(it["tags"]), 8)
         self.assertNotIn("tangent", it["para"])
 
-    def test_judged_lines_are_the_public_items_the_check_judges(self):
+    def test_tag_lines_are_the_tags_lines_of_the_items_the_check_judges(self):
         src = (f'"""Mod.\n\n{EIGHT}\n"""\n\n\ndef pub(x):\n    """P.\n\n    {EIGHT}\n    """\n\n    def inner():\n'
                f'        """I.\n\n        {EIGHT}\n        """\n\n\ndef _priv():\n    """Q.\n\n    {EIGHT}\n    """\n\n\n'
                f'class Box:\n    """B.\n\n    {EIGHT}\n    """\n\n    def size(self):\n        """S."""\n')
-        self.assertEqual(tags.judged_lines("tools/a.py", src), {7, 27, 33})  # pub, Box, Box.size
-        self.assertEqual(tags.judged_lines("tests/a.py", src), set())
-        self.assertEqual(tags.judged_lines("tools/test_a.py", src), set())
-        self.assertEqual(tags.judged_lines("tools/a.txt", src), set())
+        line = "    " + EIGHT  # pub's and Box's; Box.size has none, the module, inner and _priv are not judged
+        self.assertEqual(tags.tag_lines("tools/a.py", src), {10: line, 30: line})
+        self.assertEqual(tags.tag_lines("tests/a.py", src), {})
+        self.assertEqual(tags.tag_lines("tools/test_a.py", src), {})
+        self.assertEqual(tags.tag_lines("tools/a.txt", src), {})
+        self.assertEqual(tags.tag_lines("tools/a.py", "def pub(:\n"), {})
 
     def test_repeats_count_once(self):
         it = index_api.rust_items("/// tags: arc, Arc, ARC,  arc , , geometry\npub fn f() {}\n", "a.rs")[0]
