@@ -246,6 +246,7 @@ class Settings(Tree):
         got = self.change({"Makefile": "all: x\n"}, settings=s)
         self.assertEqual(got.nodes.get("tests/scale/test_a2_big.py"), Pick.FULL)
         self.assertNotIn("tests/scale/test_b1_big.py", got.nodes)
+        self.base = git(self.repo, "rev-parse", "HEAD")
         got = self.change({"src/gamma/g.py": "G = 2\n"}, settings=s)
         self.assertNotIn("tests/scale/test_a2_big.py", got.nodes)
 
@@ -261,7 +262,8 @@ class Settings(Tree):
 
 
 REACH = affected.Reach(tests=("tests/acceptance/*.py",), sources=("src/*", "crates/*/src/*"),
-                       literal=r'"([a-z]+(?:\.[a-z]+)+)"', skip=r"\.(?:txt|py)$", names=r"\bproj_([a-z_]+)\b|crates/([a-z_-]+)/")
+                       literal=r'"([a-z]+(?:\.[a-z]+)+)"', skip=r"\.(?:txt|py)$",
+                       names=r"\bproj_([a-z_]+)\b|crates/([a-z_-]+)/")
 
 
 class Reach(Tree):

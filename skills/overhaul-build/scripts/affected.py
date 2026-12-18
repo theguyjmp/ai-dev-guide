@@ -15,8 +15,10 @@ Each rule is decided once, in `select`:
   (.overhaul/ and tests/ included); then every proven row is picked;
 - a changed test file present at head is a node of its own (its whole file);
 - `reach` (a project's test index): a test file reaching a module of the closure runs whole, whichever row owns it or
-  none; a full selection runs every indexed file but a [tiers] file that reaches no module of the closure.
-A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs, reach.
+  none; a full selection runs every indexed file but a [tiers] file that reaches no module of the closure;
+- `full_tests`: test files every full selection runs, [tiers] notwithstanding (a smoke set).
+A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs, reach,
+full_tests.
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
@@ -97,7 +99,8 @@ class Settings:
     """What a project changes about selection. tiers: [tiers] globs. full_on_files: paths whose change selects every
     row. full_on_public_api: dirs where a public item (`public_item`, a -U0 diff line) added or removed selects every
     row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
-    or a quoted dir holding one below those roots. reach: the test index (`Reach`), off by default."""
+    or a quoted dir holding one below those roots. reach: the test index (`Reach`), off by default. full_tests:
+    test files (paths or globs) every full selection runs."""
     functions: str = anchors.FUNCTIONS_DEFAULT
     architecture: str = ARCHITECTURE_DEFAULT
     tiers: tuple[str, ...] = ()
@@ -108,6 +111,7 @@ class Settings:
     pin_dirs: tuple[str, ...] = ()
     pin_roots: tuple[str, ...] = ()
     reach: Reach = Reach()
+    full_tests: tuple[str, ...] = ()
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
@@ -122,7 +126,8 @@ class Settings:
                    architecture=paths.get("architecture", ARCHITECTURE_DEFAULT), tiers=tuple(tier_globs(conf)),
                    kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
-                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), reach=Reach.from_conf(own.get("reach", {})))
+                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), reach=Reach.from_conf(own.get("reach", {})),
+                   full_tests=strs("full_tests"))
 
 
 def tier_globs(conf: dict) -> list[str]:
@@ -226,9 +231,9 @@ def reach_index(texts: Mapping[str, str], arch: archmap.ArchMap, reach: Reach,
 def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[str, Row], now: Mapping[str, Row],
            own: Iterable[str], held: Iterable[str], settings: Settings, full_why: Sequence[str] = (),
            pins: Iterable[str] = (), proof: Callable[[Row], Iterable[str]] = lambda r: r.acceptance,
-           reach: Mapping[str, frozenset[str]] = MappingProxyType({})) -> Affected:
-    """The rules over one change, pure: `full_why`, `pins` and `reach` (reach_index) are the settings' git-read
-    findings, `proof` a row's ids (acceptance and property)."""
+           reach: Mapping[str, frozenset[str]] = MappingProxyType({}), full_tests: Iterable[str] = ()) -> Affected:
+    """The rules over one change, pure: `full_why`, `pins`, `reach` (reach_index) and `full_tests` (the setting's
+    files at head) are the settings' git-read findings, `proof` a row's ids (acceptance and property)."""
     own, held = tuple(own), tuple(held)
     unknown = sorted({*own, *held} - now.keys())
     if unknown:
@@ -277,6 +282,8 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
             nodes.setdefault(t, Pick.REACH)
         elif full and not archmap.under(t, settings.tiers):
             nodes.setdefault(t, Pick.FULL)
+    for t in sorted(full_tests) if full else ():
+        nodes.setdefault(t, Pick.FULL)
     mods = frozenset(arch.modules) | closure if full else closure
     reason = ("full: " + "; ".join(full[:3]) + (f" (+{len(full) - 3} more)" if len(full) > 3 else "") if full
               else f"modules: {', '.join(sorted(closure)) or 'none'}")
@@ -314,9 +321,11 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
 
     arch = archmap.read(at.read(settings.architecture) or "")
     # one git process for every test file the proofs read and every file the test index reads
-    texts = at.read_all([p for p in sorted(at.files) if anchors.is_test(p, settings.kinds)
-                         or any(indexed(p, arch, settings.reach, settings.kinds))])
+    tests = [p for p in sorted(at.files) if anchors.is_test(p, settings.kinds)]
+    texts = at.read_all([*tests, *(p for p in sorted(at.files)
+                                   if any(indexed(p, arch, settings.reach, settings.kinds)))])
     index = reach_index({p: t for p, t in texts.items() if t is not None}, arch, settings.reach, settings.kinds) \
         if settings.reach.tests else {}
     return select(changes, arch, rows_of(was.read(settings.functions)), rows_of(at.read(settings.functions)), rows,
-                  held, settings, full_why, pins, proof, index)
+                  held, settings, full_why, pins, proof, index,
+                  [p for p in tests if archmap.under(p, settings.full_tests)])
