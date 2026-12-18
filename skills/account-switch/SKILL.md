@@ -6,8 +6,7 @@ description: Run one Claude Code manager (interactive in a terminal, or headless
 
 # account-switch
 
-Requires: the overhaul-build skill installed beside this one; its `drivelock.py` is the lock, and scripts/tests
-import its `testcheck.py`.
+Requires: the overhaul-build skill installed beside this one; scripts import its `drivelock.py`, scripts/tests its `testcheck.py`.
 
 One script, `scripts/account_switch.py`, owns: the account pool record, usage-limit detection, the switch choice,
 session carry-over, the headed and headless modes, and the account commands. A project keeps only a config file
