@@ -351,6 +351,45 @@ def _rust_last(toks, i, kw):
     return len(toks) - 1
 
 
+def _members(toks, a, b):
+    """The comma-separated members of toks[a:b] (fields, variants), each joined, its `#[..]` attributes left out."""
+    parts, cur, depth, k = [], [], 0, a
+    while k < b:
+        kind, t, _ = toks[k]
+        if kind == "punct" and t == "#" and k + 1 < b and toks[k + 1][1] == "[":
+            k = rust_src.match_close(toks, k + 1) + 1
+            continue
+        depth += (kind == "punct" and t in ("(", "[", "{", "<")) - (kind == "punct" and t in (")", "]", "}", ">"))
+        if kind == "punct" and t == "," and not depth:
+            parts.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+        k += 1
+    return [join(p) for p in parts + [cur] if p]
+
+
+def _shape(toks, i, last):
+    """A struct's, enum's or union's declaration past its name and generics (the item's `sig`): its where clause and
+    its fields (visibility, name, type) or variants (name, payload, discriminant), in source order. Docs, comments,
+    attributes and a trailing comma change nothing; a unit struct's is ''.
+
+    tags: shape, struct, enum, union, fields, variants, payload, visibility, where clause, contract, declaration, rust
+    """
+    j = i + 2
+    if j <= last and toks[j][1] == "<":
+        j = _angle_close(toks, j, last + 1) + 1
+    if j <= last and toks[j][1] == "(":
+        close = rust_src.match_close(toks, j)
+        head, body = toks[close + 1:last], ("(", j, close, ")")
+    else:
+        opener = next((k for k in range(j, last) if toks[k][1] == "{" and rust_src.match_close(toks, k) == last), None)
+        head, body = toks[j:last if opener is None else opener], opener and ("{", opener, last, "}")
+    where = join([x[1] for x in head if x[1] != ";"])
+    inner = f"{body[0]}{', '.join(_members(toks, body[1] + 1, body[2]))}{body[3]}" if body else ""
+    return f"{where} {inner}".strip()
+
+
 def _body_holes(toks, bodies):
     """Line ranges (first, last) strictly inside each member body ((open, close) token indices) of a container: the
     member bodies its span leaves out. A body opened and closed one line apart or less has no inner line to drop."""
@@ -405,7 +444,7 @@ def rust_items(text, path):
                 "holes": _body_holes(toks, [f["body"] for f in fns if f["body"] and i < f["start"] < last])
                 if t == "trait" else (),
                 "vis": _vis(toks, i) or ("pub" if trait or (box and box[2] == "trait") else ""),
-                "params": [], "ret": "", "sig": "", "body": set(), "self": False}
+                "params": [], "ret": "", "sig": "", "shape": "", "body": set(), "self": False}
         if is_macro:
             item.update(kind="macro", sig="!")
         elif is_fn:
@@ -441,6 +480,8 @@ def rust_items(text, path):
             else:
                 gen = join([x[1] for x in toks[i + 2:stop]]) if stop > i + 2 and toks[i + 2][1] == "<" else ""
                 item.update(kind=t, sig=gen)
+                if t in ("struct", "enum", "union"):
+                    item["shape"] = _shape(toks, i, last)
         out.append(item)
     return out
 
