@@ -153,7 +153,10 @@ HINT["infeasible"] = ("add a row for each MISSING capability in its owning modul
 
 # ---- classification --------------------------------------------------------------------------------------------------
 def classify(detail: str, builder: str = "", cell: tuple[str, ...] | list[str] = ()) -> str:
-    """The class of one failed attempt from its reason (detail) and, for a thin reason, the builder's output."""
+    """The class of one failed attempt from its reason (detail) and, for a thin reason, the builder's output.
+
+    tags: classify, failure, class, regex, route, reason, builder output, load flake, main flake, review, contract defect, files gap, oversized, timeout, retry, triage, diagnose
+    """
     d = detail or ""
     if LOAD.search(d):
         return "load_flake"
@@ -183,7 +186,10 @@ def classify(detail: str, builder: str = "", cell: tuple[str, ...] | list[str] =
 
 
 def blocked_class(text: str, cell) -> str:
-    """A BLOCKED-BY naming a file outside the function's cell that its text says it must edit is a files gap."""
+    """A BLOCKED-BY naming a file outside the function's cell that its text says it must edit is a files gap.
+
+    tags: classify, blocked by, files gap, missing dependency, missing capability, cell, claim, regex, failure, route, builder, text, path prefix
+    """
     m = BLOCKED.search(text)
     if m and cell and not any(m.group(1).startswith(c.rstrip("*")) for c in cell) and re.search(
             r"\b(?:my|its) (?:allowed )?files|files (?:column|cell)|must (?:edit|change)", text, re.I):
@@ -193,12 +199,18 @@ def blocked_class(text: str, cell) -> str:
 
 
 def capability(text: str) -> bool:
-    """Whether a BLOCKED-BY text names a capability its owner lacks; a stub or unproven row is a wait (missing_dep)."""
+    """Whether a BLOCKED-BY text names a capability its owner lacks; a stub or unproven row is a wait (missing_dep).
+
+    tags: capability, blocked by, regex, stub, check, detect, wait, missing capability, dependency, owner, boolean, text, unproven row
+    """
     return bool(CAPABILITY.search(text)) and not STUB.search(text)
 
 
 def builder_text(ov: Path, fid: str) -> str:
-    """The latest builder's final text for fid (runs/<fid>-a<n>-build.json result), or ''."""
+    """The latest builder's final text for fid (runs/<fid>-a<n>-build.json result), or ''.
+
+    tags: builder, output, read, run file, json, result, latest, stream json, mtime, final text, parse, log, attempt, function id
+    """
     runs = sorted((ov / "runs").glob(f"{fid}-a*-build.json"), key=lambda p: p.stat().st_mtime)
     for p in reversed(runs):
         try:
@@ -217,6 +229,10 @@ def builder_text(ov: Path, fid: str) -> str:
 
 # ---- the rolling window ----------------------------------------------------------------------------------------------
 def parse_t(s) -> dt.datetime | None:
+    """Parse an ISO timestamp to an aware UTC datetime, or None.
+
+    tags: parse, timestamp, datetime, iso, utc, timezone, time, convert, date, string, none on error, normalize, event time
+    """
     try:
         t = dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
     except ValueError:
@@ -227,7 +243,10 @@ def parse_t(s) -> dt.datetime | None:
 def failures(events: list[dict], t_now: dt.datetime, window_min: float = WINDOW_MIN, builder=None) -> dict:
     """Class counts of the failed attempts in the last window_min minutes. `routed` events are the record when drive
     ran with the router; an older log is classified from its raw failure events, one per function per GROUP_S
-    (builder: fid -> the builder's last output, read for a thin reason)."""
+    (builder: fid -> the builder's last output, read for a thin reason).
+
+    tags: failures, count, class, window, events, log, routed, group, rolling, minutes, statistics, red, threshold, history, classify, report, per function
+    """
     since = t_now - dt.timedelta(minutes=window_min)
     recent = [(t, e) for e in events if isinstance(e, dict) and (t := parse_t(e.get("t"))) and since <= t <= t_now]
     routed = [e for _, e in recent if e.get("event") == "routed"]
@@ -275,14 +294,26 @@ def failures(events: list[dict], t_now: dt.datetime, window_min: float = WINDOW_
 
 # ---- drive.py hooks --------------------------------------------------------------------------------------------------
 def ov_of(d) -> Path:
+    """Return the driver's overhaul state directory as a Path.
+
+    tags: path, overhaul dir, state dir, driver, accessor, convert, directory, location, drive, workspace, folder
+    """
     return Path(d.ov)
 
 
 def state_path(ov: Path) -> Path:
+    """Return the path of the router state file.
+
+    tags: path, router state, json, file, location, overhaul dir, name, state, config, router, directory, resolve
+    """
     return ov / "router" / "router.json"
 
 
 def load(ov: Path) -> dict:
+    """Read the router state file, filling in defaults.
+
+    tags: load, read, json, router state, window, paused, held, defaults, state, file, parse, persist, deserialize, fallback
+    """
     try:
         doc = json.loads(state_path(ov).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -294,6 +325,10 @@ def load(ov: Path) -> dict:
 
 
 def save(ov: Path, doc: dict) -> None:
+    """Write the router state file atomically.
+
+    tags: save, write, json, router state, atomic, tmp file, replace, persist, serialize, file, mkdir, state, store
+    """
     path = state_path(ov)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -302,7 +337,10 @@ def save(ov: Path, doc: dict) -> None:
 
 
 def record(d, fid: str, cls: str, route: str, evidence: str) -> None:
-    """One `routed` event in log.jsonl and the rolling window (with counts) in .overhaul/router/router.json."""
+    """One `routed` event in log.jsonl and the rolling window (with counts) in .overhaul/router/router.json.
+
+    tags: record, log, event, routed, window, rolling, router state, class, route, evidence, trim, counts, persist, timestamp
+    """
     ov = ov_of(d)
     now = dt.datetime.now(dt.timezone.utc)
     d.log(fid, "routed", f"class={cls} -> {route}: {evidence}"[:600])
@@ -315,6 +353,10 @@ def record(d, fid: str, cls: str, route: str, evidence: str) -> None:
 
 
 def cell_of(d, fid: str) -> list[str]:
+    """Return the files a function may touch, or empty on error.
+
+    tags: cell, claims, files, function, driver, safe, exception swallow, allowed paths, lookup, row, footprint, list
+    """
     try:
         return list(d.claims(d.fns[fid])) if fid in d.fns else []
     except Exception:  # noqa: BLE001 - classification never breaks the drive loop
@@ -322,11 +364,18 @@ def cell_of(d, fid: str) -> list[str]:
 
 
 def route_file(ov: Path, fid: str) -> Path:
+    """Return the plan-fix route file path for a function.
+
+    tags: path, route, plan fix, json, file, function id, location, router, directory, name, resolve, request
+    """
     return ov / "router" / "routes" / f"{fid}.json"
 
 
 def want_plan_fix(d, fid: str, cls: str, evidence: str) -> str:
-    """Ask supervise for a plan fix of fid (one route per function at a time). The route line for the event."""
+    """Ask supervise for a plan fix of fid (one route per function at a time). The route line for the event.
+
+    tags: plan fix, request, route, write, json, function id, evidence, class, oversized, split, in flight, dedupe, supervise, queue
+    """
     path = route_file(ov_of(d), fid)
     if path.is_file():
         return "plan fix already in flight"
@@ -337,19 +386,28 @@ def want_plan_fix(d, fid: str, cls: str, evidence: str) -> str:
 
 
 def split_ok(oversized: bool, line1: str) -> bool:
-    """An oversized function's plan fix counts only as a split (owner 2026-11-10): `PLAN-FIX <id> split PLAN OK`."""
+    """An oversized function's plan fix counts only as a split (owner 2026-11-10): `PLAN-FIX <id> split PLAN OK`.
+
+    tags: split, plan fix, oversized, check, validate, parse, words, line, boolean, plan ok, accept, rule, supervise
+    """
     words = line1.split()
     return not oversized or (len(words) > 2 and words[2].lower() == "split")
 
 
 def oversized_reason(reason: str) -> bool:
-    """drive's park reason of a function the router classed oversized (`router oversized: ...`)."""
+    """drive's park reason of a function the router classed oversized (`router oversized: ...`).
+
+    tags: oversized, park, reason, check, prefix, router, detect, boolean, drive, classify, string, function
+    """
     return str(reason or "").startswith("router oversized")
 
 
 def gap_files(reason: str, builder: str = "") -> list[str]:
     """The files a files_gap names: the visibility check's list, else every repo path in the reason or the
-    builder's BLOCKED-BY line (a `path:line` loses its line)."""
+    builder's BLOCKED-BY line (a `path:line` loses its line).
+
+    tags: files gap, files, parse, regex, path, blocked by, visibility, builder, reason, extract, dedupe, list, claim, widen
+    """
     m = VIS_FILES.match(reason or "")
     if m:
         return [x.strip() for x in m.group(1).split(",") if x.strip()]
@@ -359,7 +417,10 @@ def gap_files(reason: str, builder: str = "") -> list[str]:
 
 def add_files(d, fid: str, files: list[str], why: str = "") -> None:
     """The one writer of state `files_extra`: grow fid's claim by files (deduped, order kept) and log
-    `files_widened`. Used by widen() (a files_gap) and feasibility.py (a file the check found the row needs)."""
+    `files_widened`. Used by widen() (a files_gap) and feasibility.py (a file the check found the row needs).
+
+    tags: files, claim, widen, extend, state, files extra, dedupe, log, order, grow, write, row, allowed paths, function id
+    """
     rec = d.st["functions"][fid]
     d.set(fid, files_extra=list(dict.fromkeys([*(rec.get("files_extra") or []), *files])))
     d.log(fid, "files_widened", (f"{', '.join(files)}: {why}" if why else ", ".join(files))[:600])
@@ -369,7 +430,10 @@ def widen(d, fid: str, files: list[str], evidence: str, deps: bool = True) -> bo
     """A files_gap the row may fix itself: every named file outside its claim lies in its own module (or, with deps,
     a module its module depends on) and was never widened for it. The claim grows (state `files_extra`, read by
     drive's claims() and allowed paths), the build resumes on its branch at once, no attempt charged. Once per
-    file: a file already in the claim is not new, so the same gap again goes to a plan fix."""
+    file: a file already in the claim is not new, so the same gap again goes to a plan fix.
+
+    tags: widen, claim, files gap, module, dependency, resume, branch, attempt, extend, allowed paths, once per file, route, plan fix, row
+    """
     f, rec = d.fns.get(fid), d.st["functions"].get(fid)
     if f is None or rec is None or not files:
         return False
@@ -391,7 +455,10 @@ def on_blocked(d, fid: str, path: str, evidence: str, spent: bool) -> bool:
     A file of the row's own module outside its cell widens the claim (the builder adds what it lacks itself, once
     per file); a missing capability elsewhere goes to a plan fix (a new row for the owning module), never a depfix;
     a second BLOCKED-BY (spent: its one depfix used) is a plan fix by the same rule. False: drive's depfix route (a
-    wrong result in another module) or an ordinary failure."""
+    wrong result in another module) or an ordinary failure.
+
+    tags: hook, blocked by, drive, widen, claim, missing capability, plan fix, depfix, route, module, builder, evidence, decision, files gap
+    """
     if widen(d, fid, [path], f"BLOCKED-BY {evidence}", deps=False):
         return True
     cls = "missing_capability" if capability(evidence) else ""
@@ -405,7 +472,10 @@ def on_blocked(d, fid: str, path: str, evidence: str, spent: bool) -> bool:
 
 
 def on_failure(d, fid: str, reason: str) -> bool:
-    """drive.fail hook, before an attempt is charged. True when the router handled the failure."""
+    """drive.fail hook, before an attempt is charged. True when the router handled the failure.
+
+    tags: hook, failure, drive, classify, attempt, route, handle, router, builder, reason, retry, plan fix, record, exception safe
+    """
     try:
         cls = classify(reason, builder_text(ov_of(d), fid) if THIN.search(reason) else "", cell_of(d, fid))
     except Exception as e:  # noqa: BLE001
@@ -435,7 +505,10 @@ def on_failure(d, fid: str, reason: str) -> bool:
 
 def on_park(d, fid: str, reason: str) -> str:
     """drive.park hook: count and route a park no fail() routed already. Returns the reason to park with, or ''
-    when the park is not needed (a files_gap the router widened: the build resumes at once)."""
+    when the park is not needed (a files_gap the router widened: the build resumes at once).
+
+    tags: hook, park, drive, classify, route, reason, count, files gap, widen, resume, router, record, plan fix, handle
+    """
     last = getattr(d, "_router_last", None)
     d._router_last = None
     if reason.startswith("router ") or (last and last == (fid, reason)):
@@ -456,7 +529,10 @@ def on_park(d, fid: str, reason: str) -> str:
 
 
 def on_main_flake(d, fid: str, test: str, path: str, module: str, dfid: str) -> None:
-    """drive.main_flake hook: count it and hold the lands that rerun `test` until its fix (dfid) settles."""
+    """drive.main_flake hook: count it and hold the lands that rerun `test` until its fix (dfid) settles.
+
+    tags: hook, main flake, flaky test, hold, pause, land, fix packet, record, router state, module, drive, test, clean main, timestamp
+    """
     record(d, fid, "main_flake", f"fix packet {dfid} to {module}; lands that rerun {test} held", f"{test} on clean main")
     ov = ov_of(d)
     doc = load(ov)
@@ -466,7 +542,10 @@ def on_main_flake(d, fid: str, test: str, path: str, module: str, dfid: str) -> 
 
 
 def on_depfix_settled(d, dfid: str, ok: bool) -> None:
-    """drive.depfix_settled hook: a main-flake fix landed (green) or failed: its held lands go back on the queue."""
+    """drive.depfix_settled hook: a main-flake fix landed (green) or failed: its held lands go back on the queue.
+
+    tags: hook, depfix, settled, release, held lands, resume, queue, main flake, fix, drive, router state, paused, green, unpause
+    """
     ov = ov_of(d)
     doc = load(ov)
     gone = [t for t, p in doc["paused"].items() if p.get("dfid") == dfid]
@@ -479,7 +558,10 @@ def on_depfix_settled(d, dfid: str, ok: bool) -> None:
 
 
 def reruns(d, fid: str, pause: dict) -> bool:
-    """Whether fid's land reruns the paused test: same module, or its footprint touches the test or its module."""
+    """Whether fid's land reruns the paused test: same module, or its footprint touches the test or its module.
+
+    tags: rerun, test, paused, land, module, footprint, match, check, held, function, boolean, flake, touch, dependency
+    """
     mod = sys.modules[type(d).__module__]
     f = d.fns.get(fid)
     if f is None:
@@ -497,7 +579,10 @@ def reruns(d, fid: str, pause: dict) -> bool:
 
 
 def hold_lands(d) -> None:
-    """drive.pump_land hook: queued lands that rerun a paused main-flake test wait off the queue; back when released."""
+    """drive.pump_land hook: queued lands that rerun a paused main-flake test wait off the queue; back when released.
+
+    tags: hold, land, queue, paused, main flake, hook, release, requeue, test, drive, pump, wait, router state, defer
+    """
     ov = ov_of(d)
     doc = load(ov)
     held = [fid for fid in doc["held"] if fid in d.st["functions"]]
@@ -521,6 +606,10 @@ def hold_lands(d) -> None:
 
 # ---- supervise.py: plan-fix rounds for routed functions while drive runs ---------------------------------------------
 def routes(ov: Path) -> list[dict]:
+    """List the plan-fix routes not yet done.
+
+    tags: routes, list, plan fix, json, read, glob, open, pending, router, done filter, sorted, directory, requests, scan
+    """
     out = []
     for p in sorted((ov / "router" / "routes").glob("*.json")):
         try:
@@ -533,7 +622,10 @@ def routes(ov: Path) -> list[dict]:
 
 
 class Watch:
-    """While drive runs: every ROUTE_POLL_S, one plan-fix round for the routed functions (one round at a time)."""
+    """While drive runs: every ROUTE_POLL_S, one plan-fix round for the routed functions (one round at a time).
+
+    tags: watch, thread, poll, plan fix, round, supervise, background, router, loop, stop event, class, one round, side thread, interval
+    """
 
     def __init__(self, sup) -> None:
         self.sup = sup
@@ -542,6 +634,10 @@ class Watch:
         self.n = 0
 
     def run(self) -> None:
+        """Poll for plan-fix rounds until stopped, logging any error.
+
+        tags: run, thread, loop, poll, interval, step, error handling, log, background, router, stop event, supervisor, wait
+        """
         while not self.stop.wait(ROUTE_POLL_S):
             try:
                 self.step()
@@ -549,7 +645,10 @@ class Watch:
                 self.sup.log(f"router: error: {type(e).__name__}: {e}")
 
     def step(self) -> bool:
-        """One round for up to plan_fix_parallel routed needs-plan functions. True when one ran."""
+        """One round for up to plan_fix_parallel routed needs-plan functions. True when one ran.
+
+        tags: step, round, plan fix, needs plan, parallel, routes, stage, todo, run, count, supervise, batch, boolean, poll
+        """
         sup = self.sup
         recs = sup.state()
         todo = [r for r in routes(sup.ov) if stack.stage_of(recs.get(r["id"])) is stack.Stage.NEEDS_PLAN]
@@ -562,7 +661,10 @@ class Watch:
 
 
 def round_(sup, label: str, todo: list[dict]) -> None:
-    """Plan-fix agents (class and evidence in the brief), the integrator, the plan land, then reset requests."""
+    """Plan-fix agents (class and evidence in the brief), the integrator, the plan land, then reset requests.
+
+    tags: round, plan fix, agent, integrator, plan land, worktree, brief, reset, supervise, reserve ids, branch, validate, merge, requests, parallel
+    """
     import drive  # noqa: PLC0415 - supervise already imported it
     import land as land_mod  # noqa: PLC0415
     import supervise  # noqa: PLC0415
@@ -643,7 +745,10 @@ def round_(sup, label: str, todo: list[dict]) -> None:
 
 def land_plan(sup, land_mod, branch: str, merge_wt: Path, work: Path, label: str) -> None:
     """--run in the round's worktree, then under .overhaul/lock (no land in between): rebase onto main, PLAN OK,
-    fast-forward main."""
+    fast-forward main.
+
+    tags: land, plan, validate, rebase, fast forward, main, lock, plan ok, merge, worktree, branch, router, run, fail, drivelock
+    """
     import supervise  # noqa: PLC0415
     code, line = sup.run([*sup.validate_cmd, "--repo", str(merge_wt), "--run", "--timeout",
                           str(sup.validate_timeout)], work / "validate-run.txt")
@@ -666,6 +771,10 @@ def land_plan(sup, land_mod, branch: str, merge_wt: Path, work: Path, label: str
 
 
 def done(ov: Path, fids: list[str], why: str) -> None:
+    """Mark the plan-fix routes of the given functions done.
+
+    tags: done, mark, route, json, complete, timestamp, update, write, plan fix, function ids, reason, close, finish
+    """
     for fid in fids:
         p = route_file(ov, fid)
         try:
@@ -679,7 +788,10 @@ def done(ov: Path, fids: list[str], why: str) -> None:
 @contextlib.contextmanager
 def watching(sup):
     """supervise.py hook around a drive run: route rounds while it runs; joined (finished) before it returns.
-    With live-replan's live rounds (sup.live_step) present they own plan fixes while drive runs: nothing starts."""
+    With live-replan's live rounds (sup.live_step) present they own plan fixes while drive runs: nothing starts.
+
+    tags: watch, context manager, supervise, hook, thread, join, drive, run, live replan, plan fix, router, background, generator, rounds
+    """
     if hasattr(sup, "live_step"):
         yield None
         return
@@ -696,7 +808,10 @@ def watching(sup):
 def apply_requests(sup) -> list[str]:
     """supervise.py hook after drive exits (drive is not running): apply .overhaul/requests/reset-<id> with
     drive --reset, drop reload-* (drive reloads the plan at start). The ids reset; an Exit-3 round is not needed for
-    them."""
+    them.
+
+    tags: requests, reset, reload, drive, apply, glob, needs plan, supervise, hook, files, ids, exit, queue, clean up
+    """
     req = sup.ov / REQUESTS_DIR
     if not req.is_dir():
         return []
@@ -717,7 +832,10 @@ def apply_requests(sup) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """py -3 router.py --repo R: the failure classes of the last 60 min from .overhaul/log.jsonl."""
+    """py -3 router.py --repo R: the failure classes of the last 60 min from .overhaul/log.jsonl.
+
+    tags: main, cli, entry point, argparse, failures, report, log, window, minutes, classes, print, repo, usage, exit code
+    """
     import argparse  # noqa: PLC0415
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)

@@ -72,7 +72,10 @@ DEFAULTS = {"every_lands": 10, "every_min": 120, "timeout_min": 60, "bisect": Tr
 
 @dataclass(frozen=True)
 class Bench:
-    """One BENCH line judged: a record of .overhaul/bench.jsonl, a typed ledger (each gate's benches over time)."""
+    """One BENCH line judged: a record of .overhaul/bench.jsonl, a typed ledger (each gate's benches over time).
+
+    tags: bench, benchmark, record, ledger, jsonl, gate, sha, os, value, limit, ok, dataclass, performance, budget, typed
+    """
     t: float
     gate: str
     sha: str
@@ -84,7 +87,10 @@ class Bench:
 
 
 def config(raw: dict) -> dict:
-    """[gates.periodic] with defaults, or {} when there is none or it has no commands."""
+    """[gates.periodic] with defaults, or {} when there is none or it has no commands.
+
+    tags: config, periodic, gates, defaults, commands, toml, settings, parse, normalize, merge, dict, schedule, validate
+    """
     g = ((raw.get("gates") or {}).get("periodic")) if isinstance(raw.get("gates"), dict) else None
     if not isinstance(g, dict):
         return {}
@@ -95,10 +101,18 @@ def config(raw: dict) -> dict:
 
 
 def benches(text: str) -> list[tuple[str, str, float]]:
+    """Parse BENCH lines from gate output.
+
+    tags: bench, benchmark, parse, regex, text, output, name, os, value, float, extract, tuples, performance
+    """
     return [(m.group(1), m.group(2).lower(), float(m.group(3))) for m in BENCH.finditer(text or "")]
 
 
 def load_budgets(path: Path) -> dict:
+    """Read a bench budget file, empty on error.
+
+    tags: budgets, load, toml, read, parse, file, performance, limits, config, tomllib, fallback, empty, path
+    """
     try:
         return tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
@@ -106,7 +120,10 @@ def load_budgets(path: Path) -> dict:
 
 
 def judge_bench(name: str, os_: str, value: float, b: dict) -> tuple[float | None, bool]:
-    """(the limit this value is gated at or None, ok): x1 on the reference os, x ci_factor elsewhere."""
+    """(the limit this value is gated at or None, ok): x1 on the reference os, x ci_factor elsewhere.
+
+    tags: judge, bench, budget, limit, factor, reference os, ci factor, record only, threshold, compare, performance, pass fail, regression
+    """
     budget = (b.get("budgets") or {}).get(name)
     if not isinstance(budget, (int, float)) or os_ in [str(x).lower() for x in b.get("record_only") or []]:
         return None, True
@@ -116,23 +133,35 @@ def judge_bench(name: str, os_: str, value: float, b: dict) -> tuple[float | Non
 
 
 def next_mid(lo: int, hi: int) -> int | None:
-    """Bisect over candidates: lo is the last known good index (-1 = the last green), hi the first known bad one."""
+    """Bisect over candidates: lo is the last known good index (-1 = the last green), hi the first known bad one.
+
+    tags: bisect, binary search, midpoint, index, candidates, last good, first bad, regression, search, integer, culprit, none, halve
+    """
     return None if hi - lo <= 1 else (lo + hi) // 2
 
 
 def culprit_fid(message: str) -> str:
-    """The function or fix id of a land.py commit subject (`land F012: proven`), else ''."""
+    """The function or fix id of a land.py commit subject (`land F012: proven`), else ''.
+
+    tags: culprit, function id, commit, subject, land, regex, parse, message, bisect, blame, extract, fix id
+    """
     m = land.LAND_MSG.match(message or "")  # the subjects' one home: their writer, land.py
     return (m.group(1) or "") if m else ""
 
 
 def config_red(code: int, text: str) -> bool:
-    """The gate failed as a command (cannot run, not found, a Windows path in bash), not on the code under test."""
+    """The gate failed as a command (cannot run, not found, a Windows path in bash), not on the code under test.
+
+    tags: config, red, gate, exit code, regex, cannot run, command not found, path, failure, detect, boolean, classify, bash
+    """
     return code in CONFIG_EXIT or (code != 0 and bool(CONFIG_RED.search(text or "")))
 
 
 class Periodic:
-    """Owned by a drive.Driver: schedules the gates, runs one command at a time in the background, bisects reds."""
+    """Owned by a drive.Driver: schedules the gates, runs one command at a time in the background, bisects reds.
+
+    tags: periodic, gates, schedule, background, bisect, red, drive, command, run, class, cadence, lands, queue, ci, regression
+    """
 
     def __init__(self, drv, cfg: dict):
         self.drv, self.cfg = drv, cfg
@@ -144,6 +173,10 @@ class Periodic:
 
     @property
     def st(self) -> dict:
+        """Return the periodic state, filling in defaults.
+
+        tags: state, periodic, defaults, setdefault, green, last green, lands, red, bisect, migrate, drive, config, store
+        """
         st = self.drv.st.setdefault("periodic", {})
         for k, v in (("last_green", ""), ("lands", 0), ("last_run", 0.0), ("red", {}), ("bisect", None),
                      ("fixed", []), ("unavailable", {}), ("config", {})):
@@ -153,7 +186,10 @@ class Periodic:
         return st
 
     def seed_green(self, last_green: str) -> dict:
-        """{gate: sha} from the old last_green, then each gate's latest green full run in log.jsonl."""
+        """{gate: sha} from the old last_green, then each gate's latest green full run in log.jsonl.
+
+        tags: green, seed, migrate, last green, gates, log, trace, periodic green, regex, sha, state, history, per gate, old state
+        """
         gates = self.cfg.get("commands", {})
         green = {g: last_green for g in gates} if last_green else {}
         for ev in tracelog.read(self.drv.ov / "log.jsonl", archived=True).events:
@@ -166,6 +202,10 @@ class Periodic:
         return green
 
     def landed(self) -> None:
+        """Count one land toward every gate's cadence.
+
+        tags: landed, count, lands, increment, since, gates, counter, state, periodic, record, schedule, hook
+        """
         if self.cfg:
             st = self.st
             st["lands"] += 1
@@ -173,10 +213,17 @@ class Periodic:
                 st["since"][g] += 1
 
     def busy(self) -> bool:
+        """Whether a periodic job, queue or bisect is active.
+
+        tags: busy, running, job, queue, bisect, boolean, periodic, in flight, active, drive, config, state, check
+        """
         return bool(self.cfg) and bool(self.job or self.queue or self.st["bisect"])
 
     def every(self, key: str, gate: str) -> float:
-        """every_lands / every_min for one gate: a number for all, or a table {gate: n, default: n}."""
+        """every_lands / every_min for one gate: a number for all, or a table {gate: n, default: n}.
+
+        tags: cadence, every lands, every min, interval, gate, config, table, default, infinite, number, schedule, threshold, periodic
+        """
         v = self.cfg.get(key, DEFAULTS[key])
         if self.own_cadence(gate) and not (isinstance(v, dict) and gate in v):
             return float("inf")  # a gate with its own cadence runs only on the keys it names
@@ -188,14 +235,25 @@ class Periodic:
             return float(DEFAULTS[key])
 
     def own_cadence(self, gate: str) -> bool:
+        """Whether a gate has its own cadence in the config.
+
+        tags: cadence, gate, config, every lands, every min, table, own schedule, boolean, check, periodic, override, per gate
+        """
         return any(isinstance(self.cfg.get(k), dict) and gate in self.cfg[k] for k in ("every_lands", "every_min"))
 
     def all_proven(self) -> bool:
+        """Whether every planned function is proven.
+
+        tags: proven, functions, all, boolean, drive, check, complete, plan, rows, done, build, periodic, state
+        """
         return bool(self.drv.fns) and self.drv.proven() >= set(self.drv.fns)
 
     def due_gates(self, idle: bool) -> list[str]:
         """The gates due now, each with lands since its own last run: past its every_lands or every_min, or the
-        build is idle (a gate with its own cadence: only once all functions are proven, once per plan size)."""
+        build is idle (a gate with its own cadence: only once all functions are proven, once per plan size).
+
+        tags: due, gates, schedule, lands since, every lands, every min, idle, cadence, last run, plan size, periodic, select, list
+        """
         st, now, out = self.st, time.time(), []
         since, ran, fin = st.get("since") or {}, st.get("ran") or {}, st.get("finish") or {}
         for g in self.cfg["commands"]:
@@ -210,7 +268,10 @@ class Periodic:
         return out
 
     def step(self, idle: bool = False) -> bool:
-        """One poll; idle = nothing else is in flight (the build is done but main has untested lands)."""
+        """One poll; idle = nothing else is in flight (the build is done but main has untested lands).
+
+        tags: step, poll, tick, schedule, job, queue, start, bisect, idle, background, state machine, periodic, run, drive
+        """
         if not self.cfg:
             return False
         if self.job:
@@ -247,11 +308,19 @@ class Periodic:
         return False
 
     def drv_git(self, *args: str) -> str:
+        """Run a git command in the driver's repo and return its output.
+
+        tags: git, run, subprocess, repo, driver, output, strip, capture, command, wrapper, version control, stdout, helper
+        """
         r = subprocess.run(["git", *args], cwd=self.drv.repo, stdin=subprocess.DEVNULL, capture_output=True,
                            text=True, encoding="utf-8", errors="replace")
         return r.stdout.strip() if r.returncode == 0 else ""
 
     def worktree(self, sha: str) -> Path | None:
+        """Check out a sha in the periodic worktree.
+
+        tags: worktree, git, checkout, detach, sha, periodic, create, prune, force, path, overhaul dir, reuse, snapshot, clean
+        """
         wt = self.drv.ov / "periodic"
         if (wt / ".git").exists():
             ok = subprocess.run(["git", "checkout", "-q", "--detach", "--force", sha], cwd=wt,
@@ -263,6 +332,10 @@ class Periodic:
         return wt if ok else None
 
     def start(self, gate: str, sha: str, mode: str) -> bool:
+        """Start one gate command in the background.
+
+        tags: start, run, gate, command, subprocess, worktree, output file, sha, mode, background, deadline, job, spawn, periodic, bisect
+        """
         wt = self.worktree(sha)
         out = self.drv.ov / "runs" / f"periodic-{gate}-{sha[:12]}.out"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -280,6 +353,10 @@ class Periodic:
         return True
 
     def poll(self) -> bool:
+        """Check the running gate job and finish it when done.
+
+        tags: poll, job, process, timeout, deadline, kill, exit code, output, finish, background, gate, wait, status, periodic
+        """
         proc, gate, sha, out, deadline, mode = self.job
         if proc.poll() is None:
             if time.monotonic() < deadline:
@@ -295,7 +372,10 @@ class Periodic:
         return True
 
     def finish(self, gate: str, sha: str, mode: str, code: int, text: str) -> None:
-        """Record the BENCH lines, then judge: exit 0 and every bench within budget is green."""
+        """Record the BENCH lines, then judge: exit 0 and every bench within budget is green.
+
+        tags: finish, judge, bench, budget, green, red, record, jsonl, exit code, gate, result, log, periodic, config red, bisect
+        """
         b = load_budgets(self.drv.repo / self.cfg["budgets"]) if self.cfg.get("budgets") else {}
         over = []
         with (self.drv.ov / "bench.jsonl").open("a", encoding="utf-8") as fh:
@@ -345,7 +425,10 @@ class Periodic:
         bis["hi" if red else "lo"] = idx
 
     def config_red(self, gate: str, sha: str, mode: str, reason: str) -> None:
-        """A gate that cannot run as written: an owner line (gate_config), never bisected, no depfix, not green."""
+        """A gate that cannot run as written: an owner line (gate_config), never bisected, no depfix, not green.
+
+        tags: config red, gate, owner, command, log, periodic config, never bisect, state, reason, cannot run, report, record, flag, say
+        """
         st = self.st
         self.drv.log(None, "periodic_config", f"{gate} {mode} at {sha[:12]} {reason}"[:1500])
         if mode == "run":
@@ -363,11 +446,18 @@ class Periodic:
             self.drv.say(f"periodic gate {gate}: bisect stopped, {sha[:12]} cannot run it: {reason}")
 
     def in_flight(self, dfid: str) -> bool:
+        """Whether a fix job for the id is still running.
+
+        tags: in flight, depfix, job, lands, polish, function id, running, check, boolean, driver, pending, fix, active
+        """
         d = self.drv
         return bool(dfid) and (dfid in d.jobs or dfid in d.polish_lands or any(j.fn == dfid for j in d.land_jobs()))
 
     def end_run(self) -> bool:
-        """A full run is done: all green moves last_green too. Red gates are bisected next, each on its own."""
+        """A full run is done: all green moves last_green too. Red gates are bisected next, each on its own.
+
+        tags: end run, finish, full run, last green, green, red, bisect, state, say, sha, gates, queue, periodic, complete
+        """
         sha, red, self.run_sha = self.run_sha, self.run_red, ""
         if not red and self.run_all:
             self.st["last_green"] = sha
@@ -376,7 +466,10 @@ class Periodic:
 
     def next_bisect(self) -> dict | None:
         """The next red gate without a culprit, bisected over the lands since ITS own last green. A gate with no
-        earlier green gets that as its culprit (the red is the owner's) and the next gate is tried."""
+        earlier green gets that as its culprit (the red is the owner's) and the next gate is tried.
+
+        tags: bisect, next, red gate, culprit, lands, candidates, last green, binary search, regression, state, owner, gate, commits, range
+        """
         st = self.st
         if not self.cfg.get("bisect", True):
             return None
@@ -397,7 +490,10 @@ class Periodic:
 
     def blame(self, gate: str, sha: str) -> bool:
         """The first red commit: its function's module (else the module owning its first changed file) gets one
-        depfix for this red run, up to depfix_max while the gate stays red; otherwise the red is the owner's."""
+        depfix for this red run, up to depfix_max while the gate stays red; otherwise the red is the owner's.
+
+        tags: blame, culprit, first red, commit, module, depfix, owner, fix, function id, bisect, state, regression, git log, subject
+        """
         st, self.st["bisect"] = self.st, None
         import drive
         subject = self.drv_git("log", "-1", "--format=%s", sha)
@@ -434,7 +530,10 @@ class Periodic:
 
     def rearm(self, gate: str) -> str:
         """watchdog periodic-<gate>: a red gate whose culprit is set (and depfix spent) bisects again and gets one more
-        depfix, at most drive.PERIODIC_REARMS times; '' when re-armed, else why not."""
+        depfix, at most drive.PERIODIC_REARMS times; '' when re-armed, else why not.
+
+        tags: rearm, watchdog, red gate, bisect, depfix, retry, limit, culprit, reset, periodic, state, again, reason, gate
+        """
         import drive
         st = self.st
         rec = st["red"].get(gate)
@@ -452,19 +551,30 @@ class Periodic:
         return ""
 
     def stop(self) -> None:
+        """Kill the running periodic job.
+
+        tags: stop, kill, job, process tree, abort, shutdown, periodic, cleanup, terminate, background, drive, none, running
+        """
         if self.job:
             drivelock.kill_tree(self.job[0])
             self.job = None
 
 
 def gh(*args: str, timeout: float = 120) -> tuple[int, str]:
+    """Run a gh command and return its exit code and output.
+
+    tags: github, gh, cli, subprocess, run, command, timeout, output, exit code, stderr, wrapper, capture, workflow
+    """
     r = subprocess.run(["gh", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=timeout)
     return r.returncode, r.stdout + r.stderr
 
 
 def not_started(run, rid: str) -> str:
-    """Why GitHub never ran this run, from its job annotations, or '' when any job ran (a real red)."""
+    """Why GitHub never ran this run, from its job annotations, or '' when any job ran (a real red).
+
+    tags: github, workflow, run, jobs, annotations, never ran, steps, json, reason, ci, failure, infra, diagnose, gh, view
+    """
     code, out = run("run", "view", rid, "--json", "jobs")
     try:
         jobs = (json.loads(out) if code == 0 else {}).get("jobs") or []
@@ -482,7 +592,10 @@ def not_started(run, rid: str) -> str:
 
 
 def ci(workflow: str, sha: str, timeout_min: float, run=gh, git=None, sleep=time.sleep) -> int:
-    """X2 parity: push sha to a branch, dispatch the matrix workflow there, wait for it, print its BENCH lines."""
+    """X2 parity: push sha to a branch, dispatch the matrix workflow there, wait for it, print its BENCH lines.
+
+    tags: ci, workflow, github actions, dispatch, push, branch, wait, bench, matrix, parity, timeout, poll, gh, sha, run, logs
+    """
     ref = f"overhaul-periodic/{sha[:12]}"
     push = git or (lambda *a: subprocess.run(["git", *a], stdin=subprocess.DEVNULL, capture_output=True).returncode)
     if push("push", "-q", "-f", "origin", f"{sha}:refs/heads/{ref}"):
@@ -519,6 +632,10 @@ def ci(workflow: str, sha: str, timeout_min: float, run=gh, git=None, sleep=time
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command line entry: run a CI workflow at a sha.
+
+    tags: main, cli, entry point, argparse, subcommand, ci, workflow, sha, timeout, periodic, command line, usage, exit code, arguments
+    """
     ap = argparse.ArgumentParser(description="periodic gates")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("ci", help="run a CI workflow at a sha and wait for it")

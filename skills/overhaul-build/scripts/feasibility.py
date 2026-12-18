@@ -107,7 +107,10 @@ Answer with ONE JSON object and nothing else:
 
 @dataclass
 class Row:
-    """What one check needs, built by drive.py (Gate.row) or plan_validate.py."""
+    """What one check needs, built by drive.py (Gate.row) or plan_validate.py.
+
+    tags: row, dataclass, feasibility, check, input, plan, module, dependencies, acceptance test, architecture section, files cell, function, spec, record
+    """
     id: str
     module: str
     deps: list[str]
@@ -125,16 +128,27 @@ class Row:
 
     @property
     def key(self) -> str:
+        """Return the cache key of the row text and its section.
+
+        tags: key, hash, row, cache, identity, sha256, table, section, property, fingerprint, invalidate, digest, feasibility
+        """
         return row_key(self.table, self.section)
 
 
 def row_key(table: str, section: str) -> str:
+    """Hash a row table and its section into a short cache key.
+
+    tags: hash, sha256, key, row, table, section, cache, digest, fingerprint, cache key, invalidate, identity, feasibility
+    """
     return hashlib.sha256((table + "\n" + section).encode("utf-8")).hexdigest()[:16]
 
 
 # ---- the agent call ------------------------------------------------------------------------------------------------
 def agent_cmd(har: dict) -> list[str] | None:
-    """The check's command without the prompt (read on stdin), or None when there is no agent to ask."""
+    """The check's command without the prompt (read on stdin), or None when there is no agent to ask.
+
+    tags: command, agent, claude, feasibility, config, harness, custom, shlex, split, none, prompt stdin, resolve, settings, argv
+    """
     if not har.get("feasibility", True):
         return None
     custom = har.get("feasibility_cmd")
@@ -152,7 +166,10 @@ def agent_cmd(har: dict) -> list[str] | None:
 
 
 def agent_env(cmd: list[str]) -> dict[str, str]:
-    """Lean env for a lean claude command, prompt caching never disabled."""
+    """Lean env for a lean claude command, prompt caching never disabled.
+
+    tags: environment, env, lean, claude, prompt caching, variables, strip, cache, subprocess, agent, worker, copy, config
+    """
     env = dict(worker.env(cmd, None) or os.environ)
     for k in CACHE_ENV:
         env.pop(k, None)
@@ -161,7 +178,10 @@ def agent_env(cmd: list[str]) -> dict[str, str]:
 
 def run_agent(cmd: list[str], prompt: str, cwd: Path, timeout: float,
               procs: list | None = None) -> tuple[dict | None, dict, str]:
-    """(answer, usage, error). The prompt goes on stdin: no command-line length limit, no Read turn."""
+    """(answer, usage, error). The prompt goes on stdin: no command-line length limit, no Read turn.
+
+    tags: run, agent, subprocess, prompt, stdin, timeout, usage, answer, error, claude, feasibility, process, tokens, popen, parse
+    """
     try:
         p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              env=agent_env(cmd), text=True, encoding="utf-8", errors="replace")
@@ -186,6 +206,10 @@ def run_agent(cmd: list[str], prompt: str, cwd: Path, timeout: float,
 
 
 def json_objects(text: str) -> list[dict]:
+    """Find every JSON object embedded in a text.
+
+    tags: json, parse, extract, objects, decoder, scan, text, raw decode, find braces, list, tolerant, embedded, output, stream
+    """
     dec, out, i = json.JSONDecoder(), [], 0
     while (i := text.find("{", i)) >= 0:
         try:
@@ -200,7 +224,10 @@ def json_objects(text: str) -> list[dict]:
 
 
 def parse(out: str) -> tuple[dict | None, dict]:
-    """The normalized answer and the usage from `claude -p --output-format json` stdout, or from a bare answer."""
+    """The normalized answer and the usage from `claude -p --output-format json` stdout, or from a bare answer.
+
+    tags: parse, answer, usage, claude, json, output, result, normalize, stdout, tokens, bare answer, decode, feasibility, extract
+    """
     text, usage = out or "", {}
     for doc in json_objects(text):
         if isinstance(doc.get("result"), str):  # claude's result object: the answer is in its text
@@ -213,10 +240,18 @@ def parse(out: str) -> tuple[dict | None, dict]:
 
 
 def clean_path(p: object) -> str:
+    """Normalize a path an agent wrote: no quotes, ./ or backslashes.
+
+    tags: path, clean, normalize, strip, backticks, slashes, prefix, string, sanitize, posix, file name, text, format
+    """
     return str(p).strip().strip("`").removeprefix("./").replace("\\", "/")
 
 
 def normalize(obj: dict) -> dict:
+    """Normalize an agent answer into files, needs and a packet.
+
+    tags: normalize, answer, files, needs, capability, provider, packet, parse, sanitize, dict, list, convert, feasibility, schema
+    """
     files = obj.get("files") or []
     files = [clean_path(p) for p in (files if isinstance(files, list) else [files]) if clean_path(p)]
     raw = obj.get("needs") or {}
@@ -236,7 +271,10 @@ def normalize(obj: dict) -> dict:
 
 
 def norm_packet(raw: object) -> dict:
-    """The work packet, every part a list of plain strings or dicts; {} when it holds no edit."""
+    """The work packet, every part a list of plain strings or dicts; {} when it holds no edit.
+
+    tags: normalize, packet, work packet, edits, implement, file, sanitize, strings, dict, empty, validate, parse, clean, plan
+    """
     if not isinstance(raw, dict):
         return {}
     edits = [{"file": clean_path(e.get("file") or ""), "after": str(e.get("after") or "").strip(),
@@ -250,7 +288,10 @@ def norm_packet(raw: object) -> dict:
 
 
 def packet_text(doc: dict, budget: int) -> str:
-    """The `## Work packet` section a build brief starts with, or '' when the answer has no packet."""
+    """The `## Work packet` section a build brief starts with, or '' when the answer has no packet.
+
+    tags: packet, brief, work packet, section, markdown, render, budget, files, edits, start here, text, format, feasibility, cache
+    """
     pk = (doc.get("answer") or {}).get("packet") or {}
     if not pk:
         return ""
@@ -270,11 +311,18 @@ def packet_text(doc: dict, budget: int) -> str:
 
 
 def cache_path_rel(doc: dict) -> str:
+    """Return the repo-relative cache file path of a row.
+
+    tags: path, cache, relative, feasibility, json, function id, overhaul dir, name, location, file, format, answer
+    """
     return f".overhaul/{DIR}/{doc.get('id', '?')}.json"
 
 
 def embed(brief: str, packet: str) -> str:
-    """The packet right under the brief's title line."""
+    """The packet right under the brief's title line.
+
+    tags: embed, brief, packet, title, insert, text, markdown, prepend, merge, compose, work packet, format, line
+    """
     if not packet:
         return brief
     title, sep, rest = brief.partition("\n")
@@ -283,13 +331,20 @@ def embed(brief: str, packet: str) -> str:
 
 # ---- the prompt ------------------------------------------------------------------------------------------------------
 def git(repo: Path, *args: str) -> str:
+    """Run a git command and return its output, empty on error.
+
+    tags: git, run, subprocess, command, capture, output, stdout, repo, wrapper, exec, version control, quiet, exit code
+    """
     r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        stdin=subprocess.DEVNULL, check=False)
     return r.stdout if r.returncode in (0, 1) else ""
 
 
 def grep_map(repo: Path, ref: str, paths: list[str], limit: int = MAP_LINES) -> str:
-    """`path:line: definition` for every definition on ref under paths (all of ref when paths is empty)."""
+    """`path:line: definition` for every definition on ref under paths (all of ref when paths is empty).
+
+    tags: grep, git, definitions, symbols, map, repo, ref, paths, limit, line, regex, code map, index, search, outline
+    """
     out = git(repo, "grep", "-n", "-I", "-E", SYMBOL, ref, "--", *(paths or ["."]))
     lines = [ln.removeprefix(f"{ref}:").strip()[:160] for ln in out.splitlines() if ln.strip()]
     more = len(lines) - limit
@@ -297,7 +352,10 @@ def grep_map(repo: Path, ref: str, paths: list[str], limit: int = MAP_LINES) -> 
 
 
 def plan_rows(row: Row) -> str:
-    """The rows it may call: proven ones, its deps and its own module's, one line each."""
+    """The rows it may call: proven ones, its deps and its own module's, one line each.
+
+    tags: plan, rows, callable, proven, dependencies, module, entry, list, prompt, status, filter, limit, text, context
+    """
     out = []
     for rid, (module, status, entry) in row.plan.items():
         if rid != row.id and (status == "proven" or rid in row.deps or module == row.module):
@@ -308,7 +366,10 @@ def plan_rows(row: Row) -> str:
 
 
 def prompt(row: Row, repo: Path, ref: str) -> str:
-    """The fixed instructions first (one cached prefix across calls), then this row."""
+    """The fixed instructions first (one cached prefix across calls), then this row.
+
+    tags: prompt, instructions, row, acceptance test, cache prefix, prompt caching, feasibility, compose, brief, plan, files cell, map, text, agent
+    """
     cell = ", ".join(f"`{p}`" for p in row.cell) or "(none)"
     return "\n\n".join([
         INSTRUCTIONS,
@@ -325,11 +386,18 @@ def prompt(row: Row, repo: Path, ref: str) -> str:
 
 # ---- the cache -------------------------------------------------------------------------------------------------------
 def literal(p: str) -> str:
+    """Return the path up to its first wildcard.
+
+    tags: glob, literal, prefix, path, wildcard, regex, split, pattern, directory, strip, string, base path
+    """
     return re.split(r"[*?\[]", p, maxsplit=1)[0] or "."
 
 
 def blobs(repo: Path, ref: str, paths: list[str]) -> dict[str, str]:
-    """{path: blob sha on ref} for every file under paths; a named file absent on ref maps to ''."""
+    """{path: blob sha on ref} for every file under paths; a named file absent on ref maps to ''.
+
+    tags: blob, sha, git, ls tree, files, ref, paths, map, hash, dictionary, absent, literal, snapshot, content id
+    """
     paths = list(dict.fromkeys(literal(p) for p in paths if p))
     if not paths:
         return {}
@@ -342,11 +410,18 @@ def blobs(repo: Path, ref: str, paths: list[str]) -> dict[str, str]:
 
 
 def cache_path(ov: Path, fid: str) -> Path:
+    """Return the cache file path of a function's answer.
+
+    tags: path, cache, feasibility, json, overhaul dir, function id, file, location, name, directory, resolve, answer
+    """
     return ov / DIR / f"{fid}.json"
 
 
 def cached(ov: Path, row: Row, repo: Path, ref: str) -> dict | None:
-    """The cached answer while the row text and the blobs of every file it named are unchanged, else None."""
+    """The cached answer while the row text and the blobs of every file it named are unchanged, else None.
+
+    tags: cache, answer, valid, row, blobs, unchanged, invalidate, feasibility, json, read, git, ref, lookup, hit, stale
+    """
     try:
         doc = json.loads(cache_path(ov, row.id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -359,7 +434,10 @@ def cached(ov: Path, row: Row, repo: Path, ref: str) -> dict | None:
 
 def check(row: Row, cmd: list[str], repo: Path, ov: Path, ref: str, timeout: float = TIMEOUT_S,
           procs: list | None = None) -> dict:
-    """Ask the agent about one row and cache the answer; the cache doc, or {"error": why} (never cached)."""
+    """Ask the agent about one row and cache the answer; the cache doc, or {"error": why} (never cached).
+
+    tags: check, feasibility, agent, ask, row, cache, answer, error, usage, timeout, prompt, buildable, timing, doc, write
+    """
     started = time.monotonic()
     ans, usage, err = run_agent(cmd, prompt(row, repo, ref), repo, timeout, procs)
     if ans is None:
@@ -378,7 +456,10 @@ def check(row: Row, cmd: list[str], repo: Path, ov: Path, ref: str, timeout: flo
 
 # ---- the verdict -----------------------------------------------------------------------------------------------------
 def verdict(ans: dict, row: Row, overlap: Callable[[list[str], list[str]], bool]) -> tuple[list[str], list[str]]:
-    """(problems, widen): what makes the row unbuildable as planned, and the files its claim must grow by."""
+    """(problems, widen): what makes the row unbuildable as planned, and the files its claim must grow by.
+
+    tags: verdict, judge, problems, widen, files, needs, missing, capability, provider, claim, overlap, unbuildable, plan, row, dependency
+    """
     problems, widen = [], []
     for cap, prov in ans.get("needs", {}).items():
         rid = prov.strip().strip("`")
@@ -400,6 +481,10 @@ def verdict(ans: dict, row: Row, overlap: Callable[[list[str], list[str]], bool]
 
 
 def summary(doc: dict) -> str:
+    """Format one line summarizing a cached feasibility answer.
+
+    tags: summary, format, usage, cache read, seconds, files, needs, packet edits, tokens, line, text, report, feasibility, log
+    """
     u = doc.get("usage") or {}
     return (f"{doc.get('seconds', 0)} s, files {len(doc['answer']['files'])}, needs {len(doc['answer']['needs'])}, "
             f"packet edits {len((doc['answer'].get('packet') or {}).get('edits') or [])}, "
@@ -408,7 +493,10 @@ def summary(doc: dict) -> str:
 
 # ---- drive.py --------------------------------------------------------------------------------------------------------
 class Gate:
-    """drive.py's hook. busy() joins Driver.busy(); collect() and prefetch() run in launch(); ok() in start_build()."""
+    """drive.py's hook. busy() joins Driver.busy(); collect() and prefetch() run in launch(); ok() in start_build().
+
+    tags: gate, hook, drive, feasibility, thread, prefetch, parallel, slots, check, collect, busy, build, class, cache, background
+    """
 
     def __init__(self, d):
         har = d.cfg["harness"]
@@ -427,19 +515,34 @@ class Gate:
         self.dm = sys.modules[type(d).__module__]
 
     def busy(self) -> set[str]:
-        """Rows whose check runs or has not been collected yet: drive must not finish under them."""
+        """Rows whose check runs or has not been collected yet: drive must not finish under them.
+
+        tags: busy, running, rows, checks, uncollected, lock, set, drive, finish, thread safe, gate, pending, in flight
+        """
         with self.lock:
             return set(self.running)
 
     def wanted(self, f) -> bool:
+        """Whether a row still needs a feasibility check.
+
+        tags: wanted, check, row, attempts, resume, idle, feasible, cache key, boolean, decide, gate, needed, skip, first attempt
+        """
         rec = self.d.st["functions"].get(f.id) or {}
         return bool(self.cmd) and not rec.get("attempts") and not rec.get("resume") and self.d.idle(f.id) \
             and rec.get("feasible") != self.key(f)
 
     def key(self, f) -> str:
+        """Return the cache key of a function's row.
+
+        tags: key, row, cache, hash, table, architecture section, module, fingerprint, gate, identity, invalidate, digest, compute
+        """
         return row_key(self.d.row_table(f), archmap.read(self.d.arch).section(f.module))
 
     def row(self, f) -> Row:
+        """Build the check input for one function row.
+
+        tags: row, build, plan, files, cell, acceptance, section, module, state, order, gate, input, assemble, allowed paths
+        """
         d = self.d
         am = archmap.read(d.arch)
         section = am.section(f.module)
@@ -454,7 +557,10 @@ class Gate:
     def packet(self, f, attempt: int) -> tuple[str, int]:
         """(the work packet section for f's build brief, its tool-call budget). The first attempt of a row with a
         packet gets [limits] packet_max_calls; a retry keeps the packet but gets the full builder_max_calls, since the
-        packet was not enough. No packet: ('', builder_max_calls)."""
+        packet was not enough. No packet: ('', builder_max_calls).
+
+        tags: packet, work packet, brief, tool calls, budget, max calls, retry, cache, first attempt, limits, build, feasibility, section
+        """
         full = int(self.d.max_calls)
         if not self.cmd:
             return "", full
@@ -465,11 +571,19 @@ class Gate:
         return packet_text(doc, budget), budget
 
     def collect(self) -> None:
+        """Drop the checks whose threads have ended.
+
+        tags: collect, threads, finished, running, cleanup, pop, alive, lock, join, gate, results, reap, poll
+        """
         with self.lock:
             for fid in [k for k, t in self.running.items() if not t.is_alive()]:
                 self.running.pop(fid)
 
     def submit(self, f) -> None:
+        """Start a background feasibility check for a row.
+
+        tags: submit, thread, check, background, slots, semaphore, result, row, error, drive, gate, async, start, parallel
+        """
         row, d = self.row(f), self.d
 
         def go() -> None:
@@ -486,7 +600,10 @@ class Gate:
         t.start()
 
     def prefetch(self, rows: list) -> None:
-        """Start the checks of the next ready rows that have no valid cached answer."""
+        """Start the checks of the next ready rows that have no valid cached answer.
+
+        tags: prefetch, ahead, ready rows, check, cache, limit, parallel, start, queue, gate, background, warm, schedule
+        """
         n = 0
         for f in rows:
             if n >= PREFETCH:
@@ -504,7 +621,10 @@ class Gate:
 
     def ok(self, f) -> bool:
         """True: build f now. False: its check is running, it was parked infeasible, or its widened claim now
-        overlaps a row in flight (it starts on a later pass)."""
+        overlaps a row in flight (it starts on a later pass).
+
+        tags: ok, gate, build, decision, running, infeasible, park, widen, claim, overlap, row, in flight, boolean, drive
+        """
         if not self.wanted(f):
             return True
         d, row = self.d, self.row(f)
@@ -537,6 +657,10 @@ class Gate:
         return True
 
     def stop(self) -> None:
+        """Kill every running check process.
+
+        tags: stop, kill, processes, agents, abort, shutdown, subprocess, cleanup, gate, terminate, running, drive
+        """
         for p in list(self.procs):
             try:
                 p.kill()
@@ -548,7 +672,10 @@ class Gate:
 def plan_problems(repo: Path, rows: list[Row], har: dict, ref: str = "HEAD",
                   overlap: Callable[[list[str], list[str]], bool] | None = None) -> list[str]:
     """One line per planned row the check finds unbuildable or whose files cell misses a file (planners run this
-    before a plan commit). No agent to ask: one line saying so, so a planner never thinks it passed."""
+    before a plan commit). No agent to ask: one line saying so, so a planner never thinks it passed.
+
+    tags: plan, problems, validate, rows, feasibility, unbuildable, files cell, planner, parallel, threads, agent, report, lines, commit, check
+    """
     cmd = agent_cmd({**har, "feasibility": True})
     if not cmd:
         return ["feasibility: no agent to ask (no claude on PATH and no [harness] feasibility_cmd)"]

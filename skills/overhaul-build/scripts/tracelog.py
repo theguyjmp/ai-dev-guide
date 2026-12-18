@@ -57,6 +57,10 @@ _STAMP_S = 1e-6  # that name's time is its newest record's ts rounded to the mic
 
 
 class Kind(StrEnum):
+    """Kinds of trace event.
+
+    tags: kind, enum, event type, trace, claim, build, check, verdict, land, verified, revert, refuse, held, defect, category, classification
+    """
     CLAIM = "claim"
     BUILD = "build"
     CHECK = "check"
@@ -90,7 +94,10 @@ LEGACY_KINDS: Mapping[str, Kind] = MappingProxyType({
 
 
 class TraceRefused(ValueError):
-    """An event the schema refuses, with the reason. Raised at construction, so a bad event is never written."""
+    """An event the schema refuses, with the reason. Raised at construction, so a bad event is never written.
+
+    tags: error, exception, refused, trace, schema, validation, invalid event, value error, reject, construction, bad event, never written
+    """
 
 
 # ---- payloads: a kind's own fields, written under their names beside the typed fields (function-tags plan, TG6) ----
@@ -98,13 +105,19 @@ class TraceRefused(ValueError):
 
 @dataclass(frozen=True)
 class Search:
-    """A codesearch call's query: find's words, or the item id show and callers take."""
+    """A codesearch call's query: find's words, or the item id show and callers take.
+
+    tags: search, query, codesearch, find, payload, show, callers, item id, words, trace, event, dataclass, lookup
+    """
     query: str
 
 
 @dataclass(frozen=True)
 class VocabGap:
-    """A query word the vocabulary does not hold (searched as typed) and the query it came in."""
+    """A query word the vocabulary does not hold (searched as typed) and the query it came in.
+
+    tags: vocabulary, gap, missing word, query word, search, unknown term, payload, trace, dataclass, typed as, coverage, synonym
+    """
     word: str
     query: str
 
@@ -112,7 +125,10 @@ class VocabGap:
 @dataclass(frozen=True)
 class TagCall:
     """One tagger call: items tagged, the model, its tokens (input, output, cache write, cache read), its time in ms
-    and the fixed prefix's size in tokens (the run's first call's cache write), which every later call reads whole."""
+    and the fixed prefix's size in tokens (the run's first call's cache write), which every later call reads whole.
+
+    tags: tagger, tokens, cache, model, input, output, cache read, cache write, latency, prefix, payload, trace, items, llm call, dataclass
+    """
     items: int
     model: str
     input: int
@@ -124,6 +140,10 @@ class TagCall:
 
     @property
     def under_prefix(self) -> bool:
+        """Whether the call read less cache than the fixed prefix.
+
+        tags: cache, prefix, tokens, cache read, compare, boolean, tagger, check, under, llm, prompt caching, miss
+        """
         return self.cache_read < self.prefix
 
 
@@ -142,13 +162,19 @@ def _payload_fault(kind: Kind | None, extra: Mapping[str, object]) -> str | None
 
 
 def payload(ev: TraceEvent) -> Payload | None:
-    """ev's payload, typed; None for a kind without one."""
+    """ev's payload, typed; None for a kind without one.
+
+    tags: payload, typed, event, kind, lookup, dataclass, fields, extract, trace, convert, none, decode, schema, parse
+    """
     cls = PAYLOADS.get(ev.kind) if ev.kind is not None else None
     return None if cls is None else cls(**{f.name: ev.extra[f.name] for f in fields(cls)})
 
 
 def payload_event(p: Payload, at: float | None = None, /, **kw: object) -> TraceEvent:
-    """The event of payload p: its kind, the typed fields in kw (row, run, step, host...) and p's fields."""
+    """The event of payload p: its kind, the typed fields in kw (row, run, step, host...) and p's fields.
+
+    tags: payload, event, build, typed, kind, dataclass, fields, trace, create, convert, row, run, step, host, encode
+    """
     kind = next(k for k, cls in PAYLOADS.items() if type(p) is cls)
     return typed(kind, kind.value, at, **kw, **asdict(p))
 
@@ -164,7 +190,10 @@ class TraceEvent:
     id or a typed refusal's name; `inputs` what it read. A refuse or held event without both is refused. `patch_id`
     ties a refusal to a later land of the same change (T5's false refusals): claim, build, check, verdict, land and
     revert events of a change set it; a set one that is not a patch-id is refused. A verified event is keyed by both
-    its sha and its patch_id (a land is counted at its verification, never at the land)."""
+    its sha and its patch_id (a land is counted at its verification, never at the land).
+
+    tags: event, trace, record, dataclass, kind, row, sha, patch id, rule, inputs, refuse, held, verified, schema, timestamp, extra, validate
+    """
     kind: Kind | None
     row: str | None = None
     sha: str | None = None
@@ -216,7 +245,10 @@ class TraceEvent:
         return out
 
     def record(self) -> dict[str, object]:
-        """The JSON object `emit` writes (see the module docstring)."""
+        """The JSON object `emit` writes (see the module docstring).
+
+        tags: serialize, json, record, event, timestamp, utc, format, dict, trace, write, epoch, convert, line, name, fields
+        """
         t = datetime.fromtimestamp(self.start, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # one format: UTC Z
         # ts unrounded: a reader's `since` taken just before an emit never loses the event to rounding
         return {"t": t, "ts": self.start, "event": self.name, **self._set(), **self.extra}
@@ -240,7 +272,10 @@ def _when(rec: Mapping[str, object]) -> float | None:
 def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> TraceEvent:
     """A record in today's shape as a typed event: a key named like a typed field fills it when its value has the
     field's type; drive's `fn` fills `row` too (`-` is no row); everything else stays in `extra`. The kind comes
-    from a valid `kind` key, else LEGACY_KINDS. `at` defaults to the record's own time, then now."""
+    from a valid `kind` key, else LEGACY_KINDS. `at` defaults to the record's own time, then now.
+
+    tags: legacy, parse, convert, lenient, record, event, typed, fields, kind, extra, patch id, drive, migrate, compatibility, timestamp
+    """
     typed: dict[str, object] = {}
     rest = {k: v for k, v in rec.items() if k not in _STAMPS}
     for k in _TEXT:
@@ -275,7 +310,10 @@ def typed(kind: Kind | str, name: str, at: float | None = None, /, **kw: object)
     """A new emit site's event, strict where `legacy` is lenient: a key named like a typed field fills it (a bad value
     is refused at construction), every other key goes to `extra`; `at` defaults to now. kind, name and at are positional-only, so a data key
     named name or at stays data (kind is a typed field). The harness's `event` builds
-    with it when a caller names the kind."""
+    with it when a caller names the kind.
+
+    tags: typed, strict, event, build, kind, fields, validate, refuse, extra, factory, constructor, trace, positional only, create
+    """
     own = {k: (tuple(v) if k == "inputs" and isinstance(v, list) else v) for k, v in kw.items() if k in _TYPED}
     rest = {k: v for k, v in kw.items() if k not in _TYPED}
     try:
@@ -288,7 +326,10 @@ def typed(kind: Kind | str, name: str, at: float | None = None, /, **kw: object)
 def emit(path: Path | str, ev: TraceEvent) -> None:
     """Append ev to the trace file at path, then rotate it when over MAX_BYTES: the one writer of log.jsonl and
     events.jsonl. One line, one write call, LF endings; the folder is made when missing. Threads take the process lock,
-    processes (drive and land.py share log.jsonl) the trace's lock file, so a rotation never drops another's line."""
+    processes (drive and land.py share log.jsonl) the trace's lock file, so a rotation never drops another's line.
+
+    tags: emit, write, append, trace, file, jsonl, rotate, lock, thread, process, event, log, atomic, one line, ascii, persist, logging
+    """
     path = Path(path)
     line = json.dumps(ev.record()) + "\n"  # ASCII: every reader decodes it, whatever its encoding
     with _APPEND:
@@ -322,7 +363,10 @@ def _hold(lock: Path, wait_s: float = LOCK_WAIT_S) -> Path:
 def log_event(path: Path | str, fn: str | None, event: str, detail: str = "", seconds: float = 0.0,
               tokens: int | None = None, at: float | None = None, **more: object) -> TraceEvent:
     """Drive's line (Driver.log's body, land.py, watchdog and verdict call it): fn, event, detail, seconds and tokens
-    as drive's readers read them, `more` after them. Returns the event written."""
+    as drive's readers read them, `more` after them. Returns the event written.
+
+    tags: log, event, emit, drive, detail, seconds, tokens, legacy, trace, write, record, helper, wrapper, timing
+    """
     rec = {"fn": fn, "detail": detail, "seconds": round(seconds, 1), "tokens": tokens, **more}
     ev = legacy(event, rec, at)
     emit(path, ev)
@@ -336,7 +380,10 @@ def emit_why(path: Path | str, kind: Kind, rule: str, inputs: tuple[str, ...] | 
     line shape (log_event's), its kind, the rule it applied and the inputs it read. Built strictly, never through
     `legacy`'s demotion: a kind outside WHY_KINDS, an empty rule or no inputs is refused before anything is written.
     `event` keeps the name today's readers key on (land_fail, reset_refused); `typed` sets step, sha, outcome and
-    the other typed fields, any other key goes after drive's (slowest). `fn` is the row unless `row` is given."""
+    the other typed fields, any other key goes after drive's (slowest). `fn` is the row unless `row` is given.
+
+    tags: emit, refusal, hold, defer, defect, rule, inputs, why, trace, strict, validate, kind, event, reason, audit, log
+    """
     if kind not in WHY_KINDS:
         raise TraceRefused(f"emit_why writes {', '.join(sorted(WHY_KINDS))}, not {kind!r}")
     inputs = tuple(inputs)
@@ -357,7 +404,10 @@ def emit_why(path: Path | str, kind: Kind, rule: str, inputs: tuple[str, ...] | 
 def emit_defect(path: Path | str, e: BaseException, where: str, fn: str | None = None, event: str = "defect",
                 detail: str = "", seconds: float = 0.0, **typed: object) -> TraceEvent:
     """A loop top level's uncaught exception (T2): kind defect, the exception's type its rule, where it ran and the
-    frame it was raised in (`file:line`) its inputs."""
+    frame it was raised in (`file:line`) its inputs.
+
+    tags: defect, exception, traceback, emit, uncaught, error, frame, trace, log, crash, rule, location, file line, report
+    """
     tb = traceback.extract_tb(e.__traceback__)
     frame = f"{Path(tb[-1].filename).name}:{tb[-1].lineno}" if tb else "no traceback"
     return emit_why(path, Kind.DEFECT, type(e).__name__, (where, frame), fn, event,
@@ -367,6 +417,10 @@ def emit_defect(path: Path | str, e: BaseException, where: str, fn: str | None =
 # ---- rotation: old records move to a dated gzip archive beside the file (moved from the harness's jsonl_rotate) -----
 
 def archive_dir(path: Path) -> Path:
+    """Return the archive folder path beside a trace file.
+
+    tags: archive, directory, path, trace, stem, name, rotation, folder, location, resolve, log, sibling
+    """
     return path.with_name(f"{path.stem}-archive")
 
 
@@ -396,7 +450,10 @@ def _replace(path: Path, data: bytes) -> None:
 
 def rotate(path: Path | str, max_bytes: int = MAX_BYTES, keep_s: float = KEEP_S, now: float | None = None) -> Path | None:
     """Over max_bytes, archive the records older than keep_s: archive first, then cut, so a crash duplicates (read
-    drops them), never loses. The caller holds the trace's lock (emit does). Returns the archive written, or None."""
+    drops them), never loses. The caller holds the trace's lock (emit does). Returns the archive written, or None.
+
+    tags: rotate, archive, trace, log, size, max bytes, old records, cut, crash safe, duplicate, cutoff, retention, file, truncate, jsonl
+    """
     path = Path(path)
     size = path.stat().st_size
     if size <= max_bytes or size < _NOTHING_OLD_AT.get(str(path), 0):
@@ -422,7 +479,10 @@ def slim_if_over(path: Path, to: Path, max_bytes: int, keep_s: float, now: float
                  when: Callable[[dict], float | None], slim: Callable[[dict], dict | None]) -> Path | None:
     """A typed ledger's rotation (the harness's receipts and perf debt): over max_bytes, each record older than keep_s
     that `slim` shortens (None = lean) is rewritten in place, its full line archived first (a crash duplicates, never
-    loses). No line moves, so the ledger's keys stay where its readers look. The caller holds the ledger's lock."""
+    loses). No line moves, so the ledger's keys stay where its readers look. The caller holds the ledger's lock.
+
+    tags: slim, rotate, ledger, archive, shorten, size, retention, records, rewrite, in place, crash safe, receipts, compact, old lines, callback
+    """
     size = path.stat().st_size
     if size <= max_bytes or size < _NOTHING_OLD_AT.get(str(path), 0):
         return None
@@ -472,7 +532,10 @@ def _archived(path: Path, since: float | None, first: float | None, after: Curso
 class Cursor:
     """Where a read stopped: the byte offset just past the last whole line it returned, and that line's sha1 and length.
     A rotation cuts the file's head, so an offset alone goes stale: a read from a cursor whose line no longer ends at
-    its offset finds the line again and resumes after it (archived=True also returns the rotated lines after it)."""
+    its offset finds the line again and resumes after it (archived=True also returns the rotated lines after it).
+
+    tags: cursor, offset, resume, read, trace, mark, sha1, rotation, byte offset, line, dataclass, position, incremental, checkpoint, tail
+    """
     offset: int = 0
     mark: str = ""  # sha1 hex of the last line read, newline included; "" is the file's start
     mark_len: int = 0
@@ -480,14 +543,20 @@ class Cursor:
 
 @dataclass(frozen=True)
 class Trace:
-    """A read's events in file order (archived ones first) and the cursor to read on from."""
+    """A read's events in file order (archived ones first) and the cursor to read on from.
+
+    tags: trace, events, cursor, read result, dataclass, file order, archived, tuple, result, log, history, container, reader
+    """
     events: tuple[TraceEvent, ...]
     cursor: Cursor
 
 
 def parse(line: bytes | str) -> TraceEvent | None:
     """One trace line as a typed event; None for a blank, half-written or non-object line or one with no `event` name,
-    as every reader skipped them. The desk relay parses its shipped lines here too."""
+    as every reader skipped them. The desk relay parses its shipped lines here too.
+
+    tags: parse, line, json, event, trace, decode, typed, skip blank, half written, legacy, bytes, record, validate, read
+    """
     try:
         rec = json.loads(line)
     except ValueError:
@@ -522,7 +591,10 @@ def read(path: Path | str, since: float | None = None, tail_bytes: int | None = 
     events from it on; `tail_bytes` reads only the file's last bytes (its first, cut line dropped); `cursor` reads
     what was appended after an earlier read; `archived` puts the rotated archives back first (back to `since`, or
     after the cursor's line), a crash's duplicates dropped. A half-written last line is left for the next read.
-    A trace dir folds its process files (`process_file`): their events in time order and no cursor (one is a file's)."""
+    A trace dir folds its process files (`process_file`): their events in time order and no cursor (one is a file's).
+
+    tags: read, trace, events, file, cursor, since, tail, archived, rotate, incremental, filter, directory, fold, log, jsonl, tail bytes
+    """
     if tail_bytes is not None and (cursor is not None or archived or tail_bytes < 0):
         raise TraceRefused("tail_bytes reads the live file's end: never with a cursor or the archives, never negative")
     path = Path(path)
@@ -568,12 +640,18 @@ def _session(session: str) -> str:
 
 
 def process_file(trace_dir: Path | str, session: str, pid: int | None = None) -> Path:
-    """The trace file of one process of a session: `<trace_dir>/<session>-<pid>.jsonl` (pid default this one's)."""
+    """The trace file of one process of a session: `<trace_dir>/<session>-<pid>.jsonl` (pid default this one's).
+
+    tags: path, trace, process, session, pid, file name, jsonl, directory, per process, resolve, location, format, log
+    """
     return Path(trace_dir) / f"{_session(session)}-{os.getpid() if pid is None else pid}.jsonl"
 
 
 def trace_ref(session: str) -> str:
-    """The ref a cloud session's trace files are pushed on and fetched from."""
+    """The ref a cloud session's trace files are pushed on and fetched from.
+
+    tags: git ref, trace, session, push, fetch, cloud, name, refs, path, format, remote, resolve, branch, ref name
+    """
     return f"refs/trace/{_session(session)}"
 
 
@@ -583,7 +661,10 @@ def _by_time(events: Iterable[TraceEvent]) -> tuple[TraceEvent, ...]:
 
 def read_ref(repo: Path | str, session: str) -> tuple[TraceEvent, ...]:
     """The events of the session's process files in the commit at its fetched trace_ref (any folder), in time order,
-    each with host CLOUD_HOST. A ref not in repo is refused, never an empty fold."""
+    each with host CLOUD_HOST. A ref not in repo is refused, never an empty fold.
+
+    tags: read, git, ref, trace, session, commit, events, cloud, fetch, ls tree, fold, time order, host, refuse, missing, subprocess
+    """
     ref = trace_ref(session)
     got = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd=repo, capture_output=True)
     if got.returncode:
@@ -617,7 +698,10 @@ def _load(path: Path, tail_bytes: int | None, cursor: Cursor | None) -> tuple[by
 
 
 def end(path: Path | str) -> Cursor:
-    """A cursor at the file's last whole line, read from the end: where a reader of only what follows starts."""
+    """A cursor at the file's last whole line, read from the end: where a reader of only what follows starts.
+
+    tags: cursor, end of file, last line, seek, read backwards, chunk, trace, tail, position, resume, offset, whole line, new events
+    """
     try:
         fh = Path(path).open("rb")
     except FileNotFoundError:
@@ -637,13 +721,19 @@ def end(path: Path | str) -> Cursor:
             chunk *= 2
 def events(path: Path | str, *names: str) -> list[TraceEvent]:
     """The trace file's events whose record name (`event`) is one of `names`, in file order: the one reader for code
-    that reads only its own records (a land's end, say) of a file every step writes to (N69)."""
+    that reads only its own records (a land's end, say) of a file every step writes to (N69).
+
+    tags: events, filter, name, read, trace, file order, select, records, reader, log, lookup, match, list, land end
+    """
     return [e for e in read(path).events if e.name in names]
 
 
 def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
     """The stable patch-id of a diff (`git patch-id --stable`): equal for the same change on any base, whitespace in
-    context aside. None for an empty diff, which has no id."""
+    context aside. None for an empty diff, which has no id.
+
+    tags: patch id, git, diff, stable, hash, change, identity, subprocess, whitespace, base independent, empty diff, none, id, compute
+    """
     if not diff.strip():
         return None
     out = subprocess.run(["git", "patch-id", "--stable"], input=diff.encode("utf-8"), cwd=cwd, capture_output=True,
@@ -653,7 +743,10 @@ def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
 
 def host_id() -> str:
     """This machine's id in trace events: the hub Host's id (drive's `Driver.hub` builds host_seam.hub from it), so
-    this module stays a leaf that imports no host code."""
+    this module stays a leaf that imports no host code.
+
+    tags: host, machine, id, hostname, socket, lowercase, trace, identity, name, unknown, leaf, local, event, compute
+    """
     return socket.gethostname().lower() or "unknown"
 
 
@@ -667,7 +760,10 @@ def _git(repo: Path | str, *args: str) -> str:
 def land_event(repo: Path | str, base: str, head: str, lane: str, row: str | None = None, step: str = "door",
                at: float | None = None) -> TraceEvent:
     """One land: `head` landed on branch `lane` over `base`. sha is head's, patch_id the change's (base to head), and
-    extra.repo the repo's name, so one trace holds both repos' lands in order."""
+    extra.repo the repo's name, so one trace holds both repos' lands in order.
+
+    tags: land, event, git, repo, base, head, lane, branch, patch id, sha, remote url, trace, row, step, build, record, merge
+    """
     url = _git(repo, "remote", "get-url", "origin") if _git(repo, "remote") else str(Path(repo).resolve())
     name = re.sub(r"\.git$", "", re.split(r"[\\/:]", url.rstrip("/\\"))[-1])
     sha = _git(repo, "rev-parse", f"{head}^{{commit}}")
@@ -678,7 +774,10 @@ def land_event(repo: Path | str, base: str, head: str, lane: str, row: str | Non
 
 def backfill_lands(trace: Path | str, repo: Path | str, ref: str, lane: str, before: str) -> list[TraceEvent]:
     """Emit a land event for each first-parent commit of `ref` not in `before`, oldest first, at its commit time;
-    a sha the trace already has a land for is skipped, so a second run writes nothing."""
+    a sha the trace already has a land for is skipped, so a second run writes nothing.
+
+    tags: backfill, land, events, git, rev list, first parent, commit time, trace, idempotent, skip existing, lane, history, emit, dedupe
+    """
     have = {e.sha for e in read(trace, archived=True).events if e.kind is Kind.LAND}
     out = []
     for line in _git(repo, "rev-list", "--first-parent", "--reverse", "--format=%ct", f"{before}..{ref}").splitlines():
@@ -696,7 +795,10 @@ def backfill_lands(trace: Path | str, repo: Path | str, ref: str, lane: str, bef
 def main(argv: list[str] | None = None) -> int:
     """py -3 tracelog.py land --trace T --repo R --base B --head H --lane L [--row BRANCH]
        py -3 tracelog.py backfill-lands --trace T --repo R --ref origin/harness-next --lane harness-next --before origin/main
-    Prints the land events written, one line each (the run report: tracereport.py)."""
+    Prints the land events written, one line each (the run report: tracereport.py).
+
+    tags: main, cli, entry point, argparse, subcommand, land, backfill lands, trace, repo, lane, print, usage, exit code, command line
+    """
     import argparse  # noqa: PLC0415
     ap = argparse.ArgumentParser(description="trace land events (RELEASE-harness-next section 3)")
     sub = ap.add_subparsers(dest="cmd", required=True)
