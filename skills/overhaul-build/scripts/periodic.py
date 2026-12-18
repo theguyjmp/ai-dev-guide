@@ -46,11 +46,13 @@ import subprocess
 import sys
 import time
 import tomllib
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import land  # beside this script: fill, the one expansion of {scripts}
 import memcap  # beside this script: names a process memory cap hit in a red's reason
 import priority  # beside this script: periodic gates run at NORMAL, above the builders
+import tracelog  # beside this script: the one trace reader (log.jsonl)
 
 BENCH = re.compile(r"^\s*BENCH\s+(\S+)\s+(\S+)\s+([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\b", re.M)
 UNAVAILABLE = 75  # EX_TEMPFAIL: the gate could not run at all; not a code red
@@ -65,6 +67,19 @@ CONFIG_EXIT = (126, 127)
 NO_GREEN = "(no earlier green)"
 DEFAULTS = {"every_lands": 10, "every_min": 120, "timeout_min": 60, "bisect": True, "budgets": "", "commands": {},
             "depfix_max": 3}
+
+
+@dataclass(frozen=True)
+class Bench:
+    """One BENCH line judged: a record of .overhaul/bench.jsonl, a typed ledger (each gate's benches over time)."""
+    t: float
+    gate: str
+    sha: str
+    name: str
+    os: str
+    value: float
+    limit: float | None
+    ok: bool
 
 
 def config(raw: dict) -> dict:
@@ -140,17 +155,9 @@ class Periodic:
         """{gate: sha} from the old last_green, then each gate's latest green full run in log.jsonl."""
         gates = self.cfg.get("commands", {})
         green = {g: last_green for g in gates} if last_green else {}
-        try:
-            lines = (self.drv.ov / "log.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            lines = []
-        for line in lines:
-            if '"periodic_green"' not in line:
-                continue
-            try:
-                m = re.match(r"(\S+) run at ([0-9a-f]{7,40})\b", json.loads(line).get("detail") or "")
-            except (ValueError, AttributeError):
-                continue
+        for ev in tracelog.read(self.drv.ov / "log.jsonl", archived=True).events:
+            detail = ev.extra.get("detail") if ev.name == "periodic_green" else None
+            m = re.match(r"(\S+) run at ([0-9a-f]{7,40})\b", detail) if isinstance(detail, str) else None
             if m and m.group(1) in gates:
                 sha = self.drv_git("rev-parse", "--verify", "-q", f"{m.group(2)}^{{commit}}")
                 if sha:
@@ -295,8 +302,7 @@ class Periodic:
         with (self.drv.ov / "bench.jsonl").open("a", encoding="utf-8") as fh:
             for name, os_, value in benches(text):
                 limit, ok = judge_bench(name, os_, value, b)
-                fh.write(json.dumps({"t": time.time(), "gate": gate, "sha": sha, "name": name, "os": os_,
-                                     "value": value, "limit": limit, "ok": ok}) + "\n")
+                fh.write(json.dumps(asdict(Bench(time.time(), gate, sha, name, os_, value, limit, ok))) + "\n")
                 if not ok:
                     over.append(f"{name} {os_} {value:g} > {limit:g}")
         st = self.st

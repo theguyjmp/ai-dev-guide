@@ -6,7 +6,7 @@ writer (concurrent writers included), the one reader over today's drive and flee
 """
 from __future__ import annotations
 
-import dataclasses, json, sys, tempfile, threading
+import dataclasses, gzip, json, sys, tempfile, threading
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -91,8 +91,8 @@ typed = tl.TraceEvent(K.REFUSE, row="A3", sha="0123abcd", host=tl.host_id(), ste
                       end=1797523260.0, outcome="REFUSED", rule="RULES.md 41", inputs=("src/a.rs",), run="r1",
                       lane="l2", extra={"detail": "an unwrap"})
 tl.emit(log, typed)
-back = tl.read(log)
-check("emit makes the folder and read gives back the equal typed event", back == [typed], back)
+back = tl.read(log).events
+check("emit makes the folder and read gives back the equal typed event", back == (typed,), back)
 rec = json.loads(log.read_text(encoding="utf-8"))
 check("the record writes t, ts and event first, then the set fields by name, then extra",
       list(rec)[:3] == ["t", "ts", "event"] and rec["rule"] == "RULES.md 41" and rec["inputs"] == ["src/a.rs"]
@@ -101,7 +101,7 @@ check("a line ends in LF only", not log.read_bytes().count(b"\r"))
 check("t is UTC in one format, Z, as the harness's own stamps", rec["t"] == "2026-12-17T16:00:00Z", rec["t"])
 
 drive_old = write_lines(TMP / "old-log.jsonl", DRIVE_OLD, '{"t": "2026-12-17T10:40:00-06:00", "fn": "A2", "ev')
-got = tl.read(drive_old)
+got = tl.read(drive_old).events
 check("drive's old lines load as typed legacy events; the half-written last line is skipped", len(got) == 4, got)
 check("land_ok and build_start load as land and build; verdict as verdict; watchdog has no kind",
       [e.kind for e in got] == [K.BUILD, K.LAND, K.VERDICT, None], [e.kind for e in got])
@@ -110,18 +110,18 @@ check("a drive line's fn fills row ('-' and null are no row) and stays in extra 
 check("a drive line's detail, seconds and tokens stay as they were", got[1].extra["detail"] == "landed"
       and got[1].extra["seconds"] == 61.2 and got[1].extra["tokens"] is None)
 check("a drive line's start is its local ISO t", abs(got[0].start - 1797523200.0) < 1, got[0].start)
-check("read(since) keeps the events from since on", [e.name for e in tl.read(drive_old, 1797524400.0)]
+check("read(since) keeps the events from since on", [e.name for e in tl.read(drive_old, 1797524400.0).events]
       == ["land_ok", "verdict", "watchdog"])
 
 events_old = write_lines(TMP / "events.jsonl", EVENTS_OLD, "\n\nnot json\n[1, 2]\n")
-got = tl.read(events_old)
+got = tl.read(events_old).events
 check("fleet-train's old lines load: blank, non-JSON and non-object lines skipped", len(got) == 3, got)
 check("a fleet-train line's ts is its start and its row and sha fill the typed fields",
       got[0].start == 1797523200.0 and got[0].kind == K.CLAIM and (got[0].row, got[0].sha) == ("B2", "abc123"))
 check("keys outside the schema (rows) stay in extra", got[1].kind == K.LAND and got[1].extra["rows"] == ["B2", "B3"])
 check("an old refuse line without its rule loads, untyped, its kind key kept", got[2].kind is None
       and got[2].extra["kind"] == "refuse" and got[2].extra["reason"].startswith("an old line"), got[2])
-check("a missing trace file reads as no events", tl.read(TMP / "none.jsonl") == [])
+check("a missing trace file reads as no events", tl.read(TMP / "none.jsonl").events == ())
 
 # ---- drive's readers read what log_event writes as they read the old line ----
 ov = TMP / "proj" / ".overhaul"
@@ -160,7 +160,7 @@ for t in threads:
     t.join()
 lines = busy.read_text(encoding="utf-8").splitlines()
 check("concurrent writers of one file leave every line whole", len(lines) == N_THREADS * N_EACH
-      and len(tl.read(busy)) == N_THREADS * N_EACH, len(lines))
+      and len(tl.read(busy).events) == N_THREADS * N_EACH, len(lines))
 
 # ---- patch_id: the change's stable id, so a refusal and a later land of the same change join (T5) ----
 DIFF = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n"
@@ -176,15 +176,15 @@ landed = tl.TraceEvent(K.LAND, row="A5", patch_id=pid, sha="feed", start=20.0)
 pfile = TMP / "pid" / "log.jsonl"
 for e in (refusal, landed):
     tl.emit(pfile, e)
-back = tl.read(pfile)
+back = tl.read(pfile).events
 check("a refusal and the later land of the same change read back with the same typed patch_id",
-      back == [refusal, landed] and {e.patch_id for e in back} == {pid}
+      back == (refusal, landed) and {e.patch_id for e in back} == {pid}
       and json.loads(pfile.read_text(encoding="utf-8").splitlines()[0])["patch_id"] == pid, back)
 check("a patch_id that is not a git patch-id is refused at construction", "not a git patch-id" in refused(
     lambda: tl.TraceEvent(K.CHECK, patch_id="abc")))
 old_pid = write_lines(TMP / "old-pid.jsonl", [{"t": "2026-12-17T10:00:00-06:00", "fn": "A6", "event": "land_ok",
                                                "patch_id": "not-a-patch-id"}])
-got = tl.read(old_pid)
+got = tl.read(old_pid).events
 check("an old line with a malformed patch_id still loads, the value kept in extra", len(got) == 1
       and got[0].patch_id is None and got[0].extra["patch_id"] == "not-a-patch-id", got)
 
@@ -207,15 +207,100 @@ for kind, kw in (("verified", {"sha": "c0ffee", "patch_id": PID}), ("note", {}),
                  ("defect", {"rule": "KeyError", "inputs": ["drive"]})):
     p = TMP / f"kind-{kind}.jsonl"
     tl.emit(p, tl.typed(kind, f"{kind}_ev", 7.0, row="R1", **kw))
-    got = tl.read(p)
+    got = tl.read(p).events
     check(f"{kind} round-trips through emit and read", len(got) == 1 and got[0].kind is K(kind) and got[0].row == "R1"
           and got[0].sha == kw.get("sha") and got[0].patch_id == kw.get("patch_id") and got[0].rule == kw.get("rule"), got)
 check("a verified event without its sha or patch_id is refused",
       all("keyed by its sha and patch_id" in refused(lambda kw=kw: tl.typed("verified", "v", **kw))
           for kw in ({}, {"sha": "c0ffee"}, {"patch_id": PID})))
-got = tl.read(write_lines(TMP / "old-verified.jsonl", [{"event": "verified", "kind": "verified", "ts": 1.0}]))
+got = tl.read(write_lines(TMP / "old-verified.jsonl", [{"event": "verified", "kind": "verified", "ts": 1.0}])).events
 check("an old verified line without its key still loads, untyped", len(got) == 1 and got[0].kind is None
       and got[0].extra["kind"] == "verified", got)
+
+# ---- T1r: the one reader's tail, cursor and archives; rotation; the land event and its backfill ----------------------
+rot = TMP / "rot" / "log.jsonl"
+for i in range(60):  # 60 records an hour apart, the last at T0
+    tl.emit(rot, tl.TraceEvent(K.BUILD, row=f"R{i}", start=1797523200.0 - (59 - i) * 3600))
+whole = [e.row for e in tl.read(rot).events]
+archive = tl.rotate(rot, max_bytes=100, keep_s=10 * 3600, now=1797523200.0)
+check("rotate moves the records older than keep_s to a gzip archive beside the file", archive is not None
+      and archive.parent == tl.archive_dir(rot) and len(tl.read(rot).events) == 11, archive)
+check("a rotated trace reads whole with archived=True, in order", [e.row for e in tl.read(rot, archived=True).events]
+      == whole)
+check("archived with since reads back only to since", [e.row for e in tl.read(rot, 1797523200.0 - 20 * 3600,
+      archived=True).events] == whole[-21:])
+crash = rot.read_bytes()  # a crash between archive and cut: the archive's lines are also still live
+tl.rotate(rot, max_bytes=100, keep_s=5 * 3600, now=1797523200.0)
+check("a second rotation's archive joins the first; no line is read twice", [e.row for e in tl.read(
+    rot, archived=True).events] == whole)
+tail = tl.read(rot, tail_bytes=120).events
+check("tail_bytes reads only the file's end, its cut first line dropped", 0 < len(tail) < 3 and tail[-1].row == "R59",
+      tail)
+check("tail_bytes with a cursor or the archives is refused", "tail_bytes" in refused(
+    lambda: tl.read(rot, tail_bytes=10, archived=True)))
+
+land_log = TMP / "land" / "log.jsonl"
+tl.log_event(land_log, "A1", "build_end")
+mark = tl.read(land_log).cursor
+tl.log_event(land_log, "A2", "land_ok")
+tl.log_event(land_log, "A2", "land_fail")
+after = tl.read(land_log, cursor=mark)
+check("a cursor read after a land returns only that land's events", [(e.row, e.name) for e in after.events]
+      == [("A2", "land_ok"), ("A2", "land_fail")], after)
+check("a cursor read with nothing new returns nothing and the same place", tl.read(land_log, cursor=after.cursor)
+      .events == () and tl.read(land_log, cursor=after.cursor).cursor == after.cursor)
+with land_log.open("ab") as fh:
+    fh.write(b'{"event": "half')
+check("a half-written last line waits for the next read", tl.read(land_log, cursor=after.cursor).events == ())
+
+moved = TMP / "moved" / "log.jsonl"
+for i in range(10):
+    tl.emit(moved, tl.TraceEvent(K.BUILD, row=f"M{i}", start=1797523200.0 - (9 - i) * 3600))
+at6 = tl.Cursor(*[getattr(tl.read(moved).cursor, f) for f in ("offset", "mark", "mark_len")])
+tl.emit(moved, tl.TraceEvent(K.LAND, row="M10", start=1797523200.0 + 1))
+before = tl.read(moved, cursor=at6).events
+tl.rotate(moved, max_bytes=10, keep_s=1.5 * 3600, now=1797523200.0)
+check("after a rotation cuts the file's head, a cursor read returns exactly the later events",
+      [e.row for e in tl.read(moved, cursor=at6).events] == [e.row for e in before] == ["M10"])
+gone = tl.read(moved, archived=True).events  # M0..M10, M0..M7 now archived
+line3 = next(ln for ln in gzip.decompress(next(tl.archive_dir(moved).glob("*.gz")).read_bytes()).splitlines(True)
+             if b'"M3"' in ln)
+at3 = tl.Cursor(len(line3) + 1, tl._digest(line3), len(line3))  # its offset is stale: the line is no longer live
+check("a cursor whose line was rotated out reads the archive after it with archived=True",
+      [e.row for e in tl.read(moved, cursor=at3, archived=True).events] == [e.row for e in gone][4:], gone)
+check("without the archives that cursor reads the whole live file", [e.row for e in tl.read(moved, cursor=at3).events]
+      == [e.row for e in tl.read(moved).events])
+
+ledger = TMP / "perf-debt.jsonl"
+write_lines(ledger, [{"t": 100.0, "test": "a", "out": "x" * 50}, {"t": 9000.0, "test": "b", "out": "y"}])
+slimmed = tl.slim_if_over(ledger, tl.archive_dir(ledger), 10, 3600, 9000.0, lambda r: r.get("t"),
+                          lambda r: {k: v for k, v in r.items() if k != "out"} if "out" in r else None)
+rows = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+check("a ledger's rotation slims its old records in place, the full lines archived, no line moved",
+      slimmed is not None and rows == [{"t": 100.0, "test": "a"}, {"t": 9000.0, "test": "b", "out": "y"}]
+      and b'"out"' in gzip.decompress(slimmed.read_bytes()), rows)
+
+import subprocess as sp  # noqa: E402
+repo = TMP / "door"
+sp.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+for n in range(3):
+    (repo / f"f{n}.txt").write_text(f"{n}\n", encoding="utf-8")
+    sp.run(["git", "-C", str(repo), "add", "."], check=True)
+    sp.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", f"c{n}"], check=True)
+stack = TMP / "stacker" / "events.jsonl"
+assert tl.main(["land", "--trace", str(stack), "--repo", str(repo), "--base", "HEAD~1", "--head", "HEAD",
+                "--lane", "harness-next", "--row", "wip/build-X-1"]) == 0
+door = tl.read(stack).events
+check("the door's land line writes one typed land event: sha, lane, row, repo, the change's patch_id", len(door) == 1
+      and door[0].kind is K.LAND and door[0].lane == "harness-next" and door[0].row == "wip/build-X-1"
+      and door[0].step == "door" and door[0].extra["repo"] == "door" and tl.PATCH_ID.fullmatch(door[0].patch_id or ""),
+      door)
+root = sp.run(["git", "-C", str(repo), "rev-list", "--max-parents=0", "HEAD"], capture_output=True, text=True).stdout
+filled = tl.backfill_lands(stack, repo, "HEAD", "harness-next", root.strip())  # c1 and c2 landed; c2 by the door
+check("the backfill writes the earlier first-parent lands, oldest first, skipping a sha already landed",
+      [e.step for e in filled] == ["backfill"] and len(tl.read(stack).events) == 2, filled)
+check("a second backfill writes nothing", tl.backfill_lands(stack, repo, "HEAD", "harness-next", "HEAD~2") == [])
+
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
 # ---- emit_why and emit_defect: the strict emitters of a decision (T2) ----
 WHY = TMP / "why" / "log.jsonl"
@@ -226,7 +311,7 @@ check("emit_why writes drive's line (fn, event, detail, seconds) with its kind, 
       rec["event"] == "land_fail" and rec["fn"] == "S02" and rec["detail"] == "red" and rec["seconds"] == 1.2
       and rec["kind"] == "refuse" and rec["rule"] == "regression" and rec["inputs"] == ["S01: t::a"]
       and rec["row"] == "S02" and rec["step"] == "affected" and rec["slowest"] == "t::a", rec)
-back = tl.read(WHY)[-1]
+back = tl.read(WHY).events[-1]
 check("read gives it back typed: a refuse event of its row and step", back.kind is K.REFUSE and back.row == "S02"
       and back.step == "affected" and back.inputs == ("S01: t::a",) and back.name == "land_fail", back)
 for args, why in ((dict(kind=K.LAND, rule="r", inputs=("i",)), "a kind that is no decision"),

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse, json, os, re, shutil, subprocess, sys, threading, time
 from contextlib import contextmanager, nullcontext
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -756,12 +757,25 @@ def run_alone(tests, timeout=1800) -> dict:
     return {t: tail for t, tail in tails.items() if tail}
 
 
+@dataclass(frozen=True)
+class PerfDebt:
+    """One perf-budget miss: a record of state/perf-debt.jsonl, a typed ledger (solo_tests reads it)."""
+    t: str
+    test: str
+    out: str
+
+
+def record_perf_debt(d: PerfDebt) -> None:
+    """The one writer of state/perf-debt.jsonl (this host's misses and the desk's, absorbed)."""
+    with open(ST / "perf-debt.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(asdict(d)) + chr(10))
+
+
 def perf_debt(t, out) -> bool:
     """A perf budget failed: meaningless under load, so record it for a quiet machine."""
     if not re.search(r"over budget|under floor|over the budget|over limit|^BENCH ", out, re.M):
         return False
-    with open(ST / "perf-debt.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"t": iso(), "test": t, "out": out[-400:]}) + chr(10))
+    record_perf_debt(PerfDebt(iso(), t, out[-400:]))
     event("perf_debt", test=t)
     return True
 
@@ -1557,35 +1571,22 @@ def proc_start(pid: int) -> str:
     return drivelock.proc_start(pid) or ""
 
 
-def read_events() -> list:
-    """events.jsonl, skipping blank or half-written lines."""
-    out = []
-    if (ST / "events.jsonl").exists():
-        for line in open(ST / "events.jsonl", encoding="utf-8"):
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                continue
-    return out
+def read_events(archived: bool = False) -> list:
+    """events.jsonl (the 48 h a rotation keeps live; `archived` adds the archives) as each record's keys: tracelog.read,
+    the one reader. Polling loops read the live file only."""
+    return [e.record() for e in tracelog.read(ST / "events.jsonl", archived=archived).events]
 
 
-TRUNK_EVENTS = "trunk-events.jsonl"  # trunk.py's log in ST; its `verified` events count the pushes that landed
-
-
-def trunk_events() -> list:
-    p = ST / TRUNK_EVENTS
-    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
-
-
-def landed_pushes(tev: list, secs: float, t: float) -> int:
-    """Pushes `verified` moved over in the last secs: the landing cycle's landed count."""
-    return sum(e.get("pushes", 0) for e in tev if e.get("event") == "verified" and t - e.get("t", 0) < secs)
+def landed_pushes(ev: list, secs: float, t: float) -> int:
+    """Pushes `verified` moved over in the last secs (trunk.py's verified events in the train's trace): the landing
+    cycle's landed count."""
+    return sum(e.get("pushes", 0) for e in ev if e.get("event") == "verified" and t - e.get("ts", 0) < secs)
 
 
 def cmd_status(a):
-    ev, tev = read_events(), trunk_events()
+    ev = read_events()
     t = now()
-    landed = lambda h: landed_pushes(tev, h * 3600, t)
+    landed = lambda h: landed_pushes(ev, h * 3600, t)
     rows = main_spec()
     proven = sum(1 for r in rows.values() if r["status"] == "proven")
     print(json.dumps({"landed_1h": landed(1), "landed_3h": landed(3), "proven": proven, "total": len(rows),

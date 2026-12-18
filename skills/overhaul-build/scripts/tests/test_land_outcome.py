@@ -99,7 +99,7 @@ class StackedLandTest(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "land F1: held (inputs)")
             for stack, sleeps in ((["F1"], 0), (["F1", "F2"], 10)):
                 clock = FakeClock()
-                land.wait_stack(repo, "main", "spec/FUNCTIONS.md", stack, 0, 5.0, clock, clock.sleep)
+                land.wait_stack(repo, "main", "spec/FUNCTIONS.md", stack, land.tracelog.Cursor(), 5.0, clock, clock.sleep)
                 self.assertEqual(clock.sleeps, sleeps, stack)
 
     def test_stack_ok_counts_only_the_stacked_rows_that_landed_proven(self):

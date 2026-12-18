@@ -225,15 +225,13 @@ def poll(h, rid: str):
 
 def absorb(h, res: dict, head: str) -> str:
     """Merge a desk result's perf debt and events here. "" or why it is no verdict."""
-    with open(h.ST / "perf-debt.jsonl", "a", encoding="utf-8") as fh:
-        for line in res.get("perf_debt", []):
-            fh.write(line.rstrip() + "\n")
-    for e in res.get("events", []):
+    for line in res.get("perf_debt", []):
         try:
-            d = json.loads(e)
-        except ValueError:
-            continue
-        h.event("desk_" + d.pop("event", "?"), **{k: v for k, v in d.items() if k not in ("t", "ts")})
+            h.record_perf_debt(h.PerfDebt(**json.loads(line)))
+        except (ValueError, TypeError) as e:  # a desk on other code: named, never written untyped
+            h.event("desk_perf_debt_refused", why=f"{type(e).__name__}: {e}"[:200], line=line[:200])
+    for d in filter(None, map(h.tracelog.parse, res.get("events", []))):  # re-emitted typed, under its desk_ name
+        h.tracelog.emit(h.ST / "events.jsonl", replace(d, name="desk_" + d.name))
     why = res.get("error") or ("" if res.get("head") == head else f"desk head {res.get('head')} != {head}")
     pat = h.P.get("env_fail_re")
     if not why and pat and re.search(pat, res.get("log") or ""):
@@ -317,7 +315,7 @@ def accept(h, rid: str) -> dict:
 
     def lines(f):
         return (h.ST / f).read_text(encoding="utf-8").splitlines() if (h.ST / f).exists() else []
-    ev0, pd0, t0, res = len(lines("events.jsonl")), len(lines("perf-debt.jsonl")), time.time(), {"rid": rid}
+    ev0, pd0, t0, res = h.tracelog.end(h.ST / "events.jsonl"), len(lines("perf-debt.jsonl")), time.time(), {"rid": rid}
     try:
         if not (h.TRAIN / ".git").exists():
             h.git("worktree", "add", "-f", "--detach", str(h.TRAIN), spec["sha"])
@@ -329,7 +327,8 @@ def accept(h, rid: str) -> dict:
         res["error"] = str(e)[-2000:]
     res["head"] = h.git("rev-parse", "HEAD", cwd=h.TRAIN, check=False).stdout.strip()
     res["secs"] = round(time.time() - t0)
-    res["events"], res["perf_debt"] = lines("events.jsonl")[ev0:], lines("perf-debt.jsonl")[pd0:]
+    res["events"] = [json.dumps(e.record()) for e in h.tracelog.read(h.ST / "events.jsonl", cursor=ev0, archived=True).events]
+    res["perf_debt"] = lines("perf-debt.jsonl")[pd0:]
     tmp = runs / f"{rid}.result.tmp"
     tmp.write_text(json.dumps(res), encoding="utf-8")
     os.replace(tmp, runs / f"{rid}.result.json")

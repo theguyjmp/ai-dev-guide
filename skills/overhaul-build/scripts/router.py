@@ -59,6 +59,8 @@ import sys
 import threading
 from pathlib import Path
 
+import tracelog  # noqa: E402  beside this script: the one trace reader (log.jsonl)
+
 CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "main_flake", "load_flake", "oversized",
            "review_quality", "other")
 PLAN_CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "oversized")
@@ -712,11 +714,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--minutes", type=float, default=WINDOW_MIN)
     a = ap.parse_args(argv)
-    events = []
-    log = Path(a.repo) / ".overhaul" / "log.jsonl"
-    for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []:
-        with contextlib.suppress(ValueError):
-            events.append(json.loads(line))
+    events = [e.record() for e in tracelog.read(Path(a.repo) / ".overhaul" / "log.jsonl").events]
     f = failures(events, dt.datetime.now(dt.timezone.utc), a.minutes)
     print(f["line"] + (f"; RED {f['words']} -> {f['action']}" if f["red"] else ""))
     return 0

@@ -35,10 +35,9 @@ if base:
     alarms.append(f"MAIN-RED {len(base)} unit tests red on main (unit-baseline.json): brief a fix agent (clean-start, push.sh)")
 alarms += beat_alarms.known_red(h) + beat_alarms.repeat_test(h, ev) + beat_alarms.lost_work(ev, now)
 alarms += beat_alarms.origin_behind(lambda *a: run(["git", *a], cwd=str(h.REPO)).stdout)
-tev = h.trunk_events()
-landed1 = h.landed_pushes(tev, 3600, now)
-if tev:
-    alarms += beat_alarms.scaling(tev, int(cs.get("claimed", 0) or 0), now)
+landed1 = h.landed_pushes(ev, 3600, now)
+# trunk.py's push and verified events (merge-first projects) are in the train's trace with every other event
+alarms += beat_alarms.scaling([e for e in ev if e.get("event") in ("push", "verified")], int(cs.get("claimed", 0) or 0), now)
 try:  # open fix requests
     import alarm_handlers
     alarms += beat_alarms.open_requests(h, time.time(), lambda rel: alarm_handlers.request_lane(h, rel))

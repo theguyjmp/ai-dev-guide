@@ -151,20 +151,8 @@ def load_toml(path):
 
 
 def read_log(path):
-    """Events from log.jsonl in file order; unreadable lines are skipped."""
-    out = []
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict):
-                    out.append(e)
-    except OSError:
-        pass
-    return out
+    """Events from log.jsonl and its archives in file order, as each record's keys (tracelog.read, the one reader)."""
+    return [e.record() for e in tracelog.read(path, archived=True).events]
 
 
 def read_functions(path):
