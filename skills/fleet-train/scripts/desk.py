@@ -508,6 +508,7 @@ def job(h, op: str, limit: float, **spec) -> dict:
     sha = h.git("rev-parse", "HEAD", cwd=h.TRAIN).stdout.strip()
     rid = f"{op}-{sha[:12]}-{int(time.time()) % 1000000}"
     h.save(HELD, {"pid": os.getpid(), "rid": rid})
+    h.event("desk_claim", kind="claim", sha=sha, run=rid, host=HOST or "desk", step=op)
     try:
         res = remote(h, rid, sha, {"op": op, **spec}, limit + LATE[1])
     except Unavailable as e:
@@ -611,11 +612,14 @@ def run_desk(h, tests, timeout=1800, desk_cls=Desk):
         desk, opened = desk_cls(h, gid, sha), True
         skipped = desk.why
         if skipped:
-            h.event("desk_skip", gate=gid, reason=skipped[-300:])
+            h.event("desk_skip", kind="defer", rule="desk.Desk.why", inputs=[f"desk {HOST}"], sha=sha, run=gid,
+                    reason=skipped[-300:])
             desk = None
 
     def take(k, f, log, machine, secs):  # first verdict of a unit wins
         if k not in fails:
+            h.event("gate_unit", started=time.time() - secs, kind="check", step="gate_unit", sha=sha, run=gid,
+                    host=machine, end=time.time(), outcome="red" if f else "pass", unit=k, n=len(us[k]["tests"]))
             fails[k], where[k] = f, machine
             busy[machine] += secs
             if log:

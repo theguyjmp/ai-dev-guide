@@ -57,6 +57,21 @@ SCALE_PER_SESSION = 0.3  # verified pushes per running session-hour
 SCALE_STALL_H = 1.0
 
 
+def trunk_marks(events: list) -> list:
+    """scaling's input from the trace (tracelog.read's events): trunk.py's landed pushes and verified pushes as
+    {event, ts, pushes}, `ts` when it ended. A verified push is one mark however many rows its verified events name, at
+    the move (the timed one's end). A refused, held or deferred push is a `push` event too, of another kind: not
+    counted."""
+    marks, verified = [], set()
+    for e in events:
+        if (e.name, e.kind) == ("push", "land"):
+            marks.append({"event": e.name, "ts": e.end or e.start, **e.extra})
+        elif (e.name, e.kind) == ("verified", "verified") and e.sha not in verified:
+            verified.add(e.sha)
+            marks.append({"event": e.name, "ts": e.end or e.start, "pushes": 1})
+    return marks
+
+
 def scaling(trunk_events: list, sessions: int, now: float, hours: float = 6.0) -> list:
     """SCALING when the line is slower than its agents (CYCLE.md "Measure before claiming speed")."""
     t0 = now - hours * 3600

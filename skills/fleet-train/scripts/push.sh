@@ -28,7 +28,7 @@ for _ in 1 2 3 4 5 6; do
     log=$(mktemp)
     FINISH_NO_SUBMIT=1 $PY "$S/finish.py" --slot "$slot" --name "$name" > "$log" 2>&1
     [ "$(tail -1 "$log" | tr -d '\r')" = "GATES OK" ] || { tail -5 "$log"; rm -f "$log"; echo "REFUSED the writer checks"; exit 1; }
-    pid=$(git diff --binary "$base" "$sha" | git patch-id --stable | cut -d' ' -f1)
+    pid=$($PY "$S/trunk.py" patch-id --base "$base" --sha "$sha" | tr -d '\r')  # the one patch-id owner's
     { echo "CHECKED $sha ${pid:-empty}"; cat "$log"; } > "$receipt"
     rm -f "$log"
   fi
