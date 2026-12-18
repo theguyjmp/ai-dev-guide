@@ -3,7 +3,7 @@
 A builder writes a `tags:` line in the doc comment of every public item it adds or changes: at least MIN_TAGS distinct,
 comma-separated search tags and at most MAX_TAGS (what it does, the domain, the math or algorithm, inputs and outputs,
 common synonyms), so `index_api.py --find` reaches it by any of those words. The line is search data this check owns:
-brevity's comment caps skip it on the items this check judges (ruling N79; `judged`, the one item test), so the maximum is what keeps it from being padded. The parsing is index_api's (one doc reader: item["tags"]).
+brevity's caps skip it on the items this check judges (rulings N79, N79b; `judged`, the one item test; `tag_lines`), so the maximum is what keeps it from being padded. The parsing is index_api's (one doc reader: item["tags"]).
 
 `faults(repo, base, head=None)` judges the working tree (or the commit `head`) against `base`: each public item (index_api's `vis`; const, static, test
 items and test folders out) that is new, or whose own text changed, with fewer than MIN_TAGS or more than MAX_TAGS tags is
@@ -69,12 +69,23 @@ def judged(path, item):
     return bool(item["vis"]) and item.get("kind") not in UNTAGGED_KINDS and not _test_path(path)
 
 
-def judged_lines(path, text):
-    """The lines of the items of one file the tags check judges; brevity skips their tags lines (ruling N79).
+def tag_lines(path, text):
+    """{line: text} of the `tags:` line in the docstring of each item of one Python file this check judges: the
+    search data brevity's caps leave out (rulings N79, N79b). Other languages: none yet.
 
-    tags: tags, judged, lines, items, brevity, comment share, skip, public, ruling, measure
+    tags: tags, judged, lines, docstring, brevity, comment share, line caps, skip, metadata, python
     """
-    return {it["line"] for it in index_api.items_of(path, text) if judged(path, it)}
+    at = {it["line"] for it in index_api.items_of(path, text) if judged(path, it)}
+    if not at or index_api.EXTS.get(os.path.splitext(path)[1]) != "python":
+        return {}
+    ast, lines, out = index_api.ast, text.splitlines(), {}
+    for n in ast.walk(ast.parse(text)):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.lineno in at and \
+                ast.get_docstring(n, clean=False):
+            first = n.body[0].lineno
+            out |= next(({first + i: lines[first + i - 1]} for i, x in enumerate(n.body[0].value.value.splitlines())
+                         if index_api.TAG_LINE.match(x.strip())), {})
+    return out
 
 
 def changed_files(repo, base, head=None):
