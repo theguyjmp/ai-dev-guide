@@ -902,6 +902,28 @@ def git_checked(repo, *args) -> str:
     return p.stdout
 
 
+def cat_files(repo, rev: str, paths) -> dict[str, str]:
+    """{path: text} of `paths` at `rev` in one `git cat-file --batch` (bytes as stored, decoded): the one bulk blob
+    reader. A path the rev lacks is left out; a failing git raises AnchorsGitError."""
+    paths = list(paths)
+    if not paths:
+        return {}
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True, check=False,
+                       input="".join(f"{rev}:{x}\n" for x in paths).encode("utf-8"))
+    if p.returncode != 0:
+        raise AnchorsGitError(("cat-file", "--batch", rev), p.stderr.decode("utf-8", "replace"))
+    raw, out, pos = p.stdout, {}, 0
+    for x in paths:
+        nl = raw.index(b"\n", pos)
+        head, pos = raw[pos:nl].split(), nl + 1
+        if len(head) < 3 or head[1] == b"missing":
+            continue
+        size = int(head[2])
+        out[x] = raw[pos:pos + size].decode("utf-8", "replace")
+        pos += size + 1
+    return out
+
+
 def show_at(repo, rev: str, path: str) -> str | None:
     """`path`'s text at `rev`, None when the rev holds no such path (the one allowed absence); any other failure
     (a bad rev, an unreadable object) raises AnchorsGitError."""
@@ -1430,6 +1452,15 @@ class Tree:
         if path not in self._text:
             self._text[path] = git_checked(self.repo, "show", f"{self.rev}:{path}") if path in self.files else None
         return self._text[path]
+
+    def read_all(self, paths) -> dict[str, str | None]:
+        """{path: read(path)} for many paths through one git process (cat_files), newlines as `read` gives them."""
+        todo = [p for p in dict.fromkeys(paths) if p not in self._text]
+        blobs = cat_files(self.repo, self.rev, [p for p in todo if p in self.files])
+        for p in todo:
+            t = blobs.get(p)
+            self._text[p] = None if t is None else t.replace("\r\n", "\n").replace("\r", "\n")
+        return {p: self._text[p] for p in paths}
 
     def toml(self, path: str) -> dict:
         return parse_toml(self.read(path), f"{path} at {self.rev}")

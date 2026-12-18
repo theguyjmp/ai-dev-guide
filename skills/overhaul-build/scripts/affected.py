@@ -15,9 +15,12 @@ Each rule is decided once, in `select`:
   (.overhaul/ and tests/ included); then every proven row is picked;
 - a changed test file present at head is a node of its own (its whole file);
 - N81: a change that selects no node is NO_UNITS when it changes no code file ([select] docs: docs, notes, specs),
-  else UNCOVERED, refused naming its code files (`Affected.cover`).
-A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs. N82:
-`settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
+  else UNCOVERED, refused naming its code files (`Affected.cover`);
+- `reach` (a project's test index): a test file reaching a module of the closure runs whole, whichever row owns it or
+  none; a full selection runs every indexed file but a [tiers] file that reaches no module of the closure;
+- `full_tests`: test files every full selection runs, [tiers] notwithstanding (a smoke set).
+A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs, reach,
+full_tests. N82: `settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
@@ -67,6 +70,7 @@ class Pick(StrEnum):
     CHANGED_TEST = "changed_test"  # nodes only: a changed test file
     PIN = "pin"  # nodes only: a test quoting a changed source path (pin_dirs)
     STEM = "stem"  # nodes only, units = "stems": tests/test_<stem>.py beside a changed script
+    REACH = "reach"  # nodes only: a test file reaching a module of the closure (Settings.reach)
 
 
 class Cover(StrEnum):
@@ -91,11 +95,41 @@ TIERED = frozenset({Pick.CLOSURE, Pick.UNLISTED, Pick.FULL})  # the picks whose 
 
 
 @dataclass(frozen=True)
+class Reach:
+    """A project's test index: which modules a test file can break through, read from text at head. `tests`: the
+    files indexed (test files under these paths or globs; none: no index). A test reaches a module whose `sources`
+    file holds a literal both quote (`literal`, one group: the literal; `skip` drops literals such as file names), and
+    a module it names (`names`: its first non-empty group, a module name, `_` read as `-` when that is the module)."""
+    tests: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
+    literal: str = ""
+    skip: str = ""
+    names: str = ""
+
+    def __post_init__(self):
+        for key in ("literal", "skip", "names"):
+            if pat := getattr(self, key):
+                try:
+                    groups = re.compile(pat).groups
+                except re.error as e:
+                    raise ValueError(f"reach.{key} {pat!r}: {e}") from e
+                if key == "literal" and groups != 1:
+                    raise ValueError(f"reach.literal {pat!r}: needs exactly one group (the literal), has {groups}")
+
+    @classmethod
+    def from_conf(cls, own: dict) -> Reach:
+        """[affected.reach] of overhaul.toml."""
+        return cls(**{k: tuple(str(x) for x in own.get(k, ()) if str(x).strip()) for k in ("tests", "sources")},
+                   **{k: str(own.get(k, "")) for k in ("literal", "skip", "names")})
+
+
+@dataclass(frozen=True)
 class Settings:
     """What a project changes about selection. tiers: [tiers] globs. full_on_files: paths whose change selects every
     row. full_on_public_api: dirs where a public item (`public_item`, a -U0 diff line) added or removed selects every
     row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
-    or a quoted dir holding one below those roots.
+    or a quoted dir holding one below those roots. reach: the test index (`Reach`), off by default. full_tests:
+    test files (paths or globs) every full selection runs.
     tags: settings, config, overhaul-toml, select, tiers, docs, stems, units, pins, full-trigger"""
     functions: str = anchors.FUNCTIONS_DEFAULT
     architecture: str = ARCHITECTURE_DEFAULT
@@ -109,10 +143,13 @@ class Settings:
     units: Units = Units.ROWS
     stem_dirs: tuple[str, ...] = (".",)
     docs: tuple[str, ...] = DOCS
+    reach: Reach = Reach()
+    full_tests: tuple[str, ...] = ()
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
-        """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds], [affected] and [select]
+        """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds], [affected], [affected.reach]
+        and [select]
         (units, dirs: the script folders of units = "stems", "." the root; docs: the globs of no code, N81).
         tags: settings, config, overhaul-toml, parse, read, select, tiers, docs, stems, kinds"""
         paths, own, sel = conf.get("paths", {}), conf.get("affected", {}), conf.get("select", {})
@@ -128,7 +165,8 @@ class Settings:
                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
                    pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), units=Units(sel.get("units", Units.ROWS)),
                    stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()),
-                   docs=tuple(str(g) for g in sel.get("docs", DOCS) if str(g).strip()))
+                   docs=tuple(str(g) for g in sel.get("docs", DOCS) if str(g).strip()),
+                   reach=Reach.from_conf(own.get("reach", {})), full_tests=strs("full_tests"))
 
 
 def settings_at(repo, base: str) -> Settings:
@@ -228,11 +266,41 @@ def _parents(path: str):
         d = posixpath.dirname(d)
 
 
+def indexed(path: str, arch: archmap.ArchMap, reach: Reach, kinds: Mapping[str, anchors.Kind]) -> tuple[bool, bool]:
+    """(an indexed test file, a source file) for `path` under `reach`."""
+    return (archmap.under(path, reach.tests) and anchors.is_test(path, kinds),
+            bool(reach.literal) and archmap.under(path, reach.sources) and bool(arch.modules_of(path)))
+
+
+def reach_index(texts: Mapping[str, str], arch: archmap.ArchMap, reach: Reach,
+                kinds: Mapping[str, anchors.Kind] = anchors.BUILTIN) -> dict[str, frozenset[str]]:
+    """{test file: the modules it reaches} for the indexed test files among `texts` (path -> text at head, sources
+    included): `reach`'s literal and name rules, pure."""
+    lit, skip, names = (re.compile(p) if p else None for p in (reach.literal, reach.skip, reach.names))
+    holders: dict[str, set[str]] = {}
+    for path, text in texts.items():
+        mods = arch.modules_of(path) if indexed(path, arch, reach, kinds)[1] else ()
+        for v in set(lit.findall(text)) if mods else ():
+            if not (skip and skip.search(v)):
+                holders.setdefault(v, set()).update(mods)
+    out = {}
+    for path, text in texts.items():
+        if not indexed(path, arch, reach, kinds)[0]:
+            continue
+        mods = {m for v in (set(lit.findall(text)) if lit else ()) for m in holders.get(v, ())}
+        for hit in names.finditer(text) if names else ():
+            name = next((g for g in hit.groups() if g), hit.group(0))
+            mods.update(next(({n} for n in (name, name.replace("_", "-")) if n in arch.modules), ()))
+        out[path] = frozenset(mods)
+    return out
+
+
 def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[str, Row], now: Mapping[str, Row],
            own: Iterable[str], held: Iterable[str], settings: Settings, full_why: Sequence[str] = (),
-           pins: Iterable[str] = (), proof: Callable[[Row], Iterable[str]] = lambda r: r.acceptance) -> Affected:
-    """The rules over one change, pure: `full_why` and `pins` are the settings' git-read findings, `proof` a row's
-    ids (acceptance and property).
+           pins: Iterable[str] = (), proof: Callable[[Row], Iterable[str]] = lambda r: r.acceptance,
+           reach: Mapping[str, frozenset[str]] = MappingProxyType({}), full_tests: Iterable[str] = ()) -> Affected:
+    """The rules over one change, pure: `full_why`, `pins`, `reach` (reach_index) and `full_tests` (the setting's
+    files at head) are the settings' git-read findings, `proof` a row's ids (acceptance and property).
     tags: select, rules, rows, closure, modules, nodes, tiers, held, newly, pure"""
     own, held = tuple(own), tuple(held)
     unknown = sorted({*own, *held} - now.keys())
@@ -277,6 +345,13 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
         nodes.setdefault(t, Pick.CHANGED_TEST)
     for t in sorted(pins):
         nodes.setdefault(t, Pick.PIN)
+    for t, mods in sorted(reach.items()):
+        if mods & closure:
+            nodes.setdefault(t, Pick.REACH)
+        elif full and not archmap.under(t, settings.tiers):
+            nodes.setdefault(t, Pick.FULL)
+    for t in sorted(full_tests) if full else ():
+        nodes.setdefault(t, Pick.FULL)
     mods = frozenset(arch.modules) | closure if full else closure
     reason = ("full: " + "; ".join(full[:3]) + (f" (+{len(full) - 3} more)" if len(full) > 3 else "") if full
               else f"modules: {', '.join(sorted(closure)) or 'none'}")
@@ -359,8 +434,16 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
                                   settings.kinds)
         return [*r.acceptance, *sorted(ids - set(r.acceptance))]
 
-    return select(changes, archmap.read(at.read(settings.architecture) or ""), rows_of(was.read(settings.functions)),
-                  rows_of(at.read(settings.functions)), rows, held, settings, full_why, pins, proof)
+    arch = archmap.read(at.read(settings.architecture) or "")
+    # one git process for every test file the proofs read and every file the test index reads
+    tests = [p for p in sorted(at.files) if anchors.is_test(p, settings.kinds)]
+    texts = at.read_all([*tests, *(p for p in sorted(at.files)
+                                   if any(indexed(p, arch, settings.reach, settings.kinds)))])
+    index = reach_index({p: t for p, t in texts.items() if t is not None}, arch, settings.reach, settings.kinds) \
+        if settings.reach.tests else {}
+    return select(changes, arch, rows_of(was.read(settings.functions)), rows_of(at.read(settings.functions)), rows,
+                  held, settings, full_why, pins, proof, index,
+                  [p for p in tests if archmap.under(p, settings.full_tests)])
 
 
 def main(argv=None) -> int:
