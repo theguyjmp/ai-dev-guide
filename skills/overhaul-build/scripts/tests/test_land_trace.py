@@ -90,8 +90,11 @@ class LandTraceTest(test_land.LandTest):
         self.assertEqual(self.reprove(repo), 1)
         log = self.log(repo)
         self.assertFalse([r for r in log if r["kind"] in ("verified", "land", "defect")], log)
-        held, = [r for r in log if r["kind"] == "held"]
-        self.assertEqual((held["row"], held.get("patch_id")), ("F2", None))  # nothing landed: no change to name
+        # F2 was planned and stays planned (outcome_at: the report is main's cell): no hold, its red ids on the line
+        self.assertFalse([r for r in log if r["kind"] == "held"], log)
+        line, = [r for r in log if r["kind"] == "verdict"]
+        self.assertEqual((line["row"], line["outcome"], line.get("patch_id")), ("F2", "planned", None))  # nothing landed
+        self.assertIn("F2 planned (red: tests/acceptance/test_mul.py::test_mul: fail)", line["detail"])
 
     def test_only_the_landing_own_row_is_held_on_its_change(self):  # T5 keys a hold on patch_id
         repo = tempfile.mkdtemp(prefix="land-trace-")

@@ -212,6 +212,15 @@ class StubGateLandTest(unittest.TestCase):
         self.assertEqual([(r.row, r.state.held_why) for r in out.rows], [("F2", anchors.HeldWhy.STUB)])
         self.assertEqual((out.sha, tl.git(repo, "rev-parse", "main")), (before, before))
 
+    def test_reprove_of_a_planned_row_whose_proof_is_red_reports_it_planned(self):  # outcome == main's cell
+        repo = self.make_repo()  # F2 planned, mul not built on main: its proof is red
+        before = tl.git(repo, "rev-parse", "main")
+        out = land.reprove(repo, "main", 120, fids=["F2"])
+        row, = out.rows
+        self.assertEqual((row.state, out.sha, tl.git(repo, "rev-parse", "main")), (land.RowState(land.PLANNED), before, before))
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| planned *\|$")
+        self.assertRegex(row.reason(), r"^red: tests/acceptance/test_mul.py::test_mul: ")
+
     def test_drive_validates_its_plan_against_main(self):  # N48: no plan_validate caller runs baseless
         done = subprocess.CompletedProcess([], 0, "PLAN OK 3 functions\n", "")
         with tempfile.TemporaryDirectory() as d, mock.patch.object(drive, "run", return_value=done) as run, \

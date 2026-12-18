@@ -1,10 +1,13 @@
 """PB18 (parallel-build-core section 2), the stack-level cases: stack.mark is the one status writer, settling the
 whole table in the text it writes; stack.settle demotes a proven row whose dep is not proven (term 2, DEPS) or whose
 code holds a stub keyed to it (term 1); stack.ready_held is which held rows a gate runs, transitively. All pure. An
-AST check (skill_lint.status_writes) finds no status set_cell outside stack.mark.
+AST check (skill_lint.status_writes) finds no status set_cell outside stack.mark. A reported row outcome is the cell
+main holds after the step: land.outcome_at, the one LandOutcome constructor, refuses any other (an AST check keeps it
+the only one).
 Usage: py -3 -m unittest tests.test_status_writer"""
 from __future__ import annotations
 
+import ast
 import sys
 import tempfile
 import unittest
@@ -12,7 +15,9 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+import anchors  # noqa: E402
 import fntable  # noqa: E402
+import land  # noqa: E402
 import skill_lint  # noqa: E402
 import stack  # noqa: E402
 from anchors import HeldWhy  # noqa: E402
@@ -185,3 +190,44 @@ class StatusWriteCheck(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OutcomeInvariant(unittest.TestCase):
+    """A step reports each row's outcome as the cell main holds after it, checked in one place (land.outcome_at)."""
+    TEXT = spec(("F1", "-", "proven"), ("F2", "F1", "planned"), ("F3", "-", "held"))
+
+    @staticmethod
+    def row(fid, ran=anchors.Ran.PASSED, kept=None):
+        return land.RowLanding(anchors.JudgeCall(fid, anchors.Judge.UNCHANGED), anchors.RanCall(fid, ran), kept)
+
+    def test_an_outcome_whose_rows_are_their_cells_counts_the_proven_ones(self):
+        red = self.row("F3", anchors.Ran.FAILED)  # held NO_VERDICT, its cell held
+        out = land.outcome_at("a" * 40, self.TEXT, (red,))
+        self.assertEqual((out.sha, out.rows, out.cells), ("a" * 40, (red,), 1))
+
+    def test_a_row_reported_other_than_its_cell_is_a_defect(self):
+        with self.assertRaisesRegex(land.OutcomeMismatch, r"F2 reported proven, cell planned"):
+            land.outcome_at("a" * 40, self.TEXT, (self.row("F2"),))
+        with self.assertRaisesRegex(land.OutcomeMismatch, r"F2 reported held, cell planned"):
+            land.outcome_at("a" * 40, self.TEXT, (self.row("F2", anchors.Ran.FAILED),))
+
+    def test_a_demotion_reported_other_than_its_cell_is_a_defect(self):
+        demoted = land.Demotion("F1", land.RowState(land.PLANNED, HeldWhy.STUB, ("src/a.rs:2",)))
+        with self.assertRaisesRegex(land.OutcomeMismatch, r"F1 reported planned, cell proven"):
+            land.outcome_at("a" * 40, self.TEXT, (), (demoted,))
+
+    def test_a_planned_rows_red_proof_left_unwritten_reports_planned(self):  # a reprove's: never proven, nothing held
+        row = self.row("F2", anchors.Ran.FAILED, kept=land.RowState(land.PLANNED))
+        self.assertEqual((row.state, row.asked.status), (land.RowState(land.PLANNED), land.HELD))
+        self.assertEqual(land.outcome_at("a" * 40, self.TEXT, (row,)).rows[0].state.status, land.PLANNED)
+
+    def test_outcome_at_is_the_one_land_outcome_constructor(self):  # the check stays in the one place outcomes come from
+        for path in sorted(SCRIPTS.glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for fn in ast.walk(tree):
+                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                         and getattr(n.func, "id", getattr(n.func, "attr", "")) == "LandOutcome"]
+                if calls and (path.name, fn.name) != ("land.py", "outcome_at"):
+                    self.fail(f"{path.name}:{calls[0].lineno}: {fn.name} builds a LandOutcome; use land.outcome_at")

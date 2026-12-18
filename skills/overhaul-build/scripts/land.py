@@ -520,9 +520,10 @@ class Demotion:
 
 @dataclass(frozen=True)
 class RowLanding:
-    """One row's landing: the judge's verdict, whether its proof tests ran and passed, by id, and, when stack.mark kept
-    the row from proven (settle's terms: a stub marker keyed to it, a dep not proven), the cell it wrote and its Hold
-    (`kept`, write_proven attaches it).
+    """One row's landing: the judge's verdict, whether its proof tests ran and passed, by id, and, when the write left
+    the row's cell other than its verdict asks (`kept`, write_proven attaches it), that cell: stack.mark kept it from
+    proven (settle's terms: a stub marker keyed to it, a dep not proven) with its Hold, or a reprove left a planned
+    row's red proof unwritten (planned: never proven, nothing to hold).
     tags: landing, row, judge, ran, kept, hold, stack.mark, outcome, proof"""
     call: anchors.JudgeCall
     ran: anchors.RanCall
@@ -538,19 +539,43 @@ class RowLanding:
 
     @property
     def state(self) -> RowState:
-        """The one rule (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is proven, or as
-        stack.mark kept it (planned STUB, held DEPS); NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held INPUTS;
-        UNCHANGED but not PASSED is held NO_VERDICT.
+        """The one rule: the cell the write left the row at when it is not the verdict's (`kept`), else the verdict's.
         tags: row state, rule, verdict, judge, proven, held, kept, stub, deps, n1a"""
+        return self.kept or self.asked
+
+    @property
+    def asked(self) -> RowState:
+        """The state the verdict asks (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is
+        proven; NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held INPUTS; UNCHANGED but not PASSED is held
+        NO_VERDICT. write_proven writes it, and stack.mark's terms may keep the row from it (`kept`).
+        tags: row state, verdict, judge, asked, proven, held, planned, no verdict, inputs, n1a"""
         verdict = self.call.verdict
         if verdict is anchors.Judge.NO_PROOF_TEST:
             return RowState(PLANNED)
         if verdict in (anchors.Judge.INPUT_CHANGE, anchors.Judge.UNKNOWN):
             return RowState(HELD, anchors.HeldWhy.INPUTS, tuple(sorted(self.call.inputs)))
         if self.ran.verdict is anchors.Ran.PASSED:
-            return self.kept or RowState(PROVEN)
-        return RowState(HELD, anchors.HeldWhy.NO_VERDICT,
-                        tuple(f"{i}: {why.value if why else 'fail'}" for i, why in self.ran.ids))
+            return RowState(PROVEN)
+        return RowState(HELD, anchors.HeldWhy.NO_VERDICT, self.red())
+
+    def red(self) -> tuple[str, ...]:
+        """`<id>: <why>` of each proof id that did not pass (a failed one's why is `fail`).
+
+        tags: red, proof ids, failed, no verdict, why, names, report, ran
+        """
+        return tuple(f"{i}: {why.value if why else 'fail'}" for i, why in self.ran.ids)
+
+    def reason(self) -> str:
+        """Why the row is not proven, as a report line names it: its state's Hold, else (a planned row) its red proof
+        ids, else that it has no proof test.
+
+        tags: reason, not proven, report, held why, red, no proof test, planned, text, refusal
+        """
+        if self.state.held_why is not None:
+            return self.state.reason()
+        if self.call.verdict is anchors.Judge.NO_PROOF_TEST:
+            return anchors.Judge.NO_PROOF_TEST.value
+        return "red: " + ", ".join(self.red())
 
 
 @dataclass(frozen=True)
@@ -565,6 +590,29 @@ class LandOutcome:
     demoted: tuple[Demotion, ...] = ()  # the other rows its write moved off proven, each traced and named in its body
 
 
+class OutcomeMismatch(RuntimeError):
+    """A defect, never a refusal: a step would report a row state its FUNCTIONS cell does not hold (outcome_at's
+    invariant). Raised before main moves.
+
+    tags: outcome, mismatch, invariant, cell, defect, row state, report, check"""
+
+
+def outcome_at(sha: str, text: str, rows: tuple[RowLanding, ...], demoted: tuple[Demotion, ...] = ()) -> LandOutcome:
+    """The one constructor of a step's LandOutcome (a landing, a polish, a reprove), from the FUNCTIONS `text` main
+    holds at `sha` after the step. The invariant lives here, once: every row it reports and every demotion has the
+    state its cell holds (a reader never sees a state main does not hold); OutcomeMismatch otherwise. Each step
+    calls it before it advances main.
+    tags: outcome, constructor, invariant, cell, row state, check, proven count, landing, polish, reprove"""
+    import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
+    cells = stack.table(text).cells
+    bad = [f"{row} reported {status}, cell {cells.get(row, 'absent')}"
+           for row, status in [(r.row, r.state.status) for r in rows] + [(d.row, d.now.status) for d in demoted]
+           if cells.get(row) != status]
+    if bad:
+        raise OutcomeMismatch(f"outcome at {sha[:12]} disagrees with its cells: " + "; ".join(bad))
+    return LandOutcome(sha, tuple(rows), sum(c == PROVEN for c in cells.values()), tuple(demoted))
+
+
 @dataclass(frozen=True)
 class Written:
     """write_proven's result: the rows as landed, the other rows the same write demoted, and every row whose cell the
@@ -575,13 +623,14 @@ class Written:
     rows: tuple[RowLanding, ...]
     demoted: tuple[Demotion, ...]
     moved: tuple[str, ...]
+    text: str  # the FUNCTIONS text written: outcome_at's cells
 
     def body(self) -> str:
         """The commit body naming each cell settle decided: a row kept from proven, a row demoted.
 
         tags: commit body, message, demoted, kept, planned, held, stub, deps, settle, cells, text
         """
-        return "\n".join([f"{r.kept.status} {r.row} ({r.kept.reason()})" for r in self.rows if r.kept] +
+        return "\n".join([f"{r.kept.status} {r.row} ({r.kept.reason()})" for r in self.rows if r.kept and r.kept.held_why] +
                          [f"demoted {d.row}: {d.was} -> {d.now.status} ({d.now.reason()})" for d in self.demoted])
 
 
@@ -772,35 +821,42 @@ def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
     return head + (f"; proven {' '.join(others)}" if others else "")
 
 
-def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> Written:
-    """A landing's cells in the land commit's tree, written by stack.mark (the one status writer: held rows, then
-    the rows that would prove), given the stub markers keyed to each row in that tree (parallel-build term 1, PB12:
-    rust_tests.stub_rows, the lister's one pass), so settle's terms decide every cell and the table is settled in the
-    same commit. A row a marker keeps from proven, whatever its prior state, refuses a landing or a polish (LandFail,
-    to its builder); with `hold_marked` (--reprove) mark writes it planned STUB and the rest prove (N48). A row whose
-    dep is not proven lands held DEPS. A NO_PROOF_TEST row's cell is not asked. Returns the rows as landed (the
-    outcome's, so state.json and the subject agree with the cells), every other row either write demoted, and the
-    rows whose cell changed.
+def write_proven(wt, fpath, rows: tuple[RowLanding, ...], reprove=False) -> Written:
+    """A step's cells in its commit's tree, written by stack.mark (the one status writer: the held rows, the rows
+    asked planned, then the rows that would prove), given the stub markers keyed to each row in that tree
+    (parallel-build term 1, PB12: rust_tests.stub_rows, the lister's one pass), so settle's terms decide every cell
+    and the table is settled in the same commit. A row a marker keeps from proven, whatever its prior state, refuses a
+    landing or a polish (StubRefused, to its builder); a reprove's write (`reprove`) writes it planned STUB and the
+    rest prove (N48), and never writes a row held: a planned row whose proof is red keeps its cell and is reported
+    planned. A row whose dep is not proven lands held DEPS. A NO_PROOF_TEST row is written planned. Returns the rows
+    as landed (each one's state its cell, outcome_at's invariant), every other row the writes demoted, the rows whose
+    cell changed and the text written.
     tags: status writer, stack.mark, cells, proven, held, stub, deps, reprove, landing, pb18"""
     import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
     fp = os.path.join(wt, fpath)
     with open(fp, encoding="utf-8", newline="") as f:
         text = f.read()
+    before = stack.table(text).cells
     marks = rust_tests.stub_rows(wt, {r: row["files"] for r, row in parse_functions(text).items()})
     settings = stack.MarkSettings(stubs={r: marker_names(ms) for r, ms in marks.items() if ms})
-    held = stack.mark(text, [r.row for r in rows if r.state.status == HELD], HELD, settings)
-    done = stack.mark(held.text, [r.row for r in rows if r.state.status == PROVEN], PROVEN, settings)
-    if (stuck := [r.row for r in rows if r.row in done.kept.planned]) and not hold_marked:
+    unwritten = {r.row for r in rows if reprove and r.asked.status == HELD and before[r.row] == PLANNED}
+    writes = []
+    for status in (HELD, PLANNED, PROVEN):
+        ids = [r.row for r in rows if r.asked.status == status and r.row not in unwritten]
+        writes.append(stack.mark(writes[-1].text if writes else text, ids, status, settings))
+    done = writes[-1]
+    if (stuck := [r.row for r in rows if r.row in done.kept.planned]) and not reprove:
         raise stub_refusal(stuck[0], done.kept.planned[stuck[0]].names)
-    before, cells = stack.table(text).cells, stack.table(done.text).cells
+    cells = stack.table(done.text).cells
     rows = tuple(replace(r, kept=RowState(cells[r.row], h.why, h.names))
-                 if (h := done.kept.planned.get(r.row) or done.kept.held.get(r.row)) else r for r in rows)
-    demoted = tuple(Demotion(r, RowState(cells[r], h.why, h.names)) for m in (held, done)
+                 if (h := done.kept.planned.get(r.row) or done.kept.held.get(r.row)) else
+                 replace(r, kept=RowState(PLANNED)) if r.row in unwritten else r for r in rows)
+    demoted = tuple(Demotion(r, RowState(cells[r], h.why, h.names)) for m in writes
                     for r, h in (*m.demoted.planned.items(), *m.demoted.held.items()))
     with open(fp, "w", encoding="utf-8", newline="") as f:
         f.write(done.text)
     git(wt, "add", "--", fpath)
-    return Written(rows, demoted, tuple(r for r in cells if cells[r] != before[r]))
+    return Written(rows, demoted, tuple(r for r in cells if cells[r] != before[r]), done.text)
 
 
 def commit(wt, subject: str, out: Written, *flags: str) -> None:
@@ -819,17 +875,6 @@ def proven_ids(rows: tuple[RowLanding, ...]) -> list[str]:
     """
     return [r.row for r in rows if r.state.status == PROVEN]
 
-
-def proven_cells(wt, fpath) -> int:
-    """The proven cells of FUNCTIONS in wt's tree (a landing's LandOutcome.cells).
-
-    tags: proven, count, cells, functions table, worktree, tree, status, rows, sum, read, history, total
-    """
-    with open(os.path.join(wt, fpath), encoding="utf-8", newline="") as f:
-        return sum(r["status"] == PROVEN for r in parse_functions(f.read()).values())
-
-
-# ---- commands -------------------------------------------------------------------------------------------------------
 
 def passes(cmd, code):
     """Exit 0 passes; a pytest command that collected no tests (exit 5) passes too.
@@ -1748,13 +1793,14 @@ def commit_land(repo, ctx, main, timeout):
     stage_index(wt, ctx.get("apath", "spec/ARCHITECTURE.md"))
     commit(wt, landing_subject(fid, out.rows), out, "--allow-empty")
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
+    outcome = outcome_at(new, out.text, out.rows, out.demoted)
     advance(repo, main, new, main_sha)
     try:
         advance(repo, branch, new, fn_sha)
     except LandFail as e:  # main has landed; a busy builder worktree keeps its branch where it is
         tracelog.emit_why(trace_path(repo), tracelog.Kind.DEFER, *refusal_of(e, branch, new), fid, "branch_kept", str(e),
                           step="advance_branch", sha=new)
-    return LandOutcome(new, out.rows, proven_cells(wt, fpath), out.demoted)
+    return outcome
 
 
 def stack_ok(before: dict, after: dict, stacked) -> bool:
@@ -1853,16 +1899,18 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     if stage_index(wt, arch_path(conf)) or out.moved:
         commit(wt, f"polish {fid}: regenerate INDEX" + (f"; proven {' '.join(proven)}" if proven else ""), out)
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
+    outcome = outcome_at(new, out.text, out.rows, out.demoted)
     advance(repo, main, new, main_sha)
-    return LandOutcome(new, out.rows, proven_cells(wt, fpath), out.demoted)
+    return outcome
 
 
 def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     """A landing with an empty candidate (main itself, `bar` empty): each held row's (or each of `fids`', mark_proven's
     one row, planned or held) whole proof set runs at main by id, and the rows UNCHANGED and PASSED are proven in one
     status commit `reprove: proven <ids>`, never on a file's word. A marked row goes planned (N86) and a commit that
-    proves nothing but moves a cell is `reprove: settle <ids>`, so the outcome and main's cells agree. A reprove never
-    moves a row to held (held is a landing's): a planned row's red proof writes nothing. The held rows' run happens
+    proves nothing but moves a cell is `reprove: settle <ids>`. A reprove never moves a row to held (held is a
+    landing's): a planned row's red proof writes nothing and reports it planned. outcome_at holds every row it reports
+    to main's cell. The held rows' run happens
     once per main sha. The caller holds the lock.
 
     tags: reprove, proven, held rows, rerun, proof set, main, status commit, evidence, outcome, lock, rows, planned, mark
@@ -1872,7 +1920,8 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     fpath, commands = conf.get("paths", {}).get("functions", "spec/FUNCTIONS.md"), load_commands(conf)
     if not commands.get("acceptance"):
         raise LandFail("overhaul.toml has no [commands] acceptance")
-    rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
+    text = git(repo, "show", f"{main_sha}:{fpath}").stdout
+    rows = parse_functions(text)
     state = read_state(state_path(repo))
     if not fids and state.get("reproved") == main_sha:
         held = sorted(held_rows(rows))
@@ -1885,26 +1934,23 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
         if rows[rid]["status"] == PROVEN:
             raise LandFail(f"function {rid} already proven")
     if not targets:
-        return LandOutcome(main_sha, (), sum(r["status"] == PROVEN for r in rows.values()))
+        return outcome_at(main_sha, text, ())
     wt = os.path.join(repo, ".overhaul", "wt", "land")
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", main_sha)
     proof, results = run_proofs(repo, wt, rows, targets, commands, os.path.join(repo, ".overhaul", "land.out"),
                                 timeout)
-    ran = landed_rows(targets, proof, frozenset(), results)
-    out = write_proven(wt, fpath, tuple(r for r in ran if r.state.status != HELD or rows[r.row]["status"] == HELD),
-                       hold_marked=True)
-    by_row = {w.row: w for w in out.rows}
-    landed = tuple(by_row.get(r.row, r) for r in ran)
+    out = write_proven(wt, fpath, landed_rows(targets, proof, frozenset(), results), reprove=True)
     if not out.moved:
-        return LandOutcome(main_sha, landed, proven_cells(wt, fpath))
+        return outcome_at(main_sha, out.text, out.rows)
     proven = proven_ids(out.rows)
     why = f" (evidence {evidence})" if evidence else ""
     head = f"proven {' '.join(proven)}" if proven else f"settle {' '.join(out.moved)}"
     commit(wt, f"reprove: {head}{why}", out)
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
+    outcome = outcome_at(new, out.text, out.rows, out.demoted)
     advance(repo, main, new, main_sha)
-    return LandOutcome(new, landed, proven_cells(wt, fpath), out.demoted)
+    return outcome
 
 
 def main_reprove(repo, a):
@@ -1929,7 +1975,7 @@ def main_reprove(repo, a):
             apply_outcome(state, outcome)  # one named row (mark_proven's route) not proven: refused, record untouched
         state["reproved"] = outcome.sha
         write_state(spath, state)
-        held = [f"{r.row} {r.state.status} ({r.state.reason()})" for r in outcome.rows if r.state.status != PROVEN]
+        held = [f"{r.row} {r.state.status} ({r.reason()})" for r in outcome.rows if r.state.status != PROVEN]
         proven = [r.row for r in outcome.rows if r.state.status == PROVEN]
         detail = "; ".join(([f"proven {' '.join(proven)}"] if proven else []) + held) or "nothing held"
         trace_outcome(repo, a.fid, "reprove", detail, time.monotonic() - start, outcome, kind=tracelog.Kind.VERDICT,
