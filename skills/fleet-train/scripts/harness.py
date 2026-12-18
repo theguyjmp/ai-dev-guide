@@ -19,7 +19,7 @@ QS = Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"
 sys.path.append(str(QS))
 SKILLS = QS.parents[1]
 
-import batch, cargo_failures as cf, desk, quarantine, rules_gate
+import batch, cargo_failures as cf, claim_seam, desk, quarantine, rules_gate
 import fntable
 import dup_review
 from dup_review import review_verdict  # noqa: F401  (submit and the tests read it here)
@@ -365,6 +365,16 @@ def take_row(slot, rid, rows, claims, attempts) -> dict:
             "stack": {"label": P["stack_label"], "env_use": P["env_use"], "done": P["done_brief"], "tail": P["tail_brief"]}}
 
 
+def admit(slot, f) -> str | None:
+    check = claim_seam.load(harness_toml(), HOME)
+    if check is None:
+        return f[0]
+    ans = check(claim_seam.ClaimAsk(claim_seam.LANE, str(slot), tuple(f)))
+    for r in ans.refused:
+        event("claim_refused", slot=slot, row=r.row, why=r.why[:300])
+    return ans.row
+
+
 def cmd_claim(a):
     t0 = now()
     while True:
@@ -375,8 +385,8 @@ def cmd_claim(a):
                 event("claim_expired", **claims.pop(k))
             claims.pop(str(a.slot), None)
             f = [] if (ST / "pause").exists() else frontier(rows, claims, queue, attempts)
-            if f:
-                info = take_row(a.slot, f[0], rows, claims, attempts)
+            if f and (rid := admit(a.slot, f)):
+                info = take_row(a.slot, rid, rows, claims, attempts)
                 break
         if now() - t0 > a.wait:
             print(json.dumps({"row": None, "reason": "frontier empty", "queued": len(load("queue.json", []))}))

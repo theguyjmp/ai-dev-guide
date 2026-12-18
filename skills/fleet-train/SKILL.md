@@ -90,6 +90,7 @@ Watch send-backs, reverts and holds, not a queue.
 |---|---|
 | `HARNESS_STACK=rust` (default) or `node` | picks the profile; `stack = "node"` in `<HARNESS_HOME>/harness.toml` does the same |
 | `regen = ["<shell command>", ...]` | runs each command in the gate tree before the gate and commits the changes; a non-zero exit or a 600 s timeout logs `regen_error` and fails the quality stage |
+| `[seams] claim_check = "<command>"` | the project's one-owner check of a desk claim, asked inside `claim`'s state lock (`claim_seam.py`) |
 | Node profile | sets NODE_PATH to the repo's node_modules (worktrees have none); quality scripts example: `qa = ["dup_literals.py", "check_cycles.py"]` |
 
 - The node profile starts with its quality scripts off (`qa = []`); turn them on once main passes them.
