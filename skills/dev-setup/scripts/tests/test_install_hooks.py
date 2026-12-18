@@ -137,5 +137,51 @@ class InstallHooks(unittest.TestCase):
         self.assertEqual(subprocess.run(gone, capture_output=True, text=True).returncode, 2)  # exit 2 blocks
 
 
+    def test_a_clone_of_the_skill_repo_runs_the_leak_check_before_every_push(self):
+        leaf = self.skills / ih.LEAKS[0] / "scripts" / ih.LEAKS[1]  # where git_hook's hook looks
+        leaf.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(HERE.parents[1] / ih.LEAKS[0] / "scripts" / ih.LEAKS[1], leaf)
+        term = "zor" + "blax"
+        (self.tmp / "terms.txt").write_text(term + "\n", encoding="utf-8")
+        gitconfig = self.tmp / "global.gitconfig"
+        env = {k: v for k, v in os.environ.items() if k != "VH_LEAK_TERMS"}
+        env.update(GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
+                   GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        git = lambda *a, cwd=self.tmp: subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True)
+        owner_name = cs.REPO.split("://", 1)[1].split("/", 1)[1]  # <owner>/<name>.git
+        remotes = {"skill": self.tmp / "remote" / owner_name, "other": self.tmp / "remote" / "other.git"}
+        for name, bare in remotes.items():  # seeded before the hook exists: a first push has no base
+            git("init", "-q", "--bare", "-b", "main", str(bare))
+            git("clone", "-q", bare.as_posix(), name)
+            (self.tmp / name / "a.md").write_text("base\n", encoding="utf-8")
+            git("add", "-A", cwd=self.tmp / name)
+            git("commit", "-qm", "base", cwd=self.tmp / name)
+            self.assertEqual(git("push", "-q", "origin", "main", cwd=self.tmp / name).returncode, 0)
+        os.environ["VH_LEAK_TERMS"], saved = str(self.tmp / "terms.txt"), os.environ.get("VH_LEAK_TERMS")
+        try:
+            self.assertIn("pre-push leak check", ih.git_hook(self.skills, self.tmp / "config", gitconfig))
+            self.assertIn("pre-push leak check", ih.git_hook(self.skills, self.tmp / "config", gitconfig))
+        finally:
+            os.environ.pop("VH_LEAK_TERMS") if saved is None else os.environ.update(VH_LEAK_TERMS=saved)
+        includes = git("config", "--file", str(gitconfig), "--get-regexp", "includeif").stdout.splitlines()
+        self.assertEqual(len(includes), 4, "a second run adds no entry")
+
+        def push(name: str, text: str):
+            repo = self.tmp / name
+            git("checkout", "-q", "-B", "wip", "origin/main", cwd=repo)
+            (repo / "b.md").write_text(text, encoding="utf-8")
+            git("add", "-A", cwd=repo)
+            git("commit", "-qm", "change", cwd=repo)
+            return git("push", "-q", "-f", "origin", "wip", cwd=repo)
+        out = push("skill", f"for {term}\n")
+        self.assertNotEqual(out.returncode, 0, "a term pushed to the skill repo is refused")
+        self.assertIn("LEAKS FOUND", out.stdout + out.stderr)
+        self.assertNotIn(f"for {term}", out.stdout + out.stderr, "never the matched text")
+        self.assertEqual(push("skill", "for the project\n").returncode, 0, "a clean branch pushes")
+        self.assertEqual(push("other", f"for {term}\n").returncode, 0, "another repo is not judged")
+        leaf.unlink()
+        out = push("skill", "clean again\n")
+        self.assertNotEqual(out.returncode, 0, "no leak check installed: the push is refused, never let through")
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,6 +60,7 @@ From then on every skill's first step keeps them current.
 ## Step 3b. The two hooks
 Run `py -3 ~/.claude/skills/dev-setup/scripts/install_hooks.py` (`python3` elsewhere); what it installs: fleet-train's
 CYCLE.md, "Hooks and always-current skills".
+It also gives every clone of this skill repo a pre-push hook that runs the leak check (overhaul-build `leaks.py`).
 If it says NOT INSTALLED, say why.
 If the settings change is refused as self-modification, give the owner this command to paste in their terminal.
 

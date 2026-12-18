@@ -1,5 +1,19 @@
 # overhaul-build changelog
 
+## Every push of the skill repo runs leaks.py, 2026-12-17
+AT3d-2. `leaks.py --pre-push <remote>` judges git's pre-push lines, each pushed ref from its merge-base with the
+remote's main, commit by commit (a term one commit adds and a later one removes is still published history). Term list:
+VH_LEAK_TERMS, else the git setting `leaks.terms`. dev-setup's install_hooks.py writes the hook and points every clone
+of the skill repo at it (global git `includeIf hasconfig:remote.*.url`); a missing leaks.py refuses the push.
+
+## One leak check: leaks.py, 2026-12-17
+Agent-tools plan AT3, part AT3d. `leaks.py` is the one leak check every push door calls (the harness door for the public
+skill repo, lanegit.push, cloud's land): generic shapes (e-mail, private IPv4, user home paths), credential shapes (a
+private-key block, Anthropic, GitHub and AWS keys, a quoted accessToken or refreshToken field) and a private term list
+the caller names, over a range's added lines, new file names and commit messages. Term lines are read as `grep -Ei`
+reads them (`ere`); a named list that is missing, blank or unreadable refuses; with no list named the verdict line says
+only the generic and credential shapes ran. A hit names shape, source and place, never the matched text.
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the
