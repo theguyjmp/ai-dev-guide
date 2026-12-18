@@ -170,8 +170,46 @@ def test_cli() -> None:
           out.returncode == 2 and "LEAKS REFUSED" in out.stdout, out)
 
 
+def test_pre_push() -> None:
+    """The pre-push hook's entry: git's `<local ref> <local sha> <remote ref> <remote sha>` lines on stdin."""
+    origin = TMP / "pp-origin.git"
+    git(TMP, "init", "-q", "--bare", "-b", "main", str(origin))
+    r, base = repo("pp")
+    git(r, "remote", "add", "origin", str(origin))
+    git(r, "push", "-q", "origin", "main")
+    git(r, "fetch", "-q", "origin")
+    git(r, "checkout", "-q", "-b", "wip")
+    head = commit(r, {"a.md": f"for {TERM}\n"})
+    zero = "0" * 40
+    line = f"refs/heads/wip {head} refs/heads/wip {zero}\n"
+    v = leaks.check_push(r, "origin", [line], leaks.load_terms(TERMS))
+    check("a new branch is judged from its merge-base with the remote's main", shapes(v) == {"term:1"}, v.hits)
+    fixed = commit(r, {"a.md": "for the project\n"}, "fix")
+    v = leaks.check_push(r, "origin", [f"refs/heads/wip {fixed} refs/heads/wip {head}\n"], leaks.load_terms(TERMS))
+    check("a force push of the fixed branch judges the whole branch, so a term an earlier commit added still hits "
+          "until that commit is rewritten", shapes(v) == {"term:1"}, v.hits)
+    v = leaks.check_push(r, "origin", [f"(delete) {zero} refs/heads/old {head}\n"], leaks.load_terms(TERMS))
+    check("a delete adds nothing to judge", v.ok and v.texts == 0, v)
+    run = [sys.executable, str(SCRIPTS / "leaks.py"), "--pre-push", "origin", "--cwd", str(r)]
+    out = subprocess.run(run, input=line, capture_output=True, text=True, env={**__import__("os").environ,
+                         "VH_LEAK_TERMS": str(TERMS)})
+    check("the CLI reads the term list from VH_LEAK_TERMS and exits 1 on a hit",
+          out.returncode == 1 and out.stdout.strip().endswith(f"(terms {TERMS})"), out.stdout)
+    git(r, "config", "leaks.terms", str(TERMS))
+    env = {k: v for k, v in __import__("os").environ.items() if k != "VH_LEAK_TERMS"}
+    out = subprocess.run(run, input=line, capture_output=True, text=True, env=env)
+    check("with no VH_LEAK_TERMS the git setting leaks.terms names the list", out.returncode == 1, out.stdout)
+    git(r, "config", "leaks.terms", str(TMP / "gone.txt"))
+    out = subprocess.run(run, input=line, capture_output=True, text=True, env=env)
+    check("a named list that is missing refuses the push (exit 2)", out.returncode == 2, out.stdout)
+    orphan = git(r, "commit-tree", git(r, "rev-parse", "HEAD^{tree}"), "-m", "root")
+    out = subprocess.run([*run[:3], "nowhere", *run[4:]], input=f"refs/heads/x {orphan} refs/heads/x {zero}\n",
+                         capture_output=True, text=True, env=env)
+    check("a push with no base to judge from refuses, never passes", out.returncode == 2, out.stdout)
+
+
 if __name__ == "__main__":
     for fn in (test_plan_cases, test_no_term_file_in_public_repo, test_credentials, test_generic,
-               test_names_and_messages, test_term_list, test_cli):
+               test_names_and_messages, test_term_list, test_cli, test_pre_push):
         fn()
     done()
