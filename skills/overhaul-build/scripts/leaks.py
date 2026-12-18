@@ -13,11 +13,14 @@ It judges a range's added lines, new file names and commit messages against thre
 A hit names the shape, the source and where (path:line, a new path, a commit), never the matched text.
 
   py -3 leaks.py --range <base>..<head> [--cwd <repo>] [--terms <file>]
+  py -3 leaks.py --pre-push <remote> [--cwd <repo>]   git's pre-push lines on stdin; the term list is VH_LEAK_TERMS,
+      else the git setting leaks.terms (install_hooks.py writes the hook and the setting for clones of the skill repo)
   last line: LEAKS OK ... (exit 0), LEAKS FOUND <n> ... (exit 1) or LEAKS REFUSED <reason> (exit 2)
 """
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -208,11 +211,15 @@ def _git(cwd: Path | str, *args: str) -> str:
 
 
 def range_texts(cwd: Path | str, base: str, head: str) -> list[Text]:
-    """What `base..head` adds: each added line (path:line), each new or renamed path, each commit message line."""
+    """What `base..head` adds, commit by commit (a pushed history is public, so a line a later commit removes still
+    counts): each added line (path:line), each new or renamed path, each commit message line. A merge's own diff is
+    not read; the commits it brings in are."""
     for ref in (base, head):
         _git(cwd, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
     texts, path, no, in_hunk = [], "", 0, False
-    for ln in _git(cwd, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", base, head).split("\n"):
+    patches = _git(cwd, "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=",
+                   f"{base}..{head}")
+    for ln in patches.split("\n"):
         if ln.startswith("diff --git "):
             in_hunk = False  # a file header follows: `+++ ` is a path only here, never an added `++ ` line
         elif not in_hunk and ln.startswith("+++ "):
@@ -222,8 +229,8 @@ def range_texts(cwd: Path | str, base: str, head: str) -> list[Text]:
         elif in_hunk and ln.startswith("+"):
             texts.append(Text(Source.LINE, f"{path}:{no}", ln[1:]))
             no += 1
-    names = _git(cwd, "diff", "--name-only", "--diff-filter=ACR", "-z", base, head)
-    texts += [Text(Source.FILE, p, p) for p in names.split("\0") if p]
+    names = _git(cwd, "log", "--format=", "--name-only", "--diff-filter=ACR", "-z", f"{base}..{head}")
+    texts += [Text(Source.FILE, p, p) for p in dict.fromkeys(n.strip("\n") for n in names.split("\0")) if p]
     for rec in _git(cwd, "log", "--format=%H%x1f%B%x1e", f"{base}..{head}").split("\x1e"):
         sha, _, body = rec.strip("\n").partition("\x1f")
         texts += [Text(Source.MESSAGE, sha[:12], ln) for ln in body.split("\n") if ln.strip()]
@@ -235,17 +242,60 @@ def check_range(cwd: Path | str, base: str, head: str, terms: Terms | None) -> L
     return scan(range_texts(cwd, base, head), terms)
 
 
+def push_base(cwd: Path | str, remote: str, local: str, old: str) -> str:
+    """Where a pushed ref's new text starts: its merge-base with the remote's trunk (`<remote>/HEAD`, else
+    `<remote>/main`), so a branch is judged whole however often it is pushed; else the remote's old tip. Refused when
+    neither exists (a new root, a push to a bare url)."""
+    for trunk in (f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main"):
+        try:
+            return _git(cwd, "merge-base", local, trunk).strip()
+        except Refused:
+            continue
+    if set(old) != {"0"}:
+        try:
+            return _git(cwd, "merge-base", local, old).strip()
+        except Refused:
+            pass
+    raise Refused(f"no base to judge {local[:12]} from (no {remote}/main and no shared history with the remote)")
+
+
+def check_push(cwd: Path | str, remote: str, updates: Iterable[str], terms: Terms | None) -> LeakVerdict:
+    """The pre-push hook's entry: each `<local ref> <local sha> <remote ref> <remote sha>` line git gives the hook,
+    judged from push_base; a delete adds nothing. One verdict for the whole push."""
+    hits, count = [], 0
+    for line in updates:
+        parts = line.split()
+        if len(parts) != 4 or set(parts[1]) == {"0"}:
+            continue
+        v = check_range(cwd, push_base(cwd, remote, parts[1], parts[3]), parts[1], terms)
+        hits += v.hits
+        count += v.texts
+    return LeakVerdict(tuple(hits), count, terms.path if terms else None)
+
+
+def push_terms(cwd: Path | str) -> Terms | None:
+    """The pre-push hook's term list: VH_LEAK_TERMS, else the git setting leaks.terms; None when neither names one."""
+    named = os.environ.get("VH_LEAK_TERMS") or subprocess.run(
+        ["git", "config", "--get", "leaks.terms"], cwd=cwd, capture_output=True, text=True).stdout.strip()
+    return load_terms(named) if named else None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--range", required=True, help="<base>..<head>")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--range", help="<base>..<head>")
+    mode.add_argument("--pre-push", metavar="REMOTE", help="judge git's pre-push lines on stdin")
     ap.add_argument("--cwd", default=".")
     ap.add_argument("--terms", help="the private term list; refused when missing")
     a = ap.parse_args(argv)
-    base, sep, head = a.range.partition("..")
+    base, sep, head = (a.range or "").partition("..")
     try:
-        if not (sep and base and head):
+        if a.pre_push:
+            v = check_push(a.cwd, a.pre_push, sys.stdin.read().splitlines(), push_terms(a.cwd))
+        elif not (sep and base and head):
             raise Refused(f"--range needs <base>..<head>, got {a.range!r}")
-        v = check_range(a.cwd, base, head, load_terms(a.terms) if a.terms else None)
+        else:
+            v = check_range(a.cwd, base, head, load_terms(a.terms) if a.terms else None)
     except Refused as e:
         print(f"LEAKS REFUSED {e}")
         return 2

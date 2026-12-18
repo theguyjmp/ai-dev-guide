@@ -4,15 +4,23 @@
 
 SessionStart runs check_skills.py, then prints the rules file; PreToolUse Write|Edit runs `brevity_check.py --hook`,
 which blocks a write that breaks a brevity_budget.json. Refuses an unparseable settings file or a failing checker.
+git_hook: every clone of the public skill repo (check_skills.REPO) runs overhaul-build's leaks.py before each push.
 """
 import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 
-from check_skills import MAX_SECONDS
+from check_skills import MAX_SECONDS, REPO
 
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 CHECK = ("dev-setup", "check_skills.py")
 LIMITS = ("fleet-train", "brevity_check.py")
+LEAKS = ("overhaul-build", "leaks.py")
+PRE_PUSH = """#!/bin/sh
+# Written by dev-setup's install_hooks.py: a push from a clone of the public skill repo runs its leak check first.
+leaf='{leaf}'
+[ -f "$leaf" ] || {{ echo "pre-push: no leak check at $leaf (install the skills); push refused"; exit 1; }}
+exec '{py}' -I "$leaf" --pre-push "$1"
+"""
 
 
 def entry(script: Path, *args: str, timeout: int = 30, **extra) -> dict:
@@ -93,14 +101,43 @@ def install(settings_file: Path, skills: Path) -> str:
     return f"hooks: {changed} entries installed in {settings_file}"
 
 
+def repo_globs(url: str = REPO) -> list[str]:
+    """`hasconfig:remote.*.url` globs for the repo's clones, its url written as https or ssh, with or without .git."""
+    path = re.sub(r"\.git$", "", url.split("://", 1)[-1].split("/", 1)[1])
+    return [f"{lead}{path}{tail}" for lead in ("**/", "*:") for tail in ("", ".git")]
+
+
+def git_hook(skills: Path, config: Path, gitconfig: Path | None = None) -> str:
+    """A pre-push hook under <config>/githooks/ai-dev-guide that runs leaks.py --pre-push (refusing when leaks.py is
+    gone), and git includeIf entries (global, or `gitconfig`) giving the skill repo's clones that hooks folder, plus
+    leaks.terms when VH_LEAK_TERMS names the private term list. A second run rewrites the same entries."""
+    hooks, leaf = config / "githooks" / "ai-dev-guide", skills / LEAKS[0] / "scripts" / LEAKS[1]
+    hooks.mkdir(parents=True, exist_ok=True)
+    (hooks / "pre-push").write_text(PRE_PUSH.format(leaf=leaf.as_posix(), py=Path(sys.executable).as_posix()),
+                                    encoding="utf-8", newline="\n")
+    include = hooks.parent / "ai-dev-guide.gitconfig"
+    include.unlink(missing_ok=True)
+    sets = [("--file", include.as_posix(), "core.hooksPath", hooks.as_posix())]
+    if terms := os.environ.get("VH_LEAK_TERMS"):
+        sets.append(("--file", include.as_posix(), "leaks.terms", Path(terms).as_posix()))
+    where = ("--file", str(gitconfig)) if gitconfig else ("--global",)
+    sets += [(*where, "--replace-all", f"includeIf.hasconfig:remote.*.url:{g}.path", include.as_posix())
+             for g in repo_globs()]
+    for args in sets:
+        r = subprocess.run(["git", "config", *args], capture_output=True, text=True)
+        if r.returncode:
+            return f"NOT INSTALLED git config {args[-2]}: {(r.stderr or r.stdout).strip()[:200]}"
+    return f"pre-push leak check: clones of {REPO} run {leaf}" + ("" if terms else " (no VH_LEAK_TERMS: no term list)")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--settings", type=Path, default=CONFIG / "settings.json")
     ap.add_argument("--skills", type=Path, default=Path.home() / ".claude" / "skills")
     a = ap.parse_args(argv)
-    result = install(a.settings, a.skills)
-    print(result)
-    return 1 if result.startswith("NOT INSTALLED") else 0
+    results = [install(a.settings, a.skills), git_hook(a.skills, CONFIG)]
+    print("\n".join(results))
+    return 1 if any(r.startswith("NOT INSTALLED") for r in results) else 0
 
 
 if __name__ == "__main__":

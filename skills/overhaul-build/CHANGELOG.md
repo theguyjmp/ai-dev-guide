@@ -1,5 +1,11 @@
 # overhaul-build changelog
 
+## Every push of the skill repo runs leaks.py, 2026-12-17
+AT3d-2. `leaks.py --pre-push <remote>` judges git's pre-push lines, each pushed ref from its merge-base with the
+remote's main, commit by commit (a term one commit adds and a later one removes is still published history). Term list:
+VH_LEAK_TERMS, else the git setting `leaks.terms`. dev-setup's install_hooks.py writes the hook and points every clone
+of the skill repo at it (global git `includeIf hasconfig:remote.*.url`); a missing leaks.py refuses the push.
+
 ## One leak check: leaks.py, 2026-12-17
 Agent-tools plan AT3, part AT3d. `leaks.py` is the one leak check every push door calls (the harness door for the public
 skill repo, lanegit.push, cloud's land): generic shapes (e-mail, private IPv4, user home paths), credential shapes (a
