@@ -1,6 +1,6 @@
-"""The run report (release plan section 3, T5): `tracelog.report` over `tracelog.read`'s events, one fixture event file
-per number in tests/fixtures/trace/, a false-refusal and a true-refusal case among them. Every join is on patch_id,
-never row (N65): no_row_join.jsonl pins it. Run from the scripts dir:
+"""The run report (release plan section 3, T5): `tracereport.report` over `tracelog.read`'s events, one fixture event
+file per number in tests/fixtures/trace/, a false-refusal and a true-refusal case among them. Every join is on
+patch_id, never row (N65): no_row_join.jsonl pins it. Run from the scripts dir:
   py -3 -m unittest tests.test_trace_report
 """
 import datetime as dt
@@ -12,10 +12,11 @@ import unittest
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-CLI = str(SCRIPTS / "tracelog.py")
+CLI = str(SCRIPTS / "tracereport.py")
 sys.path.insert(0, str(SCRIPTS))
 import fntable  # noqa: E402
 import tracelog as tr  # noqa: E402
+import tracereport as rp  # noqa: E402
 from anchors import HeldWhy  # noqa: E402
 
 FIX = SCRIPTS / "tests" / "fixtures" / "trace"
@@ -30,8 +31,8 @@ def rows(*pairs: tuple[str, str]) -> dict:
     return fntable.read(HEAD + "".join(f"| {i} | m | - | {s} |\n" for i, s in pairs)).by_id()
 
 
-def run(name: str, cells=None, since=None, **kw) -> "tr.Report":
-    return tr.report(tr.read(FIX / f"{name}.jsonl").events, cells or {}, since, **kw)
+def run(name: str, cells=None, since=None, **kw) -> "rp.Report":
+    return rp.report(tr.read(FIX / f"{name}.jsonl").events, cells or {}, since, **kw)
 
 
 class Numbers(unittest.TestCase):
@@ -97,7 +98,7 @@ class Numbers(unittest.TestCase):
 
     def test_defects_count(self):
         evs = [tr.TraceEvent(tr.Kind.DEFECT, rule="KeyError", inputs=("drive.py:1",)), tr.typed("note", "n")]
-        self.assertEqual(tr.report(evs, {}).defects, 1)
+        self.assertEqual(rp.report(evs, {}).defects, 1)
 
     def test_every_fixture_key_is_typed(self):  # a malformed patch_id or unkeyed verified would load quietly as extra
         for f in sorted(FIX.glob("*.jsonl")):
@@ -149,21 +150,21 @@ class SearchAndTags(unittest.TestCase):  # TG6: function-tags plan sections 3, 7
         self.rep = run("tags", since=at("10:00"))
 
     def test_searches_per_row(self):  # a search with no row is "-"; one before `since` is outside the window
-        self.assertEqual(self.rep.searches, (tr.Count("S1", 2), tr.Count("-", 1), tr.Count("S2", 1)))
+        self.assertEqual(self.rep.searches, (rp.Count("S1", 2), rp.Count("-", 1), rp.Count("S2", 1)))
 
     def test_refusals_by_rule(self):
-        self.assertEqual(self.rep.refusal_rules, (tr.Count("8b fence", 2), tr.Count("8h policy", 1)))
+        self.assertEqual(self.rep.refusal_rules, (rp.Count("8b fence", 2), rp.Count("8h policy", 1)))
 
     def test_top_gap_words(self):
-        self.assertEqual(self.rep.gaps, (tr.Count("spin", 2), tr.Count("gyroid", 1)))
+        self.assertEqual(self.rep.gaps, (rp.Count("spin", 2), rp.Count("gyroid", 1)))
 
     def test_tag_cost_per_run(self):
         self.assertEqual(self.rep.tag_cost, (
-            tr.TagCost("t1", calls=3, items=75, input=2700, output=1200, cache_write=9900, cache_read=5100, ms=24000),
-            tr.TagCost("t2", calls=1, items=25, input=900, output=400, cache_write=5000, cache_read=0, ms=8000)))
+            rp.TagCost("t1", calls=3, items=75, input=2700, output=1200, cache_write=9900, cache_read=5100, ms=24000),
+            rp.TagCost("t2", calls=1, items=25, input=900, output=400, cache_write=5000, cache_read=0, ms=8000)))
 
     def test_reads_under_the_prefix_not_first_of_its_hour(self):
-        self.assertEqual(self.rep.under_prefix, (tr.UnderPrefix("t1", at("10:14"), cache_read=100, prefix=5000),))
+        self.assertEqual(self.rep.under_prefix, (rp.UnderPrefix("t1", at("10:14"), cache_read=100, prefix=5000),))
 
     def test_text_and_json_name_each(self):
         text = "\n".join(self.rep.lines())

@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## The run report moves to tracereport.py; tracelog imports no scanner, 2026-12-17
+RELEASE-harness-next section 3, T5 x T7. `report`, `Report` and its parts, and the CLI are tracereport.py's now:
+`tracereport.py report [--trace T]... [--repo R] [--functions F] [--since ISO] [--json]` (was `tracelog.py report`).
+tracelog, the writer and reader, imports nothing beside it but drivelock, so remote.EMIT_SHIPPED (host_seam,
+host_link, drivelock, tracelog) holds every module an emit on another host imports; before, its anchors and fntable
+imports pulled index_api, rust_src and rust_tests and the host's emit failed on `No module named 'anchors'`.
+
 ## Every push of the skill repo runs leaks.py, 2026-12-17
 AT3d-2. `leaks.py --pre-push <remote>` judges git's pre-push lines, each pushed ref from its merge-base with the
 remote's main, commit by commit (a term one commit adds and a later one removes is still published history). Term list:

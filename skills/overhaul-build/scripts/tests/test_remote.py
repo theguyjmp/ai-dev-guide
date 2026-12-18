@@ -499,6 +499,18 @@ class TestHosts(unittest.TestCase):
         self.assertEqual(h.probed(roomy).lanes, 4)  # the probe's 13 lanes never lift the configured cap
 
 
+def top_imports(path: Path) -> set[str]:
+    """The modules path imports at its top level (an import inside a function runs only when that function does)."""
+    import ast
+    out: set[str] = set()
+    for n in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(n, ast.Import):
+            out |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            out.add(n.module.split(".")[0])
+    return out
+
+
 class TestEmitOn(unittest.TestCase):
     """T7: a trace event sent to another host's trace file through the host transport (the fake ssh runs it here)."""
 
@@ -512,7 +524,7 @@ class TestEmitOn(unittest.TestCase):
 
     def host(self, python=None) -> host_seam.Host:
         return host_seam.host_of({"name": "state", "host": "state-host", "ssh": [self.py, str(self.root / "fake_ssh.py")],
-                                  "python": python or [self.py]})
+                                  "python": python or [self.py, "-I"]})  # -I: no cwd or PYTHONPATH, as on the host
 
     def test_event_reaches_the_hosts_trace_once(self):
         remote.emit_on(self.host(), self.trace, self.ev)
@@ -523,6 +535,15 @@ class TestEmitOn(unittest.TestCase):
     def test_record_round_trips_through_parse(self):
         back = tracelog.parse(json.dumps(self.ev.record()))
         self.assertEqual((back.kind, back.record()), (tracelog.Kind.NOTE, self.ev.record()))
+
+    def test_the_shipped_set_holds_every_module_it_imports_from_beside_it(self):
+        """The host has none of these scripts: each module EMIT_SHIPPED sends imports at its top level only modules
+        it also sends (or the stdlib), whatever the cwd the host program runs in."""
+        scripts = Path(remote.__file__).resolve().parent
+        beside = {p.stem for p in scripts.glob("*.py")}
+        missing = {f"{name} imports {dep}" for name in remote.EMIT_SHIPPED
+                   for dep in top_imports(scripts / f"{name}.py") & beside if dep not in remote.EMIT_SHIPPED}
+        self.assertEqual(missing, set())
 
     def test_dropped_transport_refuses_with_its_reason(self):
         (self.root / "ssh_down").touch()

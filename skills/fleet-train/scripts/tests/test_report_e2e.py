@@ -1,5 +1,5 @@
 """End to end, the run report over both landing paths (release plan section 3, T2, T3, T5, N65): a tiny drive land
-(land.py on test_land's toy repo) and a tiny trunk round write their traces, and `tracelog.py report` reads both.
+(land.py on test_land's toy repo) and a tiny trunk round write their traces, and `tracereport.py report` reads both.
 Drive: F2's gate (lint) is red once on the same branch tip (a flag file outside the tree), then F2 lands: a false
 refusal. Trunk: a push refused for its check log, then the same change pushed and verified (row T1): a true refusal.
 Every join is on patch_id, so both rows count as proven at their verification.
@@ -15,7 +15,7 @@ sys.path.append(str(HERE.parents[1] / "overhaul-build" / "scripts"))
 import tracelog  # noqa: E402
 from testcheck import check, done  # noqa: E402
 
-OB = Path(tracelog.__file__).resolve().parent  # the engine's scripts: land.py, test_land's toy, tracelog report
+OB = Path(tracelog.__file__).resolve().parent  # the engine's scripts: land.py, test_land's toy, tracereport
 DRIVE = r'''
 import os, sys
 sys.path[:0] = [sys.argv[1], os.path.join(sys.argv[1], "tests")]
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as tmp:
                        timeout=300)
     check("the trunk side refuses one push, takes the same change and verifies it", r.returncode == 0
           and r.stdout.strip().splitlines()[-1] == "True", r.stdout + r.stderr[-800:])
-    rep = subprocess.run([sys.executable, str(OB / "tracelog.py"), "report", "--repo", str(repo), "--trace",
+    rep = subprocess.run([sys.executable, str(OB / "tracereport.py"), "report", "--repo", str(repo), "--trace",
                           str(repo / ".overhaul" / "log.jsonl"), "--trace", str(tmp / "trunk" / "events.jsonl"),
                           "--json"], capture_output=True, text=True)
     j = json.loads(rep.stdout) if rep.returncode == 0 else {}
