@@ -13,20 +13,27 @@ Each rule is decided once, in `select`:
   rows), whole; readiness is the caller's, and no held row enters by closure;
 - the full trigger: a changed path outside every module's Paths other than spec/*.md and the FUNCTIONS file
   (.overhaul/ and tests/ included); then every proven row is picked;
-- a changed test file present at head is a node of its own (its whole file).
-A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs.
+- a changed test file present at head is a node of its own (its whole file);
+- N81: a change that selects no node is NO_UNITS when it changes no code file ([select] docs: docs, notes, specs),
+  else UNCOVERED, refused naming its code files (`Affected.cover`).
+A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs. N82:
+`settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
 each row and node. A leaf: it imports archmap, anchors and fntable only, so land, plan_land, drive and the other
-skills import it without the landing script's lock, gate and push code."""
+skills import it without the landing script's lock, gate and push code. Its CLI (`main`) is the push door's selector."""
 from __future__ import annotations
 
+import argparse
+import os
 import posixpath
 import re
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from types import MappingProxyType
 from typing import Callable, Iterable, Mapping, Sequence
 
@@ -35,6 +42,9 @@ import archmap  # beside this script: the one ARCHITECTURE reader
 import fntable  # beside this script: the one FUNCTIONS reader
 
 PROVEN = "proven"
+DOCS = ("*.md", "*.txt")  # [select] docs default: the paths that are no code (N81), matched over the whole path
+NO_CODE = "no code file changed"  # N81's two reasons, worded once: land.py test and this CLI print them
+UNCOVERED_WHY = "no test covers this change"
 ARCHITECTURE_DEFAULT = "spec/ARCHITECTURE.md"
 # A Rust public item a -U0 diff line adds or removes: full_on_public_api's default grammar.
 PUB_ITEM = r"^[+-]\s*pub\s+(?:(?:async|unsafe|const|extern)\s+)*(?:fn|struct|enum|trait|type|const|static|mod|use|union|macro)\b"
@@ -45,7 +55,8 @@ class AffectedError(ValueError):
 
 
 class Pick(StrEnum):
-    """Why a row or node is selected; the first rule in this order wins."""
+    """Why a row or node is selected; the first rule in this order wins.
+    tags: pick, rule, reason, selection, why, own, closure, changed test, stem, enum"""
     OWN = "own"
     HELD = "held"
     NEWLY = "newly"
@@ -55,6 +66,25 @@ class Pick(StrEnum):
     FULL = "full"
     CHANGED_TEST = "changed_test"  # nodes only: a changed test file
     PIN = "pin"  # nodes only: a test quoting a changed source path (pin_dirs)
+    STEM = "stem"  # nodes only, units = "stems": tests/test_<stem>.py beside a changed script
+
+
+class Cover(StrEnum):
+    """What a selection says about its change (ruling N81): UNITS selected; NO_UNITS, none and no code file changed
+    (passes); UNCOVERED, none for a change of code (refused, naming `Affected.code`).
+    tags: n81, cover, no-units, uncovered, docs-only, verdict, refuse, pass, selection, coverage"""
+    UNITS = "units"
+    NO_UNITS = "no_units"
+    UNCOVERED = "uncovered"
+
+
+class Units(StrEnum):
+    """[select] units: what a node is picked by. ROWS: FUNCTIONS rows through ARCHITECTURE (select); STEMS: a repo
+    of script-style tests and no FUNCTIONS (the harness and skill repos): the changed test files plus
+    tests/test_<stem>.py of each changed script in a [select] dirs folder (select_stems).
+    tags: units, rows, stems, select, mode, overhaul-toml, settings, test files, enum, scripts"""
+    ROWS = "rows"
+    STEMS = "stems"
 
 
 TIERED = frozenset({Pick.CLOSURE, Pick.UNLISTED, Pick.FULL})  # the picks whose [tiers] tests wait for their module
@@ -65,7 +95,8 @@ class Settings:
     """What a project changes about selection. tiers: [tiers] globs. full_on_files: paths whose change selects every
     row. full_on_public_api: dirs where a public item (`public_item`, a -U0 diff line) added or removed selects every
     row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
-    or a quoted dir holding one below those roots."""
+    or a quoted dir holding one below those roots.
+    tags: settings, config, overhaul-toml, select, tiers, docs, stems, units, pins, full-trigger"""
     functions: str = anchors.FUNCTIONS_DEFAULT
     architecture: str = ARCHITECTURE_DEFAULT
     tiers: tuple[str, ...] = ()
@@ -75,11 +106,18 @@ class Settings:
     public_item: str = PUB_ITEM
     pin_dirs: tuple[str, ...] = ()
     pin_roots: tuple[str, ...] = ()
+    units: Units = Units.ROWS
+    stem_dirs: tuple[str, ...] = (".",)
+    docs: tuple[str, ...] = DOCS
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
-        """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds] and [affected]."""
-        paths, own = conf.get("paths", {}), conf.get("affected", {})
+        """Settings from overhaul.toml: [paths] functions and architecture, [tiers], [kinds], [affected] and [select]
+        (units, dirs: the script folders of units = "stems", "." the root; docs: the globs of no code, N81).
+        tags: settings, config, overhaul-toml, parse, read, select, tiers, docs, stems, kinds"""
+        paths, own, sel = conf.get("paths", {}), conf.get("affected", {}), conf.get("select", {})
+        if str(sel.get("units", Units.ROWS)) not in tuple(Units):
+            raise AffectedError(f"[select] units {sel.get('units')!r} is not one of: {', '.join(Units)}")
 
         def strs(key):
             return tuple(str(x) for x in own.get(key, ()) if str(x).strip())
@@ -88,7 +126,17 @@ class Settings:
                    architecture=paths.get("architecture", ARCHITECTURE_DEFAULT), tiers=tuple(tier_globs(conf)),
                    kinds=anchors.kinds(conf), full_on_files=strs("full_on_files"),
                    full_on_public_api=strs("full_on_public_api"), public_item=own.get("public_item", PUB_ITEM),
-                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"))
+                   pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), units=Units(sel.get("units", Units.ROWS)),
+                   stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()),
+                   docs=tuple(str(g) for g in sel.get("docs", DOCS) if str(g).strip()))
+
+
+def settings_at(repo, base: str) -> Settings:
+    """N82: the selection policy of a change from `base`, read from the BASE commit's overhaul.toml, never the
+    branch's own (a branch could widen its [select] docs globs to skip its tests); a base with no overhaul.toml
+    selects by the built-in defaults (docs = *.md, *.txt). A file that does not parse raises JudgeConfigError.
+    tags: n82, settings, policy, base, overhaul-toml, config, read, select, docs, defaults"""
+    return Settings.from_conf(anchors.toml_at(repo, base, "overhaul.toml"))
 
 
 def tier_globs(conf: dict) -> list[str]:
@@ -118,12 +166,26 @@ class Changed:
 @dataclass(frozen=True)
 class Affected:
     """The selection: `full` with its `reason`; the modules the change can break (every module when full); the rows
-    and nodes in plan order, each with the rule that picked it."""
+    and nodes in plan order, each with the rule that picked it; `code`, the changed paths that are code (not docs).
+    Tags: selection, affected, result, rows, nodes, modules, code-files, full, picks, units."""
     full: bool
     reason: str
     modules: frozenset[str]
     rows: Mapping[str, Pick]
     nodes: Mapping[str, Pick]
+    code: tuple[str, ...]
+
+    @property
+    def cover(self) -> Cover:
+        """N81: UNITS when a node is selected, else NO_UNITS with no code changed, else UNCOVERED.
+        tags: n81, no-units, uncovered, coverage, docs-only, refuse, pass, selection, code-change, verdict"""
+        return Cover.UNITS if self.nodes else Cover.UNCOVERED if self.code else Cover.NO_UNITS
+
+    def line(self) -> str:
+        """The selection's last line: `UNITS n`, `NO_UNITS pass: ...` or `UNCOVERED refused: ...: <code files>`.
+        Tags: line, report, verdict, units, no-units, uncovered, cli, door, summary, text."""
+        return {Cover.UNITS: f"UNITS {len(self.nodes)}", Cover.NO_UNITS: f"NO_UNITS pass: {NO_CODE}",
+                Cover.UNCOVERED: f"UNCOVERED refused: {UNCOVERED_WHY}: {' '.join(self.code)}"}[self.cover]
 
 
 def rows_of(text: str | None) -> dict[str, Row]:
@@ -133,6 +195,12 @@ def rows_of(text: str | None) -> dict[str, Row]:
     return {fid: Row(fid, r.status, fntable.bare(r.cell("module")),
                      tuple(x for x in anchors.acceptance_items(r.cell("acceptance")) if x != "-"))
             for fid, r in fntable.read(text).by_id().items()}
+
+
+def code_files(changes: Sequence[Changed], docs: Sequence[str]) -> tuple[str, ...]:
+    """The changed paths, deleted ones too, that match no `docs` glob: the code a change touches (N81).
+    tags: code, files, docs, glob, changed, n81, filter, paths, non-docs, change"""
+    return tuple(sorted(c.path for c in changes if not any(fnmatchcase(c.path, g) for g in docs)))
 
 
 def public_api_change(diff: str, item: str = PUB_ITEM) -> list[str]:
@@ -164,7 +232,8 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
            own: Iterable[str], held: Iterable[str], settings: Settings, full_why: Sequence[str] = (),
            pins: Iterable[str] = (), proof: Callable[[Row], Iterable[str]] = lambda r: r.acceptance) -> Affected:
     """The rules over one change, pure: `full_why` and `pins` are the settings' git-read findings, `proof` a row's
-    ids (acceptance and property)."""
+    ids (acceptance and property).
+    tags: select, rules, rows, closure, modules, nodes, tiers, held, newly, pure"""
     own, held = tuple(own), tuple(held)
     unknown = sorted({*own, *held} - now.keys())
     if unknown:
@@ -211,7 +280,44 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     mods = frozenset(arch.modules) | closure if full else closure
     reason = ("full: " + "; ".join(full[:3]) + (f" (+{len(full) - 3} more)" if len(full) > 3 else "") if full
               else f"modules: {', '.join(sorted(closure)) or 'none'}")
-    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes))
+    return Affected(bool(full), reason, mods, MappingProxyType(rows), MappingProxyType(nodes),
+                    code_files(changes, settings.docs))
+
+
+def select_stems(changes: Sequence[Changed], exists: Callable[[str], bool], dirs: Sequence[str],
+                 docs: Sequence[str] = DOCS) -> Affected:
+    """units = "stems", pure: in a folder matching a `dirs` glob ("." the root), each changed test file
+    <folder>/tests/test_*.py present at head (CHANGED_TEST), then <folder>/tests/test_<stem>.py of each changed
+    <folder>/<stem>.py when `exists` (STEM). No rows, no full trigger.
+    tags: stems, affected-tests, select, script, test-file, changed-files, harness, selection, pick, units"""
+    def folder(path: str) -> str:
+        return posixpath.dirname(path) or "."
+
+    def in_dirs(d: str) -> bool:
+        return any(fnmatchcase(d, g) for g in dirs)
+    nodes: dict[str, Pick] = {}
+    for c in sorted(changes, key=lambda c: c.path):
+        up = posixpath.dirname(folder(c.path)) or "."
+        if c.present and posixpath.basename(folder(c.path)) == "tests" and in_dirs(up) \
+                and fnmatchcase(posixpath.basename(c.path), "test_*.py"):
+            nodes.setdefault(c.path, Pick.CHANGED_TEST)
+    for c in sorted(changes, key=lambda c: c.path):
+        if c.path.endswith(".py") and in_dirs(folder(c.path)):
+            test = posixpath.join("" if folder(c.path) == "." else folder(c.path), "tests",
+                                  f"test_{posixpath.basename(c.path)[:-3]}.py")
+            if exists(test):
+                nodes.setdefault(test, Pick.STEM)
+    return Affected(False, f"stems: {len(nodes)} test files", frozenset(), MappingProxyType({}),
+                    MappingProxyType(nodes), code_files(changes, docs))
+
+
+def worktree_changed(repo, base: str) -> list[Changed]:
+    """base to the working tree's changed paths (staged, unstaged and untracked), a rename as its two sides; present
+    when the file is on disk.
+    tags: worktree, changed, files, git, diff, untracked, staged, base, paths, change"""
+    out = anchors.git_checked(repo, "diff", "--name-only", "--no-renames", base).splitlines()
+    out += anchors.git_checked(repo, "ls-files", "--others", "--exclude-standard").splitlines()
+    return [Changed(p, os.path.isfile(os.path.join(repo, p))) for p in dict.fromkeys(out) if p]
 
 
 def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:
@@ -224,7 +330,17 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
              held: Iterable[str] = ()) -> Affected:
     """What base..head in the repo `tree` can break, read at head (rows, ARCHITECTURE, test files) with base's
     FUNCTIONS for `newly`. `rows`: the subject's own rows (a landing's members); `held`: the held rows the caller
-    found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError."""
+    found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError.
+    units = "stems" selects by select_stems; there `head` None is the working tree (the `land.py test` tool's).
+    Tags: affected, select, change, base, head, git, rows, stems, worktree, tests-to-run."""
+    if settings.units is Units.STEMS:
+        if head is None:
+            return select_stems(worktree_changed(tree, base), lambda p: os.path.isfile(os.path.join(tree, p)),
+                                settings.stem_dirs, settings.docs)
+        at = anchors.Tree(tree, head)
+        return select_stems(changed(tree, base, head, at), lambda p: p in at.files, settings.stem_dirs, settings.docs)
+    if head is None:
+        raise AffectedError("units = \"rows\" selects base..head of commits: pass a head rev")
     at, was = anchors.Tree(tree, head), anchors.Tree(tree, base)
     changes = changed(tree, base, head, at)
     paths = [c.path for c in changes]
@@ -245,3 +361,26 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
 
     return select(changes, archmap.read(at.read(settings.architecture) or ""), rows_of(was.read(settings.functions)),
                   rows_of(at.read(settings.functions)), rows, held, settings, full_why, pins, proof)
+
+
+def main(argv=None) -> int:
+    """`affected.py --base B --head H [--repo R]`: the units base..head can break, by B's overhaul.toml (N82), one
+    per line, then Affected.line: `UNITS n` or `NO_UNITS pass: ...` (exit 0), `UNCOVERED refused: ...` (exit 1);
+    `AFFECTED ERROR <why>` (exit 2). The push door's selector.
+    tags: cli, select, affected, door, push, units, base, head, n81, stems"""
+    ap = argparse.ArgumentParser(prog="affected.py", description=main.__doc__.splitlines()[0])
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--head", required=True)
+    a = ap.parse_args(argv)
+    try:
+        got = affected(a.repo, a.base, a.head, (), settings_at(a.repo, a.base))
+    except (AffectedError, anchors.AnchorsGitError, anchors.JudgeConfigError, fntable.FnTableError, OSError) as e:
+        print(f"AFFECTED ERROR {e}")
+        return 2
+    print(*got.nodes, got.line(), sep="\n")
+    return 1 if got.cover is Cover.UNCOVERED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
