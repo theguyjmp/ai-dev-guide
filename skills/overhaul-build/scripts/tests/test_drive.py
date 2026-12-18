@@ -21,7 +21,9 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
+import tests  # noqa: E402,F401  the package's env (GIT_* scrub, no pytest plugin autoload) on a script run too
 import drive  # noqa: E402
+import drivelock  # noqa: E402
 import remote  # noqa: E402
 
 DRIVE = SCRIPTS / "drive.py"
@@ -198,6 +200,13 @@ if mode == "hang":
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
     (ROOT / "pids" / (fid + ".child")).write_text(str(child.pid))
     time.sleep(300)
+if mode.startswith("await:"):  # builds on only once each named row's build has started: proof they overlap
+    rows, end = mode.split(":", 1)[1].split(","), time.monotonic() + 120  # the bound only ends a drive that serialised
+    while not all((seen / (row + "-build-1.md")).exists() for row in rows):
+        if time.monotonic() > end:
+            finish("await: never saw every build of " + ",".join(rows) + " running at once", 7)
+        time.sleep(0.05)
+    mode = "ok"
 if mode == "slow":  # a build that takes long enough for parallel builds to overlap in time
     time.sleep(2.5)
     mode = "ok"
@@ -277,11 +286,20 @@ def wait_dead(pid: int, seconds: float = 10.0) -> bool:
     return not pid_alive(pid)
 
 
+# drive_cli's hang guard is on progress, never on a run's length: a drive whose log.jsonl has not grown for this long
+# is killed (its whole tree) and the test fails. A total-time cap (180 s) killed long polish runs that kept moving
+# under a loaded machine; the longest quiet stretch of a toy run is one fake worker (test_detached_builders: 60 s).
+DRIVE_STALL_S = 120.0
+
 TOY_FREE_GB = 500.0  # every toy repo's drive: above min_free_gb and prune_at_gb
 
 
 class Toy(unittest.TestCase):
-    """A fresh toy repo per test: F1 (phase 1) and F2 (phase 2, deps F1)."""
+    """A fresh toy repo per test: F1 (phase 1) and F2 (phase 2, deps F1).
+
+    The pre-review footprint gate is off unless a test asks for it (footprint=True): the toy's acceptance tests never
+    pass, so with it on every row after the first reran a proven row's red test three times (in the worktree, alone,
+    on a clean-main worktree), about 10 s of each drive run. test_footprint owns that gate."""
 
     tmp_root: Path | None = None  # this test's one temp root (tmpdir), None until first used
 
@@ -298,7 +316,7 @@ class Toy(unittest.TestCase):
                   conflict_retries: int | None = None, worker_args: str = "", harness_extra: str = "",
                   commands_extra: str = "", pre_review: str = '["cycles"]',
                   pre_review_acceptance: str = "false", phase_polish: bool = False,
-                  phase_audit: bool = False) -> Path:
+                  phase_audit: bool = False, footprint: bool = False) -> Path:
         self.root = self.tmpdir()
         self.enterContext(mock.patch.dict(os.environ, {remote.FREE_GB_ENV: str(TOY_FREE_GB)}))  # never this disk
         repo, scripts = self.root / "repo", self.root / "scripts"
@@ -337,6 +355,7 @@ pre_review = {pre_review}
 pre_review_acceptance = {pre_review_acceptance}
 phase_polish = {str(phase_polish).lower()}
 phase_audit = {str(phase_audit).lower()}
+pre_review_footprint = {str(footprint).lower()}
 {harness_extra}
 """)
         git(repo, "init", "-q", "-b", "main")
@@ -355,9 +374,24 @@ phase_audit = {str(phase_audit).lower()}
             pass
 
     def drive_cli(self, repo: Path, *args: str) -> tuple[int, str]:
-        p = subprocess.run([sys.executable, str(DRIVE), "--repo", str(repo), *args], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=int(os.environ.get("DRIVE_CLI_TIMEOUT", "180")))
-        return p.returncode, p.stdout + p.stderr
+        """drive.py's CLI on repo: (exit code, stdout + stderr). Fails the test if the run stops making progress."""
+        p = subprocess.Popen([sys.executable, str(DRIVE), "--repo", str(repo), *args], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                             stdin=subprocess.DEVNULL)
+        log, size, moved = repo / ".overhaul" / "log.jsonl", -1, time.monotonic()
+        while True:
+            try:
+                out, err = p.communicate(timeout=2)
+                return p.returncode, out + err
+            except subprocess.TimeoutExpired:
+                now, grown = time.monotonic(), log.stat().st_size if log.exists() else 0
+                if grown != size:
+                    size, moved = grown, now
+                elif now - moved > DRIVE_STALL_S:
+                    drivelock.kill_tree(p)
+                    out, err = p.communicate()
+                    self.fail(f"drive made no progress for {DRIVE_STALL_S:.0f} s (log.jsonl {size} bytes):\n"
+                              + (out + err)[-4000:])
 
     @staticmethod
     def drive_run(repo: Path, clock) -> tuple[int, str]:
@@ -417,7 +451,7 @@ class TestReadiness(Toy):
         self.assertEqual([f.id for f in drv.ready()], ["F2"])
 
     def test_build_review_land_in_dependency_order_exit_0(self):
-        repo = self.make_repo()
+        repo = self.make_repo(footprint=True)  # the one drive run with the pre-review footprint gate wired in
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         self.assertIn("DRIVE EXIT 0 proven 2/2", out)
@@ -426,6 +460,8 @@ class TestReadiness(Toy):
         self.assertEqual(order, [("F1", "build_start"), ("F1", "land_ok"), ("F2", "build_start"), ("F2", "land_ok")])
         recs = self.state(repo)["functions"]
         self.assertEqual({k: v["status"] for k, v in recs.items()}, {"F1": "proven", "F2": "proven"})
+        gate = [e["detail"] for e in self.events(repo) if e["event"] == "footprint" and e["fn"] == "F2"]
+        self.assertEqual(gate, ["1 proven tests of 1 rows before review: 1 not passing"])  # red on main too: no fail
         files = git(repo, "ls-tree", "-r", "--name-only", "main")
         self.assertIn("src/alpha/f1.py", files)
         self.assertIn("src/beta/f2.py", files)
@@ -821,13 +857,12 @@ class TestCriticalPath(Toy):
 class TestNeeds(Toy):
     """v3: a `stub` dep does not block (its stub is on main); a `behaviour` dep must land first."""
 
-    SLOW = {"F1": {"build": ["slow"]}}
-
     def order(self, repo: Path) -> list[tuple[str, str]]:
         return [(e["fn"], e["event"]) for e in self.events(repo)]
 
     def test_stub_dependents_start_before_their_dependency_lands(self):
-        repo = self.make_repo(self.SLOW, functions=NEEDS.format(n="stub"), max_parallel=6)
+        # F1's build ends only once F2-F4 have started: a drive that held them for F1 fails F1, never a timing race
+        repo = self.make_repo({"F1": {"build": ["await:F2,F3,F4"]}}, functions=NEEDS.format(n="stub"), max_parallel=6)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         ev = self.order(repo)
@@ -835,7 +870,7 @@ class TestNeeds(Toy):
             self.assertLess(ev.index((fn, "build_start")), ev.index(("F1", "land_ok")), f"{fn} waited for F1")
 
     def test_behaviour_dependents_wait(self):
-        repo = self.make_repo(self.SLOW, functions=NEEDS.format(n="behaviour"), max_parallel=6)
+        repo = self.make_repo(functions=NEEDS.format(n="behaviour"), max_parallel=6)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         ev = self.order(repo)
@@ -868,13 +903,17 @@ class TestNeeds(Toy):
 class TestFileLock(Toy):
     """The build lock is the function's files (FUNCTIONS.md `files`), not its module."""
 
-    SLOW = {f"F{i}": {"build": ["slow"]} for i in range(1, 5)}
+    @staticmethod
+    def together(*rows: str) -> dict:
+        """Each row's build ends only once every one of rows has started (the fake worker's await mode)."""
+        return {r: {"build": ["await:" + ",".join(rows)]} for r in rows}
 
     def order(self, repo: Path) -> list[tuple[str, str]]:
         return [(e["fn"], e["event"]) for e in self.events(repo)]
 
     def test_four_functions_of_one_module_with_disjoint_files_build_at_once(self):
-        repo = self.make_repo(self.SLOW, functions=FILES4.format(f4="src/alpha/f4.py"), max_parallel=6)
+        repo = self.make_repo(self.together("F1", "F2", "F3", "F4"), functions=FILES4.format(f4="src/alpha/f4.py"),
+                              max_parallel=6)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         ev = self.order(repo)
@@ -888,7 +927,7 @@ class TestFileLock(Toy):
         self.assertIn("`src/alpha/__init__.py`", self.seen("F1-build-1.md"))  # the shared file is allowed to all
 
     def test_overlapping_files_serialise(self):
-        repo = self.make_repo(self.SLOW, functions=FILES4.format(f4="src/alpha/"), max_parallel=6)
+        repo = self.make_repo(self.together("F1", "F2", "F3"), functions=FILES4.format(f4="src/alpha/"), max_parallel=6)
         drv = drive.Driver(repo, drive.load_config(repo))
         drv.load()
         self.assertEqual([f.id for f in drv.ready()], ["F1", "F2", "F3"])  # F4 claims the whole module dir
@@ -1176,9 +1215,9 @@ class TestLock(Toy):
         drv = drive.Driver(repo, drive.load_config(repo))
         drv.load()
         self.assertTrue(drive.acquire_lock(repo, 0, "land.py"))
-        t0 = time.monotonic()
-        drv.set("F1", status="building")
-        self.assertLess(time.monotonic() - t0, 2)  # no waiting on land.py
+        with mock.patch.object(drive, "acquire_lock", wraps=drive.acquire_lock) as asked:
+            drv.set("F1", status="building")
+        self.assertEqual([c.args[1:] for c in asked.call_args_list], [(0.0,)])  # one try, no waiting on land.py
         self.assertTrue(drv.dirty)
         self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "planned")
         drive.release_lock(repo)
@@ -1788,5 +1827,6 @@ class TestDiskGuard(Toy):
         self.assertTrue(all(d.exists() for d in dirs))
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == "__main__":  # the door's script run: every test in its own process, side by side
+    from tests import parallel
+    sys.exit(parallel.main(__file__))
