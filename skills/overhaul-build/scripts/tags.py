@@ -3,7 +3,7 @@
 A builder writes a `tags:` line in the doc comment of every public item it adds or changes: at least MIN_TAGS distinct,
 comma-separated search tags and at most MAX_TAGS (what it does, the domain, the math or algorithm, inputs and outputs,
 common synonyms), so `index_api.py --find` reaches it by any of those words. The line is search data this check owns:
-brevity's comment caps skip it (ruling N79), so the maximum is what keeps it from being padded. The parsing is index_api's (one doc reader: item["tags"]).
+brevity's comment caps skip it on the items this check judges (ruling N79; `judged`, the one item test), so the maximum is what keeps it from being padded. The parsing is index_api's (one doc reader: item["tags"]).
 
 `faults(repo, base, head=None)` judges the working tree (or the commit `head`) against `base`: each public item (index_api's `vis`; const, static, test
 items and test folders out) that is new, or whose own text changed, with fewer than MIN_TAGS or more than MAX_TAGS tags is
@@ -59,6 +59,22 @@ def _git(repo, *args):
 def _test_path(path):
     parts = path.split("/")
     return any(p in index_api.TEST_DIRS for p in parts[:-1]) or parts[-1].startswith("test_")
+
+
+def judged(path, item):
+    """Does the tags check judge this item of the file at path: public, a taggable kind, outside test files.
+
+    tags: tags, judged, item test, public, visibility, kind, test files, scope, gate, predicate
+    """
+    return bool(item["vis"]) and item.get("kind") not in UNTAGGED_KINDS and not _test_path(path)
+
+
+def judged_lines(path, text):
+    """The lines of the items of one file the tags check judges; brevity skips their tags lines (ruling N79).
+
+    tags: tags, judged, lines, items, brevity, comment share, skip, public, ruling, measure
+    """
+    return {it["line"] for it in index_api.items_of(path, text) if judged(path, it)}
 
 
 def changed_files(repo, base, head=None):
@@ -154,7 +170,7 @@ def touched(repo, base, head=None):
         now = regions(p, texts.get(p, ""))
         was = regions(p, old.get(p, ""))
         for key, (it, own) in now.items():
-            if it["vis"] and it.get("kind") not in UNTAGGED_KINDS and (key not in was or was[key][1] != own):
+            if judged(p, it) and (key not in was or was[key][1] != own):
                 out.append(it)
     return out
 
