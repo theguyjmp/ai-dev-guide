@@ -31,6 +31,18 @@ F3 = "| F3 | 1 | toy | F2 | toy.py | src/shared.rs | `tests/acceptance/test_sub.
 SUB = "def test_sub():\n    assert True\n"
 
 
+class Rows(SimpleNamespace):
+    """The part of drive.Driver stack's adapters read, its row-state methods the real Driver's (stack.row_state)."""
+    state, stage = drive.Driver.state, drive.Driver.stage
+
+
+def land_held(repo, *ids):
+    """ids landed held (inputs) on main: their cells written held by stack.mark in land's held commit (RS1)."""
+    spec = Path(repo) / "spec" / "FUNCTIONS.md"
+    spec.write_text(stack.mark(spec.read_text(encoding="utf-8"), ids, land.HELD).text, encoding="utf-8", newline="")
+    tl.git(repo, "commit", "-qam", f"land {', '.join(ids)}: held (inputs)")
+
+
 def rs(*markers):
     return "".join(f"pub fn f{i}() -> u32 {{\n    {m}\n}}\n\n" for i, m in enumerate(markers)) or "pub fn f() {}\n"
 
@@ -87,19 +99,20 @@ class StubGateLandTest(unittest.TestCase):
         code, out, err = self.land(repo)
         self.assertEqual((code, tl.git(repo, "log", "-1", "--format=%s", "main")), (0, "land F2: proven"), out + err)
         recs = {**self.state(repo)["functions"], "F3": {"status": "planned"}}
-        drv = SimpleNamespace(stack_mode=stack.StackMode.OFF, st={"functions": recs})  # stacked_starts = false
+        fns = {f.id: f for f in drive.parse_functions(tl.git(repo, "show", "main:spec/FUNCTIONS.md"))}
+        drv = Rows(stack_mode=stack.StackMode.OFF, st={"functions": recs}, fns=fns)  # stacked_starts = false
         self.assertTrue(stack.deps_ok(drv, SimpleNamespace(id="F3", blocking=["F2"])))
 
     def held_f3(self, main_files, branch=None, f2=""):
         """planned with F3, its proof test green on any tree, then F3 landed held on main (a held subject)."""
         repo = self.planned({"tests/acceptance/test_sub.py": SUB, **main_files}, branch=branch, f2=f2, f3=True)
-        tl.git(repo, "commit", "-q", "--allow-empty", "-m", "land F3: held (inputs)")
+        land_held(repo, "F3")
         return repo
 
     def test_a_landing_that_would_prove_a_marked_held_row_is_refused(self):  # N48: the writer covers every row
         repo = self.held_f3({"src/shared.rs": rs('todo!("F3: index")')})
         self.assertIn("src/shared.rs:2", self.refused(repo, "F3 still holds stub markers: "))
-        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F3 \|.*\| planned *\|$")
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F3 \|.*\| held *\|$")  # untouched
 
     def test_a_polish_that_would_prove_a_marked_held_row_is_refused(self):
         repo = self.held_f3({"src/shared.rs": rs('todo!("F3: index")')})
@@ -114,13 +127,13 @@ class StubGateLandTest(unittest.TestCase):
 
     def test_reprove_keeps_a_marked_row_held_and_proves_the_rest(self):  # N48: never refuses the sweep for one row
         repo = self.held_f3({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs")
-        tl.git(repo, "commit", "-q", "--allow-empty", "-m", "land F2: held (inputs)")
+        land_held(repo, "F2")
         out = land.reprove(repo, "main", 120)
         states = {r.row: r.state for r in out.rows}
         self.assertEqual(states["F2"], land.RowState(land.HELD, anchors.HeldWhy.STUB, ("src/f2.rs:2",)))
         self.assertEqual(states["F3"], land.RowState(land.PROVEN))
         self.assertEqual(tl.git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F3")
-        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| planned *\|$")
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| held *\|$")  # RS1
         state = land.apply_outcome({"functions": {}, "proven_history": []}, out)
         self.assertEqual((state["functions"]["F2"]["held_why"], state["functions"]["F2"]["held_names"]),
                          ("stub", ["src/f2.rs:2"]))
