@@ -42,11 +42,10 @@ from typing import NamedTuple, Protocol
 
 import rust_src  # beside this script: the one Rust token and item scanner (read only inside test_fns)
 import rust_tests  # beside this script: the one rule of which include! a test file may hold
-import index_api  # beside this script: a leaf over rust_src (imports no anchors); its stub items feed red_kind
 
 # every skill module anchors reads (the lister's scanners; entry_match and fntable inside row_class and
-# acceptance_items): its code identity
-LISTER_MODULES = ("anchors", "rust_src", "rust_tests", "entry_match", "fntable")
+# acceptance_items; index_api inside stub_index, with the modules its CLI reads): its code identity
+LISTER_MODULES = ("anchors", "rust_src", "rust_tests", "entry_match", "fntable", "index_api", "archmap", "vocab")
 
 
 def git(repo, *args):
@@ -1292,6 +1291,7 @@ def stub_index(tree: Path, owners: Mapping[str, Sequence[str]]) -> StubItems | N
     """The stub items of the files `owners` ({row: its files}) holds in `tree`, the tree the run's panic lines name;
     None while index_api has no items_by_row (before PB3), so every red stays a Fail."""
     # Tags: stub, red, index, span, marker, items, tree, required-red, lookup
+    import index_api  # inside: a leaf over rust_src; anchors also imports beside the scanner modules alone (an older kit)
     by_row = getattr(index_api, "items_by_row", None)  # SEAM(PB3): index_api.items_by_row (wip/build-PB3-1)
     if by_row is None or not owners:
         return None

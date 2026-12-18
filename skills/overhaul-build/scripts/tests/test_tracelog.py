@@ -98,6 +98,18 @@ check("the record writes t, ts and event first, then the set fields by name, the
       list(rec)[:3] == ["t", "ts", "event"] and rec["rule"] == "RULES.md 41" and rec["inputs"] == ["src/a.rs"]
       and rec["detail"] == "an unwrap" and "kind" in rec, rec)
 check("a line ends in LF only", not log.read_bytes().count(b"\r"))
+sub_ms = tl.TraceEvent(K.NOTE, start=1797523200.0004, name="note")  # a reader's since taken a moment before it
+check("ts keeps the start's full precision: a since at the start, taken in the same ms, still reads the event",
+      sub_ms.record()["ts"] == sub_ms.start and tl.parse(json.dumps(sub_ms.record())).start == sub_ms.start,
+      sub_ms.record())
+edge = TMP / "edge" / "events.jsonl"  # an archive's name holds its newest record's time to the microsecond only
+newest = tl.TraceEvent(K.NOTE, start=1797523200.0000004, name="archived")
+tl.archive_dir(edge).mkdir(parents=True)
+(tl.archive_dir(edge) / "events-20261217T160000.000000Z.jsonl.gz").write_bytes(
+    gzip.compress((json.dumps(newest.record()) + "\n").encode()))
+tl.emit(edge, tl.TraceEvent(K.NOTE, start=1797523300.0, name="live"))
+check("a since inside the archive name's microsecond still reads the archive's newest record",
+      [e.name for e in tl.read(edge, since=newest.start - 1e-7, archived=True).events] == ["archived", "live"])
 check("t is UTC in one format, Z, as the harness's own stamps", rec["t"] == "2026-12-17T16:00:00Z", rec["t"])
 
 drive_old = write_lines(TMP / "old-log.jsonl", DRIVE_OLD, '{"t": "2026-12-17T10:40:00-06:00", "fn": "A2", "ev')

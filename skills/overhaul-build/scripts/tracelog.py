@@ -57,6 +57,7 @@ RETRY_AFTER_BYTES = 1_000_000  # a file with nothing old enough is not re-read u
 LOCK_WAIT_S = 30.0  # emit waits this long for another process's append or rotation
 _NOTHING_OLD_AT: dict[str, int] = {}
 _STAMP = "%Y%m%dT%H%M%S.%fZ"  # an archive's name: <stem>-<its newest record's UTC time>.jsonl.gz
+_STAMP_S = 1e-6  # that name's time is its newest record's ts rounded to the microsecond (ts itself is unrounded)
 
 
 class Kind(StrEnum):
@@ -221,7 +222,8 @@ class TraceEvent:
     def record(self) -> dict[str, object]:
         """The JSON object `emit` writes (see the module docstring)."""
         t = datetime.fromtimestamp(self.start, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # one format: UTC Z
-        return {"t": t, "ts": round(self.start, 3), "event": self.name, **self._set(), **self.extra}
+        # ts unrounded: a reader's `since` taken just before an emit never loses the event to rounding
+        return {"t": t, "ts": self.start, "event": self.name, **self._set(), **self.extra}
 
 
 def _when(rec: Mapping[str, object]) -> float | None:
@@ -458,7 +460,7 @@ def _archived(path: Path, since: float | None, first: float | None, after: Curso
     reader sees a line twice rather than never)."""
     chunks: list[list[TraceEvent]] = []
     for f in sorted(archive_dir(path).glob("*.jsonl.gz"), reverse=True):
-        if since is not None and _newest_in(f) < since:
+        if since is not None and _newest_in(f) + _STAMP_S < since:
             break
         data = gzip.decompress(f.read_bytes())
         begin = None if after is None else _resume(data, after)

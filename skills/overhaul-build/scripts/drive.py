@@ -881,9 +881,8 @@ class Driver(mainred.MainRed):
 
     def refuse_hosts(self, event: str, e: host_seam.HostError) -> None:
         """A host config the seam refused, as a refuse trace event naming its typed reason and the hosts it read."""
-        tracelog.emit(self.ov / "log.jsonl", tracelog.TraceEvent(
-            tracelog.Kind.REFUSE, host=self.hub.id, rule=e.reason.value, inputs=e.inputs or ("overhaul.toml",),
-            name=event, extra={"detail": str(e)[:300]}))
+        tracelog.emit_why(self.ov / "log.jsonl", tracelog.Kind.REFUSE, e.reason.value, e.inputs or ("overhaul.toml",),
+                          event=event, detail=str(e)[:300], host=self.hub.id)
 
     @property
     def hub(self) -> host_seam.Host:
