@@ -41,7 +41,10 @@ RESET = "stack_reset"
 
 class Stage(StrEnum):
     """drive's workflow stage of a row: all a state.json `functions` record keeps of it (RS1). The row's state
-    (planned, held, proven) is its FUNCTIONS cell, read through fntable; a record never says proven or held."""
+    (planned, held, proven) is its FUNCTIONS cell, read through fntable; a record never says proven or held.
+
+    tags: workflow stage, row, state, enum, build, review, landing, needs plan, planned, record, status
+    """
     PLANNED = "planned"
     BUILDING = "building"
     REVIEW = "review"
@@ -104,7 +107,10 @@ def row_state(cell: str | None, rec: Mapping | None) -> str:
 
 class DepState(StrEnum):
     """What a row may make of one of its deps. `held` is landed but never proven (J1). A deferred dep is `planned`:
-    `deferred` is a row's own cell, never a dep state (plan_validate refuses a live row with a deferred dep)."""
+    `deferred` is a row's own cell, never a dep state (plan_validate refuses a live row with a deferred dep).
+
+    tags: dependency, state, proven, held, reviewed, planned, enum, row, stacked build, status, deps
+    """
     PROVEN = "proven"
     HELD = "held"
     REVIEWED = "reviewed"  # its branch passed review and waits to land (drive: `landing`; fleet-train: queued)
@@ -112,14 +118,20 @@ class DepState(StrEnum):
 
 
 class StackMode(StrEnum):
-    """Which unproven deps a row may build on: one member each, and `stubs` one term in `buildable`."""
+    """Which unproven deps a row may build on: one member each, and `stubs` one term in `buildable`.
+
+    tags: stacked start, mode, off, reviewed, stubs, enum, dependency, build, unproven deps, config, setting
+    """
     OFF = "off"  # every dep proven
     REVIEWED = "reviewed"  # every dep proven or reviewed (stacked starts)
     STUBS = "stubs"  # every dep proven, or each item the row calls on it on main (stub or landed code); build only
 
     @classmethod
     def load(cls, value: object) -> StackMode:
-        """[harness] stacked_starts: true is reviewed, false or absent off; a mode's name loads as itself."""
+        """[harness] stacked_starts: true is reviewed, false or absent off; a mode's name loads as itself.
+
+        tags: load, parse, config, harness, stacked starts, mode, bool, string, validate, setting, read, coerce
+        """
         if value is None or isinstance(value, bool):
             return cls.REVIEWED if value else cls.OFF
         if isinstance(value, str):
@@ -128,14 +140,20 @@ class StackMode(StrEnum):
 
 
 class BaseKind(StrEnum):
-    """What a stacked row built on for one dep: its reviewed branch, merged, or its items on main (nothing merged)."""
+    """What a stacked row built on for one dep: its reviewed branch, merged, or its items on main (nothing merged).
+
+    tags: base kind, stack, stub, reviewed, merge, branch, dependency, enum, main commit, stacked row
+    """
     REVIEWED = DepState.REVIEWED.value
     STUB = "stub"  # stubs mode: the sha is the main commit the row's worktree started from
 
 
 @dataclass(frozen=True)
 class StackBase:
-    """One dep a stacked row built on: which dep, as what (BaseKind), and the commit merged or started from."""
+    """One dep a stacked row built on: which dep, as what (BaseKind), and the commit merged or started from.
+
+    tags: stack base, dependency, kind, sha, commit, record, stacked row, dataclass, merge, stub, validate, reviewed
+    """
     dep: str
     kind: BaseKind
     sha: str
@@ -151,23 +169,35 @@ DEP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def parse_deps(cell: str | None, own: str = "") -> list[str]:
-    """The one reader of a deps cell: its ids in order, `-` and the row's own id left out."""
+    """The one reader of a deps cell: its ids in order, `-` and the row's own id left out.
+
+    tags: parse, deps, dependency, cell, ids, read, table, split, list, row, functions table, extract
+    """
     return [d for d in DEP_ID.findall(cell or "") if d != own]
 
 
 def well_formed(cell: str) -> bool:
-    """Is a deps cell `-` or comma-separated ids (the plan's one spelling)."""
+    """Is a deps cell `-` or comma-separated ids (the plan's one spelling).
+
+    tags: validate, check, deps, cell, format, dependency, ids, comma separated, plan, syntax, table, lint
+    """
     cell = cell.strip().strip("`").strip()
     return cell == "-" or bool(cell) and all(DEP_ID.fullmatch(p.strip().strip("`").strip()) for p in cell.split(","))
 
 
 def known_deps(deps: Iterable[str], ids: Container[str]) -> list[str]:
-    """The deps that are rows of the plan (`ids`), in order."""
+    """The deps that are rows of the plan (`ids`), in order.
+
+    tags: filter, deps, dependency, known, plan, ids, rows, select, list, membership
+    """
     return [d for d in deps if d in ids]
 
 
 class DepFault(NamedTuple):
-    """One plan fault in a row's deps: `kind` is `unknown`, `later_phase` or `deferred`."""
+    """One plan fault in a row's deps: `kind` is `unknown`, `later_phase` or `deferred`.
+
+    tags: fault, dependency, plan error, unknown, later phase, deferred, named tuple, validation, row
+    """
     dep: str
     kind: str
 
@@ -175,7 +205,10 @@ class DepFault(NamedTuple):
 def dep_faults(deps: Iterable[str], phase_of: Mapping[str, int | None], ph: int | None,
                deferred: Callable[[str], bool], own_deferred: bool) -> list[DepFault]:
     """The plan faults of a row's deps, one per dep at most: unknown to the plan, in a later phase than the row, or
-    (the row itself not deferred) deferred. Pure: the plan check's walk, with the dep list kept here."""
+    (the row itself not deferred) deferred. Pure: the plan check's walk, with the dep list kept here.
+
+    tags: validate, check, plan, deps, dependency, fault, unknown, phase, deferred, row, pure, error, ordering
+    """
     out = []
     for d in deps:
         if d not in phase_of:
@@ -189,7 +222,10 @@ def dep_faults(deps: Iterable[str], phase_of: Mapping[str, int | None], ph: int 
 
 def chain_depth(deps: Mapping[str, Iterable[str]]) -> int:
     """Levels of the longest dep chain over every edge among the rows (a chain of 11 rows is 11 levels); a cycle
-    counts once."""
+    counts once.
+
+    tags: depth, chain, dependency, graph, longest path, levels, cycle, memoize, recursion, rows, count, deps
+    """
     memo: dict[str, int] = {}
 
     def depth(fid, seen):
@@ -202,7 +238,10 @@ def chain_depth(deps: Mapping[str, Iterable[str]]) -> int:
 
 def dep_state(status: str | None, reviewed: bool) -> DepState:
     """The one map from a row's status cell to a dep state; `reviewed` is the caller's own "passed review, waits to
-    land" (drive: status `landing`; fleet-train: in the queue). Proven, then held, win over reviewed."""
+    land" (drive: status `landing`; fleet-train: in the queue). Proven, then held, win over reviewed.
+
+    tags: map, status, dependency, state, proven, held, reviewed, planned, cell, convert, row
+    """
     if status == land.PROVEN:
         return DepState.PROVEN
     if status == land.HELD:
@@ -211,14 +250,20 @@ def dep_state(status: str | None, reviewed: bool) -> DepState:
 
 
 def states(deps: Iterable[str], state_of: Callable[[str], DepState]) -> dict[str, DepState]:
-    """{dep: state} in dep order, each dep once: the one walk over a row's dep list an adapter needs."""
+    """{dep: state} in dep order, each dep once: the one walk over a row's dep list an adapter needs.
+
+    tags: map, deps, dependency, state, dict, walk, adapter, lookup, ordered, dedupe, row
+    """
     return {d: state_of(d) for d in dict.fromkeys(deps)}
 
 
 def unproven_deps(deps: Mapping[str, DepState]) -> list[str]:
     """The deps not proven, in order: the proof writers' dep term and `off`'s rule, one body for both. The proof term
     is given every dep of the row's deps cell (`RowTable.deps`), a `needs: stub` one included: such a dep never blocks
-    a build, but no row is proven before it (N2)."""
+    a build, but no row is proven before it (N2).
+
+    tags: filter, unproven, dependency, deps, proven, blocking, list, proof, stubs, ordered, row
+    """
     return [d for d, s in deps.items() if s is not DepState.PROVEN]
 
 
@@ -230,7 +275,10 @@ NONE_ON_MAIN: Mapping[str, bool] = MappingProxyType({})  # no dep's called items
 
 
 def stacked_deps(deps: Mapping[str, DepState], mode: StackMode) -> list[str]:
-    """The unproven deps the mode lets a row build on (their branches are merged into its worktree), in order."""
+    """The unproven deps the mode lets a row build on (their branches are merged into its worktree), in order.
+
+    tags: stacked, dependency, deps, mode, unproven, admit, merge, worktree, filter, build on, reviewed
+    """
     return [d for d in unproven_deps(deps) if deps[d] in ADMITS[mode]]
 
 
@@ -244,7 +292,10 @@ def buildable(deps: Mapping[str, DepState], mode: StackMode, stubbed: Mapping[st
 
 
 class ModeRefused(NamedTuple):
-    """A [harness] combination drive refuses at config load (S23): the keys, as set, and why."""
+    """A [harness] combination drive refuses at config load (S23): the keys, as set, and why.
+
+    tags: refusal, config, harness, mode, keys, reason, named tuple, error, combination, validation
+    """
     keys: tuple[str, ...]
     why: str
 
@@ -254,7 +305,10 @@ class ModeRefused(NamedTuple):
 
 def mode_refusal(mode: StackMode, barrier: bool) -> ModeRefused | None:
     """The barrier holds every later phase until the earlier ones are proven, so `stubs` (build every row at once)
-    under it would build nothing past phase 1: refused, never silently narrowed."""
+    under it would build nothing past phase 1: refused, never silently narrowed.
+
+    tags: validate, config, refuse, stubs, barrier, phase barrier, harness, mode, conflict, setting, error, load
+    """
     if mode is StackMode.STUBS and barrier:
         return ModeRefused(('stacked_starts = "stubs"', "phase_barrier = true"),
                            "the barrier holds every later phase, so stubs mode cannot start them; "
@@ -263,13 +317,19 @@ def mode_refusal(mode: StackMode, barrier: bool) -> ModeRefused | None:
 
 
 class CalledItems(Protocol):
-    """PB3's item index read for one row: {dep: every item the row calls on dep is on main}."""
+    """PB3's item index read for one row: {dep: every item the row calls on dep is on main}.
+
+    tags: protocol, item index, called items, on main, deps, interface, seam, row, stubs, lookup
+    """
     def on_main(self, row: str, deps: Sequence[str]) -> Mapping[str, bool]: ...
 
 
 class NoItemIndex:
     """SEAM(PB3): index_api.items_by_row with plan_validate's called names on main, wired when PB3 lands. Until
-    then no called item is known on main, so no dep admits by its stubs (stubs mode starts as `off`)."""
+    then no called item is known on main, so no dep admits by its stubs (stubs mode starts as `off`).
+
+    tags: item index, placeholder, default, seam, stubs, none, called items, on main, null object, deps, off
+    """
 
     def on_main(self, row: str, deps: Sequence[str]) -> Mapping[str, bool]:
         """No dep's called items on main, for any row.
@@ -278,7 +338,10 @@ class NoItemIndex:
 
 
 def open_row(cell: str) -> bool:
-    """May this row be offered to a builder at all: only a `planned` one; held, proven and deferred never are."""
+    """May this row be offered to a builder at all: only a `planned` one; held, proven and deferred never are.
+
+    tags: check, row, planned, offer, builder, status, startable, held, proven, deferred, predicate
+    """
     return cell == land.PLANNED
 
 
@@ -290,13 +353,19 @@ NO_STUBS: Mapping[str, Sequence[str]] = MappingProxyType({})  # no stub marker k
 
 
 class MarkError(ValueError):
-    """A write `mark` refuses before writing anything: an unknown status or row id, or a held cell no row state."""
+    """A write `mark` refuses before writing anything: an unknown status or row id, or a held cell no row state.
+
+    tags: error, exception, mark, write, unknown status, unknown row, refuse, validation, status, held
+    """
 
 
 @dataclass(frozen=True)
 class Hold:
     """Why a row is not proven after a write: DEPS naming its unproven deps (term 2), or STUB naming the stub markers
-    keyed to it, `path:line` (term 1)."""
+    keyed to it, `path:line` (term 1).
+
+    tags: hold, reason, held, deps, stub, markers, unproven, row, proof, dataclass, why
+    """
     why: anchors.HeldWhy
     names: tuple[str, ...]
 
@@ -304,7 +373,10 @@ class Hold:
 @dataclass(frozen=True)
 class Settle:
     """settle's demotions of proven rows, each with its Hold: to `planned` (term 1, its code holds a stub) and to held
-    (term 2, DEPS). Falsy when the table is settled."""
+    (term 2, DEPS). Falsy when the table is settled.
+
+    tags: settle, demotion, proven, planned, held, rows, hold, result, dataclass, table, falsy
+    """
     planned: Mapping[str, Hold]
     held: Mapping[str, Hold]
 
@@ -342,14 +414,20 @@ class Marked:
 @dataclass(frozen=True)
 class RowTable:
     """A FUNCTIONS text as the writer reads it, in plan order: each row as read (set_cell's handle), its status cell,
-    and every dep its deps cell names (the proof term's list, `needs: stub` deps included, N2)."""
+    and every dep its deps cell names (the proof term's list, `needs: stub` deps included, N2).
+
+    tags: table, functions table, rows, status cells, deps, read, plan order, dataclass, writer, snapshot
+    """
     rows: Mapping[str, fntable.FnRow]
     cells: Mapping[str, str]
     deps: Mapping[str, tuple[str, ...]]
 
 
 def table(text: str) -> RowTable:
-    """The writer's read of `text`; fntable.FnTableError on any table problem (fail closed: nothing is written)."""
+    """The writer's read of `text`; fntable.FnTableError on any table problem (fail closed: nothing is written).
+
+    tags: read, parse, functions table, rows, status, deps, writer, fail closed, plan, text, load
+    """
     rows = fntable.read(text).by_id()
     return RowTable(MappingProxyType(rows), MappingProxyType({i: r.status for i, r in rows.items()}),
                     MappingProxyType({i: tuple(parse_deps(r.cell("deps"), i)) for i, r in rows.items()}))
@@ -357,7 +435,10 @@ def table(text: str) -> RowTable:
 
 def dep_order(deps: Mapping[str, Sequence[str]]) -> list[str]:
     """The ids of `deps`, each after its deps among them, ties in the map's order; a cycle (plan_validate refuses one)
-    is broken where it is first met. Iterative: a long chain needs no recursion."""
+    is broken where it is first met. Iterative: a long chain needs no recursion.
+
+    tags: topological sort, order, dependency, deps first, cycle, iterative, graph, rows, traversal, no recursion
+    """
     out: dict[str, None] = {}
     for root in deps:
         path, seen = [(root, iter(deps[root]))], {root}
@@ -375,7 +456,10 @@ def dep_order(deps: Mapping[str, Sequence[str]]) -> list[str]:
 
 def proof_states(deps: Sequence[str], cells: Mapping[str, str], counted: Container[str] = ()) -> dict[str, DepState]:
     """The proof term's view of a row's deps: a dep in `counted` (proven by the same write, or run by the same gate)
-    is proven; any other is read from its status cell, an unknown dep as planned."""
+    is proven; any other is read from its status cell, an unknown dep as planned.
+
+    tags: proof, states, deps, dependency, counted, status cell, proven, planned, view, row, map
+    """
     return states(deps, lambda d: DepState.PROVEN if d in counted else dep_state(cells.get(d), False))
 
 
@@ -383,7 +467,10 @@ def ready_held(rows: Mapping[str, str], deps: Mapping[str, Sequence[str]], candi
     """The held rows a gate runs beside `candidate` (the rows it lands): each whose every dep is proven, a member of
     the candidate, or itself a ready held row, so readiness is transitive and a held chain proves in one gate (its
     reason, INPUTS, NO_VERDICT or DEPS, does not matter). `rows` is {id: status cell}, `deps` {id: every dep}. A held
-    row of the candidate is the candidate's own, not in the result."""
+    row of the candidate is the candidate's own, not in the result.
+
+    tags: held, ready, rows, gate, candidate, transitive, deps, proven, fixpoint, dependency order, landing, chain
+    """
     cand = frozenset(candidate)
     held = {r: deps.get(r, ()) for r, cell in rows.items() if cell == land.HELD and r not in cand}
     ok, ready = set(cand), set()
@@ -399,7 +486,10 @@ def settle(rows: Mapping[str, str], deps: Mapping[str, Sequence[str]],
     """When a row may stay proven, over a whole table (pure, no test run), in dep order to a fixpoint: a proven row
     with a stub marker keyed to it goes to `planned` (term 1, PB12: its code is not built) and one with a dep not proven
     to held DEPS (term 2), so its proven dependants follow in the same call; settling the result finds nothing.
-    `rows` is {id: status cell}, `deps` {id: every dep}, `stubs` {id: marker names}. A later term joins here."""
+    `rows` is {id: status cell}, `deps` {id: every dep}, `stubs` {id: marker names}. A later term joins here.
+
+    tags: settle, demote, proven, planned, held, stub marker, deps, fixpoint, dependency order, table, pure, no test run, status
+    """
     now, planned, held = dict(rows), {}, {}
     order = dep_order({r: deps.get(r, ()) for r in rows})
     moved = True
@@ -449,7 +539,10 @@ def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = Ma
 
 def record_history(state: dict, cells: int) -> bool:
     """The one writer of state.json's proven_history ([[iso, n], ...], verdict's rate): `cells` proven cells now,
-    appended only when the count changed since the last entry. True when it appended."""
+    appended only when the count changed since the last entry. True when it appended.
+
+    tags: history, record, proven count, state, append, log, rate, timestamp, json, changed, writer, cells
+    """
     hist = state.setdefault("proven_history", [])
     if hist and hist[-1][1] == cells:
         return False
@@ -459,17 +552,26 @@ def record_history(state: dict, cells: int) -> bool:
 
 def drive_state(drv, dep: str) -> DepState:
     """Drive's adapter for one dep: its state (the cell's proven or held, else its stage), stage `landing`
-    (reviewed, waiting to land) as reviewed."""
+    (reviewed, waiting to land) as reviewed.
+
+    tags: adapter, dep, dependency, state, drive, stage, landing, reviewed, proven, held, status
+    """
     return dep_state(drv.state(dep), drv.stage(dep) is Stage.LANDING)
 
 
 def drive_deps(drv, f) -> dict[str, DepState]:
-    """f's blocking deps as drive's records state them."""
+    """f's blocking deps as drive's records state them.
+
+    tags: adapter, deps, blocking, dependency, state, drive, row, map, records, lookup
+    """
     return states(f.blocking, lambda d: drive_state(drv, d))
 
 
 def row_mode(drv, fid: str) -> StackMode:
-    """drive's mode for one row: off when a stack conflict barred it (no_stack)."""
+    """drive's mode for one row: off when a stack conflict barred it (no_stack).
+
+    tags: mode, row, stack, off, no stack, conflict, drive, stacked start, setting, lookup
+    """
     return StackMode.OFF if drv.st["functions"][fid].get("no_stack") else drv.stack_mode
 
 
@@ -479,7 +581,10 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def stackable(drv, dep: str) -> bool:
-    """A new row may build on dep's unlanded branch now: dep reviewed and stacked starts on."""
+    """A new row may build on dep's unlanded branch now: dep reviewed and stacked starts on.
+
+    tags: stack, reviewed, dependency, branch, unlanded, stacked start, check, predicate, mode, build on
+    """
     return bool(stacked_deps({dep: drive_state(drv, dep)}, drv.stack_mode))
 
 
@@ -490,44 +595,65 @@ def drive_stubbed(drv, f, mode: StackMode) -> Mapping[str, bool]:
 
 
 def deps_ok(drv, f) -> bool:
-    """drive.startable's dep clause: `buildable` over f's blocking deps in the row's mode."""
+    """drive.startable's dep clause: `buildable` over f's blocking deps in the row's mode.
+
+    tags: deps, check, startable, buildable, blocking, mode, stubs, predicate, row, dependency, drive, clause
+    """
     mode = row_mode(drv, f.id)
     return buildable(drive_deps(drv, f), mode, drive_stubbed(drv, f, mode))
 
 
 def stub_bases(drv, f, wt: Path) -> list[StackBase]:
     """The deps f starts on as stubs in `stubs` mode (every unproven one: `deps_ok` admitted each), at the main
-    commit its fresh worktree wt holds (read before any merge)."""
+    commit its fresh worktree wt holds (read before any merge).
+
+    tags: stub, bases, deps, stubs mode, main commit, worktree, sha, start, unproven, row, git, record
+    """
     on = stub_starts(drv, f)
     sha = _git(wt, "rev-parse", "HEAD").stdout.strip() if on else ""
     return [StackBase(d, BaseKind.STUB, sha) for d in on]
 
 
 def stub_starts(drv, f) -> list[str]:
-    """The deps a new start of f builds on as stubs: every unproven one in `stubs` mode (deps_ok admitted each)."""
+    """The deps a new start of f builds on as stubs: every unproven one in `stubs` mode (deps_ok admitted each).
+
+    tags: stub, start, deps, stubs mode, unproven, row, build, dependency, list, drive
+    """
     return unproven_deps(drive_deps(drv, f)) if row_mode(drv, f.id) is StackMode.STUBS else []
 
 
 def to_stack(drv, f) -> list[str]:
-    """The reviewed deps f would build on (merged into its worktree), in plan order; none with stacked starts off."""
+    """The reviewed deps f would build on (merged into its worktree), in plan order; none with stacked starts off.
+
+    tags: stack, reviewed, deps, merge, worktree, plan order, sort, build on, row, dependency, select
+    """
     deps = stacked_deps(drive_deps(drv, f), drv.stack_mode)
     return sorted(deps, key=lambda d: drv.fns[d].order if d in drv.fns else 1 << 30)
 
 
 def bases(rec: Mapping) -> list[StackBase]:
     """The one reader of a record's `stacked_on` {dep: {kind, sha}}, in merge order. State written before PB4 holds
-    {dep: sha}: every dep stacked then was reviewed. An unknown kind raises ValueError."""
+    {dep: sha}: every dep stacked then was reviewed. An unknown kind raises ValueError.
+
+    tags: read, bases, stacked on, record, dependency, kind, sha, merge order, legacy state, parse, reader, state
+    """
     return [StackBase(d, BaseKind.REVIEWED, v) if isinstance(v, str) else StackBase(d, v["kind"], v["sha"])
             for d, v in (rec.get("stacked_on") or {}).items()]
 
 
 def merged(rec: Mapping) -> list[StackBase]:
-    """The bases whose branch was merged into the row (stub bases merge nothing): what landing waits on and diffs."""
+    """The bases whose branch was merged into the row (stub bases merge nothing): what landing waits on and diffs.
+
+    tags: merged, bases, filter, stub, reviewed, landing, diff, record, branch, dependency
+    """
     return [b for b in bases(rec) if b.kind is BaseKind.REVIEWED]
 
 
 def keep(rec: dict, on: list[StackBase]) -> None:
-    """The one writer of a record's `stacked_on` (none when the row stacked on nothing)."""
+    """The one writer of a record's `stacked_on` (none when the row stacked on nothing).
+
+    tags: write, stacked on, record, bases, pop, state, dependency, kind, sha, writer, clear
+    """
     rec.pop("stacked_on", None)
     if on:
         rec["stacked_on"] = {b.dep: {"kind": b.kind.value, "sha": b.sha} for b in on}
@@ -535,7 +661,10 @@ def keep(rec: dict, on: list[StackBase]) -> None:
 
 def stub_owners(drv, fid: str) -> dict[str, list[str]]:
     """{dep: its files} of the deps row fid built on as stubs (its record's `stub` bases, stub_bases wrote them), in
-    order: the stub items anchors.red_kind reads and a resumed brief's stub note."""
+    order: the stub items anchors.red_kind reads and a resumed brief's stub note.
+
+    tags: stub, owners, files, deps, record, row, brief, red, resume, bases, map, dependency
+    """
     # Tags: stub, dep, stack, files, owners, row, record, required-red
     return {b.dep: list(drv.fns[b.dep].files) if b.dep in drv.fns else []
             for b in bases(drv.st["functions"].get(fid, {})) if b.kind is BaseKind.STUB}
@@ -543,7 +672,10 @@ def stub_owners(drv, fid: str) -> dict[str, list[str]]:
 
 def brief_note(deps, stubs=()) -> str:
     """The build brief's stack note: the reviewed deps merged in, and the stub deps built on (PB16, ruling a), whose
-    stub items may leave the row's acceptance red only at their markers (anchors.red_kind's StubRed)."""
+    stub items may leave the row's acceptance red only at their markers (anchors.red_kind's StubRed).
+
+    tags: brief, note, build, stack, deps, stubs, reviewed, unlanded, worktree, text, prompt, builder
+    """
     note = ""
     if deps:
         note += (f"\nBuilt on unlanded deps: {', '.join(deps)}. Their reviewed branches are merged into this worktree; "
@@ -557,7 +689,10 @@ def brief_note(deps, stubs=()) -> str:
 def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> list[StackBase] | None:
     """Merge each dep's fn/<dep> into fid's fresh worktree; what was merged, each dep in the state it had then. None
     on a conflict: the worktree goes back to main and the row waits for its deps to land (no_stack), as without
-    stacked starts."""
+    stacked starts.
+
+    tags: merge, deps, dependency, worktree, branch, git, conflict, stacked start, abort, no stack, reviewed, sha
+    """
     on: list[StackBase] = []
     for d in deps:
         sha = _git(drv.repo, "rev-parse", "--verify", f"refs/heads/fn/{d}^{{commit}}").stdout.strip()
@@ -577,7 +712,10 @@ def merge_deps(drv, fid: str, wt: Path, deps: list[str]) -> list[StackBase] | No
 
 def base(drv, fid: str) -> str:
     """A commit equal to main (as fn/<fid> last merged it) + every dep sha it stacked on; '' if not stacked or
-    the merge cannot be rebuilt (then callers fall back to main...branch)."""
+    the merge cannot be rebuilt (then callers fall back to main...branch).
+
+    tags: base, commit, merge base, git, stacked, deps, sha, merge tree, branch, main, rebuild, diff
+    """
     on = merged(drv.st["functions"].get(fid, {}))
     if not on:
         return ""
@@ -600,14 +738,20 @@ def base(drv, fid: str) -> str:
 
 
 def diff_range(drv, branch: str) -> list[str]:
-    """`git diff` arguments for what branch itself changes: main...branch, or base..branch for a stacked row."""
+    """`git diff` arguments for what branch itself changes: main...branch, or base..branch for a stacked row.
+
+    tags: git diff, range, branch, base, main, stacked row, arguments, changes, merge base, review
+    """
     fid = branch[3:] if branch.startswith("fn/") else ""
     b = base(drv, fid) if fid else ""
     return [b, branch] if b else [f"{drv.main}...{branch}"]
 
 
 def reset(drv, fid: str, dep: str, why: str) -> None:
-    """fid was built on dep's branch, which changed: stop its work and requeue it, no attempt counted."""
+    """fid was built on dep's branch, which changed: stop its work and requeue it, no attempt counted.
+
+    tags: reset, requeue, row, stack, kill, job, planned, dep changed, no attempt counted, log, drive, state
+    """
     rec = drv.st["functions"][fid]
     job = drv.jobs.pop(fid, None)
     if job is not None:
@@ -631,7 +775,10 @@ LIVE: Mapping[BaseKind, frozenset[str]] = {
 
 
 def sha_on_main(drv, sha: str) -> bool:
-    """Is a stacked-on dep's merged sha on main: the dep landed the branch the row built on."""
+    """Is a stacked-on dep's merged sha on main: the dep landed the branch the row built on.
+
+    tags: git, sha, main, ancestor, landed, merge base, commit, check, dependency, predicate
+    """
     return _git(drv.repo, "merge-base", "--is-ancestor", sha, drv.main).returncode == 0
 
 
@@ -639,7 +786,10 @@ def check(drv) -> bool:
     """Reset every in-flight row whose base left LIVE: a merged dep that left `landing` other than by landing the sha
     it merged (land failed, a conflict pass, a rebuild, parked; one that landed it, proven, held or NO_PROOF_TEST,
     never resets it), a stub dep parked or gone. Repeats so a reset reaches rows stacked on the reset row. True if
-    any was reset."""
+    any was reset.
+
+    tags: check, reset, stacked rows, in flight, base, live, dep, parked, landed, loop, repeat, drive, stale
+    """
     if drv.stack_mode is StackMode.OFF:
         return False
     recs, any_reset = drv.st["functions"], False
@@ -665,7 +815,10 @@ def check(drv) -> bool:
 def landable(drv, fid: str) -> bool:
     """A queued row lands only after every dep it stacked on left stage `landing` with the sha it merged on main (the
     dep's proof is not waited for: PB18 lands the row held DEPS). A dep that landed a different branch resets the
-    row. Once checked, stacked_on is kept only as `stacked` (the deps' names)."""
+    row. Once checked, stacked_on is kept only as `stacked` (the deps' names).
+
+    tags: landing, queue, row, stacked on, deps, sha on main, reset, check, predicate, gate, branch, held
+    """
     rec = drv.st["functions"].get(fid, {})
     on = merged(rec)
     if not on:
@@ -684,7 +837,10 @@ def landable(drv, fid: str) -> bool:
 
 def landed(drv, dep: str) -> None:
     """dep landed: each queued row stacked on it merges the new main (no rebuild), so its branch is main + its own
-    work again. A conflict is left for land.py to meet (a conflict-fix pass)."""
+    work again. A conflict is left for land.py to meet (a conflict-fix pass).
+
+    tags: landing, merge, main, stacked rows, queued, worktree, conflict, git, dependency, update, no rebuild
+    """
     for fid, rec in drv.st["functions"].items():
         if stage_of(rec) is not Stage.LANDING or fid in drv.jobs or dep not in {b.dep for b in bases(rec)}:
             continue

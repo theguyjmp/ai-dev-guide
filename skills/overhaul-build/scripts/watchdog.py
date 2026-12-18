@@ -102,11 +102,18 @@ INVARIANTS = (
 
 
 def stage_of(rec) -> str:
-    """A record's drive stage through stack.stage_of, the one reader (imported here: stack loads land, heavy)."""
+    """A record's drive stage through stack.stage_of, the one reader (imported here: stack loads land, heavy).
+
+    tags: stage, row, record, drive, state, reader, lookup, workflow, status, delegate, import
+    """
     import stack  # noqa: PLC0415
     return stack.stage_of(rec)
 
 def parse_t(text: str) -> float:
+    """Parses an ISO time string to epoch seconds, 0 when invalid.
+
+    tags: parse, time, iso, timestamp, epoch, datetime, seconds, convert, date, tolerant
+    """
     try:
         return datetime.fromisoformat(str(text)).timestamp()
     except ValueError:
@@ -114,6 +121,10 @@ def parse_t(text: str) -> float:
 
 
 def read_json(path: Path) -> dict:
+    """Reads a JSON file as a dict, empty when missing or invalid.
+
+    tags: read, json, file, parse, dict, tolerant, load, empty, error, document
+    """
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -122,11 +133,18 @@ def read_json(path: Path) -> dict:
 
 
 def events(ov: Path) -> list[dict]:
-    """The last TAIL_BYTES of log.jsonl as events, each with `ts` (epoch seconds): tracelog.read's tail."""
+    """The last TAIL_BYTES of log.jsonl as events, each with `ts` (epoch seconds): tracelog.read's tail.
+
+    tags: events, log, tail, jsonl, read, trace, timestamps, recent, parse, epoch
+    """
     return [e.record() for e in tracelog.read(ov / "log.jsonl", tail_bytes=TAIL_BYTES).events]
 
 
 def last_ts(evs: list[dict], pred) -> float:
+    """Returns the latest timestamp among events matching a predicate, else 0.
+
+    tags: latest, timestamp, events, max, predicate, filter, time, last, epoch, default
+    """
     return max((e["ts"] for e in evs if pred(e)), default=0.0)
 
 
@@ -138,6 +156,10 @@ def _mtime(p: Path) -> float:
 
 
 class Watchdog:
+    """Checks a running build's invariants and raises alerts or repair requests.
+
+    tags: watchdog, monitor, invariants, check, alert, build, health, stall, disk, repair, breach, periodic
+    """
     def __init__(self, repo: Path, free_gb=None, now=None):
         self.repo, self.ov = repo, repo / ".overhaul"
         self._free_gb, self._now = free_gb, now
@@ -145,32 +167,58 @@ class Watchdog:
         self.conf: dict = {}
 
     def now(self) -> float:
+        """Returns the current time, from an injected clock when given.
+
+        tags: time, now, clock, current, injectable, epoch, seconds, test seam, wall time
+        """
         return self._now() if self._now else time.time()
 
     def free_gb(self) -> float:
+        """Returns free disk space of the repo drive in gigabytes.
+
+        tags: disk, free space, gigabytes, storage, capacity, host, measure, injectable, infinity, bytes
+        """
         if self._free_gb:
             return self._free_gb()
         b = host_seam.free_bytes(self.repo)
         return float("inf") if b is None else b / 1e9
 
     def load_conf(self) -> dict:
+        """Reads the repo's overhaul.toml, empty when missing or invalid.
+
+        tags: config, load, toml, read, overhaul toml, settings, parse, file, tolerant, empty
+        """
         try:
             return tomllib.loads((self.repo / "overhaul.toml").read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError):
             return {}
 
     def limits(self) -> dict:
+        """Returns the limits section of the config.
+
+        tags: config, limits, settings, toml, section, lookup, thresholds, cached, read, dict
+        """
         return (self.conf or self.load_conf()).get("limits") or {}
 
     def harness(self) -> dict:
+        """Returns the harness section of the config.
+
+        tags: config, harness, settings, toml, section, lookup, options, cached, dict, read
+        """
         return self.conf.get("harness") or {}
 
     def proven(self) -> set[str]:
-        """The rows whose FUNCTIONS cell is proven (RS1: the cell is the row's state, never state.json)."""
+        """The rows whose FUNCTIONS cell is proven (RS1: the cell is the row's state, never state.json).
+
+        tags: proven, rows, functions, cell, status, set, plan, ids, filter, state
+        """
         return {f.id for f in self.plan_rows() if f.status == "proven"}
 
     def plan_rows(self) -> list:
-        """The plan's active (not deferred) rows from its FUNCTIONS.md; [] when unreadable."""
+        """The plan's active (not deferred) rows from its FUNCTIONS.md; [] when unreadable.
+
+        tags: plan, rows, functions, parse, active, deferred, read, file, markdown, table, config path
+        """
         import drive  # noqa: PLC0415 - heavy, and only the plan checks need it
         rel = (self.conf.get("paths") or {}).get("functions") or drive.DEFAULTS["paths"]["functions"]
         try:
@@ -180,7 +228,10 @@ class Watchdog:
         return [f for f in drive.parse_functions(text) if f.status != drive.DEFERRED]
 
     def phases(self, st: dict) -> dict[int, list[str]]:
-        """Phase number -> the ids of its active rows (the plan's FUNCTIONS.md, rows drive has in state.json)."""
+        """Phase number -> the ids of its active rows (the plan's FUNCTIONS.md, rows drive has in state.json).
+
+        tags: phase, rows, group, ids, plan, state, map, number, active, functions, records
+        """
         import drive  # noqa: PLC0415
         recs, out = st.get("functions") or {}, {}
         for f in self.plan_rows():
@@ -190,7 +241,10 @@ class Watchdog:
 
     # ---- one check ----
     def check(self) -> list[str]:
-        """Every invariant once; returns the breaches that fired (their names)."""
+        """Every invariant once; returns the breaches that fired (their names).
+
+        tags: check, invariants, breaches, run once, events, state, alert, repair, memory, periodic, health, watchdog
+        """
         now, mem = self.now(), read_json(self.mem_path)
         self.conf = self.load_conf()
         evs, st = events(self.ov), read_json(self.ov / "state.json")
@@ -230,6 +284,10 @@ class Watchdog:
 
     # ---- something is wrong ----
     def starved(self, now, mem, evs, st):
+        """Detects ready rows beside free slots with no progress, and asks drive to reload.
+
+        tags: starved, ready rows, free slots, no progress, width, reload, detect, stall, timer, breach, drive
+        """
         width = st.get("width") or {}
         ready, free = int(width.get("ready") or 0), int(width.get("free") or 0)
         first = mem.setdefault("first", {})
@@ -245,6 +303,10 @@ class Watchdog:
                 f"{ready} ready rows beside {free} free slots and no build_start", self.reload_request)
 
     def no_land(self, now, evs, st):
+        """Detects rows waiting to land with no land event for too long.
+
+        tags: landing, stalled, no land, rows, stage, events, timeout, detect, breach, queue, stuck
+        """
         landing = [f for f, r in (st.get("functions") or {}).items() if isinstance(r, dict)
                    and stage_of(r) == "landing"]
         if not landing:
@@ -258,6 +320,10 @@ class Watchdog:
         return f"no land_ok for {ago} with {len(landing)} landing ({' '.join(sorted(landing)[:6])})", self.stale_lock
 
     def disk(self):
+        """Detects free disk below the floor and returns a prune action.
+
+        tags: disk, free space, prune, floor, threshold, low, gigabytes, cleanup, breach, storage
+        """
         floor = float(self.limits().get("prune_at_gb", PRUNE_AT_GB) or 0)
         free = self.free_gb()
         if floor <= 0 or free >= floor:
@@ -265,12 +331,20 @@ class Watchdog:
         return f"free {free:.1f} GB < prune_at_gb {floor:g}", lambda: self.prune(floor)
 
     def stopped(self, evs, since):
+        """Detects a drive stop event since the last check and reports its detail.
+
+        tags: stop, drive stopped, events, detail, since, detect, halt, breach, log, alert
+        """
         stops = [e for e in evs if e["event"] == "stop" and e["ts"] > since]
         if not stops:
             return None
         return f"drive stopped: {str(stops[-1].get('detail', ''))[:300]}", None
 
     def host_offline(self, now, evs):
+        """Detects hosts that went offline repeatedly and returns a hold action.
+
+        tags: host, offline, remote, events, window, repeated, hold, detect, breach, builder, machine
+        """
         by: dict[str, list[float]] = {}
         for e in evs:
             if e["event"] == "remote_offline" and now - e["ts"] <= OFFLINE_WINDOW_S:
@@ -284,7 +358,10 @@ class Watchdog:
 
     # ---- something that should be happening is not ----
     def audit_lock(self, now, st):
-        """No module stays locked by an audit fix over 20 min (drive's st audit_locks {module: since})."""
+        """No module stays locked by an audit fix over 20 min (drive's st audit_locks {module: since}).
+
+        tags: audit, lock, module, stale, timeout, invariant, state, since, fix, check, breach, minutes
+        """
         locks = st.get("audit_locks") or {}
         old = sorted(m for m, t in locks.items() if isinstance(t, (int, float)) and now - float(t) > AUDIT_LOCK_S)
         if not old:
@@ -294,6 +371,10 @@ class Watchdog:
                 f"{' '.join(old[:8])}", lambda: self.request("release-audit-locks"))
 
     def phase_audit_on(self) -> bool:
+        """Tells whether phase audits are enabled by the harness settings.
+
+        tags: phase audit, config, enabled, polish, barrier, harness, setting, flag, predicate, rounds
+        """
         har = self.harness()
         polish = int(self.limits().get("polish_rounds", 1) or 0) >= 1
         on = bool(har.get("phase_audit", True)) or (bool(har.get("phase_barrier", True))
@@ -301,7 +382,10 @@ class Watchdog:
         return polish and on
 
     def phase_audit(self, now, evs, st):
-        """Each phase that finished (or had phase_audit_every lands) has a phase audit started or done."""
+        """Each phase that finished (or had phase_audit_every lands) has a phase audit started or done.
+
+        tags: phase audit, finished phase, lands, started, check, invariant, breach, events, state, every, plan, audit
+        """
         if not self.phase_audit_on():
             return None
         phases = self.phases(st)
@@ -338,7 +422,10 @@ class Watchdog:
         return "; ".join(d for _, d in due), lambda: self.request(*[f"audit-phase-{n}" for n, _ in due])
 
     def arch_sweep(self, now, mem, st):
-        """arch_audit_every_lands proven since the last sweep: the sweep starts within 15 min."""
+        """arch_audit_every_lands proven since the last sweep: the sweep starts within 15 min.
+
+        tags: architecture, sweep, audit, proven, lands, every, started, invariant, breach, state, timer, check
+        """
         har = self.harness()
         every = int(har.get("arch_audit_every_lands", 25) or 0)
         first = mem.setdefault("first", {})
@@ -356,7 +443,10 @@ class Watchdog:
                 lambda: self.request("arch-sweep"))
 
     def periodic(self, now, evs, st):
-        """A red periodic gate is bisected or depfixed within one cycle; a broken gate command is the owner's."""
+        """A red periodic gate is bisected or depfixed within one cycle; a broken gate command is the owner's.
+
+        tags: periodic gate, red, bisect, depfix, request, invariant, state, owner, broken command, check, gate, cycle
+        """
         per = st.get("periodic") or {}
         if (per.get("bisect") or {}).get("gate"):
             return None  # a bisect is running
@@ -391,7 +481,10 @@ class Watchdog:
         return detail, (lambda: self.request(*[f"periodic-{g}" for g in ask])) if ask else None
 
     def progress(self, now, mem, evs, st):
-        """Rows ready beside free slots: some build, review, verify or land event within 30 min."""
+        """Rows ready beside free slots: some build, review, verify or land event within 30 min.
+
+        tags: progress, ready rows, free slots, build, review, verify, land, events, timeout, invariant, stall, check
+        """
         width = st.get("width") or {}
         first = mem.setdefault("first", {})
         if not (int(width.get("ready") or 0) and int(width.get("free") or 0)):
@@ -405,7 +498,10 @@ class Watchdog:
         return f"no build/review/verify/land event for {ago} with rows ready and slots free", self.reload_request
 
     def reload(self, now, mem, evs):
-        """A reset-/reload- request is applied (removed) by drive within 10 min (first seen by the watchdog)."""
+        """A reset-/reload- request is applied (removed) by drive within 10 min (first seen by the watchdog).
+
+        tags: reload, reset, request, applied, drive, timeout, requests folder, invariant, pending, check, stale, seen
+        """
         req, seen = self.ov / "requests", mem.setdefault("requests", {})
         names = sorted(p.name for p in req.glob("re*-*") if p.is_file()) if req.is_dir() else []
         for gone in set(seen) - set(names):
@@ -420,7 +516,10 @@ class Watchdog:
         return f"{len(old)} plan requests waiting over 10 min ({' '.join(old[:4])}){why}", None
 
     def needs_plan(self, now, mem, evs, st):
-        """needs-plan rows have a plan round in flight or one finished within 30 min."""
+        """needs-plan rows have a plan round in flight or one finished within 30 min.
+
+        tags: needs plan, plan round, in flight, finished, timeout, rows, invariant, state, check, breach, stage
+        """
         first = mem.setdefault("first", {})
         rows = sorted(f for f, r in (st.get("functions") or {}).items() if isinstance(r, dict)
                       and stage_of(r) == "needs-plan")
@@ -439,7 +538,10 @@ class Watchdog:
     def critical_plan(self, now, mem, st):
         """A needs-plan row that critical_waiters or more not-proven rows wait on (drive.waiters, the same weight
         drive and supervise rank by) is in a plan round within 15 min (pilot 2026-11-10: Q09 blocked 80 rows and
-        sat needs-plan for hours while rounds fixed low-value rows)."""
+        sat needs-plan for hours while rounds fixed low-value rows).
+
+        tags: critical, needs plan, waiters, blocked rows, plan round, rank, timeout, request, invariant, check, weight, drive
+        """
         import drive  # noqa: PLC0415
         recs = st.get("functions") or {}
         seen = mem.setdefault("critical", {})
@@ -461,7 +563,10 @@ class Watchdog:
                 lambda: self.request(*[f"planfix-{fid}" for fid in late]))
 
     def proof_check(self, now, evs, st):
-        """A blind proof-check after each phase end (the manager runs it; supervise.py runs it at the very end)."""
+        """A blind proof-check after each phase end (the manager runs it; supervise.py runs it at the very end).
+
+        tags: proof check, blind, phase end, ended, rows, invariant, events, phases, state, check, manager, verify
+        """
         phases, recs = self.phases(st), st.get("functions") or {}
         tail0 = min((e["ts"] for e in evs), default=now)
         ended = []
@@ -480,7 +585,10 @@ class Watchdog:
                 f"(references/proof-check.md)", None)
 
     def dashboard(self, now, evs):
-        """While the build is live, dash/index.html is rewritten at least hourly."""
+        """While the build is live, dash/index.html is rewritten at least hourly.
+
+        tags: dashboard, html, rewrite, hourly, stale, page, mtime, events, invariant, check, regenerate, live
+        """
         last = max((e["ts"] for e in evs), default=0.0)
         page = self.repo / "dash" / "index.html"
         if not page.exists() or not last or now - last >= DASH_S or now - _mtime(page) < DASH_S:
@@ -489,7 +597,10 @@ class Watchdog:
 
     # ---- actions ----
     def request(self, *names: str) -> str:
-        """Write .overhaul/requests/<name> for drive; one already waiting is reported, not rewritten."""
+        """Write .overhaul/requests/<name> for drive; one already waiting is reported, not rewritten.
+
+        tags: request, write, file, requests folder, drive, waiting, names, report, create, signal, queue, idempotent
+        """
         req, made, waiting = self.ov / "requests", [], []
         req.mkdir(parents=True, exist_ok=True)
         for name in names:
@@ -505,6 +616,10 @@ class Watchdog:
         return "alert: " + "; ".join(parts)
 
     def reload_request(self) -> str:
+        """Writes a reload request file for drive unless one is already waiting.
+
+        tags: reload, request, drive, starved, file, waiting, alert, write, signal, watchdog
+        """
         req = self.ov / "requests"
         if any(req.glob("reload-watchdog-*")):
             return "alert: a watchdog reload request is still waiting for drive"
@@ -513,6 +628,10 @@ class Watchdog:
         return "alert: reload requested"
 
     def stale_lock(self) -> str:
+        """Removes the drive lock file when its holder is gone.
+
+        tags: lock, stale, remove, holder dead, breakable, unlink, drive lock, cleanup, repair, file
+        """
         lock = self.ov / "lock"
         import drivelock  # noqa: PLC0415
         if drivelock.breakable(lock):  # its holder is gone, or it stayed unwritten (a taker mid-write is not stale)
@@ -521,6 +640,10 @@ class Watchdog:
         return "alert"
 
     def prune(self, floor: float) -> str:
+        """Deletes old incremental build folders until free disk reaches the floor.
+
+        tags: prune, disk, cleanup, incremental, target, build cache, directories, quiet, oldest, free space, delete, floor
+        """
         root, now = self.ov / "target", self.now()
         dirs = [d for pat in INCREMENTAL for d in root.glob(pat) if d.is_dir()]
         dirs = sorted((d for d in dirs if now - _mtime(d) >= QUIET_S), key=_mtime)
@@ -535,6 +658,10 @@ class Watchdog:
                 else f"alert: pruned {n} incremental dirs, still {free:.1f} GB free")
 
     def hold(self, hosts: list[str]) -> str:
+        """Writes a hold file for each offline host so it gets no work for a while.
+
+        tags: hold, host, offline, write, file, until, remote, pause, builder, json, machine, penalty
+        """
         for h in hosts:
             path = host_seam.hold_path(self.repo, h)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -543,6 +670,10 @@ class Watchdog:
         return f"alert: held offline {HOLD_S / 60:.0f} min: {' '.join(hosts)}"
 
     def redash(self) -> str:
+        """Regenerates the dashboard page and reports whether it changed.
+
+        tags: dashboard, regenerate, html, subprocess, dash, rewrite, timeout, mtime, page, refresh, run
+        """
         page = self.repo / "dash" / "index.html"
         before = _mtime(page)
         try:
@@ -554,16 +685,27 @@ class Watchdog:
 
     # ---- output ----
     def event(self, detail: str) -> None:
+        """Writes a watchdog event line to the build log.
+
+        tags: event, log, record, trace, jsonl, watchdog, detail, write, emit, timestamp
+        """
         tracelog.log_event(self.ov / "log.jsonl", None, "watchdog", detail, at=self.now())
 
     def alert(self, line: str) -> None:
+        """Appends a timestamped line to the ALERT.txt file.
+
+        tags: alert, write, file, timestamp, append, message, line, owner, notify, record
+        """
         stamp = datetime.fromtimestamp(self.now()).isoformat(timespec="seconds")
         with open(self.ov / "ALERT.txt", "a", encoding="utf-8") as f:
             f.write(f"{stamp} {line}\n")
 
 
 def start(repo: Path, log=None, every: float = EVERY_S) -> threading.Event:
-    """supervise.py: check every `every` s in a daemon thread until the returned event is set."""
+    """supervise.py: check every `every` s in a daemon thread until the returned event is set.
+
+    tags: start, thread, daemon, periodic, check, interval, stop event, background, supervise, loop, watchdog, timer
+    """
     stop, dog = threading.Event(), Watchdog(repo)
 
     def loop():
@@ -580,6 +722,10 @@ def start(repo: Path, log=None, every: float = EVERY_S) -> threading.Event:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command-line entry: runs the watchdog once or on an interval.
+
+    tags: main, entry point, cli, argparse, once, every, repo, watchdog, run, command line, exit code
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=".")
     ap.add_argument("--once", action="store_true")

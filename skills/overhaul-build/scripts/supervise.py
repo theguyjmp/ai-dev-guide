@@ -91,12 +91,18 @@ LIVE_LOCK_WAIT_S = 1800.0  # a live plan land waits this long for land.py to rel
 
 
 class Stop(Exception):
-    """A step that cannot go on: its message is the error line."""
+    """A step that cannot go on: its message is the error line.
+
+    tags: error, exception, stop, abort, step failed, message, supervisor, halt, fatal, error line
+    """
 
 
 def reserve(ids: list[str], fixing: list[str], per: int = IDS_PER_FIX) -> dict[str, list[str]]:
     """{fid: per new ids} for each function being fixed: after the highest id of the most common prefix, in order,
-    never overlapping each other or any existing id."""
+    never overlapping each other or any existing id.
+
+    tags: reserve, ids, allocate, new ids, prefix, numbering, plan fix, no overlap, counter, function ids, generate, sequence
+    """
     nums = [(m.group(1), m.group(2)) for m in map(NUM_ID.match, ids) if m]
     prefix = Counter(p for p, _ in nums).most_common(1)[0][0] if nums else "F"
     same = [d for p, d in nums if p == prefix]
@@ -113,6 +119,10 @@ def reserve(ids: list[str], fixing: list[str], per: int = IDS_PER_FIX) -> dict[s
 
 
 class Supervisor:
+    """Runs the build loop: drives rows, fixes plans on exit 3, then runs the proof-check.
+
+    tags: supervisor, build loop, drive, plan fix, live round, config, state, proof check, orchestrate, harness, settings, threads
+    """
     def __init__(self, repo: Path, max_rounds: int = 12, drive_cmd: list[str] | None = None,
                  validate_cmd: list[str] | None = None, claude_cmd: list[str] | None = None,
                  plan_land_cmd: list[str] | None = None):
@@ -150,6 +160,10 @@ class Supervisor:
 
     # ---- plumbing ----
     def log(self, msg: str) -> None:
+        """Appends a timestamped line to the supervise log and prints it.
+
+        tags: log, append, timestamp, message, print, file, supervise log, write, output, trace
+        """
         line = f"{datetime.now().isoformat(timespec='seconds')} {msg}"
         self.ov.mkdir(parents=True, exist_ok=True)
         with open(self.log_path, "a", encoding="utf-8") as f:
@@ -157,17 +171,27 @@ class Supervisor:
         print(line, flush=True)
 
     def env(self) -> dict[str, str]:
-        """The children's environment: never the harness flag (only drive.py and land.py move main's code)."""
+        """The children's environment: never the harness flag (only drive.py and land.py move main's code).
+
+        tags: environment, env, child process, harness flag, filter, variables, subprocess, lock, settings, os environ
+        """
         return {**{k: v for k, v in os.environ.items() if k not in ("OVERHAUL_HARNESS", drivelock.ENV)}, **BG_WAIT}
 
     def child_env(self, cmd: list[str]) -> dict[str, str]:
-        """env(), plus the drive lock for drive.py only: it runs under supervise's lock, every other child does not."""
+        """env(), plus the drive lock for drive.py only: it runs under supervise's lock, every other child does not.
+
+        tags: environment, env, child process, lock, drive, subprocess, command, inherit, settings, supervise lock
+        """
         env = self.env()
         if cmd[:len(self.drive_cmd)] == self.drive_cmd and os.environ.get(drivelock.ENV):
             env[drivelock.ENV] = os.environ[drivelock.ENV]
         return env
 
     def claude(self) -> list[str]:
+        """Resolves and caches the claude CLI command, stopping when it is missing.
+
+        tags: claude, cli, resolve, command, lookup, cache, agent, executable, not found, path
+        """
         if self._claude is None:
             try:
                 self._claude = memcap.resolve(["claude"])
@@ -176,6 +200,10 @@ class Supervisor:
         return self._claude
 
     def git(self, *args: str, cwd: Path | None = None, check: bool = True) -> str:
+        """Runs a git command in the repo and returns stdout, stopping on failure.
+
+        tags: git, run, subprocess, command, output, error, check, repo, stdout, cwd, wrapper
+        """
         p = subprocess.run(["git", *args], check=False, cwd=cwd or self.repo, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", stdin=subprocess.DEVNULL, env=self.env())
         if check and p.returncode:
@@ -184,7 +212,10 @@ class Supervisor:
 
     def run(self, cmd: list[str], out: Path, cwd: Path | None = None, timeout: float | None = None,
             extra: dict[str, str] | None = None) -> tuple[int, str]:
-        """cmd in the foreground, output to out, extra added to its environment; (exit code, last line)."""
+        """cmd in the foreground, output to out, extra added to its environment; (exit code, last line).
+
+        tags: run, command, subprocess, foreground, timeout, output file, exit code, last line, environment, child, execute, capture
+        """
         out.parent.mkdir(parents=True, exist_ok=True)
         env = {**self.child_env(cmd), **(extra or {})}
         try:
@@ -198,9 +229,17 @@ class Supervisor:
         return p.returncode, last_line(drive.read_text(out))
 
     def rows(self) -> list[drive.Fn]:
+        """Reads the FUNCTIONS table rows from the main branch.
+
+        tags: rows, functions, parse, table, main branch, git show, plan, read, load, spec
+        """
         return drive.parse_functions(self.git("show", f"{self.main}:{self.functions}"))
 
     def state_doc(self) -> dict:
+        """Reads the build state.json as a dict, empty when missing or invalid.
+
+        tags: state, json, read, document, build state, load, tolerant, dict, parse, file
+        """
         try:
             data = json.loads(drive.read_text(self.ov / "state.json") or "{}")
         except ValueError:
@@ -208,11 +247,18 @@ class Supervisor:
         return data if isinstance(data, dict) else {}
 
     def state(self) -> dict:
+        """Returns the per-function records of the build state.
+
+        tags: state, functions, records, build state, per row, read, dict, lookup, json
+        """
         return self.state_doc().get("functions", {})
 
     # ---- the loop ----
     def supervise(self) -> int:
-        """The loop, with watchdog.py checking the build's invariants every 5 min beside it ([harness] watchdog)."""
+        """The loop, with watchdog.py checking the build's invariants every 5 min beside it ([harness] watchdog).
+
+        tags: supervise, loop, watchdog, run, error, defect, stop, entry point, invariants, harness, build, exit code
+        """
         dog = watchdog.start(self.repo, self.log) if self.cfg["harness"].get("watchdog", True) else None
         try:
             return self.loop()
@@ -227,6 +273,10 @@ class Supervisor:
                 dog.set()
 
     def loop(self) -> int:
+        """Runs drive repeatedly, handling restarts and exit-3 plan fixes, then the proof-check.
+
+        tags: loop, drive, exit code, restart, exit 3, plan fix, rounds, live round, retry, proof, needs plan, supervise
+        """
         rounds, failed, n = 0, False, 0
         while True:
             n += 1
@@ -268,7 +318,10 @@ class Supervisor:
 
     def run_drive(self) -> tuple[int | None, str]:
         """drive.py as a child; every LIVE_POLL_S, a live round for needs-plan functions. (exit code, last line);
-        (None, why) when its installed code changed and it was stopped for a restart."""
+        (None, why) when its installed code changed and it was stopped for a restart.
+
+        tags: drive, child process, poll, live round, restart, code changed, kill, exit code, last line, subprocess, installed code, output
+        """
         out = self.ov / "drive.out"
         out.parent.mkdir(parents=True, exist_ok=True)
         with open(out, "wb") as fo:
@@ -296,7 +349,10 @@ class Supervisor:
         return proc.returncode, last_line(drive.read_text(out))
 
     def drive_code_moved(self) -> list[Path]:
-        """The modules the running drive recorded whose installed bytes moved since it loaded them (all parse)."""
+        """The modules the running drive recorded whose installed bytes moved since it loaded them (all parse).
+
+        tags: code change, installed code, modules, stamp, changed, drive, restart, detect, bytes, hash, stale
+        """
         code = drivelock.holder_code(drivelock.holder(self.repo))
         return codewatch.changed(code, codewatch.stamp(code)) if code else []
 
@@ -309,7 +365,10 @@ class Supervisor:
         - ready rows 0 for READY_ZERO_S: one round for the top-ranked needs-plan rows up to plan_fix_parallel,
           whatever their live_tried state.
         A row is in one round at a time, never while its reset request waits for drive, and at most LIVE_RETRIES + 1
-        live rounds start for it per reset count."""
+        live rounds start for it per reset count.
+
+        tags: live round, schedule, needs plan, critical path, waiters, rank, batch, plan fix, watchdog request, ready rows, parallel, poll
+        """
         with self.flight_lock:
             self.flight = {k: v for k, v in self.flight.items() if v[0].is_alive()}
             busy = {fid for _, ids, _ in self.flight.values() for fid in ids}
@@ -351,12 +410,18 @@ class Supervisor:
             self.start_live(rest, resets, "batch", "")
 
     def starts_left(self, fid: str, resets: int) -> bool:
-        """The retry cap: at most LIVE_RETRIES + 1 live rounds for fid per reset count."""
+        """The retry cap: at most LIVE_RETRIES + 1 live rounds for fid per reset count.
+
+        tags: retry, cap, limit, live round, resets, count, predicate, attempts, per row, budget
+        """
         at, n = self.live_starts.get(fid, (resets, 0))
         return at != resets or n <= LIVE_RETRIES
 
     def planfix_requests(self, needs: list[str], covered: set[str], free: list[str]) -> set[str]:
-        """The rows of watchdog.py's requests/planfix-<id> that get a round now; every request file is consumed."""
+        """The rows of watchdog.py's requests/planfix-<id> that get a round now; every request file is consumed.
+
+        tags: request, watchdog, plan fix, files, consume, needs plan, live round, queue, rows, log, cleanup
+        """
         req = self.ov / drive.REQUESTS_DIR
         out: set[str] = set()
         for p in sorted(req.glob(PLANFIX_REQ + "*")) if req.is_dir() else []:
@@ -370,6 +435,10 @@ class Supervisor:
         return out
 
     def start_live(self, fixing: list[str], resets: dict[str, int], kind: str, why: str) -> None:
+        """Starts a live plan-fix round on a thread and records it in flight.
+
+        tags: live round, start, thread, flight, track, retry count, label, launch, plan fix, background, daemon
+        """
         for fid in fixing:
             self.live_tried[fid] = resets[fid]
             at, n = self.live_starts.get(fid, (resets[fid], 0))
@@ -385,7 +454,10 @@ class Supervisor:
     def live_retry(self, fixing: list[str]) -> list[str]:
         """A live round that did not land (main moved, a dirty checkout, a refused fast-forward) leaves its rows
         untried, so the next poll starts them again, up to LIVE_RETRIES times per row (pilot 2026-11-10 07:18: one
-        failed land left 36 rows needs-plan with no round for the rest of the run)."""
+        failed land left 36 rows needs-plan with no round for the rest of the run).
+
+        tags: retry, live round, failed land, untried, cap, count, plan fix, next poll, rows, reset
+        """
         out = []
         for fid in fixing:
             n = self.live_fails.get(fid, 0) + 1
@@ -396,7 +468,10 @@ class Supervisor:
         return out
 
     def live_round(self, label: str, fixing: list[str]) -> None:
-        """One live round while drive runs; a failure is logged and the functions stay needs-plan for Exit 3."""
+        """One live round while drive runs; a failure is logged and the functions stay needs-plan for Exit 3.
+
+        tags: live round, plan fix, land, reset request, worktree, error, thread, cleanup, new rows, reload, drive, log
+        """
         work = self.ov / "supervise" / f"{datetime.now():%Y%m%d-%H%M%S}-{label}"
         work.mkdir(parents=True, exist_ok=True)
         try:
@@ -432,7 +507,10 @@ class Supervisor:
     def round_file(self, label: str, ids: list[str] | None = None, done: bool = False) -> None:
         """.overhaul/supervise/round.json names the plan-fix rounds in flight (verdict.py and watchdog.py read it):
         round = their labels joined by '+', ids = every row they fix; removed when none is. done: label finished,
-        its reserved ids freed."""
+        its reserved ids freed.
+
+        tags: round, json, in flight, file, write, labels, ids, rows, status, reserved ids, cleanup, lock
+        """
         path = self.ov / "supervise" / "round.json"
         with self.flight_lock:
             if done:
@@ -452,7 +530,10 @@ class Supervisor:
     def land_live(self, branch: str, merge_wt: Path, work: Path, label: str) -> None:
         """Rebased onto main: dup/literals and the proven tests it touches (plan_land.py) outside the lock; then under
         .overhaul/lock: rebase again, static PLAN OK (no --run while drive runs), the proven tests again only when a
-        land moved main meanwhile, fast-forward main."""
+        land moved main meanwhile, fast-forward main.
+
+        tags: land, live, plan, rebase, fast forward, lock, validate, tests, main, gates, race, branch
+        """
         if int(self.git("rev-list", "--count", f"{self.main}..{branch}").strip() or 0) == 0:
             raise Stop(f"{branch} has no commit to land")
         self.rebase(branch, merge_wt)  # the slow checks run before the lock, so lands keep landing meanwhile
@@ -479,12 +560,19 @@ class Supervisor:
 
     def fast_forward(self, branch: str) -> None:
         """main -> branch via plan_land.fast_forward: a refusal (the guard, local changes) leaves main and the
-        checkout as they were and stops the round."""
+        checkout as they were and stops the round.
+
+        tags: fast forward, main, branch, merge, plan land, refusal, guard, git, update, stop
+        """
         ok, why = plan_land.fast_forward(self.repo, branch, self.main, harness=True)
         if not ok:
             raise Stop(f"{branch}: fast-forward {why}")
 
     def rebase(self, branch: str, merge_wt: Path) -> None:
+        """Rebases a plan branch onto main, aborting with Stop on a conflict.
+
+        tags: rebase, git, branch, main, conflict, abort, worktree, index files, clean, retry
+        """
         try:
             self.git("rebase", "-q", self.main, cwd=merge_wt)
         except Stop as e:
@@ -495,7 +583,10 @@ class Supervisor:
 
     def index_only_conflicts(self, merge_wt: Path) -> bool:
         """A rebase stopped only on the generated INDEX files (plan_land.py's regenerate commit vs a land's): take
-        main's copy and go on; the plan_tests rerun after main moved regenerates them. True when the rebase finished."""
+        main's copy and go on; the plan_tests rerun after main moved regenerates them. True when the rebase finished.
+
+        tags: rebase, conflict, generated files, index, ours, resolve, git, main copy, checkout, loop, skip commit, regenerate
+        """
         for _ in range(20):
             bad = [f for f in self.git("diff", "--name-only", "--diff-filter=U", cwd=merge_wt,
                                        check=False).splitlines() if f]
@@ -516,7 +607,10 @@ class Supervisor:
     def plan_tests(self, branch: str, merge_wt: Path, work: Path, rnd: int | str, held: bool = False) -> None:
         """plan_land.py --tests-only on the merged branch: the proven acceptance tests the plan commit can break.
         Red: Stop, main never moves (pilot 2026-11-10: phase-10 stubs failed proven tests, main red 03:30-05:20).
-        held: this call runs under our plan_land lock (land_plan), handed to the child so it does not wait on us."""
+        held: this call runs under our plan_land lock (land_plan), handed to the child so it does not wait on us.
+
+        tags: plan, tests, acceptance, proven, plan land, run, red, stop, branch, merged, lock, validate
+        """
         code, line = self.run([*self.plan_land_cmd, "--repo", str(self.repo), "--branch", branch, "--main", self.main,
                                "--wt", str(merge_wt), "--tests-only", "--timeout", f"{self.test_timeout:.0f}"],
                               work / "plan-land.txt", extra={plan_land.LOCK_ENV: str(os.getpid())} if held else None)
@@ -525,17 +619,29 @@ class Supervisor:
             raise Stop(f"round {rnd}: {branch} fails proven tests (main would go red): {line}")
 
     def check_main(self) -> None:
+        """Stops unless the checkout is clean and on the main branch.
+
+        tags: check, main, git status, clean, uncommitted, head, branch, fast forward, guard, precondition
+        """
         if self.git("status", "--porcelain", "--untracked-files=no").strip():
             raise Stop(f"{self.repo} has uncommitted changes to tracked files; main cannot fast-forward")
         if (head := self.git("rev-parse", "--abbrev-ref", "HEAD").strip()) != self.main:
             raise Stop(f"{self.repo} is on {head}, not {self.main}; main cannot fast-forward")
 
     def needs_plan(self) -> list[str]:
+        """Lists the active functions whose stage is needs-plan.
+
+        tags: needs plan, rows, active, state, stage, list, deferred, filter, functions, records
+        """
         active = {f.id for f in self.rows() if f.status != drive.DEFERRED}
         return [fid for fid, rec in self.state().items() if stack.stage_of(rec) is stack.Stage.NEEDS_PLAN and fid in active]
 
     # ---- exit 3 ----
     def exit3(self, rnd: int) -> None:
+        """Runs one exit-3 plan-fix round: fix agents, land the plan, and apply the result.
+
+        tags: exit 3, plan fix, round, needs plan, fix, land, worktree, drive output, error, main, supervisor, after land
+        """
         rows, recs = self.rows(), self.state()
         fixing = self.needs_plan()
         if not fixing:
@@ -561,7 +667,10 @@ class Supervisor:
 
     def fix_round(self, rnd: str, fixing: list[str], rows: list[drive.Fn], recs: dict,
                   work: Path) -> tuple[str, Path, list[str], set[str]]:
-        """The plan-fix agents (in parallel) and the integrator: (plan branch, its worktree, fixed ids, replace)."""
+        """The plan-fix agents (in parallel) and the integrator: (plan branch, its worktree, fixed ids, replace).
+
+        tags: plan fix, agents, parallel, integrator, merge, branch, worktree, reserve ids, round, replace, fixed ids, model
+        """
         with self.flight_lock:  # rounds run side by side: never reserve another round's new ids
             ids = reserve([f.id for f in rows] + [i for v in self.reserved.values() for i in v], fixing)
             self.reserved[rnd] = [i for v in ids.values() for i in v]
@@ -620,7 +729,10 @@ class Supervisor:
         return branch, merge_wt, fixed, replace
 
     def agents(self, jobs: list[tuple[str, Path, Path, Path, str]]) -> None:
-        """Run the agents, at most self.parallel at once; each one's output goes to its .json file."""
+        """Run the agents, at most self.parallel at once; each one's output goes to its .json file.
+
+        tags: agents, run, parallel, subprocess, jobs, claude, limit, queue, output json, poll, concurrency, spawn
+        """
         base = self.claude()
         waiting, running = list(jobs), []
         while waiting or running:
@@ -648,7 +760,10 @@ class Supervisor:
     def free_branch(self, branch: str) -> None:
         """Remove any worktree that still has branch checked out: one supervise runs per repo, so it is a killed
         round's leftover, and `worktree add -B` refuses a branch checked out elsewhere (pilot 2026-11-10: every
-        restart left plan/fix-<id> worktrees that failed the next live round for that row)."""
+        restart left plan/fix-<id> worktrees that failed the next live round for that row).
+
+        tags: worktree, branch, remove, git, checked out, leftover, cleanup, restart, force, list, stale
+        """
         listing = self.git("worktree", "list", "--porcelain", check=False) or ""
         path = ""
         for line in listing.splitlines():
@@ -661,7 +776,10 @@ class Supervisor:
 
     def land_plan(self, branch: str, merge_wt: Path, work: Path, rnd: int) -> None:
         """land_plan_unlocked under plan_land.py's per-repo lock, so a live round, the manager's plan_land and an
-        agent's plan_land never race to fast-forward main (pilot 2026-11-10 22:33: 3 plan lands at once)."""
+        agent's plan_land never race to fast-forward main (pilot 2026-11-10 22:33: 3 plan lands at once).
+
+        tags: land, plan, lock, plan land, fast forward, race, serialize, repo, main, branch, validate
+        """
         repo = str(self.repo)
         lock = Path(plan_land.land.lock_path(repo, plan_land.LOCK_NAME))
         if not drivelock.try_take(lock, f"supervise round {rnd} branch {branch}", wait=3600.0,
@@ -675,7 +793,10 @@ class Supervisor:
             drivelock.drop(lock)
 
     def land_plan_unlocked(self, branch: str, merge_wt: Path, work: Path, rnd: int) -> None:
-        """Check PLAN OK on the merged branch, fast-forward main to it, then plan_validate --run once on main."""
+        """Check PLAN OK on the merged branch, fast-forward main to it, then plan_validate --run once on main.
+
+        tags: land, plan, validate, plan ok, fast forward, main, run, check, branch, no commit, tests, merged
+        """
         if int(self.git("rev-list", "--count", f"{self.main}..{branch}").strip() or 0) == 0:
             raise Stop(f"round {rnd}: {branch} has no commit to land")
         code, line = self.run([*self.validate_cmd, "--repo", str(merge_wt), "--base", self.main],
@@ -701,7 +822,10 @@ class Supervisor:
 
     def static_gates(self, branch: str, merge_wt: Path, work: Path, rnd: int | str) -> None:
         """The whole-tree checks that need no build (dup, literals) on the merged plan branch before main moves:
-        a plan stub that repeats landed code turned main red and held every land (pilot 2026-11-09 23:08)."""
+        a plan stub that repeats landed code turned main red and held every land (pilot 2026-11-09 23:08).
+
+        tags: gates, static checks, dup, duplicates, literals, plan branch, merged, build free, main, stub, commands, check
+        """
         cmds = self.cfg.get("commands") or {}
         for name in ("dup", "literals"):
             cmd = cmds.get(name)
@@ -718,6 +842,10 @@ class Supervisor:
                 raise Stop(f"round {rnd}: {branch} fails {name} (main would go red): {first[:300]}")
 
     def after_land(self, old_rows: list[drive.Fn], fixing: list[str], fixed: list[str], replace: set[str]) -> None:
+        """Resets fixed rows and reports new ones after a plan fix lands.
+
+        tags: after land, plan, rows, new rows, reset, replace, fixed, active, state, drive, requeue, log
+        """
         rows = self.rows()
         active = {f.id for f in rows if f.status != drive.DEFERRED}
         new = [f.id for f in rows if f.id not in {r.id for r in old_rows}]
@@ -740,6 +868,10 @@ class Supervisor:
                 self.log(f"{fid}: no plan fix this round; still needs-plan")
 
     def drop_worktrees(self, work: Path) -> None:
+        """Removes a round's temporary git worktrees and their folder.
+
+        tags: worktree, remove, cleanup, git, force, rmtree, directory, round, temporary, delete
+        """
         wts = work / "wt"
         for wt in sorted(wts.iterdir()) if wts.is_dir() else []:
             self.git("worktree", "remove", "--force", str(wt), check=False)
@@ -748,6 +880,10 @@ class Supervisor:
 
     # ---- exit 0 ----
     def proof(self) -> int:
+        """Runs the final proof-check once every function is proven and judges the report.
+
+        tags: proof check, verify, proven, drive, rerun, unchecked, real, pass, rows, report, final, recheck
+        """
         left = [f.id for f in self.rows() if f.status != drive.DEFERRED
                 and f.status != drive.land_mod.PROVEN]
         if left:
@@ -773,6 +909,10 @@ class Supervisor:
         return 0
 
     def proof_pass(self, only: str, out: Path) -> str:
+        """Runs one proof-check agent pass over the rows and returns its first line.
+
+        tags: proof check, pass, claude, agent, model, command, output, run, only, unchecked, prompt, report
+        """
         out.unlink(missing_ok=True)
         base = self.claude()
         cmd = [*base, "-p", "--dangerously-skip-permissions", "--output-format", "json",
@@ -787,14 +927,26 @@ class Supervisor:
 
 
 def first_line(text: str) -> str:
+    """Returns the first non-blank line of a text, stripped.
+
+    tags: text, first line, non empty, strip, string, extract, helper, lines, head
+    """
     return next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
 
 
 def last_line(text: str) -> str:
+    """Returns the last non-blank line of a text, stripped.
+
+    tags: text, last line, non empty, strip, string, extract, helper, lines, tail
+    """
     return next((ln.strip() for ln in reversed(text.splitlines()) if ln.strip()), "")
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command-line entry: parses options and runs the supervisor.
+
+    tags: main, entry point, cli, argparse, arguments, run, supervisor, exit code, options, command line, rounds, repo
+    """
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")

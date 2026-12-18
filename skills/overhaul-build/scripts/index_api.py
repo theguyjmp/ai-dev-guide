@@ -87,7 +87,10 @@ def _ends_singular(w):
 def singular(w):
     """The one plural rule (lower-case word in, its singular out): `refusals` and `refusal` meet, `calculus`,
     `analysis` and `canvas` stay whole, `aliases` meets `alias`, `queries` meets `query`, and a cut never lands on a
-    stop word (`refs`)."""
+    stop word (`refs`).
+
+    tags: singular, plural, word, stemming, normalize, stop word, irregular, lowercase, inflection, text, rule, tokenize
+    """
     if w in IRREGULAR:
         return IRREGULAR[w]
     if len(w) < 4 or not w.endswith("s") or _ends_singular(w):
@@ -103,7 +106,10 @@ def singular(w):
 
 def words(text):
     """Lower-case purpose words of identifiers and prose: snake and camel case split, stop words and digits out,
-    each word through singular()."""
+    each word through singular().
+
+    tags: tokenize, words, split, camel case, snake case, stop words, lowercase, singular, text, identifier, normalize, search terms
+    """
     out = []
     for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text or "")):
         w = w.lower()
@@ -114,7 +120,10 @@ def words(text):
 
 
 def join(toks):
-    """Signature tokens back to text: `&'a str`, `Result<u64, Refusal>`, `x: &Value`."""
+    """Signature tokens back to text: `&'a str`, `Result<u64, Refusal>`, `x: &Value`.
+
+    tags: join, tokens, signature, text, render, format, type, spacing, generics, parameters, string, reassemble
+    """
     out, prev = "", ""
     for t in toks:
         wordy = bool(re.match(r"[\w']", t))
@@ -134,7 +143,10 @@ def join(toks):
 
 def norm_type(text, local=frozenset()):
     """A type as comparable tokens: lifetimes, `&`, `mut`, paths and generics' punctuation dropped; a type the
-    item's own file defines privately keeps its file (`Query@read.rs`), so two files' own `Query` differ."""
+    item's own file defines privately keeps its file (a `Query` tagged with its path), so two files' own `Query` differ.
+
+    tags: normalize, type, tokens, compare, signature, generics, lifetime, path, private type, local, duplicate, strip
+    """
     toks = []
     for w in re.findall(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*|'[A-Za-z_]\w*", text or ""):
         if w.startswith("'"):
@@ -148,7 +160,10 @@ def norm_type(text, local=frozenset()):
 
 
 class Local(frozenset):
-    """A file's private type names, tagged with the file so norm_type can mark them."""
+    """A file's private type names, tagged with the file so norm_type can mark them.
+
+    tags: private types, file, names, tag, frozenset, local type, set, normalize, scope, class
+    """
     def __new__(cls, names, tag):
         obj = super().__new__(cls, names)
         obj.tag = tag
@@ -430,7 +445,10 @@ def rust_items(text, path):
 
 
 def source_lines(text):
-    """text's lines as the parsers number them (1-based line n is [n - 1]): split at LF only, a CRLF's CR cut."""
+    """text's lines as the parsers number them (1-based line n is [n - 1]): split at LF only, a CRLF's CR cut.
+
+    tags: lines, split, source, text, line numbers, crlf, lf, one based, parse, string
+    """
     return [ln.removesuffix("\r") for ln in text.split("\n")]
 
 
@@ -614,7 +632,10 @@ PARSERS = {"rust": rust_items, "python": python_items, "js": js_items}
 
 # ---- purpose and the INDEX lines ----
 def purpose(item):
-    """The words that say what an item is for: name, owner, doc paragraph, parameter names and types, return."""
+    """The words that say what an item is for: name, owner, doc paragraph, parameter names and types, return.
+
+    tags: purpose, words, item, name, doc, parameters, return type, tokens, describe, similarity, search terms, owner
+    """
     text = " ".join([item["name"], item["owner"], item["para"], " ".join(f"{n} {t}" for n, t in item["params"]),
                      item["ret"]])
     return sorted(set(words(text)))
@@ -627,12 +648,18 @@ REPO_KEY = re.compile(r"[\w.-]+")  # `[index] repo` in overhaul.toml: the first 
 
 
 class IdError(ValueError):
-    """An item id refused: the message names the part and the rule it breaks."""
+    """An item id refused: the message names the part and the rule it breaks.
+
+    tags: error, exception, id, item id, invalid, refuse, parse, validation, message, rule
+    """
 
 
 def owner_label(item):
     """The item's owner as ids show it: `Owner<Trait>` for a trait impl method (the trait's own name, its path and
-    generics dropped), else the owner ('' for a free item)."""
+    generics dropped), else the owner ('' for a free item).
+
+    tags: owner, label, trait impl, method, id, name, generics, format, item, display
+    """
     trait = re.findall(r"[A-Za-z_]\w*", item["trait"].split("<")[0]) if item["kind"] == "method" else []
     return f"{item['owner']}<{trait[-1]}>" if trait and item["owner"] else item["owner"]
 
@@ -647,7 +674,10 @@ def _with_ordinal(text, n):
 
 def label(item):
     """The label an INDEX line shows and an id ends with: `owner::name` (`Owner<Trait>::name` for a trait impl
-    method), `#n` added for the n-th item (n >= 2, source order) of its file with the same label."""
+    method), `#n` added for the n-th item (n >= 2, source order) of its file with the same label.
+
+    tags: label, owner, name, ordinal, index line, item id, trait impl, method, format, unique, source order
+    """
     return _with_ordinal(_plain_label(item), item.get("ordinal", 1))
 
 
@@ -656,7 +686,10 @@ class ItemId:
     """A stable item id: the repo key, the repo-relative path, the label without `#n`, and the ordinal among the
     file's items with that label (1 for the first). Stable across line moves and edits elsewhere in the file; a
     rename or a move to another owner changes it. Rendered `repo:path:label` (`#n` added for n >= 2) by str(), read
-    back by parse: the one form every place an id travels holds."""
+    back by parse: the one form every place an id travels holds.
+
+    tags: item id, stable, repo, path, label, ordinal, parse, render, identifier, rename, reference, dataclass
+    """
     repo: str
     path: str
     label: str
@@ -677,7 +710,10 @@ class ItemId:
 
     @classmethod
     def parse(cls, text):
-        """The id `text` renders: repo up to the first `:`, path up to the second, the rest the label and `#n`."""
+        """The id `text` renders: repo up to the first `:`, path up to the second, the rest the label and `#n`.
+
+        tags: parse, item id, repo, path, label, ordinal, text, error, read back, regex, format, identifier
+        """
         parts = text.split(":", 2) if isinstance(text, str) else []
         m = re.fullmatch(rf"({LABEL.pattern})(?:#([1-9]\d*))?", parts[2]) if len(parts) == 3 else None
         if m is None or m.group(2) == "1":
@@ -686,13 +722,19 @@ class ItemId:
 
     @classmethod
     def of(cls, repo, item):
-        """The id of a parsed item (items_of sets its ordinal) in the repo whose key is `repo`."""
+        """The id of a parsed item (items_of sets its ordinal) in the repo whose key is `repo`.
+
+        tags: item id, build, parsed item, repo key, path, label, ordinal, constructor, identifier, factory
+        """
         return cls(repo, item["path"], _plain_label(item), item.get("ordinal", 1))
 
 
 def key_change(base, head):
     """Why head's `[index] repo` key may not follow base's, or '' (None: no key). A first key is free; a key never
-    changes or goes, since every id in INDEX lines, tag records and recall sets carries it."""
+    changes or goes, since every id in INDEX lines, tag records and recall sets carries it.
+
+    tags: repo key, index, change, validate, base, head, config, refuse, prefix, identifier, check, regex
+    """
     if head is not None and (not isinstance(head, str) or not REPO_KEY.fullmatch(head)):
         return f"[index] repo {head!r} cannot prefix an item id (letters, digits, `_`, `.`, `-`)"
     if base is None or base == head:
@@ -704,7 +746,10 @@ def key_change(base, head):
 
 def span(item, text):
     """The item's source text: its doc and attribute lines through its last line, a container's member bodies left
-    out (members are items of their own). The one reader for the content hash, the tagger's input and `show`."""
+    out (members are items of their own). The one reader for the content hash, the tagger's input and `show`.
+
+    tags: source text, item, doc, attributes, lines, extract, members, body, hash input, container, range, show
+    """
     lines = source_lines(text)
     drop = {n for a, b in item["holes"] for n in range(a, b + 1)}
     return "\n".join(lines[n - 1] for n in range(item["start"], min(item["end"], len(lines)) + 1) if n not in drop)
@@ -714,13 +759,19 @@ def content_hash(item, text):
     """sha256 (hex) of the item's owner and its span, whitespace runs collapsed and the item's own name (a whole
     word) replaced by a placeholder: a line move, a rename, a move within the owner (a trait impl to an inherent one)
     or an edit elsewhere keeps it, an edit of the span does not. Neither the repo, the label (its `<Trait>`), the name
-    nor `#n` is hashed, so a record re-attaches after a rename and a twin inserted above an item does not re-tag it."""
+    nor `#n` is hashed, so a record re-attaches after a rename and a twin inserted above an item does not re-tag it.
+
+    tags: hash, sha256, content, item, span, whitespace, rename, stable, record, reattach, digest, change detection
+    """
     body = re.sub(rf"(?<![\w$]){re.escape(item['name'])}(?![\w$])", "\0", span(item, text))
     return hashlib.sha256(f"{item['owner']}\n{' '.join(body.split())}".encode()).hexdigest()
 
 
 def line_of(item):
-    """`path:line  kind name(signature) -> ret  // first doc line  [tags: a, b]` (the tags part only when tagged)."""
+    """`path:line  kind name(signature) -> ret  // first doc line  [tags: a, b]` (the tags part only when tagged).
+
+    tags: index line, render, item, signature, return type, doc line, tags, format, path, line number, summary, text
+    """
     vis = "pub " if item["vis"] else ""
     sig = item["sig"] if item["kind"] in ("fn", "method", "trait fn") else (item["sig"] or "")
     ret = f" -> {item['ret']}" if item["ret"] else ""
@@ -730,6 +781,10 @@ def line_of(item):
 
 
 def items_of(path, text):
+    """Parses a source file into its items, numbering twins and clearing private tags.
+
+    tags: parse, items, source file, language, functions, ordinal, visibility, tags, extension, parser, index, public items
+    """
     lang = EXTS.get(os.path.splitext(path)[1])
     if not lang:
         return []
@@ -762,7 +817,10 @@ def _under(path, pats):
 def source_files(files, mods, tests=False):
     """{module: [paths]} of the indexed source files (tests, fixtures, build output and generated files out, unless the module's own path pattern names that tests/benches/examples folder: a test kit).
     tests: the test-dir files no module claims go under TESTS_MODULE, when there are any (the written INDEX; the
-    semantic gate leaves them out)."""
+    semantic gate leaves them out).
+
+    tags: source files, modules, paths, group, filter, tests, fixtures, generated, build output, index, patterns, claim
+    """
     out, unclaimed = {m: [] for m in mods}, []
     for f in sorted(files):
         parts = f.split("/")
@@ -784,7 +842,10 @@ def source_files(files, mods, tests=False):
 
 def build(read, files, mods, tests=False):
     """{module: [items]} for every module of mods ({module: [path patterns]}); read(path) returns the text.
-    tests: also TESTS_MODULE (source_files)."""
+    tests: also TESTS_MODULE (source_files).
+
+    tags: build, index, modules, items, parse, files, read, source, tests, collect, map, repo
+    """
     out = {}
     for m, paths in source_files(files, mods, tests).items():
         items = []
@@ -796,7 +857,10 @@ def build(read, files, mods, tests=False):
 
 
 def render(index, mods):
-    """{relative path: text} of the INDEX files for index ({module: [items]})."""
+    """{relative path: text} of the INDEX files for index ({module: [items]}).
+
+    tags: render, index, files, markdown, modules, items, header, summary, text, write, format, generate
+    """
     files, rows = {}, []
     for m in sorted(index):
         items = index[m]
@@ -821,7 +885,10 @@ def render(index, mods):
 
 # ---- reading a tree ----
 def tree_reader(repo, rev=None):
-    """(files, read) for the working tree (rev None) or a commit, read through one `git cat-file --batch`."""
+    """(files, read) for the working tree (rev None) or a commit, read through one `git cat-file --batch`.
+
+    tags: git, tree, files, read, working tree, commit, cat file, batch, ls files, revision, reader, repo
+    """
     if rev is None:
         files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=repo, capture_output=True,
                                text=True, encoding="utf-8", errors="replace").stdout.split("\n")
@@ -839,20 +906,29 @@ def tree_reader(repo, rev=None):
 
 
 def cat_files(repo, rev, paths):
-    """{path: text} of paths at rev, in one git process: anchors.cat_files, the one bulk reader."""
+    """{path: text} of paths at rev, in one git process: anchors.cat_files, the one bulk reader.
+
+    tags: git, cat file, bulk read, files, revision, paths, one process, text, commit, batch
+    """
     import anchors  # inside: the INDEX generator stays importable beside rust_src alone
     return anchors.cat_files(repo, rev, paths)
 
 
 def generated(repo, mods, rev=None):
     """{relative path: text} of the INDEX files as generated from the tree at rev (the working tree for None): the one
-    generation write, --check and the landing judge's index writer (anchors.judge_report's `index`) compare with."""
+    generation write, --check and the landing judge's index writer (anchors.judge_report's `index`) compare with.
+
+    tags: generate, index files, tree, revision, working tree, render, compare, check, text, write, modules, repo
+    """
     files, read = tree_reader(repo, rev)
     return render(build(read, files, mods, tests=True), mods)
 
 
 def write(repo, mods, rev=None):
-    """Regenerate the INDEX files in repo's working tree; return the relative paths written (stale ones removed)."""
+    """Regenerate the INDEX files in repo's working tree; return the relative paths written (stale ones removed).
+
+    tags: write, regenerate, index files, working tree, remove stale, paths, directory, repo, output, update, generate, save
+    """
     out = generated(repo, mods, rev)
     d = os.path.join(repo, INDEX_DIR)
     if os.path.isdir(d):
@@ -869,7 +945,10 @@ def write(repo, mods, rev=None):
 
 
 def regen_and_stage(repo, mods):
-    """For land.py and plan_land.py: regenerate the INDEX files on the merged tree and `git add` them."""
+    """For land.py and plan_land.py: regenerate the INDEX files on the merged tree and `git add` them.
+
+    tags: regenerate, stage, git add, index files, merged tree, land, plan land, repo, update, commit prep
+    """
     if not mods:
         return []
     paths = write(repo, mods)
@@ -879,7 +958,10 @@ def regen_and_stage(repo, mods):
 
 # ---- the semantic duplicate gate ----
 def comparable(item):
-    """A function the gate compares: free or associated (no self), not a trait impl or test, name not generic."""
+    """A function the gate compares: free or associated (no self), not a trait impl or test, name not generic.
+
+    tags: filter, comparable, functions, duplicate, check, free function, associated, trait impl, test, name, generic name, predicate
+    """
     return item["kind"] in ("fn", "method") and not item["self"] and not item.get("stub") and not item["trait"] and \
         item["name"] not in COMMON and not item["name"].startswith("test")
 
@@ -906,7 +988,10 @@ def _own_types(items):
 
 
 class Profile:
-    """One function's comparable features."""
+    """One function's comparable features.
+
+    tags: profile, function, features, purpose, params, return type, body, similarity, duplicate, comparison, signature, slots
+    """
     __slots__ = ("item", "purpose", "params", "ret", "name", "body", "own", "plain", "sig")
 
     def __init__(self, item, local, own=None):
@@ -924,7 +1009,10 @@ class Profile:
 
 def conventions(profiles):
     """Names defined in CONVENTION_FILES or more files of one directory: sibling plugins (each table source's
-    `open`, each op's `apply`) implement one interface by convention; two of them are not duplicates of each other."""
+    `open`, each op's `apply`) implement one interface by convention; two of them are not duplicates of each other.
+
+    tags: convention, sibling, plugins, interface, same name, directory, duplicate, names, files, not duplicates, profiles, detect
+    """
     seen = {}
     for p in profiles:
         d = p.item["path"].rsplit("/", 1)[0]
@@ -933,18 +1021,29 @@ def conventions(profiles):
 
 
 def sibling_convention(a, b, conv):
+    """Tells whether two profiles are sibling implementations of one convention.
+
+    tags: sibling, convention, same name, directory, duplicate, plugin, predicate, profiles, interface, exclude
+    """
     d = a.item["path"].rsplit("/", 1)[0]
     return a.name == b.name and d == b.item["path"].rsplit("/", 1)[0] and (d, a.name) in conv
 
 
 def idf_of(profiles):
+    """Builds an inverse-document-frequency weight function over profile purpose words.
+
+    tags: idf, weight, tokens, document frequency, log, profiles, similarity, rarity, counter, scoring
+    """
     n = max(1, len(profiles))
     df = Counter(w for p in profiles for w in p.purpose)
     return lambda w: math.log(1 + n / (1 + df[w]))
 
 
 def parts(a, b, idf, names):
-    """(purpose, signature, body, name) similarities of two Profiles, each 0..1."""
+    """(purpose, signature, body, name) similarities of two Profiles, each 0..1.
+
+    tags: similarity, purpose, signature, body, name, parts, idf, jaccard, overlap, compare, profiles, score
+    """
     inter = sum(idf(w) for w in a.purpose & b.purpose)
     union = sum(idf(w) for w in a.purpose | b.purpose) or 1.0
     pa, pb = a.params, b.params
@@ -972,7 +1071,10 @@ def score(a, b, idf, names, sigs=None):
     the signature discounted by how common it is in the tree (`(&str) -> bool` says little). Only free functions
     match by name, and never one returning a type its own file defines when the other returns something else
     (`kind_param -> Kind`). A function returning its file's private type is never a match (two files' `parse_query
-    -> Query` each build their own)."""
+    -> Query` each build their own).
+
+    tags: score, similarity, duplicate, same job, idf, signature, purpose, body, name, threshold, compare, ranking
+    """
     if any("@" in t for t in set(a.ret) ^ set(b.ret)):
         return 0.0  # one returns its own file's private type: the other cannot call it for its own
     p, sig, body, same = parts(a, b, idf, names)
@@ -986,7 +1088,10 @@ def score(a, b, idf, names, sigs=None):
 
 def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
     """[(new item, base item, score)] for each new function whose best match in base scores >= threshold.
-    gone: (path, label) pairs the change removes, never a reuse target."""
+    gone: (path, label) pairs the change removes, never a reuse target.
+
+    tags: duplicates, detect, new functions, base, similarity, threshold, reuse, match, score, semantic, gone, best match
+    """
     gone = set(gone)
     allitems = list(base_items) + list(new_items)
     local, own = _locals(allitems), _own_types(allitems)
@@ -1013,7 +1118,10 @@ def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
 
 
 def pairs(items, top=40):
-    """The strongest cross-item pairs of one tree (each item scored against every other): threshold tuning."""
+    """The strongest cross-item pairs of one tree (each item scored against every other): threshold tuning.
+
+    tags: pairs, similarity, strongest, cross item, tune, threshold, duplicate, score, profiles, ranking, tree, top
+    """
     local, own = _locals(items), _own_types(items)
     profs = [Profile(it, local, own) for it in items if comparable(it)]
     idf = idf_of(profs)
@@ -1043,7 +1151,10 @@ _AT = {}  # (repo, rev, modules) -> {module: [items]}: one parse per main sha
 
 
 def index_at(repo, rev, mods):
-    """{module: [items]} of the tree at commit rev, cached per (repo, rev)."""
+    """{module: [items]} of the tree at commit rev, cached per (repo, rev).
+
+    tags: index, revision, commit, modules, cache, items, git, tree, memoize, repo
+    """
     key = (os.path.abspath(repo), rev, tuple(sorted((m, tuple(p)) for m, p in mods.items())))
     if key not in _AT:
         if len(_AT) > 4:
@@ -1056,7 +1167,10 @@ def index_at(repo, rev, mods):
 def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMANTIC_MIN):
     """Why head's new functions duplicate one base already has, or ''. changed: the files the change touches.
     A function is new when its file at head defines it and the same file at base does not; one the change removes
-    from base is never named for reuse (a move is not a duplicate)."""
+    from base is never named for reuse (a move is not a duplicate).
+
+    tags: duplicate, semantic, check, new functions, base, head, changed files, reuse, moved, gate, problem, threshold
+    """
     changed = [p for p in changed if os.path.splitext(p)[1] in EXTS]
     if not changed or not mods:
         return ""
@@ -1084,7 +1198,10 @@ TAG_WEIGHT = 3  # a tag the query reaches outweighs a word of the name or doc (t
 
 
 class Entry(NamedTuple):
-    """One rankable line: its words (signature and doc), its name words, and its tags as written."""
+    """One rankable line: its words (signature and doc), its name words, and its tags as written.
+
+    tags: entry, rankable, line, words, name, tags, named tuple, search, index, record
+    """
     line: str
     words: frozenset
     name: frozenset
@@ -1095,7 +1212,10 @@ def rank(entries, text, top=40, reach=None):
     """The lines of entries (Entry) most related to text, ties in entry order; only entries text reaches are listed.
     A typed query word scores its IDF in the line's words, NAME_WEIGHT times in its name. A tag scores TAG_WEIGHT
     times its IDF among the entries' tags times reach(tag), the 0..1 strength the query reaches it with (find passes
-    the vocabulary's synonym expansion); without reach no tag is matched."""
+    the vocabulary's synonym expansion); without reach no tag is matched.
+
+    tags: rank, search, entries, query, idf, tags, name weight, score, top, relevance, synonym, reach
+    """
     want = set(words(text))
     n = max(1, len(entries))
     df = Counter(w for e in entries for w in e.words)
@@ -1112,7 +1232,10 @@ def rank(entries, text, top=40, reach=None):
 
 
 def ranked(items, text, top=40):
-    """The INDEX lines of items most related to text (a row and its acceptance test), by their purpose tokens."""
+    """The INDEX lines of items most related to text (a row and its acceptance test), by their purpose tokens.
+
+    tags: rank, index lines, items, query, purpose tokens, related, search, top, acceptance test, row, relevance
+    """
     return rank([Entry(line_of(it), frozenset(purpose(it)), frozenset(words(label(it)))) for it in items], text, top)
 
 
@@ -1122,7 +1245,10 @@ INDEX_LINE = re.compile(r"^(?P<path>\S+):(?P<line>\d+)  (?P<vis>pub )?(?P<kind>t
 
 
 def index_lines(repo):
-    """[(line, match of INDEX_LINE)] of the committed INDEX files: the one reader of them (find, helper_copies)."""
+    """[(line, match of INDEX_LINE)] of the committed INDEX files: the one reader of them (find, helper_copies).
+
+    tags: index, read, lines, committed files, parse, regex, directory, find, reader, text
+    """
     d, out = os.path.join(repo, INDEX_DIR), []
     for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         with open(os.path.join(d, name), encoding="utf-8") as fh:
@@ -1133,7 +1259,10 @@ def index_lines(repo):
 def find(repo, text, top=25):
     """The committed INDEX lines most related to text. Reads the generated files, not the source (a full parse takes
     about 30 s on a large tree), so a line's tokens are those of its name, signature and first doc line, and its
-    tags are matched through the repo's vocabulary (vocab.load: synonyms, narrower and broader concepts)."""
+    tags are matched through the repo's vocabulary (vocab.load: synonyms, narrower and broader concepts).
+
+    tags: find, search, index lines, query, tags, vocabulary, synonyms, committed index, rank, lookup, related, top
+    """
     import vocab  # here, not at the top: vocab imports index_api
 
     v = vocab.load(repo)
@@ -1145,7 +1274,10 @@ def find(repo, text, top=25):
 
 def base_key_problem(repo, base):
     """key_change of overhaul.toml's `[index] repo` from commit `base` to the working tree, or why it cannot be read
-    (the CLI's `--check --base`)."""
+    (the CLI's `--check --base`).
+
+    tags: repo key, base, config, toml, index, check, commit, working tree, validate, change, cli, problem
+    """
     import anchors  # the CLI only: the one TOML reader at a rev (index_api stays a leaf for its importers)
     path, head = os.path.join(repo, "overhaul.toml"), None
     try:
@@ -1160,6 +1292,10 @@ def base_key_problem(repo, base):
 
 
 def main(argv=None):
+    """Command-line entry for finding, checking and regenerating the INDEX files.
+
+    tags: main, entry point, cli, arguments, find, check, index, write, command line, repo, top, exit code
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     repo = argv.pop(0) if argv and not argv[0].startswith("--") else "."
     if "--find" in argv:
