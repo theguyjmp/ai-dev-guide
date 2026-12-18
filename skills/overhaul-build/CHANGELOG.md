@@ -31,6 +31,40 @@ and returns unknown words as gaps. Terms are kept as written; index_api.words no
 index_api.singular is now the one plural rule: `calculus`, `analysis`, `axis` and `canvas` stay whole, `queries`
 meets `query`, `aliases` meets `alias`, and a cut never lands on a stop word (`refs` stays `refs`).
 
+## Drive keys every land record by its change and writes the verified mark (T5's report reads it), 2026-12-17
+RELEASE-harness-next section 3, N65. T5's run report joins on patch_id and counts a land at its verification; drive
+wrote no verified event and its check, held and some refuse and land records no patch_id, so it read 0 rows an hour.
+`check_step(repo, fid, step, sha, patch_id)`: every check of a land carries the change's id (gate_branch reads it once
+through `patch_of`, ctx carries it to gate_tree). `trace_outcome(..., *, patch_id)` (required): its line, one land_ok
+per proven row the line is not the land of, one `verified` event per proven row (kind verified, keyed by the commit
+that writes the proven mark and the id) and the own row's hold carry the id; another row's hold carries none (it waits
+on its own earlier change). A polish land is keyed by its branch's change (read before it lands). A landing with no
+change of its own (a reprove, `--mark-proven`) is keyed by `proving_patch`: the patch-id of the commit that writes its
+proven cells; one that proves nothing wrote no commit and carries none. `Drive.log_why` takes `patch_id` (required):
+a footprint defer names the branch's change, a reload, reset, request, slots or polish-revert refusal None. One
+patch-id owner: tracelog.diff_patch_id; land's readers only build the diff.
+
+## Every land decision emits, with its rule and inputs: the closure check, 2026-12-17
+RELEASE-harness-next section 3, T2. Every decision goes through tracelog's strict emitters `emit_why` (refuse, held,
+defer, defect) and `emit_defect`, defined once in tracelog with `Kind.DEFECT` (N64); T2 only calls them. land.py: `LandFail` carries `rule`, `inputs` and
+`step`; `check_step` writes a check event per step (judge, red_before, stub, gate, own_proof, affected); the handler
+that ends a land writes the one refuse, defer or defect record under today's event name; `trace_outcome` writes the
+land line (kind, sha, outcome, patch-id) and one held event per held row. plan_land, drive's `*_refused` events, its
+revert and mark_proven emit the same way. A crash of drive, supervise or the land worker is a defect event.
+skill_lint --code refuses a silent refusal (`refusal_sites`): a refusal type handled without re-raising or emitting,
+a refused return, a `*_refused` event, a held write, or a loop top without a defect handler. Old tests that assert a whole log read their own
+records through `tracelog.events` (N69).
+Claims, builds and verdicts emit typed too, through land.py's one seam `trace` (drive's line shape over
+`tracelog.typed`, strict: a bad field is refused, never demoted to `extra`); `check_step`, `trace_outcome` and drive's
+revert use it, and `Driver.log` no longer takes a kind. A fresh build start writes a `claim` (row, attempt, host, its
+claimed paths; a resumed build continues its claim); `build_start` and `build_end` carry step build, attempt and host,
+the end its outcome, `end` and fn/<id>'s sha and patch-id; every review, verifier and polish-review verdict carries its
+step, outcome, the reviewed head and its patch-id; verdict.py's `verdict` its outcome and `end`. A step's start record
+holds its start and its end record its end: each stamp stays the moment it was written, as verdict.py and watchdog
+read it. `trace_outcome` writes one `land_ok` per other row a reprove or polish land proves (drive's own copy after a
+reprove is gone: one writer). Left for a later step: drive's proven mark as a `verified` event (it needs a patch-id a
+reprove has none of).
+
 ## Kind gains verified and note, 2026-12-17
 RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's
 verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old

@@ -300,6 +300,12 @@ filled = tl.backfill_lands(stack, repo, "HEAD", "harness-next", root.strip())  #
 check("the backfill writes the earlier first-parent lands, oldest first, skipping a sha already landed",
       [e.step for e in filled] == ["backfill"] and len(tl.read(stack).events) == 2, filled)
 check("a second backfill writes nothing", tl.backfill_lands(stack, repo, "HEAD", "harness-next", "HEAD~2") == [])
+EV = TMP / "events" / "log.jsonl"
+for name in ("check", "land_ok", "check", "land_fail", "watchdog"):
+    tl.log_event(EV, "F1", name)
+check("events reads only the named records, in file order (N69)",
+      [e.name for e in tl.events(EV, "land_ok", "land_fail")] == ["land_ok", "land_fail"] and tl.events(EV) == []
+      and tl.events(TMP / "missing.jsonl", "land_ok") == [], [e.name for e in tl.events(EV, "land_ok", "land_fail")])
 
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
 # ---- emit_why and emit_defect: the strict emitters of a decision (T2) ----

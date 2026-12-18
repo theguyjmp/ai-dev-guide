@@ -85,6 +85,9 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(len(doc["checks"]), 5)
         last = vd.read_log(os.path.join(d, ".overhaul", "log.jsonl"))[-1]
         self.assertEqual((last["event"], last["detail"]), ("verdict", line))
+        self.assertEqual((last["kind"], last["step"], last["outcome"]), ("verdict", "verdict", "GOOD"))  # T2: typed
+        self.assertEqual(last["ts"], vd.parse_t(doc["t"]).timestamp())  # stamped when the run began, as before
+        self.assertGreaterEqual(last["end"], last["ts"])  # and `end` when it ended
 
     def test_bad_no_progress(self):
         state = {"functions": {"F3": {"status": "review", "attempts": 2, "last_reason": "acceptance test_f3 failed"}}}

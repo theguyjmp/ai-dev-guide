@@ -17,6 +17,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAND = os.path.join(SCRIPTS, "tests", "lite_reporter.py")
 sys.path.insert(0, SCRIPTS)
 import land  # noqa: E402
+import tracelog  # noqa: E402  events: a land's own records (N69)
 from tests import lite_reporter  # noqa: E402,F401  (registers the stand-in's reporter in this process too)
 
 PY = sys.executable
@@ -178,8 +179,8 @@ class LandTest(unittest.TestCase):
         self.assertEqual(st["functions"]["F2"]["status"], "proven")
         self.assertEqual(st["functions"]["F2"]["branch"], "fn/F2")
         self.assertEqual(st["proven_history"][-1][1], 2)
-        last = self.log(repo)[-1]
-        self.assertEqual((last["event"], last["tokens"]), ("land_ok", None))
+        last, verified = self.log(repo)[-2:]  # the land's line, then its row's verified record (T5)
+        self.assertEqual((last["event"], last["tokens"], verified["event"]), ("land_ok", None, "verified"))
         self.assertFalse(os.path.exists(os.path.join(repo, ".overhaul", "lock")))
 
     def test_polish_lands_a_green_change_with_no_row_and_no_state_entry(self):
@@ -308,7 +309,7 @@ class StackedLandTest(LandTest):
         self.assertIn('"mul"', git(repo, "show", "main:toy.py"))
         self.assertIn("sub", git(repo, "show", "main:extra.py"))
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F3: proven")
-        self.assertEqual([e["event"] for e in self.log(repo)], ["land_ok", "land_ok"])
+        self.assertEqual([e.name for e in tracelog.events(land.trace_path(repo), *land.LAND_ENDS)], ["land_ok", "land_ok"])
 
     def test_stacked_land_regates_when_the_first_fails(self):
         repo = self.make_stacked(f2_files={"toy.py": toy(mul="a * b") + "# BADLINT\n"})
