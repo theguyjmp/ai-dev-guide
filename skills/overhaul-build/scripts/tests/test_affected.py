@@ -241,12 +241,22 @@ class Settings(Tree):
         got = self.change({"src/gamma/g.py": "G = 2\n"})
         self.assertNotIn("tests/acceptance/test_pin.py", got.nodes)
 
+    def test_full_tests_run_on_every_full_selection_tiers_notwithstanding(self):
+        s = affected.Settings(tiers=("tests/scale/",), full_tests=("tests/scale/test_a2_big.py",))
+        got = self.change({"Makefile": "all: x\n"}, settings=s)
+        self.assertEqual(got.nodes.get("tests/scale/test_a2_big.py"), Pick.FULL)
+        self.assertNotIn("tests/scale/test_b1_big.py", got.nodes)
+        got = self.change({"src/gamma/g.py": "G = 2\n"}, settings=s)
+        self.assertNotIn("tests/scale/test_a2_big.py", got.nodes)
+
     def test_settings_read_from_overhaul_toml(self):
         conf = {"paths": {"functions": "spec/F.md"}, "tiers": {"scale": ["tests/scale/"]},
-                "affected": {"full_on_files": ["Cargo.lock"], "pin_dirs": ["tests/acceptance"]}}
+                "affected": {"full_on_files": ["Cargo.lock"], "pin_dirs": ["tests/acceptance"],
+                             "full_tests": ["tests/scale/test_a2_big.py"]}}
         s = affected.Settings.from_conf(conf)
-        self.assertEqual((s.functions, s.tiers, s.full_on_files, s.pin_dirs),
-                         ("spec/F.md", ("tests/scale/",), ("Cargo.lock",), ("tests/acceptance",)))
+        self.assertEqual((s.functions, s.tiers, s.full_on_files, s.pin_dirs, s.full_tests),
+                         ("spec/F.md", ("tests/scale/",), ("Cargo.lock",), ("tests/acceptance",),
+                          ("tests/scale/test_a2_big.py",)))
         self.assertEqual(land.tier_globs(conf), list(s.tiers))
 
 
