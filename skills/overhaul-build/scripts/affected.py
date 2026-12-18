@@ -69,7 +69,8 @@ class Pick(StrEnum):
 
 class Cover(StrEnum):
     """What a selection says about its change (ruling N81): UNITS selected; NO_UNITS, none and no code file changed
-    (passes); UNCOVERED, none for a change of code (refused, naming `Affected.code`)."""
+    (passes); UNCOVERED, none for a change of code (refused, naming `Affected.code`). Tags: n81, cover, no-units,
+    uncovered, docs-only, verdict, refuse, pass, selection, coverage."""
     UNITS = "units"
     NO_UNITS = "no_units"
     UNCOVERED = "uncovered"
@@ -91,7 +92,8 @@ class Settings:
     """What a project changes about selection. tiers: [tiers] globs. full_on_files: paths whose change selects every
     row. full_on_public_api: dirs where a public item (`public_item`, a -U0 diff line) added or removed selects every
     row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
-    or a quoted dir holding one below those roots."""
+    or a quoted dir holding one below those roots. Tags: settings, config, overhaul-toml, select, tiers, docs, stems,
+    units, pins, full-trigger."""
     functions: str = anchors.FUNCTIONS_DEFAULT
     architecture: str = ARCHITECTURE_DEFAULT
     tiers: tuple[str, ...] = ()
@@ -152,7 +154,8 @@ class Changed:
 @dataclass(frozen=True)
 class Affected:
     """The selection: `full` with its `reason`; the modules the change can break (every module when full); the rows
-    and nodes in plan order, each with the rule that picked it; `code`, the changed paths that are code (not docs)."""
+    and nodes in plan order, each with the rule that picked it; `code`, the changed paths that are code (not docs).
+    Tags: selection, affected, result, rows, nodes, modules, code-files, full, picks, units."""
     full: bool
     reason: str
     modules: frozenset[str]
@@ -167,7 +170,8 @@ class Affected:
         return Cover.UNITS if self.nodes else Cover.UNCOVERED if self.code else Cover.NO_UNITS
 
     def line(self) -> str:
-        """The selection's last line: `UNITS n`, `NO_UNITS pass: ...` or `UNCOVERED refused: ...: <code files>`."""
+        """The selection's last line: `UNITS n`, `NO_UNITS pass: ...` or `UNCOVERED refused: ...: <code files>`.
+        Tags: line, report, verdict, units, no-units, uncovered, cli, door, summary, text."""
         return {Cover.UNITS: f"UNITS {len(self.nodes)}", Cover.NO_UNITS: f"NO_UNITS pass: {NO_CODE}",
                 Cover.UNCOVERED: f"UNCOVERED refused: {UNCOVERED_WHY}: {' '.join(self.code)}"}[self.cover]
 
@@ -182,7 +186,8 @@ def rows_of(text: str | None) -> dict[str, Row]:
 
 
 def code_files(changes: Sequence[Changed], docs: Sequence[str]) -> tuple[str, ...]:
-    """The changed paths, deleted ones too, that match no `docs` glob: the code a change touches (N81)."""
+    """The changed paths, deleted ones too, that match no `docs` glob: the code a change touches (N81). Tags: code,
+    files, docs, glob, changed, n81, filter, paths, non-docs, change."""
     return tuple(sorted(c.path for c in changes if not any(fnmatchcase(c.path, g) for g in docs)))
 
 
@@ -215,7 +220,7 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
            own: Iterable[str], held: Iterable[str], settings: Settings, full_why: Sequence[str] = (),
            pins: Iterable[str] = (), proof: Callable[[Row], Iterable[str]] = lambda r: r.acceptance) -> Affected:
     """The rules over one change, pure: `full_why` and `pins` are the settings' git-read findings, `proof` a row's
-    ids (acceptance and property)."""
+    ids (acceptance and property). Tags: select, rules, rows, closure, modules, nodes, tiers, held, newly, pure."""
     own, held = tuple(own), tuple(held)
     unknown = sorted({*own, *held} - now.keys())
     if unknown:
@@ -312,7 +317,8 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
     """What base..head in the repo `tree` can break, read at head (rows, ARCHITECTURE, test files) with base's
     FUNCTIONS for `newly`. `rows`: the subject's own rows (a landing's members); `held`: the held rows the caller
     found ready. A git failure raises anchors.AnchorsGitError, a FUNCTIONS problem fntable.FnTableError.
-    units = "stems" selects by select_stems; there `head` None is the working tree (the `land.py test` tool's)."""
+    units = "stems" selects by select_stems; there `head` None is the working tree (the `land.py test` tool's).
+    Tags: affected, select, change, base, head, git, rows, stems, worktree, tests-to-run."""
     if settings.units is Units.STEMS:
         if head is None:
             return select_stems(worktree_changed(tree, base), lambda p: os.path.isfile(os.path.join(tree, p)),
