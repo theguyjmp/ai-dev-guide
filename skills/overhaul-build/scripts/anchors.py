@@ -110,6 +110,7 @@ class HeldWhy(StrEnum):
     NO_VERDICT = "no_verdict"  # a proof test not reported passed, its ids and whys named
     HELPERS = "helpers"  # C3: a helper the proof tests load is not proven yet
     STUB = "stub"  # PB12 term 1 (N48): a stub marker keyed to the row is still in the tree, its path:line named
+    DEPS = "deps"  # PB18 term 2: a dep is not proven (`needs: stub` deps included, N2), the deps named
 
 
 def held_reason_types(text):
