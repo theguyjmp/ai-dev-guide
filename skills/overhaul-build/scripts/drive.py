@@ -1004,10 +1004,8 @@ class Driver(mainred.MainRed):
         return ""
 
     def record_proven(self) -> None:
-        n = len(self.proven())
-        hist = self.st["proven_history"]
-        if not hist or hist[-1][1] != n:
-            hist.append([now_iso(), n])
+        """The count of proven cells into proven_history (stack.record_history); the caller has read the cells."""
+        if stack.record_history(self.st, len(self.proven())):
             self.save()
 
     # ---- resume: a restart keeps the work on fn/<id> (pilot 2026-11-09: 87 of 324 builds never ended, every
@@ -4144,6 +4142,7 @@ class Driver(mainred.MainRed):
                              f"({rs.held_why.value if rs.held_why else 'no proof test'}: {', '.join(rs.names)})")
         land_mod.apply_outcome(self.st, outcome)
         self.save()
+        self.refresh_cells()  # the reprove's outcome is its cells on main, as after a land
         self.log(fid, "land_ok", f"proven by a reprove run; evidence {evidence.as_posix()}")
         self.record_proven()
         if self.dirty:

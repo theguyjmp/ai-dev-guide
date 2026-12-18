@@ -519,7 +519,8 @@ class LandOutcome:
 
 def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
     """Write a landing's held evidence (held_why, held_names) into state.json's record, never a row state: the row's
-    state is its cell, write_proven's (RS1). proven_history counts the proven cells."""
+    state is its cell, write_proven's (RS1). proven_history counts the proven cells (stack.record_history)."""
+    import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
     for landing in outcome.rows:
         rs = landing.state
         entry = state["functions"].setdefault(landing.row, {"attempts": 0})
@@ -529,7 +530,7 @@ def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
             entry.pop("held_why", None)
             entry.pop("held_names", None)
     if any(landing.state.status == PROVEN for landing in outcome.rows):
-        state["proven_history"].append([now_iso(), outcome.cells])
+        stack.record_history(state, outcome.cells)
     return state
 
 

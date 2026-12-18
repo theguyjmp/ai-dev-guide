@@ -6,16 +6,20 @@ stack.py, and its recorded list over this checkout is empty.
 Usage: py -3 tests/test_row_state.py"""
 from __future__ import annotations
 
+import ast
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "tests"))
 import test_drive as td  # noqa: E402  its toy repo; Toy has no tests of its own
 import drive  # noqa: E402
+import land  # noqa: E402
 import periodic  # noqa: E402
 import skill_lint  # noqa: E402
 import stack  # noqa: E402
@@ -65,6 +69,65 @@ class CellsAfterALand(td.Toy):
         self.assertNotIn("F5", drv.fns)  # cells only: a new row joins through reload
         log = repo / ".overhaul" / "log.jsonl"
         self.assertNotIn("reload_refused", log.read_text(encoding="utf-8") if log.is_file() else "")
+
+
+class History(unittest.TestCase):
+    """proven_history ([[iso, n], ...], verdict's rate) counts the proven cells; stack.record_history is its one
+    writer and records a count only when it changed."""
+
+    def test_a_count_is_recorded_only_when_it_changed(self):
+        st = {"proven_history": []}
+        self.assertTrue(stack.record_history(st, 0))
+        self.assertFalse(stack.record_history(st, 0))
+        self.assertTrue(stack.record_history(st, 1))
+        self.assertEqual([n for _, n in st["proven_history"]], [0, 1])
+        self.assertTrue(all(isinstance(t, str) and t for t, _ in st["proven_history"]))
+
+    def test_no_history_write_outside_stack(self):
+        """An append/extend/insert on a `proven_history` subscript, or on a name bound to one, outside stack.py."""
+        found = []
+        for f in sorted(SKILLS.rglob("*.py")):
+            if "tests" in f.relative_to(SKILLS).parts or f == SCRIPTS / "stack.py":
+                continue
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+            for fn in ast.walk(tree):
+                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+                    continue
+                hist = lambda n: isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and \
+                    n.slice.value == "proven_history"  # noqa: E731
+                bound = {t.id for n in ast.walk(fn) if isinstance(n, ast.Assign) and hist(n.value)
+                         for t in n.targets if isinstance(t, ast.Name)}
+                for n in ast.walk(fn):
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and \
+                            n.func.attr in ("append", "extend", "insert") and \
+                            (hist(n.func.value) or (isinstance(n.func.value, ast.Name) and n.func.value.id in bound)):
+                        found.append(f"{f.relative_to(SKILLS).as_posix()}:{n.lineno}")
+        self.assertEqual(sorted(set(found)), [])
+
+
+class MarkProvenHistory(td.Toy):
+    def test_mark_proven_records_the_count_of_the_cells_it_landed(self):
+        """--mark-proven's reprove lands F1's cell on main: the history's last count is 1, never the stale 0 of
+        cells read before the land (RS1 regression: mark_proven counted them unrefreshed)."""
+        repo = self.make_repo(functions=td.CHAIN)
+        drv = drive.Driver(repo, drive.load_config(repo))
+        drv.load()
+        drv.record_proven()
+
+        def reprove(repo_s, main, timeout, fids, evidence):
+            spec = Path(repo_s) / "spec" / "FUNCTIONS.md"
+            td.put(spec, stack.mark(spec.read_text(encoding="utf-8"), fids, land.PROVEN).text)
+            td.git(Path(repo_s), "commit", "-qam", f"reprove: proven {' '.join(fids)}")
+            sha = td.git(Path(repo_s), "rev-parse", main).strip()
+            return land.LandOutcome(sha, (SimpleNamespace(row=fids[0], state=land.RowState(land.PROVEN)),), 1)
+
+        evidence = self.root / "review-F1.txt"
+        td.put(evidence, "PASS\n")
+        with mock.patch.object(drive.land_mod, "reprove", reprove):
+            drv.mark_proven("F1", evidence)
+        self.assertEqual(drv.proven(), frozenset({"F1"}))
+        self.assertEqual([n for _, n in drv.st["proven_history"]], [0, 1])
+        self.assertEqual([n for _, n in self.state(repo)["proven_history"]], [0, 1])
 
 
 class Records(unittest.TestCase):

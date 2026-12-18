@@ -17,7 +17,7 @@ The one status writer (parallel-build-core section 2, PB18): `mark` writes every
 fntable.set_cell, and settles the whole table in the same text; `settle` is its rule of when a row may stay proven
 (term 1: no stub marker keyed to it; term 2: every dep proven, `needs: stub` deps included, N2), the seam every
 later term joins; `ready_held` is which held rows a gate runs. All three are pure. skill_lint.status_writes refuses a
-status set_cell outside `mark`.
+status set_cell outside `mark`. `record_history` is the one writer of proven_history, the count of proven cells.
 """
 from __future__ import annotations
 
@@ -347,6 +347,16 @@ def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = Ma
         if cells[r] != t.cells[r]:
             out = fntable.set_cell(out, row, "status", cells[r])
     return Marked(out, tuple(r for r in order if r in want and r not in held), MappingProxyType(held), demoted)
+
+
+def record_history(state: dict, cells: int) -> bool:
+    """The one writer of state.json's proven_history ([[iso, n], ...], verdict's rate): `cells` proven cells now,
+    appended only when the count changed since the last entry. True when it appended."""
+    hist = state.setdefault("proven_history", [])
+    if hist and hist[-1][1] == cells:
+        return False
+    hist.append([land.now_iso(), cells])
+    return True
 
 
 def drive_state(drv, dep: str) -> DepState:
