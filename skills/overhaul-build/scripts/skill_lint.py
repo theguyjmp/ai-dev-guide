@@ -871,9 +871,9 @@ def red_owner(root: Path) -> list[Finding]:
 
 
 # The row-state checks (parallel-build-core section 2, RS1): the FUNCTIONS cell is the one store of a row's state.
-# A state.json `functions` record holds drive's stage only, read through stack.stage_of; a `proven` or `held` given
-# to a `status` key or keyword is written by stack.mark alone. Test and legacy trees are not product code.
-STATE_OWNERS = {f"{SHARED}/scripts/stack.py": frozenset({"stage_of", "mark"})}
+# A state.json `functions` record holds drive's stage only, read through stack.stage_of or row_state; a `proven` or
+# `held` given to a `status` key or keyword is written by stack.mark alone. Test and legacy trees are not product code.
+STATE_OWNERS = {f"{SHARED}/scripts/stack.py": frozenset({"record_status", "mark"})}
 ROW_STATES = frozenset({"proven", "held"})
 _SKIP_DIRS = frozenset({"tests", "legacy", "__pycache__"})
 # (file, exact expression) -> why it is no row-state write; it only shrinks (RS1 or M5g, whichever lands second).
@@ -971,7 +971,7 @@ def _state_findings(scope: ast.AST, rel: str, owned: frozenset[str], outer=(froz
     mine = getattr(scope, "name", "") in owned
     for n in sorted(nodes, key=lambda x: (getattr(x, "lineno", 0), getattr(x, "col_offset", 0))):
         if not mine and _status_read(n, maps, recs):
-            yield Finding(rel, n.lineno, "record-read", f"{ast.unparse(n)}: a row's record is read through stack.stage_of")
+            yield Finding(rel, n.lineno, "record-read", f"{ast.unparse(n)}: a row's record is read through stack.stage_of or row_state")
         for v in () if mine else _status_writes(n):
             if _row_state(v):
                 yield Finding(rel, n.lineno, "state-write", f"{ast.unparse(n)}: a row's state is written by stack.mark")
@@ -981,10 +981,11 @@ def _state_findings(scope: ast.AST, rel: str, owned: frozenset[str], outer=(froz
 
 def row_state(root: Path, allow: Mapping[tuple[str, str], str] = STATE_ALLOW,
               owners: Mapping[str, frozenset[str]] = STATE_OWNERS) -> list[Finding]:
-    """Every read of a state.json record's `status` outside stack.stage_of, and every `proven`/`held` given to a
+    """Every read of a state.json record's `status` outside stack.record_status, and every `proven`/`held` given to a
     `status` key or keyword outside stack.mark, in the .py files under root (test and legacy trees skipped); `allow`
     by (file, exact expression), a stale entry itself a finding. Followed through locals (=, :=, tuple targets, for and
-    comprehension targets over values()/items()). Not seen: a map passed as a parameter or kept in an attribute."""
+    comprehension targets over values()/items()). Not seen: a map passed as a parameter or kept in an attribute.
+    tags: lint, row state, record read, state write, ast, check, stack, mark, allow, rs1"""
     root, found, unused = Path(root), [], set(allow)
     for f in sorted(p for p in root.rglob("*.py") if not _SKIP_DIRS & set(p.relative_to(root).parts[:-1])):
         rel = f.relative_to(root).as_posix()

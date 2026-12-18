@@ -137,6 +137,13 @@ class Records(unittest.TestCase):
         self.assertIs(stack.stage_of(None), stack.Stage.PLANNED)
         self.assertIs(stack.stage_of({"status": "landing"}), stack.Stage.LANDING)
 
+    def test_a_row_s_state_is_its_held_or_proven_cell_else_its_record_an_unknown_value_named(self):
+        self.assertEqual([stack.row_state(c, {"status": "landing"}) for c in ("proven", "held", "planned", "", None)],
+                         ["proven", "held", "landing", "landing", "landing"])
+        self.assertEqual([stack.row_state("planned", {"status": s}) for s in ("proven", "held", None, "landed")],
+                         ["planned", "planned", "planned", "landed"])  # "landed": no stage, so every count names it
+        self.assertEqual(stack.row_state("planned", None), "planned")
+
     def test_driver_set_refuses_a_row_state(self):
         drv = drive.Driver.__new__(drive.Driver)
         drv.st = {"functions": {"F1": {"status": "planned"}}}

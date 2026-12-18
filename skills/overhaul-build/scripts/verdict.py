@@ -174,7 +174,9 @@ def read_functions(path):
 
 def function_view(rows, state):
     """One dict per function in plan order. Only FUNCTIONS.md says a function is proven, held or deferred (R-a, RS1);
-    any other status is drive's stage, read through stack.stage_of. With no plan table, state.json is all there is."""
+    any other is the row's state through stack.row_state (a record value no stage names stays as written, so the
+    count names it). With no plan table, state.json is all there is.
+    tags: view, functions, rows, status, cell, record, row state, deferred, verdict, dash"""
     sfns = state.get("functions") if isinstance(state.get("functions"), dict) else {}
     if not rows:
         rows = [{"id": k} for k, v in sfns.items() if isinstance(v, dict)]
@@ -186,7 +188,7 @@ def function_view(rows, state):
         seen.add(fid)
         s = sfns.get(fid) if isinstance(sfns.get(fid), dict) else {}
         md = r.get("status") or ""
-        status = md if md in (*stack.LANDED, "deferred") else stack.stage_of(s).value  # the cell, else the stage
+        status = md if md == "deferred" else stack.row_state(md, s)
         view.append({"id": fid, "module": r.get("module", ""), "phase": r.get("phase", ""), "status": status,
                      "deps": r.get("deps", ""), "files": r.get("files", ""), "blocked_on": s.get("blocked_on"),
                      "attempts": as_int(s.get("attempts")), "last_reason": str(s.get("last_reason") or ""),

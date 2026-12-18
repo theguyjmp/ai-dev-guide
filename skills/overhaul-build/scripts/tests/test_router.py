@@ -14,6 +14,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import router  # noqa: E402
+import drive  # noqa: E402
 from drive import in_paths, paths_overlap  # noqa: E402,F401  the hooks read them here
 from tests import test_supervise as ts  # noqa: E402
 from tests import test_verdict as tv  # noqa: E402
@@ -102,7 +103,8 @@ class Fn:
 
 
 class FakeDrive:
-    """The attributes and methods of drive.Drive the router hooks use."""
+    """The attributes and methods of drive.Drive the router hooks use; a row's stage is the real Driver's read."""
+    stage = drive.Driver.stage
 
     def __init__(self, root: Path):
         self.ov = root / ".overhaul"

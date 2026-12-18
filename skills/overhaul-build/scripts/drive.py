@@ -842,9 +842,9 @@ class Driver(mainred.MainRed):
         return stack.stage_of(self.st["functions"].get(fid))
 
     def state(self, fid: str) -> str:
-        """The one read of a row's state: its cell's proven or held when it holds one, else drive's stage."""
-        cell = self.fns[fid].status if fid in self.fns else ""
-        return cell if cell in stack.LANDED else self.stage(fid).value
+        """fid's state through stack.row_state: its cell's proven or held, else its record's stage.
+        tags: row state, cell, stage, record, drive, read, proven, held, functions, rs1"""
+        return stack.row_state(self.fns[fid].status if fid in self.fns else "", self.st["functions"].get(fid))
 
     def idle(self, fid: str) -> bool:
         """May fid be offered to a builder: state `planned` and an open cell (stack.open_row)."""

@@ -49,13 +49,30 @@ class Stage(StrEnum):
     NEEDS_PLAN = "needs-plan"
 
 
+def record_status(rec: Mapping | None) -> str:
+    """The one reader of a state.json record's `status`: its stage's value; none, or the `proven` or `held` older code
+    wrote, as planned (only the cell says proven or held); any other value as written, so a count names it and no
+    builder is offered it.
+    tags: row state, record, status, stage, state.json, read, legacy, unknown, owner, rs1"""
+    status = (rec or {}).get("status") or Stage.PLANNED
+    return Stage.PLANNED.value if status in LANDED else str(status)
+
+
 def stage_of(rec: Mapping | None) -> Stage:
-    """The one reader of a record's stage (drive, and verdict, watchdog and supervise without a Drive). A record
-    older code wrote `proven` or `held`, or any other value, loads as planned: only the cell says proven or held."""
+    """A record's stage (drive, and verdict, watchdog and supervise without a Drive): record_status, an unknown value
+    as planned (drive acts on stages only; row_state still names it).
+    tags: stage, record, state.json, workflow, read, drive, planned, building, landing, rs1"""
     try:
-        return Stage((rec or {}).get("status") or Stage.PLANNED)
+        return Stage(record_status(rec))
     except ValueError:
         return Stage.PLANNED
+
+
+def row_state(cell: str | None, rec: Mapping | None) -> str:
+    """The one read of a row's state: its FUNCTIONS cell's proven or held when it holds one, else its record's
+    status (record_status). Drive, its fakes and verdict's view read it here.
+    tags: row state, cell, functions, proven, held, stage, record, read, owner, rs1"""
+    return cell if cell in LANDED else record_status(rec)
 
 
 class DepState(StrEnum):
@@ -193,7 +210,8 @@ def stacked_deps(deps: Mapping[str, DepState], mode: StackMode) -> list[str]:
 def buildable(deps: Mapping[str, DepState], mode: StackMode, stubbed: Mapping[str, bool] = NONE_ON_MAIN) -> bool:
     """May a row with these deps build now: `off` needs every dep proven, `reviewed` also admits reviewed ones, and
     `stubs` admits a dep when `stubbed[dep]` (every item the row calls on it is on main: a stub signature, planned,
-    or landed code, held). Outside `stubs` a held dep never admits and `stubbed` is not read."""
+    or landed code, held). Outside `stubs` a held dep never admits and `stubbed` is not read.
+    tags: buildable, deps, dep state, stack mode, stubs, admit, start, reviewed, held, pb4"""
     return all(deps[d] in ADMITS[mode] or (mode is StackMode.STUBS and stubbed.get(d, False))
                for d in unproven_deps(deps))
 
@@ -227,6 +245,8 @@ class NoItemIndex:
     then no called item is known on main, so no dep admits by its stubs (stubs mode starts as `off`)."""
 
     def on_main(self, row: str, deps: Sequence[str]) -> Mapping[str, bool]:
+        """No dep's called items on main, for any row.
+        tags: item index, called items, on main, stubs, seam, pb3, deps, default, none, placeholder"""
         return NONE_ON_MAIN
 
 
@@ -270,7 +290,8 @@ class MarkSettings:
     """What differs between the writer's paths, as settings, never a fork. `held_as`: the cell a held row gets (`held`
     on the skill and fleet-train paths; `planned` on the harness path, whose HELD is RowProof's). `stubs`: term 1's
     facts, {row: names of the stub markers keyed to it} in the tree being written (rust_tests.stub_rows), from a caller
-    that has the tree; none where the path keeps its own stub rules (the harness)."""
+    that has the tree; none where the path keeps its own stub rules (the harness).
+    tags: settings, mark, status writer, held_as, stubs, markers, harness, defaults, pb18, write"""
     held_as: str = land.HELD
     stubs: Mapping[str, Sequence[str]] = field(default_factory=lambda: NO_STUBS)  # a mappingproxy: unhashable on 3.11
 
@@ -430,7 +451,8 @@ def stackable(drv, dep: str) -> bool:
 
 
 def drive_stubbed(drv, f, mode: StackMode) -> Mapping[str, bool]:
-    """drive's `stubbed` for f: its item index's answer in `stubs` mode; nothing is asked in another mode."""
+    """drive's `stubbed` for f: its item index's answer in `stubs` mode; nothing is asked in another mode.
+    tags: stubs, called items, on main, deps, drive, adapter, stack mode, item index, pb3, pb4"""
     return drv.items.on_main(f.id, f.blocking) if mode is StackMode.STUBS else NONE_ON_MAIN
 
 
