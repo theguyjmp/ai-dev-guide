@@ -24,7 +24,10 @@ NO_DEPS = ("-", "none")
 
 def under(path: str, pats) -> bool:
     """Whether a repo path lies in one of pats (a file, a directory with or without /, or a glob): the one match of a
-    path against a Paths list, a [tiers] list or any other path-pattern setting."""
+    path against a Paths list, a [tiers] list or any other path-pattern setting.
+
+    tags: path, match, pattern, glob, directory, prefix, fnmatch, paths list, tiers, check, boolean, setting
+    """
     for p in pats:
         if any(c in p for c in "*?["):
             if fnmatch.fnmatchcase(path, p):
@@ -35,7 +38,10 @@ def under(path: str, pats) -> bool:
 
 
 def derived_paths(name: str) -> tuple[str, ...]:
-    """A module's paths when its section declares none: the name itself when it is a path, else src/<name>/."""
+    """A module's paths when its section declares none: the name itself when it is a path, else src/<name>/.
+
+    tags: module, paths, default, derived, name, src dir, architecture, declared, tuple
+    """
     return (name,) if "/" in name else (f"src/{name.replace('.', '/')}/",)
 
 
@@ -44,7 +50,10 @@ class Module:
     """One ARCHITECTURE module. `paths` is the declared `Paths:` list when `declared`, else derived_paths(name):
     readers that must not guess (land, plan_validate, check_cycles, the rules gate) read `paths` only when
     `declared`. None for depends_on, public and why means the section has no such line; key_lines maps each key
-    present (paths, depends on, public, shared) to its line, 1-based like `line`."""
+    present (paths, depends on, public, shared) to its line, 1-based like `line`.
+
+    tags: module, architecture, section, paths, depends on, public, why, declared, key lines, line, dataclass, record
+    """
     name: str
     line: int
     paths: tuple[str, ...]
@@ -60,37 +69,58 @@ class Module:
     key_lines: Mapping[str, int]
 
     def named_deps(self) -> tuple[str, ...]:
-        """The module names its Depends on line gives, once each, `-` and `none` left out (itself kept)."""
+        """The module names its Depends on line gives, once each, `-` and `none` left out (itself kept).
+
+        tags: module, dependencies, depends on, names, dedupe, none, architecture, list, tuple
+        """
         return tuple(dict.fromkeys(d for d in self.depends_on or () if d.lower() not in NO_DEPS))
 
     def dep_modules(self) -> tuple[str, ...]:
-        """The modules this one depends on, itself left out."""
+        """The modules this one depends on, itself left out.
+
+        tags: module, dependencies, depends on, other modules, self excluded, architecture, tuple, graph
+        """
         return tuple(d for d in self.named_deps() if d != self.name)
 
 
 @dataclass(frozen=True)
 class ArchMap:
     """ARCHITECTURE.md read once: its `## Module` sections in order, each later heading of a name already defined
-    (name, line; its lines continue that module), and every Overlaps entry in the file."""
+    (name, line; its lines continue that module), and every Overlaps entry in the file.
+
+    tags: architecture, map, modules, sections, duplicates, overlaps, read once, markdown, dataclass, document
+    """
     lines: tuple[str, ...]
     modules: Mapping[str, Module]
     duplicates: tuple[tuple[str, int], ...]
     overlaps: frozenset[str]
 
     def declared_paths(self) -> dict[str, list[str]]:
-        """{module: its declared Paths} for every `## Module` section, [] for one that declares none."""
+        """{module: its declared Paths} for every `## Module` section, [] for one that declares none.
+
+        tags: declared paths, module, architecture, map, dict, section, list, paths
+        """
         return {n: list(m.paths) if m.declared else [] for n, m in self.modules.items()}
 
     def dep_graph(self) -> dict[str, set[str]]:
-        """{module: the modules its `Depends on:` line names} for every `## Module` section."""
+        """{module: the modules its `Depends on:` line names} for every `## Module` section.
+
+        tags: dependency graph, module, depends on, architecture, map, dict, sets, edges
+        """
         return {n: set(m.named_deps()) for n, m in self.modules.items()}
 
     def modules_of(self, path: str) -> frozenset[str]:
-        """The modules whose declared Paths hold `path` (a derived default is a guess, never a claim on a file)."""
+        """The modules whose declared Paths hold `path` (a derived default is a guess, never a claim on a file).
+
+        tags: module, path, owner, declared paths, architecture, lookup, claim, frozenset, find
+        """
         return frozenset(n for n, m in self.modules.items() if m.declared and under(path, m.paths))
 
     def dependents(self, mods) -> frozenset[str]:
-        """mods plus every module that depends on one of them, directly or through others (`Depends on:`)."""
+        """mods plus every module that depends on one of them, directly or through others (`Depends on:`).
+
+        tags: dependents, transitive, reverse dependencies, modules, depends on, graph, closure, architecture, impact, fixed point
+        """
         graph, out = self.dep_graph(), set(mods)
         grew = True
         while grew:
@@ -103,13 +133,19 @@ class ArchMap:
 
     def section(self, name: str) -> str:
         """The text of the first heading section that names `name` (to the next heading of its level or above), or
-        ''. Prompts quote it and drive reads non-module sections (`## Policies`) through it."""
+        ''. Prompts quote it and drive reads non-module sections (`## Policies`) through it.
+
+        tags: section, heading, text, architecture, markdown, name, extract, policies, prompt, level
+        """
         span = self._span(name)
         return "\n".join(self.lines[span[0]:span[1]]).strip() if span else ""
 
     def module(self, name: str) -> Module:
         """The `## Module <name>` record; for a name no such heading defines, the section that names it read with
-        the same key grammar (drive's lookup), or a bare record with the derived paths."""
+        the same key grammar (drive's lookup), or a bare record with the derived paths.
+
+        tags: module, record, section, lookup, architecture, key grammar, fallback, derived paths, heading, get
+        """
         if name in self.modules:
             return self.modules[name]
         span = self._span(name)
@@ -132,7 +168,10 @@ class ArchMap:
 
 
 def items(rest: str) -> list[str]:
-    """The comma- or semicolon-separated entries of a key line's value, backticks and bold marks dropped."""
+    """The comma- or semicolon-separated entries of a key line's value, backticks and bold marks dropped.
+
+    tags: items, split, comma, semicolon, backticks, bold, key line, value, parse, list, markdown, clean
+    """
     vals = (x.strip().strip("`").strip() for x in re.split(r"[,;]", rest.strip().strip("*")))
     return [x for x in vals if x]
 
@@ -178,7 +217,10 @@ def _module(name: str, line: int, body: list[tuple[int, str]]) -> Module:
 
 @lru_cache(maxsize=16)
 def read(text: str) -> ArchMap:
-    """ARCHITECTURE.md text as an ArchMap. A heading repeated later continues its module (its last key line wins)."""
+    """ARCHITECTURE.md text as an ArchMap. A heading repeated later continues its module (its last key line wins).
+
+    tags: read, parse, architecture, markdown, modules, headings, key lines, overlaps, duplicates, text, sections, map
+    """
     lines, heads, dups, over = tuple(text.splitlines()), [], [], set()
     bodies: dict[str, list[tuple[int, str]]] = {}
     cur = None

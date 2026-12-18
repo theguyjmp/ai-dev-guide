@@ -18,18 +18,29 @@ PROMPT = re.compile(r"^\s*Read and do\s+(\S+?\.md)\.?\s*$", re.I)
 
 
 def block(msg):
+    """Print a message to stderr and exit with code 2 to block the call.
+
+    tags: block, deny, stderr, exit, hook, refuse, message, guard, stop, exit code two
+    """
     sys.stderr.write(msg + "\n")
     sys.exit(2)
 
 
 def tail(path):
-    """Compare briefs by their briefs/<name>.md tail, whatever prefix the prompt or the row uses."""
+    """Compare briefs by their briefs/<name>.md tail, whatever prefix the prompt or the row uses.
+
+    tags: path, brief, briefs, tail, normalize, backslash, compare, suffix, name, prefix
+    """
     p = path.replace("\\", "/")
     i = p.rfind("briefs/")
     return p[i:] if i >= 0 else p
 
 
 def dispatch_status(brief):
+    """Look up a brief's status cell in the fleet dispatch table.
+
+    tags: dispatch, status, brief, fleet, markdown table, row, lookup, cell, read, state, queue, none
+    """
     try:
         text = open(os.path.join(FLEET, "DISPATCH.md"), encoding="utf-8", errors="ignore").read()
     except OSError:
@@ -42,6 +53,10 @@ def dispatch_status(brief):
 
 
 def main():
+    """Hook entry: read a tool call from stdin and block agent launches that break fleet rules.
+
+    tags: main, hook, guard, pre tool use, agent, task, workflow, stdin, json, fleet, brief, dispatch, block, burn, budget, check
+    """
     try:
         call = json.load(sys.stdin)
     except ValueError:

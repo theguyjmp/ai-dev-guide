@@ -30,6 +30,10 @@ COMMIT_WORDS = ("git commit", "git push", "vc wip", "gh pr create")
 
 
 def budget():
+    """Load the fleet budget limits from BUDGET.json merged over the defaults.
+
+    tags: budget, config, json, defaults, fleet, limits, load, merge, thresholds, read
+    """
     try:
         with open(os.path.join(FLEET, "BUDGET.json"), encoding="utf-8") as f:
             return {**DEFAULTS, **json.load(f)}
@@ -38,6 +42,10 @@ def budget():
 
 
 def is_edit(block):
+    """Tell whether a tool-use block is an edit or a commit command.
+
+    tags: edit, commit, tool use, block, transcript, detect, write, command, words, check, boolean
+    """
     if block.get("name") in EDITS:
         return True
     cmd = str((block.get("input") or {}).get("command", ""))
@@ -46,7 +54,10 @@ def is_edit(block):
 
 def scan(path, since):
     """Yield (epoch, tokens, context, calls_since_edit) per usage line newer than since. calls_since_edit counts the
-    tool calls made since the transcript's last edit or commit, over the whole transcript."""
+    tool calls made since the transcript's last edit or commit, over the whole transcript.
+
+    tags: scan, transcript, jsonl, usage, tokens, context, tool calls, since, edit, commit, calls since edit, generator, epoch, stream
+    """
     calls = 0
     with open(path, encoding="utf-8", errors="ignore") as fh:
         for line in fh:
@@ -73,6 +84,10 @@ def scan(path, since):
 
 
 def last_main_merge(repo):
+    """Return the epoch time of the latest commit on origin/main, or 0.
+
+    tags: git, log, origin main, last merge, timestamp, commit time, repo, landing, epoch, subprocess
+    """
     try:
         out = subprocess.run(["git", "-C", repo, "log", "-1", "--format=%ct", "origin/main"],
                              capture_output=True, text=True, timeout=20, check=True).stdout.strip()
@@ -82,6 +97,10 @@ def last_main_merge(repo):
 
 
 def measure(b):
+    """Measure token burn, waste and context size from recent agent transcripts.
+
+    tags: measure, burn, tokens, per hour, waste, agents, transcripts, subagents, context, calls since edit, usage, budget, main session, glob, metrics
+    """
     proj = os.path.expanduser(b["transcripts"])
     now = time.time()
     hour = now - 3600
@@ -113,6 +132,10 @@ def measure(b):
 
 
 def rows(stamp):
+    """Build the burn report rows, marking each waste metric red or green against its budget.
+
+    tags: rows, burn, report, budget, red, green, info, metrics, waste, stamp, status, thresholds, table
+    """
     b = budget()
     m = measure(b)
     out, reds = [], []

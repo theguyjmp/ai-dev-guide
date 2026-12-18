@@ -49,6 +49,10 @@ LISTER_MODULES = ("anchors", "rust_src", "rust_tests", "entry_match", "fntable",
 
 
 def git(repo, *args):
+    """Run a git command in a repo and return its stdout, or empty text on failure.
+
+    tags: git, run, subprocess, repo, stdout, command, read, shell, wrapper, empty on failure, version control
+    """
     p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", check=False)
     return p.stdout if p.returncode == 0 else ""
@@ -56,7 +60,10 @@ def git(repo, *args):
 
 def plan_commit(repo, base, functions="spec/FUNCTIONS.md"):
     """overhaul.toml [probe] plan_commit at base, else the first commit that added FUNCTIONS (fail closed: a failed
-    git call raises AnchorsGitError, an overhaul.toml that does not parse JudgeConfigError)."""
+    git call raises AnchorsGitError, an overhaul.toml that does not parse JudgeConfigError).
+
+    tags: plan, commit, base, git log, functions, spec, first commit, pinned, overhaul config, fail closed, revision, lookup
+    """
     pinned = str((toml_at(repo, base, "overhaul.toml").get("probe") or {}).get("plan_commit") or "").strip()
     if pinned:
         return pinned
@@ -65,14 +72,20 @@ def plan_commit(repo, base, functions="spec/FUNCTIONS.md"):
 
 
 def scope_dirs(kinds=None) -> list[str]:
-    """The dirs every kind's anchor scope sits under (its dirs and property dir), as a git pathspec."""
+    """The dirs every kind's anchor scope sits under (its dirs and property dir), as a git pathspec.
+
+    tags: scope, directories, test dirs, anchor, pathspec, kinds, property dir, sorted, git, list, paths
+    """
     return sorted({d for k in (BUILTIN if kinds is None else kinds).values() for d in (*k.dirs, k.property_dir)})
 
 
 def named_tests(text: str, kinds=None) -> set[str]:
     """Test paths FUNCTIONS names anywhere in its text (`<path>::`), outside fntable on purpose: a superset of the
     acceptance cells (prose and other tables included), so an anchor is never missed; a path in a kind's scope dirs
-    with its suffix (the built-ins: tests/**.py, tests/**.rs)."""
+    with its suffix (the built-ins: tests/**.py, tests/**.rs).
+
+    tags: test, paths, functions, spec, regex, extract, acceptance, anchor, scan text, suffix, directories, find
+    """
     out = set()
     for k in (BUILTIN if kinds is None else kinds).values():
         dirs = "|".join(re.escape(d) for d in (*k.dirs, k.property_dir))
@@ -82,7 +95,10 @@ def named_tests(text: str, kinds=None) -> set[str]:
 
 def planned_tests(repo, base, functions="spec/FUNCTIONS.md", plan="", kinds=None):
     """Every anchor at base under `kinds` (BUILTIN when None): the plan commit's test files, the test files on base
-    that FUNCTIONS at base names in an acceptance cell, and the test files any `plan:` commit up to base touched."""
+    that FUNCTIONS at base names in an acceptance cell, and the test files any `plan:` commit up to base touched.
+
+    tags: planned, test files, anchor, plan commit, base, acceptance cell, git ls-tree, plan commits, collect, set, spec, tests
+    """
     plan, scope = plan or plan_commit(repo, base, functions), scope_dirs(kinds)
     files = lambda rev: set(git_checked(repo, "ls-tree", "-r", "--name-only", rev, "--", *scope).splitlines())  # noqa: E731
     planned = files(plan) if plan else set()
@@ -92,7 +108,10 @@ def planned_tests(repo, base, functions="spec/FUNCTIONS.md", plan="", kinds=None
 
 
 def touched_anchors(repo, base, head, functions="spec/FUNCTIONS.md", plan="", kinds=None):
-    """Planned test files the branch head modifies, renames or deletes relative to base."""
+    """Planned test files the branch head modifies, renames or deletes relative to base.
+
+    tags: anchor, modified, deleted, renamed, git diff, branch, head, base, planned tests, detect, protect, test files
+    """
     planned = planned_tests(repo, base, functions, plan, kinds)
     if not planned:
         return []
@@ -106,7 +125,10 @@ def touched_anchors(repo, base, head, functions="spec/FUNCTIONS.md", plan="", ki
 
 class HeldWhy(StrEnum):
     """Why a landed row waits unproven (state `held`): the one held-reason type, engine-owned (ruling N1). land.py's
-    `held`, the harness's RowProof.HELD, J6 and C3 type theirs with it; a new reason is a member here, never a type."""
+    `held`, the harness's RowProof.HELD, J6 and C3 type theirs with it; a new reason is a member here, never a type.
+
+    tags: held, reason, enum, unproven, row, landed, inputs, no verdict, helpers, stub, deps, state, type
+    """
     INPUTS = "inputs"  # a judge input changed, the inputs named
     NO_VERDICT = "no_verdict"  # a proof test not reported passed, its ids and whys named
     HELPERS = "helpers"  # C3: a helper the proof tests load is not proven yet
@@ -116,7 +138,10 @@ class HeldWhy(StrEnum):
 
 def held_reason_types(text):
     """(line, name) of each enum class in Python source `text` with an INPUTS member: a held-reason type, which only
-    HeldWhy may be. The skill's and the harness's tests scan their code with it (no second reason type, N1a)."""
+    HeldWhy may be. The skill's and the harness's tests scan their code with it (no second reason type, N1a).
+
+    tags: held, reason, enum, scan, source, ast, python, parse, find classes, duplicate type, check, inputs member
+    """
     def names(node):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
         return {t.id for t in targets if isinstance(t, ast.Name)}
@@ -127,12 +152,20 @@ def held_reason_types(text):
 
 
 class IgnoreWhen(StrEnum):
+    """Say when a test's ignore attribute applies: never, always or off one host.
+
+    tags: ignore, enum, skip, test, never, always, off host, platform, attribute, rust, condition
+    """
     NEVER = "never"
     ALWAYS = "always"
     OFF_HOST = "off_host"  # ignored on a host where its cfg holds
 
 
 class CfgOp(StrEnum):
+    """Kinds of cfg predicate: a bare name, a key with value, or a negation.
+
+    tags: cfg, operator, enum, name, key, not, predicate, rust, attribute, platform, condition
+    """
     NAME = "name"  # `windows`
     KEY = "key"  # `target_os = "linux"`
     NOT = "not"
@@ -146,7 +179,10 @@ HOSTS = {"win32": "windows", "linux": "linux", "darwin": "macos"}  # sys.platfor
 
 
 def host_os(platform: str = sys.platform) -> str:
-    """The target_os of a host from its sys.platform; ValueError for a host no cfg value is known for."""
+    """The target_os of a host from its sys.platform; ValueError for a host no cfg value is known for.
+
+    tags: host, operating system, platform, detect, windows, linux, macos, target os, sys platform, name, current
+    """
     os_ = HOSTS.get(platform) or ("freebsd" if platform.startswith("freebsd") else "")
     if not os_:
         raise ValueError(f"no target_os known for the host platform {platform!r}")
@@ -155,19 +191,30 @@ def host_os(platform: str = sys.platform) -> str:
 
 @dataclass(frozen=True)
 class Cfg:
-    """A cfg predicate the grammar allows. A widening adds one op, name or key with its `on`, so `on` stays total."""
+    """A cfg predicate the grammar allows. A widening adds one op, name or key with its `on`, so `on` stays total.
+
+    tags: cfg, predicate, rust, attribute, platform, evaluate, name, key, negation, target os, condition, parse tree, dataclass
+    """
     op: CfgOp
     name: str = ""
     args: tuple[Cfg, ...] = ()
     value: str = ""  # a KEY's string
 
     def on(self, os: str) -> bool:
+        """Tell whether this cfg predicate holds on a host of the given operating system.
+
+        tags: cfg, evaluate, predicate, target os, host, platform, negation, name, key, check, boolean, holds
+        """
         if self.op is CfgOp.NAME:
             return CFG_NAMES[self.name](os)
         return CFG_KEYS[self.name](self.value, os) if self.op is CfgOp.KEY else not self.args[0].on(os)
 
     @property
     def text(self) -> str:  # for messages only
+        """Render this cfg predicate as the source text used in messages.
+
+        tags: cfg, render, format, text, string, predicate, message, display, negation, key value, describe
+        """
         if self.op is CfgOp.NOT:
             return f"not({self.args[0].text})"
         return self.name if self.op is CfgOp.NAME else f'{self.name} = "{self.value}"'
@@ -175,7 +222,10 @@ class Cfg:
 
 @dataclass(frozen=True)
 class CfgGrammar:
-    """The predicates one attribute position allows: its names, its keys, and whether `not(..)` wraps them."""
+    """The predicates one attribute position allows: its names, its keys, and whether `not(..)` wraps them.
+
+    tags: cfg, grammar, names, keys, negation, allowed, attribute, position, predicate, rust, rules, parse
+    """
     names: frozenset[str]
     keys: frozenset[str] = frozenset()
     negation: bool = False
@@ -187,6 +237,10 @@ PLATFORM_CFG = CfgGrammar(frozenset({"windows", "unix"}), frozenset({"target_os"
 
 @dataclass(frozen=True)
 class Ignore:
+    """Hold a test's ignore rule: when it applies and the cfg it depends on.
+
+    tags: ignore, skip, test, attribute, rust, cfg, off host, never, always, validate, dataclass, platform, rule
+    """
     when: IgnoreWhen
     cfg: Cfg | None = None  # set exactly when OFF_HOST
 
@@ -195,6 +249,10 @@ class Ignore:
             raise ValueError(f"Ignore({self.when}) takes a cfg exactly when off_host")
 
     def runs_on(self, os: str) -> bool:
+        """Tell whether the test runs on a host of the given operating system.
+
+        tags: ignore, runs, test, host, platform, operating system, skip, off host, cfg, check, boolean, execute
+        """
         return self.when is IgnoreWhen.NEVER or (self.when is IgnoreWhen.OFF_HOST and not self.cfg.on(os))
 
 
@@ -202,7 +260,10 @@ class Ignore:
 class TestFn:
     """A test fn as cargo names it: `path` inside the file's module (the fn's name under this grammar), `id` =
     `rel::path`, `span` = (line, end_line), `proptest`: the fn sits in a `proptest!` block, `platform`: the cfg of
-    its `#[cfg(..)]` (P1), None when every host compiles it."""
+    its `#[cfg(..)]` (P1), None when every host compiles it.
+
+    tags: test, function, cargo, rust, id, path, span, line range, proptest, platform, cfg, ignore, record, name, lister
+    """
     path: str
     id: str
     ignore: Ignore
@@ -211,12 +272,18 @@ class TestFn:
     platform: Cfg | None = None
 
     def compiled_on(self, os: str) -> bool:
-        """Whether a host of target_os `os` compiles this test; where it does not, its proof is no verdict."""
+        """Whether a host of target_os `os` compiles this test; where it does not, its proof is no verdict.
+
+        tags: compiled, host, platform, cfg, test, target os, verdict, build, check, boolean, rust, conditional compile
+        """
         return self.platform is None or self.platform.on(os)
 
 
 class ListerError(ValueError):
-    """A test file the lister cannot name exactly; str() is its one line."""
+    """A test file the lister cannot name exactly; str() is its one line.
+
+    tags: error, lister, test file, exception, parse failure, refuse, grammar, message, reason, rel path, value error
+    """
 
     def __init__(self, rel: str, reason: str):
         super().__init__(f"test lister: {rel}: {reason}")
@@ -244,7 +311,10 @@ def _overlap(a: str, b: str) -> bool:
 class Kind:
     """A test kind: files of `suffix` under `dirs` (acceptance and other tests) and `property_dir` (its property
     files, named `property_name` with `{id}`), and the entry prefixes of the rows it tests (`entries`). Frozen and
-    hashable: a reader keys a cache on the kinds it lists under."""
+    hashable: a reader keys a cache on the kinds it lists under.
+
+    tags: kind, test, suffix, dirs, property dir, entries, anchor scope, acceptance, frozen, hashable, dataclass, language, runner, config
+    """
     name: str
     suffix: str
     dirs: tuple[str, ...]
@@ -253,12 +323,18 @@ class Kind:
     entries: tuple[str, ...]
 
     def is_test(self, path: str) -> bool:
-        """The anchor scope: a file of the kind's suffix under its dirs or its property dir, any depth."""
+        """The anchor scope: a file of the kind's suffix under its dirs or its property dir, any depth.
+
+        tags: test, file, anchor scope, suffix, directory, kind, check path, boolean, property dir, classify, match
+        """
         return path.endswith(self.suffix) and _under(path, (*self.dirs, self.property_dir))
 
     def accepts(self, path: str) -> bool:
         """Where an acceptance item of the kind may sit: under its dirs with its suffix, never its property dir (a
-        census is no acceptance test), and no `..` part (the one `..` refusal, for every kind)."""
+        census is no acceptance test), and no `..` part (the one `..` refusal, for every kind).
+
+        tags: accept, acceptance, test, location, suffix, directory, dotdot, refuse, path, kind, check, boolean, validate
+        """
         return self._accepted(path) and ".." not in path.split("/")
 
     def _accepted(self, path: str) -> bool:
@@ -268,10 +344,17 @@ class Kind:
 @dataclass(frozen=True)
 class BuiltinKind(Kind):
     """A kind the skill spells in code (cargo, python): its scope and acceptance dir are today's rules, not data;
-    `test_name` is its file-name rule inside tests/."""
+    `test_name` is its file-name rule inside tests/.
+
+    tags: builtin kind, cargo, python, test name, tests dir, scope, acceptance dir, file name rule, subclass, language
+    """
     test_name: Callable[[str], bool] = field(default=lambda name: True, compare=False, repr=False)
 
     def is_test(self, path: str) -> bool:
+        """Tell whether a path is a test file of this built-in kind.
+
+        tags: test, file, builtin kind, tests dir, name rule, suffix, check path, boolean, classify, match
+        """
         name = path.rsplit("/", 1)[-1]
         return path.startswith(TESTS) and name.endswith(self.suffix) and self.test_name(name)
 
@@ -289,12 +372,18 @@ BUILTIN: Mapping[str, Kind] = MappingProxyType({k.name: k for k in (
 
 class KindError(ListerError):
     """A kind set or a path the kinds cannot name: `[kinds]` of overhaul.toml refused, or a file of no kind (or of a
-    kind with no lister) given to the lister."""
+    kind with no lister) given to the lister.
+
+    tags: error, kind, refuse, config, overhaul toml, kinds table, exception, path, no lister, lister error, invalid
+    """
 
 
 def kinds(conf) -> Mapping[str, Kind]:
     """{name: Kind}: BUILTIN plus each `[kinds.<name>]` of the parsed overhaul.toml `conf`, holding exactly
-    KIND_FIELDS; KindError (rel `overhaul.toml`) for a set the rules refuse."""
+    KIND_FIELDS; KindError (rel `overhaul.toml`) for a set the rules refuse.
+
+    tags: kinds, parse, validate, overhaul toml, config, declared, builtin, merge, suffix, dirs, overlap, refuse, entries, table, mapping
+    """
     out, table = dict(BUILTIN), (conf or {}).get("kinds") or {}
 
     def refuse(name, reason):
@@ -343,60 +432,90 @@ def kinds(conf) -> Mapping[str, Kind]:
 
 def known_prefixes(kinds: Mapping[str, Kind] = BUILTIN) -> frozenset[str]:
     """The entry prefixes a row may carry under `kinds`: the verb class, the classless ones and every kind's entries;
-    entry_match.parse_entry refuses any other (KindError)."""
+    entry_match.parse_entry refuses any other (KindError).
+
+    tags: prefix, entry, row, verb, classless, kinds, known, set, parse entry, allowed, frozenset
+    """
     return frozenset((*VERB_PREFIXES, *CLASSLESS_PREFIXES, *(e for k in kinds.values() for e in k.entries)))
 
 
 def source_kind(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     """The kind whose product source `path` is: a file of its suffix outside tests/ and every kind's test scope; None
-    for any other path. ROW_SRC and SOURCE read it (N38: the kinds name the source suffixes, never a hard-coded one)."""
+    for any other path. ROW_SRC and SOURCE read it (N38: the kinds name the source suffixes, never a hard-coded one).
+
+    tags: source, kind, suffix, path, product code, not test, classify, longest suffix, language, lookup
+    """
     if path.startswith(TESTS) or any(k.is_test(path) for k in kinds.values()):
         return None
     return max((k for k in kinds.values() if path.endswith(k.suffix)), key=lambda k: len(k.suffix), default=None)
 
 
 def kind_of_path(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
-    """The kind whose anchor scope (Kind.is_test) admits `path`, else None."""
+    """The kind whose anchor scope (Kind.is_test) admits `path`, else None.
+
+    tags: kind, path, anchor scope, test, classify, lookup, language, is test, find, none
+    """
     return next((k for k in kinds.values() if k.is_test(path)), None)
 
 
 def acceptance_kind(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
-    """The kind whose acceptance location (Kind.accepts) admits `path`, else None."""
+    """The kind whose acceptance location (Kind.accepts) admits `path`, else None.
+
+    tags: acceptance, kind, path, location, classify, lookup, test, find, accepts, none
+    """
     return next((k for k in kinds.values() if k.accepts(path)), None)
 
 
 def kind_of_item(path: str, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
-    """The kind of a file an acceptance cell or the lister names: acceptance_kind, else kind_of_path."""
+    """The kind of a file an acceptance cell or the lister names: acceptance_kind, else kind_of_path.
+
+    tags: kind, item, acceptance cell, lister, test file, classify, lookup, path, fallback, find
+    """
     return acceptance_kind(path, kinds) or kind_of_path(path, kinds)
 
 
 def is_test(path, kinds=BUILTIN):
     """A test file: one any kind's anchor scope admits (Kind.is_test); the built-ins: tests/**/test_*.py or
-    tests/**/*_test.py, or any tests/**.rs (cargo test targets and helpers)."""
+    tests/**/*_test.py, or any tests/**.rs (cargo test targets and helpers).
+
+    tags: test, file, path, check, anchor, kinds, boolean, classify, pytest, cargo, tests dir, detect
+    """
     return kind_of_path(path, kinds) is not None
 
 
 def acceptance_items(cell: str) -> list[str]:
-    """The items of an acceptance cell: each `;` part bare (fntable.bare), empties dropped. The one split of a cell."""
+    """The items of an acceptance cell: each `;` part bare (fntable.bare), empties dropped. The one split of a cell.
+
+    tags: acceptance, cell, split, items, semicolon, parse, tests, row, spec, list, bare
+    """
     import fntable  # inside: anchors also imports beside the scanner modules alone (an older kit)
     return [b for x in cell.split(";") if (b := fntable.bare(x))]
 
 
 @dataclass(frozen=True)
 class Verb:
-    """A row whose entry is of the verb class (cli, http, lib, or prefix-less): code, tested by a built-in kind."""
+    """A row whose entry is of the verb class (cli, http, lib, or prefix-less): code, tested by a built-in kind.
+
+    tags: verb, row, entry, prefix, cli, http, lib, class, built-in kind, dataclass, function row
+    """
     prefix: str
 
 
 @dataclass(frozen=True)
 class Declared:
-    """A row whose entry prefix a declared kind claims (its `entries`)."""
+    """A row whose entry prefix a declared kind claims (its `entries`).
+
+    tags: declared, row, entry, prefix, kind, custom, claim, class, dataclass, function row
+    """
     kind: Kind
 
 
 @dataclass(frozen=True)
 class NoClass:
-    """A row whose entry prefix is known (CLASSLESS_PREFIXES) but neither the verb class nor any kind claims."""
+    """A row whose entry prefix is known (CLASSLESS_PREFIXES) but neither the verb class nor any kind claims.
+
+    tags: no class, row, entry, prefix, classless, known, unclaimed, dataclass, function row
+    """
     prefix: str
 
 
@@ -409,14 +528,20 @@ PART_SUFFIX = re.compile(r"[a-z]+\d*")  # what a planned part adds to its ROADMA
 def planned_from(spec_id: str, roadmap_ids) -> str | None:
     """The ROADMAP row (of the id set `roadmap_ids`) a FUNCTIONS row `spec_id` is credited to (plan B2): the longest
     one it equals or extends by PART_SUFFIX (R1232a of R1232; of R1232a itself when that is a row too); None when
-    none."""
+    none.
+
+    tags: planned, roadmap, row, id, spec, suffix, longest match, credit, part suffix, map, lookup, plan
+    """
     cuts = (k for k in range(len(spec_id), 0, -1) if k == len(spec_id) or PART_SUFFIX.fullmatch(spec_id, k))
     return next((spec_id[:k] for k in cuts if spec_id[:k] in roadmap_ids), None)
 
 
 def row_class(row, kinds: Mapping[str, Kind] = BUILTIN) -> RowClass:
     """The class of a FUNCTIONS row (a mapping with an `entry` cell), from entry_match.parse_entry only; KindError for
-    an entry prefix no kind knows (NoClass: a known prefix no kind claims)."""
+    an entry prefix no kind knows (NoClass: a known prefix no kind claims).
+
+    tags: row, class, entry, prefix, verb, declared, classify, function row, kind, parse entry, refuse, lookup
+    """
     import entry_match  # inside: it imports anchors back, and anchors imports beside the scanner modules alone
     prefix = entry_match.parse_entry(row.get("entry", ""), kinds).prefix
     if prefix in VERB_PREFIXES:
@@ -426,7 +551,10 @@ def row_class(row, kinds: Mapping[str, Kind] = BUILTIN) -> RowClass:
 
 def kind_of_row(row, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
     """A Declared row's kind; a Verb row's built-in kind its acceptance items name (kind_of_item of each item's file),
-    None for none or two; None for NoClass. KindError as row_class."""
+    None for none or two; None for NoClass. KindError as row_class.
+
+    tags: row, kind, acceptance, entry, declared, verb, classify, test file, builtin, lookup, function row
+    """
     cls = row_class(row, kinds)
     if isinstance(cls, Declared):
         return cls.kind
@@ -439,7 +567,10 @@ def kind_of_row(row, kinds: Mapping[str, Kind] = BUILTIN) -> Kind | None:
 def property_file(fid, kind: Kind = BUILTIN[PYTHON]):
     """The plan's property file for function `fid` under `kind`: <property_dir>/<property_name with {id} = slug>
     <suffix>, slug lower-case with other runs `_` (F01 -> tests/property/test_f01.py; cargo .rs). A `kind` that is
-    not a Kind (a suffix `str`, say) is refused with KindError, never read as a suffix."""
+    not a Kind (a suffix `str`, say) is refused with KindError, never read as a suffix.
+
+    tags: property, file, test, plan, function id, slug, path, template, kind, suffix, name, build path
+    """
     if not isinstance(kind, Kind):
         raise KindError(str(fid), f"property_file takes a Kind, not {kind!r}")
     slug = re.sub(r"[^a-z0-9]+", "_", fid.lower()).strip("_")
@@ -448,13 +579,19 @@ def property_file(fid, kind: Kind = BUILTIN[PYTHON]):
 
 def row_property(fid, acceptance, kinds: Mapping[str, Kind] = BUILTIN) -> str:
     """A row's property file under the kind its first acceptance item names ("" for none): land's and the
-    selector's one rule."""
+    selector's one rule.
+
+    tags: row, property, file, acceptance, kind, first item, function id, path, selector, land, lookup
+    """
     kind = kind_of_item(test_file(acceptance[0]), kinds) if acceptance else None
     return property_file(fid, kind) if kind else ""
 
 
 def parse_cfg(toks, a, b, grammar: CfgGrammar = IGNORE_CFG) -> Cfg | None:
-    """The Cfg of the predicate toks[a:b], or None for a predicate outside `grammar` (the position's)."""
+    """The Cfg of the predicate toks[a:b], or None for a predicate outside `grammar` (the position's).
+
+    tags: parse, cfg, predicate, tokens, rust, attribute, grammar, not, key, value, name, recursive, platform
+    """
     if b == a + 1 and toks[a][0] == "ident" and toks[a][1] in grammar.names:
         return Cfg(CfgOp.NAME, toks[a][1])
     if b == a + 3 and toks[a][0] == "ident" and toks[a][1] in grammar.keys and toks[a + 1][1] == "=" \
@@ -470,7 +607,10 @@ def parse_cfg(toks, a, b, grammar: CfgGrammar = IGNORE_CFG) -> Cfg | None:
 def compiled_out(read: Reader, items, os: str) -> dict[str, Cfg]:
     """{test id: its platform} of each listed test of `items` (Rust test ids `<file>::<name>`, or a file for all its
     fns) that a host of target_os `os` does not compile: a run there proves nothing, so its verdict is none (ruling 12).
-    Other items (Python, unread, unlisted) are not this function's; ListerError for a refused file."""
+    Other items (Python, unread, unlisted) are not this function's; ListerError for a refused file.
+
+    tags: compiled out, platform, cfg, rust, test, host, target os, verdict, no verdict, id, items, skip, lister, dict
+    """
     out, files = {}, {}
     for item in dict.fromkeys(items):
         rel, rest = split_item(item)
@@ -483,7 +623,10 @@ def compiled_out(read: Reader, items, os: str) -> dict[str, Cfg]:
 
 
 def split_item(item: str) -> tuple[str, str]:
-    """A test item's file half and the rest after its first `::` (a test file path holds no `::`)."""
+    """A test item's file half and the rest after its first `::` (a test file path holds no `::`).
+
+    tags: split, test item, file, path, double colon, partition, name, parse, id, tuple
+    """
     file, _, rest = item.partition("::")
     return file, rest
 
@@ -502,7 +645,10 @@ Reader = Callable[[str], "str | None"]  # a repo file's text by its repo-relativ
 
 
 def dir_reader(root) -> Reader:
-    """The Reader of the files under the directory `root` (a checkout or a copy of one)."""
+    """The Reader of the files under the directory `root` (a checkout or a copy of one).
+
+    tags: reader, directory, files, read, checkout, text, path, root, closure, utf-8, load, filesystem
+    """
     def read(rel: str) -> str | None:
         p = Path(root) / rel
         return p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
@@ -523,7 +669,10 @@ def test_fns(rel: str, text: str, read: Reader | None = None, kinds: Mapping[str
 def cargo_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
     """The test fns of the Rust test file `rel`, in source order, as cargo names them; ListerError for any shape
     outside the grammar (rows F1-F2, M1, T1-T2, P1, A1-A3, N1; refusals R1-R5). `read` gives the text of each helper
-    module a member declares (row M1); with no reader a member's `mod` is refused (R3)."""
+    module a member declares (row M1); with no reader a member's `mod` is refused (R3).
+
+    tags: cargo, rust, test, functions, lister, parse, tokens, grammar, attributes, helper module, refuse, source order, list, ids
+    """
     toks = rust_src.tokens(rust_tests.strip_derived_include(rel, text))
     return _Walk(rel, toks, rust_tests.derived_include(rel) is not None, read).listing()
 
@@ -531,7 +680,10 @@ def cargo_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
 def python_fns(rel: str, text: str, read: Reader | None = None) -> list[TestFn]:
     """Every `def`/`async def` of the Python test file `rel` at module level or in a class (nested classes too), as
     pytest names it: `path` the class names then the fn name joined by `::`, id `rel::path`. A def inside a def is
-    not listed. ListerError for a file that does not parse. No ignore rule: each is Ignore(NEVER)."""
+    not listed. ListerError for a file that does not parse. No ignore rule: each is Ignore(NEVER).
+
+    tags: python, pytest, test, functions, lister, ast, parse, class, async, node id, module level, list, ids
+    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError) as e:
@@ -563,7 +715,10 @@ def playwright_fns(rel: str, text: str, read: Reader | None = None) -> list[Test
     """The tests of the Playwright spec `rel`: each `test("<title>"`, in a `describe` too, as Ignore(NEVER), each
     `test.skip("<title>"`/`test.fixme("<title>"` as Ignore(ALWAYS); `path` the title, id `rel::<title>`, span the
     call's lines. KindError on `test.only(`/`test.fail(` (also on a describe), a title that is not a plain string
-    literal (a conditional skip included), and a duplicate title in the file."""
+    literal (a conditional skip included), and a duplicate title in the file.
+
+    tags: playwright, spec, test, title, typescript, browser, skip, fixme, lister, describe, duplicate title, refuse, ids, list
+    """
     toks, line, at = [], 1, 0
     for m in TS_TOKEN.finditer(text):
         line, at = line + text.count("\n", at, m.start()), m.start()
@@ -614,7 +769,10 @@ LISTERS: Mapping[str, Callable[[str, str, Reader | None], list[TestFn]]] = Mappi
 
 def helper_fns(rel: str, text: str, read: Reader) -> list[TestFn]:
     """The listing of `rel` as a helper module file, the shape of every file below a test dir's top level (no test
-    target): [] when it holds helpers only (helper_problem, at any depth through `read`), else ListerError."""
+    target): [] when it holds helpers only (helper_problem, at any depth through `read`), else ListerError.
+
+    tags: helper, module, test dir, lister, grammar, no tests, refuse, check, rust, empty list, support file
+    """
     if bad := helper_problem(rel, text, read, seen=frozenset({rel})):
         cls, line, shape = bad
         raise ListerError(rel, f"{shape} at line {line}: not in a helper module's grammar ({cls})")
@@ -624,7 +782,10 @@ def helper_fns(rel: str, text: str, read: Reader) -> list[TestFn]:
 def entry_module(rel: str, text: str) -> str | None:
     """The repo path of the module file a derived group root's `mod entry;` loads (F2: its `#[path]`, joined to the
     root's dir, else `<dir>/entry/mod.rs`), or None when `rel` declares no `mod entry;`. Read it after test_fns
-    accepted `rel`, so its `#[path]` is F2's."""
+    accepted `rel`, so its `#[path]` is F2's.
+
+    tags: entry, module, rust, mod declaration, path attribute, derived group, file, resolve, locate, mod rs
+    """
     walk = _Walk(rel, rust_src.tokens(rust_tests.strip_derived_include(rel, text)), True, None)
     for i, name, kind in walk.mod_items:
         if (kind, name) == ("decl", "entry"):
@@ -645,9 +806,17 @@ class _Walk:
         self.problems, self.owned = [], set()
 
     def problem(self, cls, i, shape):
+        """Record one grammar problem found while walking a Rust test file.
+
+        tags: problem, record, lister, grammar, class, token index, shape, collect error, rust, walk
+        """
         self.problems.append((CLASSES.index(cls), i, shape))
 
     def listing(self):
+        """List the test fns of a Rust test file, or raise the first grammar problem found.
+
+        tags: listing, lister, walk, macros, tests, mods, attributes, raise error, rust, test fns, grammar, result
+        """
         blocks = self.macros()
         listed = self.tests(blocks)
         self.mods()
@@ -660,7 +829,10 @@ class _Walk:
 
     def macros(self):
         """Judge each `include!` and each depth-0 invocation; the T2 blocks: (open, close) of each file-level
-        `proptest! { .. }` of a member."""
+        `proptest! { .. }` of a member.
+
+        tags: macros, include, proptest, block, rust, tokens, depth zero, judge, refuse, invocation, test blocks
+        """
         toks, blocks = self.toks, []
         for j in self.bangs:
             name, nxt = toks[j - 1][1], toks[j + 1][1]
@@ -676,7 +848,10 @@ class _Walk:
 
     def tests(self, blocks):
         """The T1 and T2 fns, each judged (attributes A1-A3, name R5) and its attributes owned; R4 for an item of a
-        T2 block that is no T2 fn."""
+        T2 block that is no T2 fn.
+
+        tags: tests, test fn, attributes, proptest, block, rust, name, id, ignore, platform, judge, list, duplicate
+        """
         out, ids, in_block = [], set(), {}
         for f in self.fns:
             block = next((b for b in blocks if b[0] < f["start"] < b[1]), None)
@@ -710,7 +885,10 @@ class _Walk:
 
     def platform(self, attrs):
         """P1: a leading `#[cfg(<platform>)]` (PLATFORM_CFG) gives the fn its platform; (platform or None, the
-        attributes after it), or (None, None) when a leading `#[cfg(..)]` holds any other predicate (R2)."""
+        attributes after it), or (None, None) when a leading `#[cfg(..)]` holds any other predicate (R2).
+
+        tags: platform, cfg, attribute, rust, leading, predicate, test fn, host, parse, refuse, split attributes
+        """
         toks, (a, b) = self.toks, attrs[0]
         if [t for _, t, _ in toks[a:a + 4]] != ["#", "[", "cfg", "("] or rust_src.match_close(toks, a + 3) != b - 1:
             return None, attrs
@@ -720,10 +898,17 @@ class _Walk:
         return None, None
 
     def exact_test(self, a):
+        """Tell whether an attribute is exactly `#[test]`.
+
+        tags: test attribute, exact, rust, tokens, hash bracket, check, boolean, ident, attribute, lister
+        """
         return [t for _, t, _ in self.toks[a:a + 4]] == ["#", "[", "test", "]"] and self.toks[a + 2][0] == "ident"
 
     def ignore(self, attrs):
-        """A1-A3: `#[test]` alone, then `#[ignore = ".."]` or `#[cfg_attr(<cfg>, ignore = "..")]`; else the problem."""
+        """A1-A3: `#[test]` alone, then `#[ignore = ".."]` or `#[cfg_attr(<cfg>, ignore = "..")]`; else the problem.
+
+        tags: ignore, attribute, rust, test, cfg attr, parse, skip, reason, off host, judge, problem
+        """
         toks = self.toks
         if not self.exact_test(attrs[0][0]) or len(attrs) > 2:
             bad = attrs[0] if not self.exact_test(attrs[0][0]) else attrs[2]
@@ -741,7 +926,10 @@ class _Walk:
         return self.attr_problem(a, b, "on a test fn")
 
     def block_body(self, open_, close, in_block):
-        """A T2 block holds an optional leading `#![proptest_config(..)]`, then T2 fns only."""
+        """A T2 block holds an optional leading `#![proptest_config(..)]`, then T2 fns only.
+
+        tags: proptest, block, body, config, rust, test fns, macro, attributes, judge, tokens, refuse
+        """
         toks, i = self.toks, open_ + 1
         if [t for _, t, _ in toks[i:i + 4]] == ["#", "!", "[", "proptest_config"]:
             self.owned.add(i)
@@ -754,7 +942,10 @@ class _Walk:
 
     def mods(self):
         """A member's `mod` items are M1 helper decls only; a derived group root holds exactly one `mod entry;`, bare
-        or under F2's `#[path]`."""
+        or under F2's `#[path]`.
+
+        tags: mod, module, helper, entry, declaration, rust, group root, refuse, path, judge, test lister
+        """
         items, entry = self.mod_items, None
         for i, name, kind in items:
             if self.root and entry is None and kind == "decl" and name == "entry":
@@ -774,7 +965,10 @@ class _Walk:
 
     def own_path(self, i, name):
         """The `#[path]` of the decl `mod <name>;` at toks[i] when it is the decl's one attribute and in MOD_PATH's
-        form for that name (owned; any other attribute is left to `attributes`), else None."""
+        form for that name (owned; any other attribute is left to `attributes`), else None.
+
+        tags: path attribute, mod, declaration, rust, parse, own, module file, resolve, tokens, decl
+        """
         toks, attrs = self.toks, rust_src.item_attrs(self.toks, i)
         if len(attrs) != 1:
             return None
@@ -787,12 +981,18 @@ class _Walk:
 
     def helper(self, i, name, path):
         """M1: the module file of a member's `mod <name>;` (beside the member, as rustc resolves a test target's or a
-        `#[path]` module's child, or at its `#[path]`) exists once and holds helpers only (helper_problem)."""
+        `#[path]` module's child, or at its `#[path]`) exists once and holds helpers only (helper_problem).
+
+        tags: helper, module file, mod, rust, check, exists, helpers only, resolve, rustc, problem, lister
+        """
         if bad := decl_problem(self.read, posixpath.dirname(self.rel), name, path, {self.rel}):
             self.problem(bad[0], i, bad[1])
 
     def attributes(self):
-        """Every attribute no listed shape owns: N1 by name, a root's `#![expect(..)]`, else R1 (it holds `test`) or R2."""
+        """Every attribute no listed shape owns: N1 by name, a root's `#![expect(..)]`, else R1 (it holds `test`) or R2.
+
+        tags: attributes, unowned, rust, refuse, test, tokens, inner, expect, name, judge, scan, grammar
+        """
         toks = self.toks
         for a in range(len(toks) - 2):
             inner = toks[a + 1][1] == "!"
@@ -807,6 +1007,10 @@ class _Walk:
             self.attr_problem(a, b, "")
 
     def attr_problem(self, a, b, where):
+        """Record a problem for an attribute the test lister's grammar does not allow.
+
+        tags: attribute, problem, record, test, refuse, class, rust, token, message, lister
+        """
         inner = "!" if self.toks[a + 1][1] == "!" else ""
         cls = "R1" if ("ident", "test") in {t[:2] for t in self.toks[a:b]} else "R2"
         self.problem(cls, a, f"the attribute `#{inner}[{self.toks[a + 2 + len(inner)][1]}..]`{' ' + where if where else ''}")
@@ -814,14 +1018,20 @@ class _Walk:
 
 def module_dir(file: str, by_path: bool) -> str:
     """The directory rustc looks in for the `mod x;` children of the module file `file`: its own directory for a
-    `mod.rs` or a `#[path]` module, else the directory named after it (`entry.rs` -> `entry/`)."""
+    `mod.rs` or a `#[path]` module, else the directory named after it (`entry.rs` -> `entry/`).
+
+    tags: module, directory, rust, rustc, mod rs, path attribute, children, resolve, file, parent
+    """
     return posixpath.dirname(file) if by_path or posixpath.basename(file) == "mod.rs" else file[:-len(".rs")]
 
 
 def decl_problem(read: Reader, where: str, name: str, path: str | None, seen) -> tuple[str, str] | None:
     """(class, shape) of the decl `mod <name>;` whose parent module looks in directory `where`, or None: its module
     file (at its `#[path]`, relative to `where`, else <where>/<name>.rs or <where>/<name>/mod.rs, as rustc resolves
-    it) exists once and holds helpers only (helper_problem, its own decls judged the same way at any depth)."""
+    it) exists once and holds helpers only (helper_problem, its own decls judged the same way at any depth).
+
+    tags: mod declaration, helper, module file, rustc, resolve, path, exists once, problem, check, recursive, seen, read
+    """
     files = [posixpath.normpath(posixpath.join(where, path))] if path else \
         [posixpath.join(where, f"{name}.rs"), posixpath.join(where, name, "mod.rs")]
     found = [(f, t) for f in files if (t := read(f)) is not None]
@@ -841,7 +1051,10 @@ def helper_problem(file, text, read: Reader, by_path=False, seen=frozenset()):
     attribute holding `test` (R1), no attribute but HELPER_ATTRS (R2), no `include!` or macro invocation where an
     item could stand, at file level or in an inline `mod` body (R4), and each `mod x;` where an item could stand is
     a helper module file in turn (decl_problem, R1-R4 at its own place), any other `mod x;` R3. An inline `mod` is
-    judged with the file, so it is allowed."""
+    judged with the file, so it is allowed.
+
+    tags: helper, module, rust, problem, test attribute, include, macro, tokens, recursive, validate, grammar, refuse, lister
+    """
     toks = rust_src.tokens(text)
     items = rust_src.mod_items(toks)
     bodies = {i + 2: name for i, name, kind in items if kind == "inline"}  # each inline `mod`'s `{`, by its name
@@ -881,19 +1094,28 @@ def helper_problem(file, text, read: Reader, by_path=False, seen=frozenset()):
 # ---- the judge: which proof a landing may count (judge-files J1; ownership 10, 13, 14, 16, 17) ----------------------
 
 class AnchorsGitError(RuntimeError):
-    """A git call the judge reads failed: nothing is judged on a guess (fail closed)."""
+    """A git call the judge reads failed: nothing is judged on a guess (fail closed).
+
+    tags: error, git, failed, exception, fail closed, judge, stderr, args, runtime error, message
+    """
     def __init__(self, args, stderr: str):
         super().__init__(f"git {' '.join(map(str, args))}: {stderr.strip() or 'failed'}")
         self.git_args, self.stderr = tuple(args), stderr
 
 
 class JudgeConfigError(ValueError):
-    """A config the judge reads (overhaul.toml, Cargo.toml, Cargo.lock, a kind) does not parse at a rev."""
+    """A config the judge reads (overhaul.toml, Cargo.toml, Cargo.lock, a kind) does not parse at a rev.
+
+    tags: error, config, toml, parse, judge, cargo, overhaul, exception, value error, invalid, revision
+    """
 
 
 def git_checked(repo, *args) -> str:
     """git's stdout, or AnchorsGitError on a non-zero exit (the judge's one git call; `git` above stays for the
-    anchors' callers that read an absence as empty)."""
+    anchors' callers that read an absence as empty).
+
+    tags: git, run, subprocess, checked, stdout, error, raise, fail closed, repo, command, exit code
+    """
     p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", check=False)
     if p.returncode != 0:
@@ -903,7 +1125,10 @@ def git_checked(repo, *args) -> str:
 
 def cat_files(repo, rev: str, paths) -> dict[str, str]:
     """{path: text} of `paths` at `rev` in one `git cat-file --batch` (bytes as stored, decoded): the one bulk blob
-    reader. A path the rev lacks is left out; a failing git raises AnchorsGitError."""
+    reader. A path the rev lacks is left out; a failing git raises AnchorsGitError.
+
+    tags: git, cat-file, batch, blobs, read, revision, paths, bulk, text, files, decode, dict
+    """
     paths = list(paths)
     if not paths:
         return {}
@@ -925,19 +1150,28 @@ def cat_files(repo, rev: str, paths) -> dict[str, str]:
 
 def show_at(repo, rev: str, path: str) -> str | None:
     """`path`'s text at `rev`, None when the rev holds no such path (the one allowed absence); any other failure
-    (a bad rev, an unreadable object) raises AnchorsGitError."""
+    (a bad rev, an unreadable object) raises AnchorsGitError.
+
+    tags: git, show, revision, file, text, read, absent, none, ls-tree, path, content
+    """
     if not git_checked(repo, "ls-tree", "--name-only", rev, "--", path).strip():
         return None
     return git_checked(repo, "show", f"{rev}:{path}")
 
 
 def toml_at(repo, rev: str, path: str) -> dict:
-    """A TOML file at `rev`, {} when absent; JudgeConfigError when it does not parse (never read as {})."""
+    """A TOML file at `rev`, {} when absent; JudgeConfigError when it does not parse (never read as {}).
+
+    tags: toml, git, revision, read, parse, config, absent, empty, file, dict, error
+    """
     return parse_toml(show_at(repo, rev, path), f"{path} at {rev}")
 
 
 def parse_toml(text: str | None, where: str) -> dict:
-    """A TOML text, {} when there is none; JudgeConfigError naming `where` when it does not parse."""
+    """A TOML text, {} when there is none; JudgeConfigError naming `where` when it does not parse.
+
+    tags: toml, parse, text, config, dict, error, empty, tomllib, decode, loads
+    """
     try:
         return tomllib.loads(text) if text is not None else {}
     except tomllib.TOMLDecodeError as e:
@@ -945,13 +1179,19 @@ def parse_toml(text: str | None, where: str) -> dict:
 
 
 def functions_at(repo, rev: str) -> str:
-    """The FUNCTIONS path `[paths] functions` of overhaul.toml at `rev` names (default spec/FUNCTIONS.md)."""
+    """The FUNCTIONS path `[paths] functions` of overhaul.toml at `rev` names (default spec/FUNCTIONS.md).
+
+    tags: functions, spec, path, overhaul toml, config, revision, default, paths, lookup, read
+    """
     return str((toml_at(repo, rev, "overhaul.toml").get("paths") or {}).get("functions") or "spec/FUNCTIONS.md")
 
 
 def shrink_entry(line: str) -> tuple[str, int] | None:
     """(key, count) of a shrink-only list's `key count` line (no line ending), None for a comment or any other line:
-    the one parser of the grammar (harness.list_entry delegates here)."""
+    the one parser of the grammar (harness.list_entry delegates here).
+
+    tags: shrink only, list, entry, parse, key count, line, comment, grammar, ratchet, tuple, baseline
+    """
     key, _, n = line.rpartition(" ")
     return (key, int(n)) if key and not line.startswith("#") and n.isdigit() else None
 
@@ -959,7 +1199,10 @@ def shrink_entry(line: str) -> tuple[str, int] | None:
 def proof_tests(ids, prop: str, read: Reader, kinds: Mapping[str, Kind] = BUILTIN) -> frozenset[str]:
     """A row's proof tests (ownership 14): its test-list ids taken whole, plus every test fn the lister finds in its
     property file `prop` in the tree `read` reads (none when the file is absent). The one builder of the set; a
-    property file the lister refuses raises ListerError (never a smaller set)."""
+    property file the lister refuses raises ListerError (never a smaller set).
+
+    tags: proof, tests, row, ids, property file, lister, set, build, ownership, acceptance, frozenset, read
+    """
     text = read(prop) if prop else None
     found = [] if text is None else test_fns(prop, text, read, kinds)
     return frozenset(ids) | {f.id for f in found}
@@ -968,20 +1211,29 @@ def proof_tests(ids, prop: str, read: Reader, kinds: Mapping[str, Kind] = BUILTI
 @dataclass(frozen=True)
 class BarPush:
     """One push of a gate's candidate: its judge-input change (`input_change`), and whether it is a record push (a
-    commit the gate's own bookkeeping wrote, its paths pinned by its writer's guard)."""
+    commit the gate's own bookkeeping wrote, its paths pinned by its writer's guard).
+
+    tags: bar, push, record, inputs, judge, candidate, gate, bookkeeping, dataclass, change
+    """
     inputs: frozenset[str]
     record: bool = False
 
 
 def gate_bar(pushes) -> frozenset[str]:
-    """The judge inputs a candidate changes: the union of `inputs` over its pushes but the record ones."""
+    """The judge inputs a candidate changes: the union of `inputs` over its pushes but the record ones.
+
+    tags: gate, bar, judge inputs, union, pushes, candidate, record, frozenset, change, skip
+    """
     return frozenset().union(*(p.inputs for p in pushes if not p.record))
 
 
 class Judge(StrEnum):
     """The verdict on a row's judge at a gate, checked in this order; UNCHANGED is the one verdict a passing row may
     be proven under. A verdict, not a held reason: RowLanding.state maps it onto HeldWhy in one place (N1a). Its
-    member says the candidate changed an input (JudgeCall.inputs names them), never INPUTS, the reason (N38)."""
+    member says the candidate changed an input (JudgeCall.inputs names them), never INPUTS, the reason (N38).
+
+    tags: judge, verdict, enum, row, gate, unchanged, input change, no proof test, unknown, proven, order
+    """
     NO_PROOF_TEST = "no_proof_test"
     UNKNOWN = "unknown"  # no bar recorded (a record from before the bar): fail closed
     INPUT_CHANGE = "inputs"
@@ -990,6 +1242,10 @@ class Judge(StrEnum):
 
 @dataclass(frozen=True)
 class JudgeCall:
+    """Hold the judge's verdict for a row and the inputs that changed.
+
+    tags: judge, call, row, verdict, inputs, result, dataclass, gate, bar
+    """
     row: str
     verdict: Judge
     inputs: frozenset[str] = frozenset()  # the bar entries judging the row (INPUT_CHANGE only)
@@ -999,7 +1255,10 @@ def judge_call(row: str, proof: frozenset[str], bar: frozenset[str] | None,
                reads: Callable[[str, str], bool] | None = None) -> JudgeCall:
     """The one judge decision (ownership 16). `proof`: the row's proof tests after the caller's kind filter; `bar`:
     `gate_bar` of the candidate, None when unrecorded; `reads(input, row)`: the lister's reach fact, None until it
-    exists (every bar entry then judges every row: fail closed)."""
+    exists (every bar entry then judges every row: fail closed).
+
+    tags: judge, decision, row, proof tests, bar, verdict, inputs, reads, fail closed, gate, unrecorded, unchanged
+    """
     if not proof:
         return JudgeCall(row, Judge.NO_PROOF_TEST)
     if bar is None:
@@ -1009,20 +1268,30 @@ def judge_call(row: str, proof: frozenset[str], bar: frozenset[str] | None,
 
 
 class IdFact(StrEnum):
-    """What a runner's report says of one test name, read by exact name only."""
+    """What a runner's report says of one test name, read by exact name only.
+
+    tags: fact, test id, report, runner, ok, failed, ignored, skip, xfail, enum, read
+    """
     OK = "ok"
     FAILED = "failed"
     IGNORED = "ignored"  # a skip, an xfail or xpass, a TAP SKIP or TODO: no verdict, never OK
 
 
 class IdOutcome(StrEnum):
+    """Name a test id's outcome: pass, fail or no verdict.
+
+    tags: outcome, test id, pass, fail, none, verdict, enum, result
+    """
     PASS = "pass"
     FAIL = "fail"
     NONE = "none"  # no verdict
 
 
 class IdWhy(StrEnum):
-    """Why an id has no verdict (verdict A1's names)."""
+    """Why an id has no verdict (verdict A1's names).
+
+    tags: why, no verdict, reason, test id, no report, absent, ignored, stub red, enum, verdict
+    """
     NO_REPORT = "no_report"  # no reporter for the runner, or no summary line with exit 0
     ABSENT = "absent"  # the report holds no line for the id
     IGNORED = "ignored"
@@ -1030,7 +1299,10 @@ class IdWhy(StrEnum):
 
 
 class IdRun(NamedTuple):
-    """The run that decided an id's result: its exit code, last output line, and whether the id ran alone (N44)."""
+    """The run that decided an id's result: its exit code, last output line, and whether the id ran alone (N44).
+
+    tags: run, test, exit code, tail, output, alone, evidence, named tuple, result
+    """
     code: int
     tail: str
     alone: bool
@@ -1038,6 +1310,10 @@ class IdRun(NamedTuple):
 
 @dataclass(frozen=True)
 class IdResult:
+    """Hold a test id's outcome, why it has none, and the run that decided it.
+
+    tags: result, test id, outcome, why, run, evidence, verdict, dataclass, report
+    """
     outcome: IdOutcome
     why: IdWhy | None = None
     run: IdRun | None = field(default=None, compare=False)  # evidence for messages; never part of the verdict
@@ -1045,7 +1321,10 @@ class IdResult:
 
 def fold_fact(facts: dict[str, IdFact], name: str, fact: IdFact) -> None:
     """One name reported more than once (two targets, a parametrized node's instances): FAILED wins, then IGNORED;
-    OK only when every report is OK."""
+    OK only when every report is OK.
+
+    tags: fold, merge, fact, report, duplicate, failed wins, ignored, ok, test name, targets, parametrized, combine
+    """
     old = facts.get(name)
     facts[name] = fact if old is None or fact is IdFact.FAILED or (fact is IdFact.IGNORED and old is IdFact.OK) \
         else old
@@ -1058,6 +1337,10 @@ LIBTEST_FACT = {"ok": IdFact.OK, "FAILED": IdFact.FAILED, "ignored": IdFact.IGNO
 
 
 def libtest_read(output: str) -> dict[str, IdFact]:
+    """Read cargo test output into a map of test name to ok, failed or ignored.
+
+    tags: libtest, cargo test, rust, parse, output, test lines, facts, failures, stdout, report, reader, status
+    """
     facts: dict[str, IdFact] = {}
     for name, word in LIBTEST_LINE.findall(output):
         fold_fact(facts, name, LIBTEST_FACT[word])
@@ -1113,7 +1396,10 @@ PYTEST_FACT = {"PASSED": IdFact.OK, "FAILED": IdFact.FAILED, "ERROR": IdFact.FAI
 
 def pytest_read(output: str) -> dict[str, IdFact]:
     """`-rA` summary lines by node id; a parametrized node's instances fold onto the node (OK only when every
-    instance is OK). A skipped node prints no node line: absent."""
+    instance is OK). A skipped node prints no node line: absent.
+
+    tags: pytest, parse, output, summary, node id, parametrized, facts, skipped, report, reader, ok, failed
+    """
     facts: dict[str, IdFact] = {}
     for word, node in PYTEST_LINE.findall(output):
         fact = PYTEST_FACT[word]
@@ -1127,7 +1413,10 @@ TAP_LINE = re.compile(r"^\s*(not ok|ok)\b(?:\s+\d+)?(?:\s+-)?\s*([^#\r\n]*?)\s*(
 
 
 def tap_read(output: str) -> dict[str, IdFact]:
-    """TAP `ok N - name` / `not ok N - name`; a `# SKIP` or `# TODO` directive (any case) is IGNORED."""
+    """TAP `ok N - name` / `not ok N - name`; a `# SKIP` or `# TODO` directive (any case) is IGNORED.
+
+    tags: tap, test anything protocol, parse, output, ok, not ok, skip, todo, ignored, facts, report, reader
+    """
     facts: dict[str, IdFact] = {}
     for status, name, _, directive in TAP_LINE.findall(output):
         if name:
@@ -1143,7 +1432,10 @@ class Reporter:
     `read` maps a run's output to {reported name: IdFact}, `summary` is the line a finished run prints, `name_of`
     the reported name of a test id (the one derivation the command builder's selector shares). A runner is one
     entry of REPORTERS (the extension seam). `failure` gives the output a reported name failed with, red_kind's text;
-    a runner that cannot split it gives "", so its reds stay FAIL."""
+    a runner that cannot split it gives "", so its reds stay FAIL.
+
+    tags: reporter, runner, report, test, parse output, summary, command, extension seam, name, failure, registry, per id
+    """
     name: str
     used_by: re.Pattern
     report: Callable[[str], str]
@@ -1154,13 +1446,19 @@ class Reporter:
 
 
 def selector_name(item: str) -> str:
-    """The name a selector passes for a test id and its runner reports: the id's part after the file."""
+    """The name a selector passes for a test id and its runner reports: the id's part after the file.
+
+    tags: selector, test id, name, runner, report, split, file, part, command
+    """
     return split_item(item)[1] or item
 
 
 def libtest_failure(output: str, name: str) -> str:
     """Every `---- <name> stdout ----` block of a libtest run (two targets may report one name, as fold_fact folds),
-    each up to the next block or the `failures:` list, joined."""
+    each up to the next block or the `failures:` list, joined.
+
+    tags: libtest, failure, stdout block, rust, test output, panic, name, extract, regex, failed test
+    """
     return "".join(re.findall(rf"^---- {re.escape(name)} stdout ----\r?\n(.*?)(?=^---- |^failures:|\Z)", output,
                               re.M | re.S))
 
@@ -1201,7 +1499,10 @@ TIMEOUT_CODES = (-1, 124)
 
 def register_reporter(reporter: Reporter) -> None:
     """Add a runner's reporter to REPORTERS, the one seam (built-in runners and a project's own alike); a second
-    entry under a name already present is refused, so no runner is read two ways."""
+    entry under a name already present is refused, so no runner is read two ways.
+
+    tags: register, reporter, runner, registry, extension seam, duplicate, refuse, add, built-in, project
+    """
     global REPORTERS
     if any(r.name == reporter.name for r in REPORTERS):
         raise ValueError(f"reporter {reporter.name!r} is already registered")
@@ -1219,21 +1520,30 @@ def use_runner(name: str) -> None:
 
 
 def reporter_for(cmd: str) -> Reporter | None:
-    """The reporter of the runner `cmd` starts, None for a runner no entry knows (its ids then have no verdict)."""
+    """The reporter of the runner `cmd` starts, None for a runner no entry knows (its ids then have no verdict).
+
+    tags: reporter, runner, command, lookup, find, regex, registry, none, unknown, test
+    """
     return next((r for r in REPORTERS if r.used_by.search(cmd)), None)
 
 
 def crashed(reporter: Reporter | None, output: str, code: int) -> bool:
     """Whether a run exited non-zero, with no timeout, and its output names no failed test (a compile error, a crashed
     test binary, a summary with no FAILED id): id_results FAILs its ids, and land.run_ids reruns each id of such a
-    batch alone, so an id is FAIL only on its own run (N44, N45)."""
+    batch alone, so an id is FAIL only on its own run (N44, N45).
+
+    tags: crashed, run, exit code, timeout, compile error, no failed test, summary, test binary, check, boolean, rerun
+    """
     if reporter is None or code == 0 or code in TIMEOUT_CODES:
         return False
     return not reporter.summary.search(output) or IdFact.FAILED not in reporter.read(output).values()
 
 
 class PanicSite(NamedTuple):
-    """Where a failed test panicked: the repo-relative posix path and 1-based line Rust prints."""
+    """Where a failed test panicked: the repo-relative posix path and 1-based line Rust prints.
+
+    tags: panic, site, path, line, rust, failed test, location, named tuple, output
+    """
     path: str
     line: int
 
@@ -1246,12 +1556,19 @@ StubOf = Callable[[str, int], str | None]
 
 
 def panic_sites(text: str) -> list[PanicSite]:
+    """Extract the file and line of each panic a test run printed.
+
+    tags: panic, sites, parse, output, regex, path, line, rust, failed test, locations, extract, list
+    """
     return [PanicSite(p.replace("\\", "/").removeprefix("./"), int(n)) for p, n in PANIC_AT.findall(text)]
 
 
 @dataclass(frozen=True)
 class StubRed:
-    """A red that is the row's required red: every panic of `node` lies in a stub item of the stacked dep `dep`."""
+    """A red that is the row's required red: every panic of `node` lies in a stub item of the stacked dep `dep`.
+
+    tags: stub, red, required red, node, dep, site, panic, dataclass, failure, expected
+    """
     node: str
     dep: str
     site: PanicSite
@@ -1259,7 +1576,10 @@ class StubRed:
 
 @dataclass(frozen=True)
 class Fail:
-    """Any other red: the row's own failure (its own `todo!` included), charged and routed as today."""
+    """Any other red: the row's own failure (its own `todo!` included), charged and routed as today.
+
+    tags: fail, red, node, own failure, todo, dataclass, failure, charged
+    """
     node: str
 
 
@@ -1269,27 +1589,39 @@ Red = StubRed | Fail
 def red_kind(node: str, text: str, stub_of: StubOf | None) -> Red:
     """The one rule of which red is the required red (ruling a, by span, never by marker text): `text`, the output
     `node` failed with, is a StubRed when it names a panic site and every site lies in a stacked dep's stub item
-    (`stub_of`), the first site's dep named; else Fail. No `stub_of` (the row stacked on no stub) is always Fail."""
+    (`stub_of`), the first site's dep named; else Fail. No `stub_of` (the row stacked on no stub) is always Fail.
+
+    tags: red, stub, fail, required red, panic, span, stub item, classify, dep, output, failed node, rule
+    """
     sites = panic_sites(text) if stub_of else []
     deps = [stub_of(s.path, s.line) for s in sites] if stub_of else []
     return StubRed(node, deps[0], sites[0]) if deps and all(deps) else Fail(node)
 
 
 class StubSpan(Protocol):
-    """One stub item as index_api.items_by_row gives it (PB3's StubItem): its file and 1-based line span."""
+    """One stub item as index_api.items_by_row gives it (PB3's StubItem): its file and 1-based line span.
+
+    tags: stub, span, item, path, line, end, protocol, index, file, line range
+    """
     path: str
     line: int
     end: int
 
 
 class StubItems(Protocol):
-    """index_api.items_by_row's result (PB3's StubIndex): `of(row)` is the stub items the marker grammar gives row."""
+    """index_api.items_by_row's result (PB3's StubIndex): `of(row)` is the stub items the marker grammar gives row.
+
+    tags: stub, items, row, protocol, index, spans, marker, lookup
+    """
     def of(self, row: str) -> Sequence[StubSpan]: ...
 
 
 def stub_index(tree: Path, owners: Mapping[str, Sequence[str]]) -> StubItems | None:
     """The stub items of the files `owners` ({row: its files}) holds in `tree`, the tree the run's panic lines name;
-    None while index_api has no items_by_row (before PB3), so every red stays a Fail."""
+    None while index_api has no items_by_row (before PB3), so every red stays a Fail.
+
+    tags: stub, index, items, rows, files, tree, marker, owners, none, lookup, span, required red
+    """
     # Tags: stub, red, index, span, marker, items, tree, required-red, lookup
     import index_api  # inside: a leaf over rust_src; anchors also imports beside the scanner modules alone (an older kit)
     by_row = getattr(index_api, "items_by_row", None)  # SEAM(PB3): index_api.items_by_row (wip/build-PB3-1)
@@ -1301,7 +1633,10 @@ def stub_index(tree: Path, owners: Mapping[str, Sequence[str]]) -> StubItems | N
 
 def stub_lookup(index: StubItems | None, rows: Sequence[str]) -> StubOf | None:
     """red_kind's StubOf over the stub items `index` gives `rows` (the deps a row stacked on as stubs; at plan time
-    every unproven row), the first row in order naming a line's item; None when they hold none."""
+    every unproven row), the first row in order naming a line's item; None when they hold none.
+
+    tags: stub, lookup, span, rows, dep, panic, site, index, first match, file, line, required red
+    """
     # Tags: stub, red, lookup, span, panic, site, dep, required-red
     spans = [(it.path, it.line, it.end, r) for r in rows for it in index.of(r)] if index is not None else []
     if not spans:
@@ -1311,7 +1646,10 @@ def stub_lookup(index: StubItems | None, rows: Sequence[str]) -> StubOf | None:
 
 def stub_reds(reporter: Reporter | None, output: str, code: int, stub_of: StubOf | None) -> dict[str, str]:
     """{reported name: dep} of a red run whose every failed test is a StubRed (red_kind), the required red of a row
-    built on stubs; {} when a failed test is a Fail, none failed, the run crashed or no reporter reads it."""
+    built on stubs; {} when a failed test is a Fail, none failed, the run crashed or no reporter reads it.
+
+    tags: stub, red, failed tests, run, required red, dep, map, reporter, crashed, route
+    """
     # Tags: stub, red, run, failed, required-red, route, review, gate
     if reporter is None or stub_of is None or crashed(reporter, output, code):
         return {}
@@ -1326,7 +1664,10 @@ def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRu
     crash FAILs all; an id reported FAILED FAILs, or is NONE STUB_RED when red_kind finds its failure a StubRed of
     `stub_of`; with no summary line (exit 0) it is NONE NO_REPORT; IGNORED is NONE IGNORED; no line is NONE ABSENT;
     OK passes with exit 0 or when some reported test FAILED (the exit's cause), else FAILs. No reporter is NONE
-    NO_REPORT for every id (never a count inference). Every result carries `run`."""
+    NO_REPORT for every id (never a count inference). Every result carries `run`.
+
+    tags: results, test id, run, verdict, reporter, output, exit code, timeout, crash, fail, pass, none, stub red, outcome, report
+    """
     ids = list(dict.fromkeys(ids))
     if reporter is None:
         return {i: IdResult(IdOutcome.NONE, IdWhy.NO_REPORT, run) for i in ids}
@@ -1349,6 +1690,10 @@ def id_results(reporter: Reporter | None, output: str, code: int, ids, run: IdRu
 
 
 class Ran(StrEnum):
+    """Name whether a row's proof tests passed, failed or gave no verdict.
+
+    tags: ran, verdict, passed, failed, no verdict, enum, proof, row, tests, outcome
+    """
     PASSED = "passed"
     FAILED = "failed"
     NO_VERDICT = "no_verdict"
@@ -1356,6 +1701,10 @@ class Ran(StrEnum):
 
 @dataclass(frozen=True)
 class RanCall:
+    """Hold a row's proof-ran verdict and the ids and reasons behind it.
+
+    tags: ran, call, row, verdict, ids, why, proof, dataclass, result
+    """
     row: str
     verdict: Ran
     ids: tuple[tuple[str, IdWhy | None], ...] = ()  # the ids behind a verdict other than PASSED, with their whys
@@ -1363,7 +1712,10 @@ class RanCall:
 
 def proof_ran(row: str, proof: frozenset[str], results: Mapping[str, IdResult]) -> RanCall:
     """Whether a row's proof tests ran and passed, by id: FAILED when any is FAIL, else NO_VERDICT when any is NONE or
-    has no result (it never ran), else PASSED. A row proves only on judge_call UNCHANGED and this PASSED."""
+    has no result (it never ran), else PASSED. A row proves only on judge_call UNCHANGED and this PASSED.
+
+    tags: proof, ran, passed, failed, no verdict, row, results, test ids, verdict, check, never ran, aggregate
+    """
     failed = tuple((i, None) for i in sorted(proof) if i in results and results[i].outcome is IdOutcome.FAIL)
     if failed:
         return RanCall(row, Ran.FAILED, failed)
@@ -1375,6 +1727,10 @@ def proof_ran(row: str, proof: frozenset[str], results: Mapping[str, IdResult]) 
 # ---- the report: every changed path classed against the push's proof paths (judge-files J1, ownership 6, 7, 10) ---
 
 class Diff(StrEnum):
+    """Name how a path changed: added, modified, deleted or renamed.
+
+    tags: diff, change, added, modified, deleted, renamed, enum, git, status, path
+    """
     A = "A"
     M = "M"
     D = "D"
@@ -1384,7 +1740,10 @@ class Diff(StrEnum):
 class PathClass(StrEnum):
     """A changed path's class: the eight closed shapes (ALLOWED, each one mechanical check) are no judge input; every
     other class is, for the lane rules, first match wins: ROW_TEST, SHARED_TEST, SOURCE, OTHER (the default). INPUT
-    entries sit beside the paths, one per protected input whose value differs."""
+    entries sit beside the paths, one per protected input whose value differs.
+
+    tags: path, class, changed, judge input, row source, test, shared test, source, other, allowed, enum, classify, lane rules
+    """
     ROW_SRC = "row_src"
     OWN_TEST_FN = "own_test_fn"
     DERIVED_INDEX = "derived_index"
@@ -1410,7 +1769,10 @@ FUNCTIONS_DEFAULT = "spec/FUNCTIONS.md"
 class ProofPaths:
     """The push's proof paths, read at base by the caller's one row reader (anchors never parses FUNCTIONS for it):
     `src` every row's files cell, `tests` the test files of the rows the push may prove whose proof tests are
-    non-empty at base, `ids` every acceptance-cell id of every row at base (the plan's fns: no builder writes one)."""
+    non-empty at base, `ids` every acceptance-cell id of every row at base (the plan's fns: no builder writes one).
+
+    tags: proof, paths, source, tests, ids, row, files, base, acceptance, dataclass, push
+    """
     src: frozenset[str]
     ids: frozenset[str]  # required: an empty set would drop the "no cell names this fn" check (fail open)
     tests: frozenset[str] = frozenset()
@@ -1418,6 +1780,10 @@ class ProofPaths:
 
 @dataclass(frozen=True)
 class JudgedPath:
+    """Hold one changed path with its diff kind, class, input id and old path.
+
+    tags: judged, path, diff, class, input, rename, entry, dataclass, report
+    """
     path: str
     diff: Diff
     cls: PathClass
@@ -1427,34 +1793,55 @@ class JudgedPath:
 
 @dataclass(frozen=True)
 class JudgeReport:
+    """Hold the judge's report: the merge base and each judged path.
+
+    tags: report, judge, base, entries, merge base, changed paths, dataclass, result
+    """
     base: str  # the merge base the diff used
     entries: tuple[JudgedPath, ...]
 
 
 def input_change(report: JudgeReport) -> frozenset[str]:
     """The one definition of "this push changes a judge input" (ownership 10): every entry outside the allow-list,
-    by its path or its INPUT id."""
+    by its path or its INPUT id.
+
+    tags: input, change, judge, report, entries, allow list, push, definition, frozenset, path, id
+    """
     return frozenset(e.input or e.path for e in report.entries if e.cls not in ALLOWED)
 
 
 class Tree:
-    """One rev of a repo, read fail closed: files, texts, TOML and a fixed-string grep."""
+    """One rev of a repo, read fail closed: files, texts, TOML and a fixed-string grep.
+
+    tags: tree, revision, repo, git, read, files, toml, grep, fail closed, cache, text, snapshot, class
+    """
     def __init__(self, repo, rev: str):
         self.repo, self.rev, self._files, self._text = repo, rev, None, {}
 
     @property
     def files(self) -> frozenset[str]:
+        """List every file in this revision of the repo, cached after the first call.
+
+        tags: files, tree, revision, git, ls-tree, list, names, cached, frozenset
+        """
         if self._files is None:
             self._files = frozenset(git_checked(self.repo, "ls-tree", "-r", "--name-only", self.rev).splitlines())
         return self._files
 
     def read(self, path: str) -> str | None:
+        """Read a file's text at this revision, or None when it is absent.
+
+        tags: read, file, text, tree, revision, git show, cached, none, absent, path
+        """
         if path not in self._text:
             self._text[path] = git_checked(self.repo, "show", f"{self.rev}:{path}") if path in self.files else None
         return self._text[path]
 
     def read_all(self, paths) -> dict[str, str | None]:
-        """{path: read(path)} for many paths through one git process (cat_files), newlines as `read` gives them."""
+        """{path: read(path)} for many paths through one git process (cat_files), newlines as `read` gives them.
+
+        tags: read, many, files, batch, text, tree, cat-file, one process, cache, paths, dict
+        """
         todo = [p for p in dict.fromkeys(paths) if p not in self._text]
         blobs = cat_files(self.repo, self.rev, [p for p in todo if p in self.files])
         for p in todo:
@@ -1463,14 +1850,24 @@ class Tree:
         return {p: self._text[p] for p in paths}
 
     def toml(self, path: str) -> dict:
+        """Parse a TOML file at this revision into a dict.
+
+        tags: toml, parse, file, tree, revision, config, read, dict, error
+        """
         return parse_toml(self.read(path), f"{path} at {self.rev}")
 
     def names(self, word: str, pathspecs) -> bool:
-        """Whether any file under `pathspecs` holds `word` (git grep -F; exit 1 is none, any other failure raises)."""
+        """Whether any file under `pathspecs` holds `word` (git grep -F; exit 1 is none, any other failure raises).
+
+        tags: grep, word, files, pathspecs, git grep, fixed string, tree, contains, boolean, search
+        """
         return bool(self.holders((word,), pathspecs))
 
     def holders(self, words, pathspecs) -> frozenset[str]:
-        """The files under `pathspecs` holding any of `words` (git grep -F, the words on stdin: any count fits)."""
+        """The files under `pathspecs` holding any of `words` (git grep -F, the words on stdin: any count fits).
+
+        tags: grep, words, files, pathspecs, git grep, fixed string, stdin, tree, holders, search, set
+        """
         words = tuple(words)
         if not pathspecs or not words:
             return frozenset()
@@ -1497,7 +1894,10 @@ def _join(d: str, rel: str) -> str:
 @dataclass(frozen=True)
 class Workspace:
     """A cargo workspace at one rev, from its manifests: crate dirs ("" the root package), the dev-only crates (a root
-    dev-dependency path no root dependency names), build scripts, dev and build dependency keys, test features."""
+    dev-dependency path no root dependency names), build scripts, dev and build dependency keys, test features.
+
+    tags: workspace, cargo, crates, manifests, dev only, build scripts, dev dependencies, test features, revision, rust, dataclass
+    """
     crates: Mapping[str, dict]
     dev_only: frozenset[str]
     build_scripts: frozenset[str]
@@ -1505,20 +1905,35 @@ class Workspace:
     test_features: frozenset[tuple[str, str]]  # (crate dir, feature)
 
     def crate_of(self, path: str) -> str | None:
+        """Find the workspace crate directory that owns a path, or None.
+
+        tags: crate, path, workspace, owner, longest prefix, directory, cargo, find, lookup
+        """
         hits = [d for d in self.crates if not d or path.startswith(d + "/")]
         return max(hits, key=len) if hits else None
 
     def is_source(self, path: str) -> bool:
-        """The closed source shape: a `.rs` under the `src/` of the root package or of a crate that is not dev-only."""
+        """The closed source shape: a `.rs` under the `src/` of the root package or of a crate that is not dev-only.
+
+        tags: source, path, crate, src dir, rust, dev only, workspace, check, boolean, product code
+        """
         d = self.crate_of(path)
         return d is not None and d not in self.dev_only and path.endswith(".rs") and \
             path.startswith(f"{d}/src/" if d else "src/")
 
     def in_dev_only(self, path: str) -> bool:
+        """Tell whether a path lies in a dev-only crate.
+
+        tags: dev only, crate, path, workspace, check, boolean, directory, prefix, cargo
+        """
         return any(path.startswith(d + "/") for d in self.dev_only)
 
 
 def workspace(tree: Tree) -> Workspace:
+    """Read a revision's cargo manifests into a Workspace of crates and dev-only data.
+
+    tags: workspace, cargo, manifest, crates, members, dev dependencies, build scripts, test features, parse, tree, glob, dev only
+    """
     root = tree.toml("Cargo.toml")
     members = (root.get("workspace") or {}).get("members") or []
     crates = {"": root} if "package" in root else {}
@@ -1581,6 +1996,10 @@ def _test_cfg(toks, a: int, b: int, features) -> bool:
 
 @dataclass(frozen=True)
 class ModFacts:
+    """Hold facts about how a file's mod is declared: found, feature-gated, cfg(test).
+
+    tags: mod, facts, found, gated, cfg test, declaration, file, unit test, test feature, rust, dataclass
+    """
     found: bool  # the declaring `mod` was found from the crate root
     gated: bool  # the file, its declaring mod or an enclosing one sits under a test-feature cfg
     cfg_test: bool  # declared by a `#[cfg(test)] mod x;`: the whole file is a unit-test item
@@ -1588,7 +2007,10 @@ class ModFacts:
 
 def mod_facts(tree: Tree, ws: Workspace, path: str) -> ModFacts:
     """Dev-gated (one reader): the file holds a cfg/cfg_attr naming a test feature, or the `mod` item declaring it
-    (found from the crate root by the module path rules, `#[path]` followed) or any enclosing one sits under one."""
+    (found from the crate root by the module path rules, `#[path]` followed) or any enclosing one sits under one.
+
+    tags: mod, declaration, crate root, module path, path attribute, cfg, test feature, dev gated, unit test, rust, resolve, file, facts
+    """
     d = ws.crate_of(path) or ""
     feats = {f for c, f in ws.test_features if c == d}
     text = tree.read(path)
@@ -1658,7 +2080,10 @@ def unit_test_ok(path: str, base: str | None, head: str, ids: frozenset[str], pr
                  whole_item: bool = False) -> bool:
     """The unit-test rule over `#[cfg(test)]` items, by rust_src's tokens at base and at w: (1) every new fn is a
     test fn with no ignore whose name occurs nowhere in the file at base and whose id no acceptance cell names, a new
-    item's name occurs nowhere at base; (2) an existing item changed or removed only in a proof-free crate."""
+    item's name occurs nowhere at base; (2) an existing item changed or removed only in a proof-free crate.
+
+    tags: unit test, cfg test, rust, tokens, new fn, test fn, ignore, name, acceptance, proof free, check, boolean, base, head
+    """
     btoks, htoks = rust_src.tokens(base or ""), rust_src.tokens(head)
     whole = ("",) if whole_item else ()
     old = {"": tuple(t for _, t, _ in btoks)} if whole_item and base is not None else _unit_items(btoks)
@@ -1708,7 +2133,10 @@ def _new_fn_ok(path: str, f: dict, base_words: set, ids: frozenset[str]) -> bool
 
 def shrink_lowered(old: str | None, new: str | None) -> bool:
     """A shrink list only lowered: at base every line blank, a `#` comment or an entry (one at least); at w every
-    other line kept in order and every entry's key present at base with a count no higher."""
+    other line kept in order and every entry's key present at base with a count no higher.
+
+    tags: shrink only, list, lowered, count, entries, comment, baseline, ratchet, compare, check, boolean, old, new
+    """
     if old is None or new is None:
         return False
     before = [ln for ln in old.splitlines()]
@@ -1739,7 +2167,10 @@ PACKAGE_OFF = ("build", "links")
 def cargo_product(path: str, old: dict, new: dict, ws: Workspace, keys: frozenset[str], proof_free: bool) -> bool:
     """CARGO_PRODUCT: every changed key path lies in a crate's [package] (not the root's, never build, links or an
     auto* key) of a proof-free crate, or in a product dependency entry (no dev or build key anywhere) but its
-    `features` and `default-features`."""
+    `features` and `default-features`.
+
+    tags: cargo, manifest, product, package, dependency, changed keys, proof free, dev, build, features, check, boolean, toml
+    """
     for k in _changed_keys(old, new):
         if k[0] == "package" and path != "Cargo.toml" and len(k) > 1 and proof_free and \
                 k[1] not in PACKAGE_OFF and not k[1].startswith("auto"):
@@ -1761,7 +2192,10 @@ def _lock_packages(lock: dict) -> dict[str, list[dict]]:
 
 def dev_closure(lock: dict, ws: Workspace) -> frozenset[str]:
     """The package names the lock's dependency graph reaches from every dev and build dependency key and dev-only
-    crate, never entering a workspace member that is neither."""
+    crate, never entering a workspace member that is neither.
+
+    tags: dev, closure, lock, packages, dependency graph, build dependencies, dev only, cargo lock, reach, workspace, set, traverse
+    """
     pkgs = _lock_packages(lock)
     names = {(m.get("package") or {}).get("name"): d for d, m in ws.crates.items()}
     todo = [*ws.dev_keys, *((ws.crates.get(d, {}).get("package") or {}).get("name") or posixpath.basename(d)
@@ -1777,7 +2211,10 @@ def dev_closure(lock: dict, ws: Workspace) -> frozenset[str]:
 
 
 def lock_product(old: dict, new: dict, ws_old: Workspace, ws_new: Workspace) -> bool:
-    """LOCK_PRODUCT: no changed sourced [[package]] is in the dev or build closure at base or at w."""
+    """LOCK_PRODUCT: no changed sourced [[package]] is in the dev or build closure at base or at w.
+
+    tags: lock, cargo lock, product, packages, dev closure, changed, sourced, dependency, check, boolean
+    """
     a, b = _lock_packages(old), _lock_packages(new)
     changed = {n for n in a.keys() | b.keys() if a.get(n) != b.get(n)
                and any("source" in p for p in [*a.get(n, []), *b.get(n, [])])}
@@ -1786,11 +2223,18 @@ def lock_product(old: dict, new: dict, ws_old: Workspace, ws_new: Workspace) -> 
 
 def shared_test(path: str, ws: Workspace, gated: bool = False, helpers=()) -> bool:
     """The one shared-test reader (ownership 7), asked after ROW_TEST: any path under tests/, a file under a
-    dev-only crate's dir, a dev-gated file, or a file under a kind's `helpers` dir."""
+    dev-only crate's dir, a dev-gated file, or a file under a kind's `helpers` dir.
+
+    tags: shared test, path, tests dir, dev only, gated, helpers, check, boolean, reader, ownership, classify
+    """
     return path.startswith(TESTS) or ws.in_dev_only(path) or gated or any(path.startswith(h) for h in helpers)
 
 
 class InputClass(StrEnum):
+    """Name how a judge input is stored: a file, a TOML key or a TOML table.
+
+    tags: input, class, file, toml key, toml table, judge, enum, protected
+    """
     FILE = "file"
     TOML_KEY = "toml"
     TOML_TABLE_OF = "tomlof"
@@ -1798,6 +2242,10 @@ class InputClass(StrEnum):
 
 @dataclass(frozen=True)
 class JudgeInput:
+    """Hold one protected judge input: its id and storage class.
+
+    tags: judge, input, id, class, protected, file, toml, dataclass
+    """
     id: str  # file:<path>, toml:<key>, tomlof:<path>#<key>
     cls: InputClass
 
@@ -1808,7 +2256,10 @@ RUN_KEYS = TEMPLATE_KEYS + ("commands.property", "commands.test")
 
 
 def conf_value(conf: dict, key: str):
-    """The value of a dotted key (`commands.test`) in a TOML table, None when absent."""
+    """The value of a dotted key (`commands.test`) in a TOML table, None when absent.
+
+    tags: config, dotted key, toml, table, lookup, value, nested, get, none, dict
+    """
     for part in key.split("."):
         conf = conf.get(part) if isinstance(conf, dict) else None
     return conf
@@ -1845,7 +2296,10 @@ def _profiles(cargo: dict) -> set[str]:
 
 
 def protected_inputs(old: Tree, new: Tree, ws_old: Workspace, ws_new: Workspace) -> tuple[JudgeInput, ...]:
-    """The owner-protected inputs whose value differs between base and head (the union of both sides' inputs)."""
+    """The owner-protected inputs whose value differs between base and head (the union of both sides' inputs).
+
+    tags: protected, inputs, differs, base, head, toml, config, overhaul, cargo, run keys, kinds, judge, owner, compare
+    """
     co, cn = old.toml("overhaul.toml"), new.toml("overhaul.toml")
     ko, kn = old.toml("Cargo.toml"), new.toml("Cargo.toml")
     out = [JudgeInput(f"toml:{k}", InputClass.TOML_KEY) for k in RUN_KEYS if conf_value(co, k) != conf_value(cn, k)]
@@ -1898,14 +2352,26 @@ class _Ctx:
     kinds: Mapping[str, Kind] = field(default_factory=lambda: BUILTIN)  # the kinds at base: their suffixes are the source suffixes
 
     def proof_free(self, path: str) -> bool:
+        """Tell whether a path's crate holds no planned or named test.
+
+        tags: proof free, crate, path, planned, named tests, workspace, check, boolean, directory, context
+        """
         d = self.ws_new.crate_of(path) or self.ws_old.crate_of(path) or ""
         return not any((self.ws_new.crate_of(t) or "") == d for t in self.planned | self.named)
 
     def readers(self) -> list[str]:
+        """List the dirs and build scripts whose files are read by tests.
+
+        tags: readers, dirs, tests, dev only, build scripts, workspace, paths, list, sorted, context
+        """
         dirs = [TESTS, *(d + "/" for d in self.ws_old.dev_only | self.ws_new.dev_only)]
         return dirs + sorted(self.ws_old.build_scripts | self.ws_new.build_scripts)
 
     def srcs(self) -> list[str]:
+        """List the src directory of every crate in the old and new workspace.
+
+        tags: src, dirs, crates, workspace, sorted, list, paths, context, source
+        """
         return sorted({f"{d}/src/" if d else "src/" for d in [*self.ws_old.crates, *self.ws_new.crates]})
 
 
@@ -1993,7 +2459,10 @@ def _item_lines(lines: list[str], span: tuple[int, int]) -> tuple[int, int]:
 
 
 def dir_reader_at(tree: Tree) -> Reader:
-    """The Reader of the files of one rev."""
+    """The Reader of the files of one rev.
+
+    tags: reader, tree, revision, files, read, git, adapter, snapshot
+    """
     return tree.read
 
 
@@ -2031,7 +2500,10 @@ def judge_report(repo, base: str, head: str, paths: ProofPaths, named=frozenset(
                  index: Callable[[], Mapping[str, str]] | None = None) -> JudgeReport:
     """Every path base...head changes, classed, plus one INPUT entry per protected input whose value differs. `named`:
     the test files rows own at w; `index`: the index writer's generation at head ({path: text}), None to fail every
-    index path closed. AnchorsGitError, JudgeConfigError: nothing is judged on a guess."""
+    index path closed. AnchorsGitError, JudgeConfigError: nothing is judged on a guess.
+
+    tags: judge, report, changed paths, classify, base, head, merge base, input entries, protected, index, proof paths, fail closed, diff
+    """
     mb = git_checked(repo, "merge-base", base, head).strip()
     old, new = Tree(repo, mb), Tree(repo, head)
     fpath = functions_at(repo, mb)
@@ -2056,7 +2528,10 @@ def _fn_tokens(path: str, text: str, span: tuple[int, int]) -> tuple:
 def proof_test_changes(repo, base: str, w: str, rows: Mapping[str, tuple]) -> tuple[str, ...]:
     """The proof tests the push changes (one reader on every path): `rows` {row: (cell ids, property file)} at base,
     expanded by proof_tests at base; each id whose fn changed tokens or attributes, is absent at w (its file deleted
-    included) or, named but absent at base, is written at w."""
+    included) or, named but absent at base, is written at w.
+
+    tags: proof tests, changed, tokens, attributes, absent, deleted, written, rows, base, ids, merge base, fn, push
+    """
     mb = git_checked(repo, "merge-base", base, w).strip()
     old, new = Tree(repo, mb), Tree(repo, w)
     ids = sorted(frozenset().union(*(proof_tests(i, p, old.read) for i, p in rows.values())) if rows else ())
@@ -2091,6 +2566,10 @@ def _depths(toks, idxs):
 
 
 def main(argv=None):
+    """Command-line entry: print the planned tests a branch touches.
+
+    tags: main, cli, argparse, entry point, anchors, repo, base, head, functions, planned tests, touched, report, command line
+    """
     ap = argparse.ArgumentParser(description="planned tests are anchors")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--base", required=True)
