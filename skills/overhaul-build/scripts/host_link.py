@@ -108,7 +108,7 @@ class Link:
     def scp(self, src, dst: str, timeout: float = 600) -> bool:
         """tags: scp, copy, send, upload, file, remote, host, link"""
         srcs = [str(f) for f in src] if isinstance(src, (list, tuple)) else [str(src)]
-        argv = [*as_list(self.host.conf.get("scp"), SCP), "-q", *srcs, f"{self.host.address}:{dst}"]
+        argv = [*as_list(self.host.conf.get("scp"), SCP), "-q", "-r", *srcs, f"{self.host.address}:{dst}"]
         return self._call(argv, timeout).returncode == 0
 
     def git(self, *a, cwd, timeout: float = 600) -> subprocess.CompletedProcess:
