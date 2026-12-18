@@ -320,7 +320,7 @@ def load_debt(st) -> dict:
 
 
 def save_debt(st, new: dict, old: dict) -> None:
-    """Write `new`; refused when any count of a rule `old` already has grows (a rule `old` lacks may be added)."""
+    """Write `new`; refused when a count of a rule in `old` grows (a new rule may be added)."""
     grown = [f"{r}:{f} {n} > {old['rules'][r].get(f, 0)}" for r, fs in new["rules"].items() if r in old["rules"]
              for f, n in fs.items() if n > old["rules"][r].get(f, 0)]
     if "dups" in old:
@@ -354,7 +354,7 @@ def init_debt(lang: rl.Lang, st, cwd, note: str) -> dict:
 
 
 def tighten(lang: rl.Lang, st, cwd, files=None) -> list:
-    """Lower each debt entry to its count in `cwd` (main after a land), over `files` (default all); returns the
+    """Lower each debt entry to its count in `cwd` (main after a land) over `files` (default all); the
     'rule:file old->new' changes."""
     old = load_debt(st)
     if not old["rules"] and "dups" not in old:
@@ -662,8 +662,8 @@ def plan_problems(cwd, base, st, scratch, changed, landing=(), always=False) -> 
 
 
 def planned_rows(text) -> list:
-    """The not-deferred rows of a FUNCTIONS text (none when the file is absent). A table problem of the one reader is
-    a RuntimeError (no verdict), never rows read past it; plan problems stay plan_validate's to report."""
+    """The not-deferred rows of a FUNCTIONS text (none when absent). A table problem of the one reader is a
+    RuntimeError (no verdict), never rows read past it; plan problems are plan_validate's."""
     if not text.strip():
         return []
     table = fntable.read(text)

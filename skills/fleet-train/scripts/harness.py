@@ -228,9 +228,8 @@ def ready_rows(rows, claims, queue, attempts, pri, held) -> list:
 
 
 def batch_cut(rows, ready, claims, queue, held, teams, claimable=None, admit=True) -> list:
-    """`ready` cut to the open hourly batches' rows (all when off). Rolling out sees every ready row, so a row the
-    footprint check or `claimable` delays keeps its batch place; only claimable rows join or are listed. `admit`
-    False only reads the batches. `teams` is the batch record, updated in place."""
+    """`ready` cut to the open hourly batches' rows (all when off). A row the footprint check or `claimable` delays
+    keeps its batch place; only claimable rows join or are listed. `admit` False only reads; `teams` updates in place."""
     switch = batch.parse_switch((ST / batch.FLAG).read_text(encoding="utf-8") if (ST / batch.FLAG).exists() else None)
     if switch is None:
         return ready
@@ -405,8 +404,8 @@ class QueueRefused(SystemExit):
 
 
 def replace_refusal(row, sha, slot, replace=False) -> str:
-    """Why `slot` may not queue `sha` over row's queued entry, else "" (caller holds the state lock). Allowed when sha
-    contains the queued sha, the same slot queued it, or the lane passes --replace."""
+    """Why `slot` may not queue `sha` over row's queued entry, else "" (caller holds the state lock): allowed when sha
+    contains the queued sha, the same slot queued it, or --replace."""
     q = next((q for q in load("queue.json", []) if q["row"] == row), None)
     if replace or not q or q.get("slot") == slot or git("merge-base", "--is-ancestor", q["sha"], sha, check=False).returncode == 0:
         return ""
@@ -945,8 +944,8 @@ def unit_red_log(out: str, new: "cf.CargoFailures | None" = None) -> str:
 
 
 def unit_flaky(failing: cf.CargoFailures, cwd=None) -> bool:
-    """True when each failing test, and each target crashed naming none, passes alone on one thread (load flakiness).
-    A cargo rerun must pass a test (`--exact` matching nothing exits 0). cwd as unit_runs."""
+    """True when each failing test, and each target crashed naming none, passes alone on one thread. A cargo rerun
+    must pass a test (`--exact` matching nothing exits 0). cwd as unit_runs."""
     keys = failing.keys()
     if not keys or len(keys) > 5 or not P["unit_one"] or (failing.unnamed and not P["unit_target"]):
         return False
@@ -962,8 +961,7 @@ def unit_flaky(failing: cf.CargoFailures, cwd=None) -> bool:
 
 def unit_verdict(r, base, cwd=None) -> tuple:
     """(red, failing) of unit run r, the gate's one rule: green when it passed, when every failure is main's own
-    (base(), called only after a failure), or when each other failure passes alone (unit_flaky). A failed run naming no
-    failure is red."""
+    (base(), called only after a failure) or the others pass alone (unit_flaky). A failed run naming none is red."""
     if r.returncode == 0:
         return False, cf.from_keys([])
     failing = unit_failures(r.stdout + r.stderr)
@@ -1213,8 +1211,8 @@ def cmd_self_review(a):
 
 
 def queue_clean(name, sha, slot, front=False, absorbs=None, replace=False) -> None:
-    """Queue sha as row CLEAN-<name> (caller holds the state lock). front: ahead of every row (ts = oldest - 1).
-    absorbs: rows it lands too (lands_rows), each verified against sha; None keeps the queued entry's."""
+    """Queue sha as row CLEAN-<name> (caller holds the state lock). front: ahead of every row. absorbs: rows it lands
+    too, each verified against sha; None keeps the queued entry's."""
     row = f"CLEAN-{name}"
     if why := replace_refusal(row, sha, slot, replace):  # QueueRefused: another slot's packet holds the row
         raise QueueRefused(why)
@@ -1337,9 +1335,8 @@ def dup_text(dups) -> str:
 
 
 def submit_dup(cwd) -> str:
-    """Refusal text when the branch in cwd adds a duplicate capability (batch_review on merge-base..HEAD, so every
-    duplicate is the row's own), else "". An unavailable reviewer is no verdict: warn on stderr and let the row queue;
-    the pick-time review still guards it."""
+    """Refusal text when the branch in cwd adds a duplicate capability (batch_review on merge-base..HEAD), else "".
+    An unavailable reviewer warns and lets the row queue: the pick-time review still guards it."""
     base = git("merge-base", "main", "HEAD", cwd=cwd).stdout.strip() or "main"
     try:
         return dup_text(batch_review([], cwd=cwd, base=base))
@@ -1407,9 +1404,8 @@ CLOUD_STATE = "cloud.json"  # owned here, written by cloud.py
 
 
 def lands_rows(q) -> list:
-    """The rows queue entry q lands: its own, then its `absorbs`; the one answer for the hold rule, frontier, gate's
-    new rows, finish_spec and land event. In a train gate_rows adds `proves` (memory only): rows the branch's spec marks
-    proven and main's does not."""
+    """The rows queue entry q lands: its own, then its `absorbs` (the one answer). In a train gate_rows adds `proves`
+    (memory only): rows the branch's spec marks proven and main's does not."""
     return [q["row"], *q.get("absorbs", []), *q.get("proves", [])]
 
 
@@ -1446,9 +1442,9 @@ def subject_ids(subj: str) -> list:
 
 
 def own_spec_rows(q: dict, queue: list) -> list:
-    """The spec rows q's own commits (main..sha minus those of queued entries it stacks on) carry that no other entry
-    lands: q should absorb them. None when they still carry another CLEAN-* row (an unqueued parent's rows are its own
-    to absorb). Kept: rows main does not mark proven, no other entry lands (landing_ids) and absorbs_unverified passes."""
+    """Rows q should absorb: the spec rows of its own commits (main..sha minus the queued entries' it stacks on) that
+    main does not mark proven, no other entry lands (landing_ids) and absorbs_unverified passes. None while they carry
+    another CLEAN-* row."""
     sha, others = q["sha"], [o for o in queue if o["row"] != q["row"]]
     mine = set(git("rev-list", f"main..{sha}", check=False).stdout.split())
     own = lambda under: subject_ids(git("log", "--reverse", "--no-merges", "--format=%s", sha, "--not", "main", *under,
@@ -1470,8 +1466,8 @@ def own_spec_rows(q: dict, queue: list) -> list:
 
 
 def absorb_own_rows(q: dict, queue: list) -> list:
-    """Add own_spec_rows to q's absorbs and log absorbs_auto (caller holds the state lock, saves the queue): the one
-    writer of automatic absorbs; the ids added."""
+    """Add own_spec_rows to q's absorbs and log absorbs_auto (caller holds the state lock, saves the queue); the ids
+    added."""
     add = own_spec_rows(q, queue)
     if add:
         q["absorbs"] = [*q.get("absorbs", []), *add]
@@ -1486,14 +1482,13 @@ def proc_start(pid: int) -> str:
 
 
 def read_events(archived: bool = False) -> list:
-    """events.jsonl (the 48 h a rotation keeps live; `archived` adds the archives) as each record's keys: tracelog.read,
-    the one reader. Polling loops read the live file only."""
+    """events.jsonl (the live 48 h; `archived` adds the archives) as each record's keys, through tracelog.read.
+    Polling loops read the live file only."""
     return [e.record() for e in tracelog.read(ST / "events.jsonl", archived=archived).events]
 
 
 def landed_pushes(ev: list, secs: float, t: float) -> int:
-    """Pushes `verified` moved over in the last secs (trunk.py's verified events in the train's trace): the landing
-    cycle's landed count."""
+    """Pushes `verified` moved over in the last secs (trunk.py's verified events): the landed count."""
     return sum(e.get("pushes", 0) for e in ev if e.get("event") == "verified" and t - e.get("ts", 0) < secs)
 
 

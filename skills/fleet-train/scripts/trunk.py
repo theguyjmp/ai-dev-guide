@@ -65,11 +65,11 @@ class Receipt:
 @dataclass
 class Round:
     pushes: list = field(default_factory=list)
-    verified: str = ""  # the sha `verified` moved to, "" when it did not move
+    verified: str = ""  # where `verified` moved; "" if not
     culprit: str = ""  # the one push a red isolated (reverted)
     unrecorded: list = field(default_factory=list)  # trunk commits with no valid receipt (reverted first)
     no_verdict: list = field(default_factory=list)
-    held: str = ""  # a hold stops the round: nothing gated, moved or reverted
+    held: str = ""  # a hold: nothing gated, moved or reverted
 
 
 class Trunk:
@@ -210,7 +210,7 @@ class Trunk:
                     ("check log", f"{base}..{sha}"), pid)
         r = Receipt(f"{kind}@{sha[:12]}", base, sha, kind, name, tuple(rows), pid, selection, tuple(reverts),
                     time.time(), head[1] if head[1] != sha else "")
-        self._record(r)  # before the swap: a trunk commit without a receipt is reverted as unrecorded
+        self._record(r)  # before the swap: a commit without a receipt is reverted
         if not self.cas(TRUNK, sha, base):
             return (RACE, "lost the swap: rebase onto the trunk and push again", Rule.LOST_SWAP,
                     (f"{TRUNK}@{base}",), pid)
@@ -245,7 +245,7 @@ class Trunk:
 
     def revert(self, specs: list, reason: str) -> str:
         """One recorded revert of `specs` (shas or `base..tip`, oldest first); "" and a hold on failure. Lane pushes
-        wait while it runs; a lost swap is tried again."""
+        wait meanwhile."""
         marker = self.state / "reverting.json"
         marker.write_text(json.dumps({"specs": specs, "t": time.time(), "pid": os.getpid()}), encoding="utf-8")
         try:
@@ -282,8 +282,8 @@ class Trunk:
         return new
 
     def verify(self, gate: Callable[[str], bool | None], max_pushes: int = MAX_PUSHES) -> Round:
-        """Reverts unrecorded commits first; then gates closed prefixes n, n/2 ... longest first: `verified` takes the
-        longest green, a red single push is reverted. gate(sha): True, False or None (no verdict)."""
+        """Reverts unrecorded commits, then gates closed prefixes n, n/2 ... longest first: `verified` takes the longest
+        green, a red single push is reverted. gate(sha): True, False or None."""
         if why := self.hold():
             self._event("verify", Kind.HELD, rule=Rule.HOLD, inputs=("hold.txt",), outcome=why)
             return Round(held=why)
@@ -291,7 +291,7 @@ class Trunk:
         pushes, bad = self.pushes()
         out = Round([s for s, _ in pushes], unrecorded=bad)
         if bad:
-            for s in bad:  # recorded as `unrecorded` so the chain stays whole; the revert undoes them
+            for s in bad:  # recorded, so the chain stays whole
                 self._record(Receipt(f"unrecorded@{s[:12]}", self.rev(f"{s}^"), s, "unrecorded", t=time.time()))
             self.revert(bad, "unrecorded push")
             return out
@@ -318,12 +318,9 @@ class Trunk:
             self._event("round", Kind.VERDICT, start, end=time.time(), sha=sha, outcome=outcome, waiting=len(pushes))
         return out
 
-
     def _verified(self, moved: list, start: float, waiting: int) -> None:
-        """`verified` moved over the pushes `moved`: one verified event per row of each (one with no row for a push
-        that names none), keyed by the push's sha and patch-id, stamped at the move (T5 counts a land at its
-        verification). The push `verified` moved to carries the round, once: its start, end and pushes (T5's
-        verifier round, the scaling alarm). A push with no patch-id (an empty change) has no key and no event."""
+        """One verified event per row of each push in `moved` (a rowless push: one), keyed by sha and patch-id,
+        stamped at the move; the last push's first event carries the round (start, end, pushes). No patch-id: none."""
         end, last = time.time(), len(moved) - 1
         for i, (sha, r) in enumerate(moved):
             if not tracelog.PATCH_ID.fullmatch(r.patch_id):
@@ -333,6 +330,7 @@ class Trunk:
                 more = dict(end=end, pushes=len(moved), waiting=waiting) if timed else {}
                 self._event("verified", Kind.VERIFIED, start if timed else end, sha=sha, patch_id=r.patch_id, row=row,
                             **more)
+
 
 def closed(pushes: list, size: int) -> bool:
     """False when a push in the first `size` is undone by a revert after them."""
