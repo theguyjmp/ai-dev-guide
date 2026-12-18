@@ -82,15 +82,26 @@ BUILDS_PER_LAND_TARGET = 1.5
 PROBE_DETAIL = re.compile(r"^(\S+): score ([\d.]+) floor ([\d.]+)")
 
 def now():
+    """Returns the current time as an aware UTC datetime.
+
+    tags: time, now, clock, utc, datetime, current, timestamp, aware, date, helper, verdict
+    """
     return dt.datetime.now(UTC)
 
 
 def iso(t):
+    """Formats a datetime as a UTC ISO string ending in Z.
+
+    tags: time, iso, format, utc, timestamp, string, serialize, datetime, convert, seconds, z suffix
+    """
     return t.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def parse_t(s):
-    """ISO time to an aware datetime; a naive time is read as this machine's local time."""
+    """ISO time to an aware datetime; a naive time is read as this machine's local time.
+
+    tags: parse, time, iso, datetime, timezone, aware, naive, local, timestamp, read, convert
+    """
     if not isinstance(s, str) or not s.strip():
         return None
     try:
@@ -101,6 +112,10 @@ def parse_t(s):
 
 
 def as_int(v, default=0):
+    """Converts a value to int, or returns the default when it cannot.
+
+    tags: int, integer, convert, parse, coerce, default, number, safe, cast, fallback
+    """
     try:
         return int(v)
     except (TypeError, ValueError):
@@ -108,11 +123,19 @@ def as_int(v, default=0):
 
 
 def short(s, n=80):
+    """Collapses whitespace and cuts text to a length with an ellipsis.
+
+    tags: shorten, truncate, text, ellipsis, string, whitespace, collapse, summary, width, display, trim
+    """
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[: n - 3] + "..."
 
 
 def load_json(path, default):
+    """Reads a JSON file, or returns the default when it is missing or invalid.
+
+    tags: load, json, read, file, parse, default, fallback, tolerant, io, missing file, config
+    """
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -121,7 +144,10 @@ def load_json(path, default):
 
 
 def mini_toml(text):
-    """Enough TOML for overhaul.toml when tomllib is missing: [section] lines and key = "s" | 's' | int."""
+    """Enough TOML for overhaul.toml when tomllib is missing: [section] lines and key = "s" | 's' | int.
+
+    tags: toml, parse, config, fallback, section, key value, tomllib, minimal, string, int, overhaul toml
+    """
     data, sec = {}, None
     for line in text.splitlines():
         line = line.strip()
@@ -137,6 +163,10 @@ def mini_toml(text):
 
 
 def load_toml(path):
+    """Reads a TOML file into a dict, empty when missing or invalid.
+
+    tags: toml, load, read, config, file, parse, tomllib, fallback, overhaul toml, empty, tolerant
+    """
     try:
         with open(path, "rb") as f:
             text = f.read().decode("utf-8", "replace")
@@ -151,14 +181,20 @@ def load_toml(path):
 
 
 def read_log(path):
-    """Events from log.jsonl and its archives in file order, as each record's keys (tracelog.read, the one reader)."""
+    """Events from log.jsonl and its archives in file order, as each record's keys (tracelog.read, the one reader).
+
+    tags: log, read, events, jsonl, archive, tracelog, records, trace, history, file order, event log
+    """
     return [e.record() for e in tracelog.read(path, archived=True).events]
 
 
 def read_functions(path):
     """(rows, problems, ids) of FUNCTIONS.md through the one reader: rows in plan order as {column: text} with the
     bare id and status, problems as lines, ids every row's id (problem rows too, for the row count). A row a problem
-    names is not counted. (None, [], []) if no file."""
+    names is not counted. (None, [], []) if no file.
+
+    tags: functions, table, read, parse, rows, problems, ids, plan, markdown, status, spec, reader
+    """
     try:
         with open(path, encoding="utf-8") as f:
             table = fntable.read(f.read())
@@ -197,7 +233,10 @@ def function_view(rows, state):
 
 
 def load_project(repo):
-    """Everything the verdict and the dash read, measured once: config, state, the function view and counts."""
+    """Everything the verdict and the dash read, measured once: config, state, the function view and counts.
+
+    tags: project, load, config, state, functions, view, counts, measure, repo, verdict, dashboard, paths
+    """
     cfg = load_toml(os.path.join(repo, "overhaul.toml"))
     paths = cfg.get("paths") if isinstance(cfg.get("paths"), dict) else {}
     state_path = os.path.join(repo, paths.get("state") or ".overhaul/state.json")
@@ -217,7 +256,10 @@ def load_project(repo):
 
 
 def rate_per_h(history, proven, t_now, window_h=RATE_WINDOW_H):
-    """Proven per hour over the last window_h hours of proven_history ([[iso, n], ...]), measured up to now."""
+    """Proven per hour over the last window_h hours of proven_history ([[iso, n], ...]), measured up to now.
+
+    tags: rate, per hour, proven, history, throughput, window, speed, measure, progress, estimate
+    """
     if not isinstance(history, list):
         return 0.0
     pts = []
@@ -244,7 +286,10 @@ def ready_slots(view, mode, width):
     """How many unproven functions can build at once now: drive's width record (its startable rows) when there is
     one; else the rows not parked whose deps stack.buildable admits in this mode, claims disjoint (the files cell, else
     the whole module, as drive.py locks them; kept while test_wall_model's byte-equal fixture, with no width record,
-    pins it)."""
+    pins it).
+
+    tags: ready, slots, parallel, width, buildable, dependencies, claims, files, module, capacity, startable
+    """
     if isinstance(width, dict) and "ready" in width:
         return as_int(width.get("ready"))
     status = {f["id"]: f["status"] for f in view}  # a deferred dep is not in the view: planned
@@ -267,7 +312,10 @@ def ready_slots(view, mode, width):
 
 
 def throughput(p, events, t_now):
-    """The expected rate for this fleet now, the lands in the last 60 min, and the stage costing the most."""
+    """The expected rate for this fleet now, the lands in the last 60 min, and the stage costing the most.
+
+    tags: throughput, rate, expected, lands, per hour, slots, parallel, stage, cost, fleet, bottleneck, estimate
+    """
     cfg = p["cfg"]
     har = cfg.get("harness") if isinstance(cfg.get("harness"), dict) else {}
     lim = cfg.get("limits") if isinstance(cfg.get("limits"), dict) else {}
@@ -319,6 +367,10 @@ def throughput(p, events, t_now):
 # ---- row count: every FUNCTIONS id sits in exactly one bucket, every tick --------------------------------------------
 
 class Bucket(StrEnum):
+    """Names the status buckets a function row is counted in.
+
+    tags: bucket, enum, status, function, claimable, held, built, proven, deferred, needs plan, category
+    """
     CLAIMABLE = "claimable"  # planned: not claimed yet
     HELD = "held"  # landed code waiting on its deps' proof (anchors.HeldWhy names why)
     BUILT = "built"  # claimed through landing: building, review, landing
@@ -335,22 +387,36 @@ BUCKET_OF = {"planned": Bucket.CLAIMABLE, "held": Bucket.HELD, **{s: Bucket.BUIL
 @dataclass(frozen=True)
 class RowCount:
     """The buckets of one tick against the FUNCTIONS ids. `dropped`: ids in no bucket (an unknown status, a row the
-    view lost); `extra`: bucketed ids FUNCTIONS does not have. OK only when both are empty."""
+    view lost); `extra`: bucketed ids FUNCTIONS does not have. OK only when both are empty.
+
+    tags: row count, buckets, functions, dropped, extra, check, status, ids, dataclass, tally, verify
+    """
     buckets: Mapping[Bucket, tuple[str, ...]]
     dropped: tuple[str, ...]
     extra: tuple[str, ...]
 
     @property
     def ok(self) -> bool:
+        """Tells whether no row was dropped and no unknown id was counted.
+
+        tags: row count, ok, check, dropped, extra, valid, empty, consistent, property, verify
+        """
         return not self.dropped and not self.extra
 
     def text(self) -> str:
+        """Formats each bucket's size as one summary line.
+
+        tags: row count, text, format, buckets, summary, counts, display, status line, render
+        """
         return " ".join(f"{b.value} {len(self.buckets.get(b, ()))}" for b in Bucket)
 
 
 def row_count(ids, every) -> RowCount:
     """Bucket each function of `every` (function_view, deferred included) by its status; `ids` are the FUNCTIONS ids
-    read through fntable, problem rows included, so a row the view drops is named, never silently uncounted."""
+    read through fntable, problem rows included, so a row the view drops is named, never silently uncounted.
+
+    tags: row count, bucket, classify, status, functions, ids, dropped, extra, tally, deferred, group
+    """
     buckets, placed = {b: [] for b in Bucket}, set()
     for f in every:
         b = BUCKET_OF.get(f["status"])
@@ -365,6 +431,10 @@ def row_count(ids, every) -> RowCount:
 # ---- the wall-clock model T(N) of a build, its terms read from the run's own log.jsonl -------------------------------
 
 class Source(StrEnum):
+    """Names where a model term came from: measured, inferred or scenario.
+
+    tags: source, enum, measured, inferred, scenario, provenance, term, model, origin, kind
+    """
     MEASURED = "m"  # from this run's log.jsonl or FUNCTIONS
     INFERRED = "i"  # derived from measured terms by the stated rule
     SCENARIO = "s"  # nothing emits it yet: overhaul.toml [model] gives it
@@ -373,13 +443,20 @@ class Source(StrEnum):
 @dataclass(frozen=True)
 class Term:
     """A term's low and high value in minutes, rows or a rate. Values keep 2 decimals: the one rounding rule, so the
-    model computes with the numbers it reports."""
+    model computes with the numbers it reports.
+
+    tags: term, low, high, minutes, range, rate, rounding, model, dataclass, estimate, bound
+    """
     low: float
     high: float
     src: Source
 
     @staticmethod
     def of(low, high=None, src=Source.MEASURED) -> Term:
+        """Builds a Term from a low and optional high value, rounded to 2 decimals.
+
+        tags: term, create, factory, round, low, high, minutes, construct, source, two decimals
+        """
         return Term(round(float(low), 2), round(float(low if high is None else high), 2), src)
 
 
@@ -388,7 +465,10 @@ class Terms:
     """T(N)'s terms. Build and review minutes (b, r), one batch gate g, one affected-test re-run t, its rate per wave
     r_t, the plan term P and final retest f (serial minutes), plan fixes p with check g_p and agent run a_p, main
     retries m over rerun rows b_m, review and proof-time failure shares q_b and q_p, the slowest row's build reworks
-    W_b, builds per row a, proof depth D, rows R and the ready closure K."""
+    W_b, builds per row a, proof depth D, rows R and the ready closure K.
+
+    tags: terms, model, wall time, build, review, gate, plan, rework, parameters, estimate, dataclass, T(N)
+    """
     b50: Term
     b90: Term
     r50: Term
@@ -412,13 +492,19 @@ class Terms:
     K: Term
 
     def tail(self) -> float:
-        """One row's tail: its slowest build, review and the batch gate."""
+        """One row's tail: its slowest build, review and the batch gate.
+
+        tags: tail, slowest, build, review, gate, row, latency, wall time, minutes, critical path
+        """
         return self.b90.low + self.r90.low + self.g.low
 
 
 @dataclass(frozen=True)
 class Hosts:
-    """A host count: L_w Windows lanes (gates, P and f run there), C cloud sessions, desktops for foreground tests."""
+    """A host count: L_w Windows lanes (gates, P and f run there), C cloud sessions, desktops for foreground tests.
+
+    tags: hosts, lanes, cloud, desktops, count, capacity, parallel, machines, windows, dataclass, fleet
+    """
     name: str
     lanes: int
     cloud: int
@@ -426,12 +512,19 @@ class Hosts:
 
     @property
     def n(self) -> int:
+        """Returns the total worker count: lanes plus cloud sessions.
+
+        tags: hosts, count, lanes, cloud, total, parallel, workers, sessions, property
+        """
         return self.lanes + self.cloud
 
     @staticmethod
     def of(name, facts, gate_os, cloud=0) -> Hosts:
         """The probed hosts (host_seam.HostFacts) plus `cloud` sessions. Only hosts of target_os `gate_os` (the one the
-        acceptance tests need, anchors.host_os) gate, so only their lanes and desktops count."""
+        acceptance tests need, anchors.host_os) gate, so only their lanes and desktops count.
+
+        tags: hosts, probe, facts, lanes, cloud, desktops, target os, gate, build, factory, construct
+        """
         def os_of(h):
             try:
                 return anchors.host_os(h.platform)
@@ -444,7 +537,10 @@ class Hosts:
 @dataclass(frozen=True)
 class Wall:
     """Minutes for one host count: clean (no rework) low-high, the measured-rate lower bound (with each rework's
-    re-gate as its top) and the upper bound, T(N) at the high values."""
+    re-gate as its top) and the upper bound, T(N) at the high values.
+
+    tags: wall, time, minutes, clean, lower bound, upper bound, estimate, hosts, dataclass, T(N), range
+    """
     hosts: Hosts
     clean: tuple[float, float]
     lower: tuple[float, float]
@@ -459,28 +555,45 @@ def _v(term, at):
 
 
 def serial(terms, hosts, at, term):
-    """P or f: sharded over the Windows lanes plus one gate; high, every test foreground, over the desktops."""
+    """P or f: sharded over the Windows lanes plus one gate; high, every test foreground, over the desktops.
+
+    tags: serial, plan, final retest, shard, lanes, gate, desktops, foreground, time, minutes, wall time
+    """
     low = term.low / max(1, hosts.lanes) + terms.g.low
     return low if at == LOW else max(term.high / max(1, hosts.desktops), low)
 
 
 def t_k(terms, hosts, k, t):
-    """One gate over k ready rows, its set sharded over the Windows lanes: t + (ceil(k / L_w) - 1) x r_t."""
+    """One gate over k ready rows, its set sharded over the Windows lanes: t + (ceil(k / L_w) - 1) x r_t.
+
+    tags: gate, affected tests, shard, lanes, ready rows, ceiling, rate, wall time, batch, minutes
+    """
     return t + (math.ceil(k / max(1, hosts.lanes)) - 1) * terms.r_t.low
 
 
 def pool(terms, hosts, a):
+    """Returns minutes of queued build and review waves beyond the first.
+
+    tags: pool, builds, rework, rows, hosts, waves, parallel, ceiling, build, review, minutes
+    """
     return (math.ceil(a * terms.R.low / max(1, hosts.n)) - 1) * (terms.b50.low + terms.r50.low)
 
 
 def odds(q):
+    """Converts a failure share to odds, infinite when it is 1 or more.
+
+    tags: odds, ratio, failure share, probability, rework, infinite, math, rate, q over 1-q
+    """
     return q / (1 - q) if q < 1 else math.inf
 
 
 def t_n(terms, hosts, at) -> float:
     """T(N) = P + pool(N) + tail + W_b x tail + t(K) + m x t(b) + D x q_p / (1 - q_p) x (tail + t)
     + p x (a_p + g_p + tail) + f: the proof chain is one closure gate t(K), and each proof-time rework adds a tail and
-    a re-gate t, never a gate per level."""
+    a re-gate t, never a gate per level.
+
+    tags: T(N), wall time, formula, plan, pool, tail, gate, rework, proof depth, estimate, minutes, model, final retest
+    """
     tail, t = terms.tail(), _v(terms.t, at)
     return (serial(terms, hosts, at, terms.P) + pool(terms, hosts, _v(terms.a, at)) + tail + _v(terms.W_b, at) * tail
             + t_k(terms, hosts, terms.K.low, t) + terms.m.low * t_k(terms, hosts, terms.b_m.low, t)
@@ -489,6 +602,10 @@ def t_n(terms, hosts, at) -> float:
 
 
 def wall(terms, hosts) -> Wall:
+    """Computes clean, lower and upper wall minutes for a host count.
+
+    tags: wall, time, clean, lower, upper, bound, estimate, hosts, rework, critical path, minutes, model
+    """
     zero = Term.of(0, src=Source.INFERRED)
     clean = replace(terms, W_b=zero, q_p=zero, a=Term.of(1, src=Source.INFERRED), p=zero, m=zero)
     tail, t, rework = terms.tail(), terms.t.low, terms.D.low * odds(terms.q_p.low)
@@ -507,14 +624,20 @@ def _pct(xs, q):
 
 
 def proof_depth(rows) -> int:
-    """Levels of the longest `deps` chain over every edge (a chain of 11 rows is 11 levels); a cycle counts once."""
+    """Levels of the longest `deps` chain over every edge (a chain of 11 rows is 11 levels); a cycle counts once.
+
+    tags: proof, depth, deps, chain, levels, dependency, longest path, cycle, rows, graph
+    """
     return stack.chain_depth({r["id"]: stack.parse_deps(r.get("deps"), r["id"]) for r in rows})
 
 
 def measure(events, every, model) -> Terms | None:
     """T(N)'s terms from the run's events, its FUNCTIONS rows (`every`, deferred included) and overhaul.toml [model]
     for the scenario terms nothing emits yet (g, P, f, p, g_p; m, b_m and a_p default 0). None when a needed term
-    has no value: no builds, reviews or lands logged, a scenario term missing, or as many own failures as builds."""
+    has no value: no builds, reviews or lands logged, a scenario term missing, or as many own failures as builds.
+
+    tags: measure, terms, events, build, review, land, durations, model, scenario, percentile, rework, estimate, log
+    """
     def mins(kinds):
         return [float(e["seconds"]) / 60 for e in events if e.get("event") in kinds and e.get("seconds")]
     builds, reviews, lands = mins(("build_end",)), mins(("review_pass", "review_fail")), mins(("land_ok",))
@@ -547,14 +670,20 @@ def measure(events, every, model) -> Terms | None:
 
 
 def wall_text(walls) -> str:
-    """' wall <hosts> L/C/D clean A-B lower C-D upper E' per host count; '' with none."""
+    """' wall <hosts> L/C/D clean A-B lower C-D upper E' per host count; '' with none.
+
+    tags: wall, text, format, hosts, clean, lower, upper, summary, render, status line, display
+    """
     return "".join(f" wall {w.hosts.name} {w.hosts.lanes}/{w.hosts.cloud}/{w.hosts.desktops} clean "
                    f"{w.clean[0]:g}-{w.clean[1]:g} lower {w.lower[0]:g}-{w.lower[1]:g} upper {w.upper:g}"
                    for w in walls)
 
 
 def run_checks(repo, commands, timeout):
-    """Run each whole-tree command from the repo root; {name: {cmd, exit, ok, seconds, tail}}."""
+    """Run each whole-tree command from the repo root; {name: {cmd, exit, ok, seconds, tail}}.
+
+    tags: checks, run, commands, whole tree, subprocess, timeout, exit code, tail, repo root, tests, lint, results
+    """
     out = {}
     for name in CHECKS:
         cmd = commands.get(name)
@@ -575,6 +704,10 @@ def run_checks(repo, commands, timeout):
 
 
 def progress_action(view):
+    """Picks the next action text from active and failed rows.
+
+    tags: progress, action, next step, failed, active, in flight, reset, advice, drive, message
+    """
     active = [f["id"] for f in view if f["status"] in ACTIVE]
     failed = sorted((f for f in view if f["status"] != "proven" and f["last_reason"]), key=lambda f: -f["attempts"])
     if not active and not failed:
@@ -587,7 +720,10 @@ def progress_action(view):
 
 
 def as_fraction(v):
-    """A score as a fraction: 0.93, 93 and "93%" are all 0.93; None when it is not a number."""
+    """A score as a fraction: 0.93, 93 and "93%" are all 0.93; None when it is not a number.
+
+    tags: fraction, percent, score, parse, convert, normalize, float, number, ratio, 93%
+    """
     try:
         f = float(str(v).strip().rstrip("%"))
     except (TypeError, ValueError):
@@ -596,7 +732,10 @@ def as_fraction(v):
 
 
 def probe_floors(events, limits):
-    """[(module, score, floor)] from each module's latest probe_mutation event."""
+    """[(module, score, floor)] from each module's latest probe_mutation event.
+
+    tags: probe, mutation, floor, score, module, latest, events, threshold, quality, testing, default
+    """
     default = as_fraction(limits.get("mutation_floor"))
     latest = {}
     for e in events:
@@ -612,7 +751,10 @@ def probe_floors(events, limits):
 
 
 def open_audit_trend(events):
-    """The latest open_audit event's detail (SCORES s1..s7 | ISSUES n), or None. A trend, never a gate."""
+    """The latest open_audit event's detail (SCORES s1..s7 | ISSUES n), or None. A trend, never a gate.
+
+    tags: audit, trend, latest, event, scores, issues, open audit, log, summary, never a gate
+    """
     for e in reversed(events):
         if e.get("event") == "open_audit" and str(e.get("detail") or "").strip():
             return short(str(e["detail"]).strip(), 80)
@@ -620,7 +762,10 @@ def open_audit_trend(events):
 
 
 def phase_audits(state):
-    """{phase: {status, open, arch_failed}} from state.json phase_polish; open is the verified P0/P1 count left."""
+    """{phase: {status, open, arch_failed}} from state.json phase_polish; open is the verified P0/P1 count left.
+
+    tags: phase, audit, polish, status, open issues, state, p0, p1, architecture, report, summary
+    """
     raw = state.get("phase_polish") if isinstance(state.get("phase_polish"), dict) else {}
     out = {}
     for n in sorted(raw, key=as_int):
@@ -633,7 +778,10 @@ def phase_audits(state):
 
 def judge(p, prev, t_now, checks, events, hosts=()):
     """The verdict document from measurements; checks is None when skipped; hosts the host counts (Hosts) T(N) is
-    reported for."""
+    reported for.
+
+    tags: verdict, judge, measure, checks, reds, harm rank, plan, count, actions, health, heartbeat, document, report
+    """
     view, proven, total, state = p["view"], p["proven"], p["total"], p["state"]
     reds = []  # (harm rank, kind, what, action)
     if not total:
@@ -818,7 +966,10 @@ RATE_FIX = {
 
 
 def walls_doc(p, events, hosts):
-    """T(N) per host count as {terms, walls, text}, or None when a term has no value (see measure)."""
+    """T(N) per host count as {terms, walls, text}, or None when a term has no value (see measure).
+
+    tags: wall, document, T(N), terms, hosts, measure, estimate, per host count, json, report, text
+    """
     model = p["cfg"].get("model") if isinstance(p["cfg"].get("model"), dict) else {}
     terms = measure(events, p.get("every") or p["view"], model) if hosts else None
     if terms is None:
@@ -830,13 +981,19 @@ def walls_doc(p, events, hosts):
 
 
 def this_host(repo, model):
-    """This machine, probed: its lanes and desktops for T(N) (more hosts come with the host seam, PB17a)."""
+    """This machine, probed: its lanes and desktops for T(N) (more hosts come with the host seam, PB17a).
+
+    tags: host, probe, this machine, lanes, desktops, cloud, model, facts, capacity, local, resources
+    """
     facts = host_seam.probe("this", work=repo, lane_gb=float(model.get("lane_gb") or host_seam.LANE_GB))
     return [Hosts.of("this", [facts], anchors.host_os(), cloud=as_int(model.get("cloud")))]
 
 
 def stacked_counts(events):
-    """{"starts": builds started on an unlanded dep's reviewed branch, "resets": those sent back by stack_reset}."""
+    """{"starts": builds started on an unlanded dep's reviewed branch, "resets": those sent back by stack_reset}.
+
+    tags: stacked, count, starts, resets, events, dependency, branch, tally, log, stack reset
+    """
     n = {"starts": 0, "resets": 0}
     for e in events:
         ev = e.get("event")
@@ -848,14 +1005,20 @@ def stacked_counts(events):
 
 
 def stacked_text(stacked):
-    """' stacked N (R reset)'; '' when nothing stacked."""
+    """' stacked N (R reset)'; '' when nothing stacked.
+
+    tags: stacked, text, format, starts, resets, summary, status line, render, display
+    """
     if not stacked or not (stacked["starts"] or stacked["resets"]):
         return ""
     return f" stacked {stacked['starts']}" + (f" ({stacked['resets']} reset)" if stacked["resets"] else "")
 
 
 def needs_plan_text(counts, odir):
-    """' needs-plan N (round in flight: ids)' from supervise.py's .overhaul/supervise/round.json; '' when N is 0."""
+    """' needs-plan N (round in flight: ids)' from supervise.py's .overhaul/supervise/round.json; '' when N is 0.
+
+    tags: needs plan, text, round, in flight, ids, supervise, summary, status line, format, display
+    """
     n = counts.get("needs-plan", 0)
     if not n:
         return ""
@@ -865,7 +1028,10 @@ def needs_plan_text(counts, odir):
 
 
 def expected_text(tp, width=None):
-    """' of expected R/h (slots S, ready N, ...)'; ready N is drive.py's count of rows it could start now."""
+    """' of expected R/h (slots S, ready N, ...)'; ready N is drive.py's count of rows it could start now.
+
+    tags: expected, rate, text, slots, ready, build minutes, builds per land, summary, status line, format
+    """
     ready = f"ready {as_int(width.get('ready'))}" if width else ""
     if not tp:
         return f" ({ready})" if ready else ""
@@ -874,6 +1040,10 @@ def expected_text(tp, width=None):
 
 
 def write_atomic(path, text):
+    """Writes text to a file atomically through a temporary file.
+
+    tags: write, atomic, file, replace, tmp file, utf-8, directory, io, save, safe
+    """
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -882,6 +1052,10 @@ def write_atomic(path, text):
 
 
 def say(line):
+    """Prints a line, falling back to ASCII when the console cannot encode it.
+
+    tags: print, output, console, ascii, unicode, fallback, encode error, line, log, display
+    """
     try:
         print(line)
     except UnicodeEncodeError:
@@ -889,6 +1063,10 @@ def say(line):
 
 
 def main(argv=None):
+    """Runs the heartbeat verdict command for a repo and returns its exit code.
+
+    tags: main, cli, entry point, argparse, verdict, heartbeat, repo, checks, timeout, command line, run
+    """
     ap = argparse.ArgumentParser(description="overhaul v2 heartbeat verdict")
     ap.add_argument("--repo", required=True, help="the project repo (main's checkout)")
     ap.add_argument("--no-checks", action="store_true", help="skip the whole-tree commands")

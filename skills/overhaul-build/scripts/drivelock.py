@@ -51,7 +51,10 @@ REQUESTS = "requests"  # live re-plan's .overhaul/requests/reset-<id> (branch li
 
 
 class Held(Exception):
-    """Another live drive or supervise holds this repo's drive lock."""
+    """Another live drive or supervise holds this repo's drive lock.
+
+    tags: lock, held, exception, error, drive, supervise, repo, conflict, busy, live holder, refuse, mutual exclusion
+    """
 
 
 # ---- the live process table ------------------------------------------------------------------------------------------
@@ -96,7 +99,10 @@ def _start_nt(pid: int) -> str | None:
 def proc_start(pid: int) -> str | None:
     """pid's start time as a string; None only on positive evidence it is not running (no such pid, or it has exited);
     '' when it runs or may run but the start cannot be read (access denied, or the probe itself failed). A lock is
-    broken only on that evidence (live)."""
+    broken only on that evidence (live).
+
+    tags: process, pid, start time, liveness, probe, running, alive, stale lock, windows, proc stat, detect, identity
+    """
     if pid <= 0:
         return None
     if os.name == "nt":
@@ -146,7 +152,10 @@ def _ppids_nt() -> dict[int, int] | None:
 
 def process_table() -> list[tuple[int, int, str]]:
     """(pid, parent pid, command line) of every running process, in one read: psutil when installed (parent pids from
-    one snapshot on Windows), else CIM (Windows) or /proc. [] when the table cannot be read."""
+    one snapshot on Windows), else CIM (Windows) or /proc. [] when the table cannot be read.
+
+    tags: process, list, table, pid, parent pid, command line, snapshot, psutil, cim, proc, enumerate, windows, posix
+    """
     try:
         import psutil
         ppids = _ppids_nt() if os.name == "nt" else None
@@ -181,17 +190,26 @@ def process_table() -> list[tuple[int, int, str]]:
 
 
 def processes() -> list[tuple[int, str]]:
-    """(pid, command line) of every running process."""
+    """(pid, command line) of every running process.
+
+    tags: process, list, pid, command line, running, enumerate, snapshot, table, ps, find, inspect
+    """
     return [(pid, cmd) for pid, _, cmd in process_table()]
 
 
 def parents() -> dict[int, int]:
-    """pid -> parent pid of every running process."""
+    """pid -> parent pid of every running process.
+
+    tags: process, parent pid, ppid, map, tree, pid, lookup, snapshot, hierarchy, running
+    """
     return {pid: ppid for pid, ppid, _ in process_table()}
 
 
 def descendants(roots: set[int], table: dict[int, int] | None = None) -> set[int]:
-    """roots and every process under them (by parent pid)."""
+    """roots and every process under them (by parent pid).
+
+    tags: process tree, children, descendants, parent pid, roots, walk, traverse, pid set, subtree, collect
+    """
     if not roots:
         return set()
     table = parents() if table is None else table
@@ -217,7 +235,10 @@ def kill_pid(pid: int, tree: bool = True) -> bool:
     parents first, and waits until each kill has ended before one snapshot finds the next generation; the walk ends when
     a pass finds no live process under the killed ones (a dead process starts nothing). A process counts as a child only
     while its start time is not before its parent's, so a reused pid is never taken for one.
-    POSIX: a pid that leads its own process group (spawn's start_new_session) takes its whole group."""
+    POSIX: a pid that leads its own process group (spawn's start_new_session) takes its whole group.
+
+    tags: kill, process, tree, pid, terminate, taskkill, stop, child, descendants, process group, windows, posix, reuse
+    """
     if os.name != "nt":
         return _kill_posix(pid, tree)
     start = proc_start(pid)
@@ -235,7 +256,10 @@ def kill_pid(pid: int, tree: bool = True) -> bool:
 
 
 def kill_tree(proc) -> None:
-    """Kill a process this drive started (a Popen, or an Adopted job) and its whole tree (kill_pid), then reap it."""
+    """Kill a process this drive started (a Popen, or an Adopted job) and its whole tree (kill_pid), then reap it.
+
+    tags: kill, process, tree, popen, job, terminate, reap, children, stop, adopted, cleanup
+    """
     if proc.poll() is None:
         kill_pid(proc.pid)
     try:
@@ -293,12 +317,18 @@ def _terminate_nt(pid: int, start: str) -> bool:
 
 
 def me() -> str:
-    """This process as '<pid> <start>'."""
+    """This process as '<pid> <start>'.
+
+    tags: process, identity, pid, start time, self, current, owner, lock, stamp, id
+    """
     return f"{os.getpid()} {proc_start(os.getpid()) or ''}".strip()
 
 
 def live(pid: int, start: str) -> bool:
-    """pid runs and, when both start times are known, it is the same process that took the lock."""
+    """pid runs and, when both start times are known, it is the same process that took the lock.
+
+    tags: process, alive, running, pid, start time, liveness, same process, check, lock, holder, pid reuse
+    """
     now = proc_start(pid)
     return now is not None and (not start or not now or now == start)
 
@@ -308,7 +338,10 @@ _TOKEN = re.compile(r'"([^"]*)"|(\S+)')
 
 
 def start_epoch(start: str) -> float | None:
-    """A proc_start value as epoch seconds; None when it cannot be read."""
+    """A proc_start value as epoch seconds; None when it cannot be read.
+
+    tags: start time, epoch, seconds, parse, convert, process, timestamp, pid, time, unix
+    """
     try:
         if os.name == "nt":
             return int(start) / 1e7 - 11644473600  # FILETIME: 100 ns since 1601
@@ -321,7 +354,10 @@ def start_epoch(start: str) -> float | None:
 def procs(names: Iterable[str], before: float) -> list[tuple[int, str]]:
     """(pid, command line) of each live Python process running a script named in `names` (by file name, with any path
     or none: a host loop may run `py -3 -u <script> N` after a cd) that started before `before` (epoch s): code
-    from before an install stamp, still running. One process_table read; a start it cannot read counts as before."""
+    from before an install stamp, still running. One process_table read; a start it cannot read counts as before.
+
+    tags: process, python, script, stale code, started before, install stamp, find, running, command line, scan, old
+    """
     want, out = {n.lower() for n in names}, []
     for pid, _, cmd in process_table():
         toks = [re.split(r"[\\/]", a or b)[-1].lower() for a, b in _TOKEN.findall(cmd or "")]
@@ -337,16 +373,26 @@ def procs(names: Iterable[str], before: float) -> list[tuple[int, str]]:
 # ---- the drive lock -------------------------------------------------------------------------------------------------
 
 def lock_path(repo: Path) -> Path:
+    """Returns the drive lock file path under a repo.
+
+    tags: lock, path, file, repo, overhaul, location, drive lock, resolve
+    """
     return Path(repo) / ".overhaul" / LOCK
 
 
 def holder(repo: Path) -> dict | None:
-    """The live holder's record, or None when the lock is free or its holder is gone."""
+    """The live holder's record, or None when the lock is free or its holder is gone.
+
+    tags: lock, holder, owner, live, record, query, free, drive, who holds, read, repo
+    """
     return path_holder(lock_path(repo))
 
 
 class Legacy(Enum):
-    """A lock's old text format, still written while a reader from before the JSON record runs (PB9a-r); None: JSON."""
+    """A lock's old text format, still written while a reader from before the JSON record runs (PB9a-r); None: JSON.
+
+    tags: lock, legacy, format, enum, text, compatibility, record, json, old, reader, migration
+    """
     LAND = "land"  # "<owner> pid N since <iso>": land.py's .overhaul/lock and plan_land.lock
     FLEET = "fleet"  # "N": fleet-train's state/<name>.lock
     HARNESS = "harness"  # "N start" (me()): a harness's state/<name>.lock
@@ -362,7 +408,10 @@ _PID_TEXT = re.compile(r"(?P<pid>\d+)(?: (?P<start>\d*))?")
 
 def parse(text: str) -> dict | None:
     """The record a lock file's text holds ({"pid": int, "start", "owner", "since"}), from the JSON record or any of
-    the three Legacy formats; None when it holds none (empty, or being written)."""
+    the three Legacy formats; None when it holds none (empty, or being written).
+
+    tags: parse, lock, record, json, legacy, text, pid, owner, read, decode, format, holder
+    """
     try:
         rec = json.loads(text)
     except ValueError:
@@ -381,7 +430,10 @@ def parse(text: str) -> dict | None:
 
 
 def render(rec: dict, legacy: Legacy | None) -> str:
-    """The text take writes for rec: the JSON record, or the lock's old format."""
+    """The text take writes for rec: the JSON record, or the lock's old format.
+
+    tags: render, lock, record, json, legacy, text, write, serialize, format, encode, holder
+    """
     if legacy is Legacy.LAND:
         return f"{rec['owner']} pid {rec['pid']} since {rec['since']}\n"
     if legacy is Legacy.FLEET:
@@ -400,21 +452,30 @@ def _seen(path: Path) -> tuple[str, float] | None:
 
 
 def path_holder(path: Path) -> dict | None:
-    """The live holder's record of the lock file `path`, or None when it is free or its holder is gone."""
+    """The live holder's record of the lock file `path`, or None when it is free or its holder is gone.
+
+    tags: lock, holder, file, path, live, record, owner, free, dead, query
+    """
     seen = _seen(path)
     rec = parse(seen[0]) if seen else None
     return rec if rec and live(rec["pid"], rec["start"]) else None
 
 
 def who(path: Path) -> str:
-    """The live holder of `path` for a message, '?' when there is none."""
+    """The live holder of `path` for a message, '?' when there is none.
+
+    tags: lock, holder, message, owner, describe, who, live, path, text, display
+    """
     rec = path_holder(path)
     return describe(rec) if rec else "?"
 
 
 def breakable(path: Path, stale: float | None = None) -> bool:
     """The lock file `path` exists and holds nothing: its holder is gone, it stayed unwritten (UNWRITTEN_S, or `stale`
-    when given), or it is older than `stale` s (a hung holder; beat keeps a working one young)."""
+    when given), or it is older than `stale` s (a hung holder; beat keeps a working one young).
+
+    tags: lock, stale, break, takeover, hung, unwritten, age, expired, dead holder, mtime, check
+    """
     seen = _seen(path)
     if not seen:
         return False
@@ -423,7 +484,10 @@ def breakable(path: Path, stale: float | None = None) -> bool:
 
 
 def beat(path: Path) -> None:
-    """The holder of `path` is making progress: the lock's mtime says when it last did (the stale age reads it)."""
+    """The holder of `path` is making progress: the lock's mtime says when it last did (the stale age reads it).
+
+    tags: lock, heartbeat, mtime, touch, progress, alive, stale, keepalive, holder, refresh
+    """
     try:
         os.utime(path)
     except FileNotFoundError:
@@ -431,7 +495,10 @@ def beat(path: Path) -> None:
 
 
 def inherited(repo: Path) -> dict | None:
-    """The holder's record when this process runs under it (started by it, OVERHAUL_DRIVE_LOCK names it)."""
+    """The holder's record when this process runs under it (started by it, OVERHAUL_DRIVE_LOCK names it).
+
+    tags: lock, inherit, child process, holder, environment, started by, drive, record, nested, parent
+    """
     rec = holder(repo)
     mine = os.environ.get(ENV, "").split()
     if rec and mine and mine[0] == str(rec["pid"]) and (len(mine) < 2 or mine[1] == str(rec.get("start") or "")):
@@ -440,6 +507,10 @@ def inherited(repo: Path) -> dict | None:
 
 
 def describe(rec: dict) -> str:
+    """Formats a lock record as owner, pid and start date text.
+
+    tags: lock, holder, describe, text, owner, pid, since, format, message, display
+    """
     return f"{rec.get('owner', '?')} pid {rec.get('pid')}" + (f" (since {rec['since']})" if rec.get("since") else "")
 
 
@@ -464,7 +535,10 @@ def _take_stale(path: Path, seen: str) -> bool:
 
 def acquire(repo: Path, owner: str) -> str:
     """Take the drive lock, or run under the holder that started this process. Returns 'taken' or 'inherited';
-    raises Held when another live drive or supervise holds it."""
+    raises Held when another live drive or supervise holds it.
+
+    tags: lock, acquire, take, drive, inherit, repo, held, exclusive, owner, taken, start
+    """
     if inherited(repo):
         return "inherited"
     rec = take(lock_path(repo), owner, why="one drive per repo")
@@ -478,7 +552,10 @@ def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float 
     when given). A free, dead or (`stale`) hung holder's lock is taken over; a live holder is waited for up to `wait`
     s, its liveness probed at most once per PROBE_SECS, on_wait(holder record) called every NOTE_SECS. Raises Held
     when it is still held at the end. The one exclusive-file lock of both skills, fleet-train's desk lease and the
-    harness."""
+    harness.
+
+    tags: lock, take, exclusive, file, create, wait, stale, takeover, probe, timeout, holder, lease, mutex, atomic
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     end, noted, probe, blips = time.monotonic() + max(wait, 0.0), None, ("", 0.0, False), 0
@@ -519,7 +596,10 @@ def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float 
 
 
 def try_take(path: Path, owner: str, **how) -> dict | None:
-    """take(path, owner, **how), or None when a live holder keeps it (Held)."""
+    """take(path, owner, **how), or None when a live holder keeps it (Held).
+
+    tags: lock, take, try, nonblocking, none, held, holder, exclusive, attempt, lease
+    """
     try:
         return take(path, owner, **how)
     except Held:
@@ -527,13 +607,19 @@ def try_take(path: Path, owner: str, **how) -> dict | None:
 
 
 def age_over(age: float, stale: float | None, rec: dict | None) -> bool:
-    """A lock this old is taken over: past `stale` (hung), or unwritten past UNWRITTEN_S when no stale age is set."""
+    """A lock this old is taken over: past `stale` (hung), or unwritten past UNWRITTEN_S when no stale age is set.
+
+    tags: lock, age, stale, expired, hung, unwritten, takeover, threshold, mtime, check
+    """
     return age > stale if stale is not None else rec is None and age > UNWRITTEN_S
 
 
 def drop(path: Path, tries: int = 100) -> bool:
     """Remove the lock file `path` if this process holds it (any format); True when it did. A reader holding the file
-    open makes Windows refuse the remove, so it retries, and raises once `tries` are spent."""
+    open makes Windows refuse the remove, so it retries, and raises once `tries` are spent.
+
+    tags: lock, release, remove, delete, unlink, retry, windows, holder, file, drop
+    """
     for n in range(tries):
         seen = _seen(path)
         if seen is None and Path(path).exists() and n < tries - 1:  # unreadable this moment, not gone: read again
@@ -555,14 +641,20 @@ def drop(path: Path, tries: int = 100) -> bool:
 
 
 def release(repo: Path) -> None:
-    """Remove the lock if this process holds it."""
+    """Remove the lock if this process holds it.
+
+    tags: lock, release, remove, drive, repo, holder, unlock, drop, free, cleanup
+    """
     if drop(lock_path(repo)):
         os.environ.pop(ENV, None)
 
 
 def record_code(repo: Path, code: dict) -> bool:
     """Write `code` ({path: content id}) into the live holder's record, held by this process or the one that started
-    it; False when there is no holder or the write lost a race (the next cycle writes again)."""
+    it; False when there is no holder or the write lost a race (the next cycle writes again).
+
+    tags: lock, record, code, content id, write, holder, hash, path map, update, race, stamp
+    """
     path = lock_path(repo)
     rec = holder(repo)
     if not rec or (rec["pid"] != os.getpid() and not inherited(repo)):
@@ -579,13 +671,19 @@ def record_code(repo: Path, code: dict) -> bool:
 
 
 def holder_code(rec: dict | None) -> dict[Path, str]:
-    """The `code` a holder's record carries, {path: content id}; {} when it has none."""
+    """The `code` a holder's record carries, {path: content id}; {} when it has none.
+
+    tags: lock, code, content id, holder, record, path map, read, hash, stamp, query
+    """
     code = (rec or {}).get("code")
     return {Path(p): str(cid) for p, cid in code.items()} if isinstance(code, dict) else {}
 
 
 def refuse_admin(repo: Path, flag: str, live_replan: bool) -> str:
-    """The error for --reset/--mark-proven/--repolish while another drive holds the lock."""
+    """The error for --reset/--mark-proven/--repolish while another drive holds the lock.
+
+    tags: lock, refuse, admin, error, reset, mark proven, repolish, flag, drive, message, held
+    """
     rec = holder(repo)
     how = (f"write {(Path(repo) / '.overhaul' / REQUESTS).as_posix()}/reset-<id> and the running drive applies it "
            "at its next cycle (live re-plan)" if live_replan and flag == "--reset" else
@@ -600,6 +698,10 @@ def _norm(text: str) -> str:
 
 
 def orphan_pattern(repo: Path) -> re.Pattern:
+    """Builds a regex matching command lines inside a repo's worktree or target dirs.
+
+    tags: orphan, pattern, regex, worktree, target, command line, repo, overhaul, match, path, compile
+    """
     root = _norm(str(Path(repo).resolve())).rstrip("/") + "/.overhaul/"
     return re.compile(re.escape(root) + r"(?:wt|target)(?![\w.-])")
 
@@ -607,7 +709,10 @@ def orphan_pattern(repo: Path) -> re.Pattern:
 def kill_orphans(repo: Path, log=lambda pid, cmd: None, adopted: set[int] | None = None) -> list[int]:
     """Kill leftover processes whose command line names this repo's .overhaul/wt or .overhaul/target, except this
     process, the lock holder and the trees of adopted jobs (pids this drive re-adopted from .overhaul/jobs). Call only
-    while holding the lock: every other such process then belongs to a dead drive."""
+    while holding the lock: every other such process then belongs to a dead drive.
+
+    tags: orphan, kill, leftover, process, worktree, target, cleanup, dead drive, adopted, lock, repo, command line
+    """
     pat = orphan_pattern(repo)
     rec = holder(repo) or {}
     keep = {os.getpid(), os.getppid(), int(rec.get("pid") or 0)} | descendants(set(adopted or ()))
@@ -624,6 +729,10 @@ def kill_orphans(repo: Path, log=lambda pid, cmd: None, adopted: set[int] | None
 # ---- slot target dirs -----------------------------------------------------------------------------------------------
 
 def read_marker(slot_dir: Path) -> dict:
+    """Reads a slot directory's marker record, or an empty dict if missing or invalid.
+
+    tags: slot, marker, read, json, drive id, fid, record, claim, parse, file, tolerant
+    """
     try:
         rec = json.loads((Path(slot_dir) / MARKER).read_text(encoding="utf-8"))
         return rec if isinstance(rec, dict) else {}
@@ -632,7 +741,10 @@ def read_marker(slot_dir: Path) -> dict:
 
 
 def held_by_other(slot_dir: Path, drive_id: str) -> bool:
-    """The slot's marker names another drive that still runs."""
+    """The slot's marker names another drive that still runs.
+
+    tags: slot, marker, held, other drive, running, check, drive id, live, conflict, ownership
+    """
     rec = read_marker(slot_dir)
     other = str(rec.get("drive") or "")
     if not other or other == drive_id:
@@ -642,6 +754,10 @@ def held_by_other(slot_dir: Path, drive_id: str) -> bool:
 
 
 def claim(slot_dir: Path, drive_id: str, fid: str) -> None:
+    """Writes the marker that claims a slot directory for a drive and function.
+
+    tags: slot, claim, marker, write, drive id, fid, atomic, replace, ownership, directory, tmp file
+    """
     Path(slot_dir).mkdir(parents=True, exist_ok=True)
     tmp = Path(slot_dir) / f"{MARKER}.{os.getpid()}.tmp"
     tmp.write_text(json.dumps({"drive": drive_id, "fid": fid,
@@ -650,13 +766,20 @@ def claim(slot_dir: Path, drive_id: str, fid: str) -> None:
 
 
 def owns(slot_dir: Path, drive_id: str, fid: str) -> bool:
+    """Tells whether a slot's marker names this drive and function.
+
+    tags: slot, marker, owns, ownership, drive id, fid, check, match, claim, verify
+    """
     rec = read_marker(slot_dir)
     return rec.get("drive") == drive_id and rec.get("fid") == fid
 
 
 def check_slots(slots: dict, target: Path, drive_id: str) -> tuple[dict[str, int], list[str]]:
     """The persisted fid -> k map, checked at start: one fid per slot, and no slot another live drive holds.
-    Returns (kept, dropped notes)."""
+    Returns (kept, dropped notes).
+
+    tags: slot, check, validate, fid, drive id, kept, dropped, persisted, conflict, target, startup
+    """
     kept: dict[str, int] = {}
     notes = []
     for fid, k in (slots or {}).items():
@@ -678,7 +801,10 @@ BIN_RUN = re.compile(r"^\s*Running (?:unittests )?\S+ \(([^)]+)\)", re.M)
 
 
 def foreign_binaries(output: str, slot_dir: Path, wt: Path) -> list[str]:
-    """Test binaries the output says ran from outside this job's slot target dir (and outside its worktree)."""
+    """Test binaries the output says ran from outside this job's slot target dir (and outside its worktree).
+
+    tags: binary, foreign, test output, slot, target dir, worktree, outside, detect, cargo, contamination, check
+    """
     roots = [_norm(str(Path(slot_dir).resolve())), _norm(str(Path(wt).resolve()))]
     bad = []
     for path in BIN_RUN.findall(output or ""):
@@ -694,10 +820,18 @@ JOBS = "jobs"  # .overhaul/jobs/<id>.json: a detached builder's pid file
 
 
 def jobs_dir(ov: Path) -> Path:
+    """Returns the directory of detached job records.
+
+    tags: jobs, directory, path, overhaul, detached, location, pid file, resolve
+    """
     return Path(ov) / JOBS
 
 
 def write_job(ov: Path, fid: str, rec: dict) -> None:
+    """Writes a detached job's record atomically as a JSON file.
+
+    tags: job, write, record, json, atomic, detached, pid file, fid, replace, tmp file
+    """
     d = jobs_dir(ov)
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f"{fid}.json.{os.getpid()}.tmp"
@@ -706,7 +840,10 @@ def write_job(ov: Path, fid: str, rec: dict) -> None:
 
 
 def read_jobs(ov: Path) -> dict[str, dict]:
-    """fid -> pid file record of every detached job a drive left."""
+    """fid -> pid file record of every detached job a drive left.
+
+    tags: job, read, records, detached, pid file, fid, load, adopt, json, map, leftover
+    """
     out = {}
     for path in sorted(jobs_dir(ov).glob("*.json")):
         try:
@@ -721,16 +858,27 @@ def read_jobs(ov: Path) -> dict[str, dict]:
 
 
 def drop_job(ov: Path, fid: str) -> None:
+    """Deletes a detached job's record file.
+
+    tags: job, remove, delete, record, detached, pid file, fid, unlink, cleanup, drop
+    """
     (jobs_dir(ov) / f"{fid}.json").unlink(missing_ok=True)
 
 
 def job_live(rec: dict) -> bool:
+    """Tells whether a detached job's process still runs.
+
+    tags: job, live, running, pid, start time, detached, check, alive, record, liveness
+    """
     return live(int(rec.get("pid") or 0), str(rec.get("start") or ""))
 
 
 class Adopted:
     """A Popen-like handle on a detached job's pid that this drive did not start: poll() is None while it runs; at
-    its end returncode is what the launcher wrote to rec['rc'] (-1 when it was killed before writing one)."""
+    its end returncode is what the launcher wrote to rec['rc'] (-1 when it was killed before writing one).
+
+    tags: job, adopted, popen, handle, detached, pid, poll, return code, wait, kill, process, reattach
+    """
 
     def __init__(self, rec: dict):
         self.pid = int(rec["pid"])
@@ -739,6 +887,10 @@ class Adopted:
         self.returncode: int | None = None
 
     def poll(self) -> int | None:
+        """Returns the job's exit code, or None while it still runs.
+
+        tags: poll, process, return code, exit, alive, detached, job, adopted, rc file, status
+        """
         if self.returncode is None and not live(self.pid, self.start):
             self.returncode = -1
             try:
@@ -748,6 +900,10 @@ class Adopted:
         return self.returncode
 
     def wait(self, timeout: float | None = None) -> int:
+        """Waits for the adopted job to end and returns its exit code.
+
+        tags: wait, process, timeout, poll, exit, return code, block, detached, job, adopted
+        """
         end = None if timeout is None else time.monotonic() + timeout
         while self.poll() is None:
             if end is not None and time.monotonic() > end:
@@ -756,4 +912,8 @@ class Adopted:
         return self.returncode
 
     def kill(self) -> None:
+        """Kills the adopted job's process tree.
+
+        tags: kill, process, tree, adopted, job, terminate, pid, stop, detached, handle
+        """
         kill_pid(self.pid)

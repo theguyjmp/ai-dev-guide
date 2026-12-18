@@ -140,7 +140,10 @@ PACKET_FIELDS = (("calls", re.compile(r"(?:^|;)\s*calls\s+\S", re.I)),
 
 
 def load_toml(path):
-    """overhaul.toml as a dict: tomllib when available (Python 3.11+), else a small reader for tables, strings and ints."""
+    """overhaul.toml as a dict: tomllib when available (Python 3.11+), else a small reader for tables, strings and ints.
+
+    tags: toml, load, read, config, parse, tomllib, fallback, overhaul toml, tables, strings, ints, file
+    """
     text = Path(path).read_text(encoding="utf-8")
     try:
         import tomllib
@@ -168,7 +171,10 @@ def load_toml(path):
 
 def run_cmd(cmd, cwd, timeout, full=False):
     """Run a shell command line from cwd; return (exit code, last output line), plus the whole output with `full`.
-    Kills the whole tree on timeout (code 124). `{scripts}` in cmd is this skill's scripts folder (land.fill)."""
+    Kills the whole tree on timeout (code 124). `{scripts}` in cmd is this skill's scripts folder (land.fill).
+
+    tags: run, command, shell, subprocess, timeout, exit code, output, kill tree, cwd, process group, execute, capture
+    """
     cmd = drive.land_mod.fill(cmd)
     kw = {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt" else {"start_new_session": True}
     p = subprocess.Popen(cmd, shell=True, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -190,7 +196,10 @@ bare = fntable.bare  # the one cell trim
 
 
 def function_header(line):
-    """The lower-cased column names when `line` is a FUNCTIONS.md table header, else None."""
+    """The lower-cased column names when `line` is a FUNCTIONS.md table header, else None.
+
+    tags: functions, table, header, columns, markdown, parse, detect, lower case, validate, stub, optional columns
+    """
     head = [bare(c).lower().strip("*") for c in cells(line)] if line.lstrip().startswith("|") else []
     if (head and [c for c in head if c not in STUB_COLUMNS + OPTIONAL_COLUMNS] == COLUMNS
             and all(head.count(c) <= 1 for c in STUB_COLUMNS + OPTIONAL_COLUMNS)):
@@ -203,7 +212,10 @@ def parse_functions(text, problems, label):
     """plan_validate's projection of the one FUNCTIONS reader: the rows of every table whose header function_header
     accepts (one per phase is fine; drive.py reads them all) as {column: text} dicts with `line` (1-based). Every
     table problem is a plan problem; NO_TABLE is the no-header line below, which also covers a header of other
-    columns."""
+    columns.
+
+    tags: functions, table, parse, rows, markdown, columns, problems, line number, phase, reader, projection, plan
+    """
     table = fntable.read(text)
     problems += [f"{label}:{p.line + 1}: {p.text}" for p in table.problems if p.kind is not fntable.ProblemKind.NO_TABLE]
     lines = text.lstrip(fntable.BOM).splitlines()
@@ -227,7 +239,10 @@ def parse_functions(text, problems, label):
 
 
 def find_cycles(graph):
-    """Cycles of {node: [deps]} as node paths (one per back edge); iterative so a long chain cannot hit the recursion limit."""
+    """Cycles of {node: [deps]} as node paths (one per back edge); iterative so a long chain cannot hit the recursion limit.
+
+    tags: cycle, graph, dependency, detect, back edge, iterative, node path, deps, recursion, depth first, loop
+    """
     cycles, state = [], {}
     for start in graph:
         if state.get(start):
@@ -254,34 +269,52 @@ def find_cycles(graph):
 
 def rust_test_fns(repo, rel):
     """The test fns of the test file `rel` by its kind's lister (anchors.test_fns: a Rust file as cargo names it, a
-    Python file as pytest does; the name is older than the dispatch); anchors.ListerError for a file it refuses."""
+    Python file as pytest does; the name is older than the dispatch); anchors.ListerError for a file it refuses.
+
+    tags: rust, test, functions, lister, cargo, file, names, acceptance, list, kind, refused
+    """
     text = (Path(repo) / rel).read_text(encoding="utf-8", errors="replace")
     return anchors.test_fns(rel, text, anchors.dir_reader(repo))
 
 
 def proptest_tests(repo, rel):
-    """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (rust_test_fns)."""
+    """The number of test fns inside `proptest!` blocks in the Rust test file `rel` (rust_test_fns).
+
+    tags: rust, proptest, property test, count, blocks, test functions, file, macro, tests, number
+    """
     return sum(f.proptest for f in rust_test_fns(repo, rel))
 
 
 def refused(problems, err):
-    """pv's grammar rule: a listed test file the lister refuses is one problem line, `str(err)`, never a traceback."""
+    """pv's grammar rule: a listed test file the lister refuses is one problem line, `str(err)`, never a traceback.
+
+    tags: problem, grammar, lister, error, test file, line, refuse, traceback, message, validate
+    """
     if str(err) not in problems:
         problems.append(str(err))
 
 
 def cargo_test_targets(repo):
-    """{path: rust_tests.Target} of the Rust test files the root Cargo.toml builds (own [[test]] or group module)."""
+    """{path: rust_tests.Target} of the Rust test files the root Cargo.toml builds (own [[test]] or group module).
+
+    tags: cargo, test targets, rust, manifest, path, group module, test file, map, build, root toml
+    """
     return rust_tests.targets(repo)
 
 
 def cargo_target_problem(rel, targets):
-    """A problem line when the Rust test file `rel` is built by no test target, else ''."""
+    """A problem line when the Rust test file `rel` is built by no test target, else ''.
+
+    tags: cargo, target, problem, rust, test file, built, check, line, acceptance, orphan test
+    """
     return rust_tests.problem(rel, targets)
 
 
 def check_cargo_targets(rows, repo, problems, flabel):
-    """Every .rs acceptance file is built by a test target: its own [[test]] or a group root's module (rust_tests)."""
+    """Every .rs acceptance file is built by a test target: its own [[test]] or a group root's module (rust_tests).
+
+    tags: cargo, targets, acceptance, rust, test file, built, check, rows, group root, validate, problems
+    """
     targets, seen = cargo_test_targets(repo), set()
     for r in rows:
         for item in anchors.acceptance_items(r["acceptance"]):
@@ -294,7 +327,10 @@ def check_cargo_targets(rows, repo, problems, flabel):
 
 
 def check_rows(rows, mods, repo, problems, flabel):
-    """Per-row checks. Returns {id: row} of the rows with a usable id, and each row's parsed `tests` [(file, def name)]."""
+    """Per-row checks. Returns {id: row} of the rows with a usable id, and each row's parsed `tests` [(file, def name)].
+
+    tags: rows, check, validate, functions, per row, plan, tests, ids, problems, parse, files, deps, columns
+    """
     by_id, phases = {}, {}
     for r in rows:
         rid = bare(r["id"])
@@ -383,11 +419,18 @@ def check_rows(rows, mods, repo, problems, flabel):
 
 
 def row_deps(r):
+    """Returns the dependency ids named in a function row's deps cell.
+
+    tags: deps, row, dependencies, parse, ids, function row, bare, stack, list, cell
+    """
     return stack.parse_deps(bare(r["deps"]))
 
 
 def waits_on_fn(rows):
-    """id -> every row whose real behaviour that row's build waits for, through the needs cells, transitively."""
+    """id -> every row whose real behaviour that row's build waits for, through the needs cells, transitively.
+
+    tags: needs, behaviour, wait, dependency, transitive, rows, build order, closure, graph, ids, real behaviour
+    """
     direct = {}
     for r in rows:
         deps = row_deps(r)
@@ -405,7 +448,10 @@ def waits_on_fn(rows):
 
 
 def check_needs(rows, problems, flabel):
-    """The required `needs` cell: `stub` (default), `behaviour`, or `F03:behaviour, F04:stub` per dep."""
+    """The required `needs` cell: `stub` (default), `behaviour`, or `F03:behaviour, F04:stub` per dep.
+
+    tags: needs, cell, stub, behaviour, dependency, validate, check, per dep, function table, required, problems
+    """
     for r in rows:
         if "needs" in r and drive.parse_needs(r["needs"], row_deps(r)) is None:
             problems.append(f"{flabel}:{r['line']} {bare(r['id'])}: malformed needs {r['needs']!r}; want stub, "
@@ -413,7 +459,10 @@ def check_needs(rows, problems, flabel):
 
 
 def module_name(path):
-    """`src/pkg/mod.py` -> `pkg.mod`; `pkg/__init__.py` -> `pkg`."""
+    """`src/pkg/mod.py` -> `pkg.mod`; `pkg/__init__.py` -> `pkg`.
+
+    tags: module, name, path, python, dotted, convert, package, init, source file, import
+    """
     parts = Path(path).with_suffix("").parts
     parts = parts[1:] if parts and parts[0] == "src" else parts
     return ".".join(parts[:-1] if parts and parts[-1] == "__init__" else parts)
@@ -421,7 +470,10 @@ def module_name(path):
 
 def unkeyed_stubs(rid, rs, repo, ids, where):
     """A problem line per unkeyed stub marker (rust_tests.Marker, keyed by `ids`) in the Rust files `rs` of the row
-    `rid` a plan adds: it would count for every row owning its file, so its message leads with the row id."""
+    `rid` a plan adds: it would count for every row owning its file, so its message leads with the row id.
+
+    tags: stub, marker, unkeyed, rust, ids, files, problem, check, validate, interface, row
+    """
     read = lambda f: (repo / f).read_text(encoding="utf-8", errors="replace")  # noqa: E731
     return [f"{where}: unkeyed stub at {f}:{m.line} in a row this plan adds: lead its message with the row id, "
             f'{m.macro}!("{rid}: ...")' for f in rs for m in rust_tests.file_markers(f, read(f), ids) if m.row is None]
@@ -429,7 +481,10 @@ def unkeyed_stubs(rid, rs, repo, ids, where):
 
 def added_ids(rows, was_text) -> frozenset[str]:
     """The ids of `rows` a plan adds: the ones the FUNCTIONS text `was_text` (the table before the plan, '' for none)
-    has no row of, deferred rows included. check_stubs' `added`, for its one caller (plan_validate --base)."""
+    has no row of, deferred rows included. check_stubs' `added`, for its one caller (plan_validate --base).
+
+    tags: ids, added, plan, diff, baseline, rows, new functions, previous table, frozenset, compare
+    """
     was = {bare(r["id"]) for r in parse_functions(was_text, [], "")} if was_text.strip() else set()
     return frozenset(bare(r["id"]) for r in rows) - was
 
@@ -438,7 +493,10 @@ def check_stubs(rows, repo, problems, flabel, timeout=120, added=(), ids=None):
     """The plan commit lands an interface stub for every function: each unproven row's files exist, its .py files
     raise NotImplementedError somewhere (the stub bodies) and import cleanly, its .rs files call todo!() or
     unimplemented!() (the clippy lint-green check compiles them). A row of `added` (the rows the plan adds) holds no
-    unkeyed stub marker; `ids` (default: the ids of `rows`) are the plan's row ids a marker's message is keyed by."""
+    unkeyed stub marker; `ids` (default: the ids of `rows`) are the plan's row ids a marker's message is keyed by.
+
+    tags: stub, interface, files exist, plan, unproven, rows, rust, python, validate, timeout, problems, commit
+    """
     keys = frozenset(bare(r["id"]) for r in rows) if ids is None else frozenset(ids)
     mods = []
     for r in rows:
@@ -485,7 +543,10 @@ TEST_ITEM = re.compile(r"^\s*(?:#\[|@|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:d
 
 
 def py_name(rest):
-    """The def a pytest node names: the last segment of its part after the file (`Case::test_x` -> test_x)."""
+    """The def a pytest node names: the last segment of its part after the file (`Case::test_x` -> test_x).
+
+    tags: pytest, node id, test name, python, def name, parse, segment, class, extract, last part
+    """
     return rest.rsplit("::", 1)[-1]
 
 
@@ -521,12 +582,18 @@ COMMENT = re.compile(r"(?:^\s*|\s)(?://[!/]?|#)(.*)$")
 
 
 def comment_text(lines):
-    """The comments of source lines, whole-line or trailing, one per line."""
+    """The comments of source lines, whole-line or trailing, one per line.
+
+    tags: comment, source, lines, extract, trailing, whole line, text, parse, per line, code
+    """
     return "\n".join(m.group(1) for m in map(COMMENT.search, lines) if m)
 
 
 def head_comment(text):
-    """The comment block that opens a test file (Rust `//!` or `//`, Python `#`) and a Python module docstring."""
+    """The comment block that opens a test file (Rust `//!` or `//`, Python `#`) and a Python module docstring.
+
+    tags: comment, header, test file, rust, python, docstring, module, extract, opening, doc comment
+    """
     lines = text.lstrip("\ufeff").splitlines()
     head = []
     for ln in lines:
@@ -546,7 +613,10 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
     """A row whose acceptance test (its head comment or its own comments) says it goes green with a later row that
     waits on it cannot land alone (land.py has no deferred path): the verdict belongs in the later row's test
     (the project, 12-12: R4515a/b/c green with R4515h). A proven row is skipped; a deferred row is neither checked
-    nor a named target (it is never built, so no builder waits on it)."""
+    nor a named target (it is never built, so no builder waits on it).
+
+    tags: deferred, green, acceptance test, later row, comment, check, rows, dependency, validate, goes green
+    """
     ids = {bare(r["id"]) for r in rows}
     sharing = {}  # test file -> the rows whose tests it holds: its head comment speaks for the file's only row
     for r in every or rows:  # deferred rows too: their tests share files as well
@@ -574,7 +644,10 @@ def check_deferred_green(rows, repo, problems, flabel, waits_on, every=()):
 
 
 def interactive_row(r, verbs):
-    """A row the patterns bind: its entry is `ui:` or names one of [plan] interactive_verbs as a word."""
+    """A row the patterns bind: its entry is `ui:` or names one of [plan] interactive_verbs as a word.
+
+    tags: interactive, row, ui, entry, verbs, pattern, plan, word match, function row, classify
+    """
     entry = bare(r["entry"]).lower()
     return entry_match.parse_entry(entry).prefix == "ui" or any(
         re.search(rf"(?<![\w-]){re.escape(v.lower())}(?![\w-])", entry) for v in verbs)
@@ -583,7 +656,10 @@ def interactive_row(r, verbs):
 def check_project_rules(rows, cfg, paths, repo, problems, flabel):
     """The optional rules column (X12/X14): every cited id is defined in the [paths] patterns or standards file,
     every interactive row names at least one pattern id, and each pattern id it names appears in its acceptance
-    test (name or comment). Off when neither the column nor [paths] patterns is set."""
+    test (name or comment). Off when neither the column nor [paths] patterns is set.
+
+    tags: rules, project, column, ids, patterns, standards file, validate, cited, defined, rows, check
+    """
     files = {k: paths[k] for k in drive.RULE_PATHS if paths.get(k)}
     if not files and not any(bare(r.get("rules", "")) not in ("", "-") for r in rows):
         return
@@ -626,7 +702,10 @@ def check_project_rules(rows, cfg, paths, repo, problems, flabel):
 
 def check_phase_size(rows, cfg, problems, flabel):
     """At most [plan] max_phase_size (default 40) functions per phase: drive.py's phase barrier holds phase N+1
-    until every phase <=N function is proven, so a huge phase is one wide, late-failing batch."""
+    until every phase <=N function is proven, so a huge phase is one wide, late-failing batch.
+
+    tags: phase, size, limit, functions per phase, barrier, check, max, plan, config, validate, rows
+    """
     limit = int((cfg.get("plan") or {}).get("max_phase_size") or MAX_PHASE_SIZE)
     sizes = {}
     for r in rows:
@@ -642,7 +721,10 @@ def check_depth(rows, cfg, problems, flabel):
     """Critical path of the graph of blocking deps: every dep without a `needs` column, only the `behaviour` ones
     with it (a `stub` dep builds against the plan commit's stub at once). Returns (depth, widest level, longest
     chain); a chain longer than [plan] max_depth (default max(4, ceil(N/4))) is a problem, since each link lands
-    one after another."""
+    one after another.
+
+    tags: depth, critical path, graph, blocking deps, needs, behaviour, longest chain, limit, plan, validate
+    """
     deps = {}
     for r in rows:
         rid = bare(r["id"])
@@ -675,6 +757,10 @@ def check_depth(rows, cfg, problems, flabel):
 
 
 def check_architecture(mods, problems, alabel):
+    """Checks each architecture module is declared and reports problems.
+
+    tags: architecture, modules, declared, check, validate, problems, owner, line label, plan, module list
+    """
     for name, m in mods.items():
         where = f"{alabel}:{m.line} module {name}"
         if not m.declared:
@@ -691,7 +777,10 @@ def check_architecture(mods, problems, alabel):
 
 def parse_policies(text, extra=()):
     """({policy: (owner or None, text, line)}, {id list: (line, [ids])}, (line, [rule entries]) or None) from the
-    `## Policies` section; `extra` names more id lists ([plan] policy_lists)."""
+    `## Policies` section; `extra` names more id lists ([plan] policy_lists).
+
+    tags: policies, parse, owner, text, line, id list, rules, architecture, cross-cutting, extra, reader
+    """
     pol, lists, rules, inside = {}, {}, None, False
     for n, line in enumerate(text.splitlines(), 1):
         if re.match(r"^#{1,2}\s", line):
@@ -718,7 +807,10 @@ def parse_policies(text, extra=()):
 
 
 def check_owners(pol, mods, problems, alabel):
-    """Every cross-cutting policy line exists and names one owner module."""
+    """Every cross-cutting policy line exists and names one owner module.
+
+    tags: owner, policy, module, cross-cutting, one owner, check, validate, exists, architecture, problems
+    """
     for key in POLICIES:
         if key not in pol:
             problems.append(f"{alabel}: ## Policies has no `{key.capitalize()}: <owner module> - <policy>` line")
@@ -731,7 +823,10 @@ def check_owners(pol, mods, problems, alabel):
 
 
 def check_writers(pol, writers, rows, problems, alabel, deferred=frozenset()):
-    """A concurrent acceptance test for every concurrent writer, and every threaded HTTP write listed."""
+    """A concurrent acceptance test for every concurrent writer, and every threaded HTTP write listed.
+
+    tags: concurrent, writers, acceptance test, http, write, policy, check, rows, deferred, validate, threaded
+    """
     by_id = {r.get("rid"): r for r in rows}
     for fid in writers[1]:
         r = by_id.get(fid)
@@ -754,7 +849,10 @@ def check_writers(pol, writers, rows, problems, alabel, deferred=frozenset()):
 def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="", repo=None):
     """Every operation that saves more than once has a crash test: fail between the saves, then the stored state is
     consistent and a retry applies the change once (trial 11: pay crashed between saves took the stock twice). With
-    a `Fault hook: NAME` policy line, each crash test's body names NAME (the env var or hook that injects the fault)."""
+    a `Fault hook: NAME` policy line, each crash test's body names NAME (the env var or hook that injects the fault).
+
+    tags: crash, safe, save, multiple saves, test, hook, atomic, stored state, fail between, check, validate
+    """
     by_id = {r.get("rid"): r for r in rows}
     for fid in multi[1]:
         r = by_id.get(fid)
@@ -777,7 +875,10 @@ def check_crash_safe(multi, rows, problems, alabel, deferred=frozenset(), hook="
 
 
 def check_boundaries(bounds, rows, problems, alabel, deferred=frozenset()):
-    """Every function that reads untrusted input, and every HTTP route with a body, has a negative acceptance test."""
+    """Every function that reads untrusted input, and every HTTP route with a body, has a negative acceptance test.
+
+    tags: boundary, untrusted input, negative test, http route, body, acceptance, check, validate, rows, security
+    """
     by_id = {r.get("rid"): r for r in rows}
     for fid in bounds[1]:
         if fid not in by_id and fid not in deferred:
@@ -794,7 +895,10 @@ def check_boundaries(bounds, rows, problems, alabel, deferred=frozenset()):
 
 
 def check_rules(rules, mods, problems, alabel):
-    """Each domain rule names exactly one `<module>.<function>` home, and no rule is listed twice."""
+    """Each domain rule names exactly one `<module>.<function>` home, and no rule is listed twice.
+
+    tags: domain rule, home, module, function, unique, duplicate, check, validate, owner, listed once
+    """
     seen = set()
     for entry in rules[1]:
         m = RULE_HOME.match(entry)
@@ -810,7 +914,10 @@ def check_rules(rules, mods, problems, alabel):
 
 
 def exported(public, target):
-    """Whether a Public line covers the dotted `target` (`whole`, `stock.whole`): its name, or its submodule whole."""
+    """Whether a Public line covers the dotted `target` (`whole`, `stock.whole`): its name, or its submodule whole.
+
+    tags: public, export, line, dotted name, submodule, covers, target, whole, match, architecture
+    """
     parts = target.split(".")
     for p in public:
         q = p.split(".")
@@ -822,7 +929,10 @@ def exported(public, target):
 def check_reuse(mods, rules, problems, alabel):
     """A helper other modules are told to call is on its owner's Public line: each domain rule home, and each API
     bullet that names a module depending on its owner. Otherwise the caller may not import it, may not edit the
-    owner, and the reviewer fails the copy it writes instead: a pass lost per attempt."""
+    owner, and the reviewer fails the copy it writes instead: a pass lost per attempt.
+
+    tags: reuse, helper, public line, owner, domain rule, home, api, check, validate, modules, call
+    """
     if not mods:
         return
     users = {m: [u for u, v in mods.items() if u != m and m in (v.depends_on or ())] for m in mods}
@@ -849,14 +959,20 @@ ROADMAP_COLUMNS = ("phase", "behaviour", "owner", "why new")
 
 
 def words(text):
-    """Lower-case words of a name or sentence: snake_case, kebab-case, CamelCase and a::b all split."""
+    """Lower-case words of a name or sentence: snake_case, kebab-case, CamelCase and a::b all split.
+
+    tags: words, split, tokenize, snake case, kebab case, camel case, lower case, text, name, sentence
+    """
     return [w.lower() for w in WORD.findall(text or "")]
 
 
 def stem_hits(stems, text, whole=False):
     """The stems that `text` matches, case and punctuation ignored, word by word: `*CommandStack*` matches the words
     `command stack`, `*Compar*` (trailing *) also `compare`, `Instance` only the word `instance`. With `whole` (an
-    owner name) only its last `::`, `.` or `/` segment counts: `app-kernel::mesh` is a mesh owner."""
+    owner name) only its last `::`, `.` or `/` segment counts: `app-kernel::mesh` is a mesh owner.
+
+    tags: stems, match, words, text, case insensitive, punctuation, whole, wildcard, forbidden, hits, search
+    """
     ws = words(re.split(r"::|[./]", text or "")[-1] if whole else text)
     out = []
     for stem in stems:
@@ -871,7 +987,10 @@ def stem_hits(stems, text, whole=False):
 
 
 def stem_problems(owners, name, texts, where):
-    """X16: `name` and each capability text against every OTHER owner's forbidden type stems."""
+    """X16: `name` and each capability text against every OTHER owner's forbidden type stems.
+
+    tags: stem, forbidden, type, owner, name, capability, problems, check, other owners, validate
+    """
     out = []
     for other, stems in owners.items():
         if other == name or not stems:
@@ -887,7 +1006,10 @@ def stem_problems(owners, name, texts, where):
 
 def check_stems(mods, problems, alabel):
     """Forbidden types stems across all owners: each stem has one owner, and no module's name or Capability matches
-    another owner's stems (a second home for the same thing)."""
+    another owner's stems (a second home for the same thing).
+
+    tags: stems, forbidden types, owners, modules, capability, name, check, validate, one owner, duplicates, problems
+    """
     if not mods:
         return
     first = {}
@@ -904,7 +1026,10 @@ def check_stems(mods, problems, alabel):
 
 
 def baseline_modules(repo, ref, apath, problems):
-    """The ARCHITECTURE modules at git `ref` ([plan] owners_since), or None when it cannot be read."""
+    """The ARCHITECTURE modules at git `ref` ([plan] owners_since), or None when it cannot be read.
+
+    tags: baseline, modules, git, ref, architecture, read, previous, owners since, none, compare
+    """
     try:
         p = subprocess.run(["git", "show", f"{ref}:{apath}"], cwd=str(repo), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=60)
@@ -920,7 +1045,10 @@ def baseline_modules(repo, ref, apath, problems):
 
 def check_new_owners(repo, cfg, mods, problems, alabel):
     """X16: a new owner needs a one-line `Why new:` reason. A module is new when it has a `Why new:` line, or when
-    [plan] owners_since names a git ref whose ARCHITECTURE lacks it."""
+    [plan] owners_since names a git ref whose ARCHITECTURE lacks it.
+
+    tags: new owner, why new, reason, module, baseline, architecture, check, validate, git, diff, one line
+    """
     if not mods:
         return
     ref = (cfg.get("plan") or {}).get("owners_since")
@@ -933,7 +1061,10 @@ def check_new_owners(repo, cfg, mods, problems, alabel):
 
 
 def roadmap_header(line):
-    """The ROADMAP column names when `line` is its table header, else None."""
+    """The ROADMAP column names when `line` is its table header, else None.
+
+    tags: roadmap, header, columns, table, markdown, detect, line, parse, phase, owner
+    """
     if not line.lstrip().startswith("|"):
         return None
     head = [re.sub(r"[_-]", " ", bare(c).lower().strip("*")).replace("behavior", "behaviour") for c in cells(line)]
@@ -941,13 +1072,19 @@ def roadmap_header(line):
 
 
 def owner_name(cell):
-    """The owner module of a ROADMAP owner cell (`undo (C02)` -> undo)."""
+    """The owner module of a ROADMAP owner cell (`undo (C02)` -> undo).
+
+    tags: owner, module, roadmap, cell, parse, name, extract, strip, id suffix, undo
+    """
     m = re.match(r"[\w.:\-]+", bare(cell))
     return m.group(0) if m else ""
 
 
 def roadmap_rows(lines, rel, problems):
-    """[(line, {column: cell})] of every ROADMAP table."""
+    """[(line, {column: cell})] of every ROADMAP table.
+
+    tags: roadmap, rows, tables, parse, cells, columns, line, markdown, problems, read
+    """
     rows = []
     for i, line in enumerate(lines):
         head = roadmap_header(line)
@@ -970,7 +1107,10 @@ def check_roadmap(repo, cfg, paths, mods, problems):
     """spec/ROADMAP.md (optional): the later-phase rows of a rolling plan, `| phase | behaviour | owner | why new |`.
     Each row names an owner; an owner not in ARCHITECTURE is new and needs a why-new reason on one of its rows, and
     its name and behaviours must not match another owner's forbidden type stems; each phase holds at most
-    [plan] max_phase_size rows."""
+    [plan] max_phase_size rows.
+
+    tags: roadmap, later phases, rolling plan, rows, owner, why new, module, check, validate, optional, behaviour
+    """
     rel = paths.get("roadmap") or "spec/ROADMAP.md"
     f = Path(repo) / rel
     if not f.is_file():
@@ -1011,7 +1151,10 @@ def check_roadmap(repo, cfg, paths, mods, problems):
 def roadmap_id_problems(repo, base, paths, added, flabel):
     """B2-13: a FUNCTIONS id the plan adds that equals a ROADMAP row's id must be that row's own plan, which edits the
     row's line (its cell says where it went); equal to a row whose line is as at `base`, it is a part of another row
-    named with that row's letter (R1232a of R1232 while R1232a waits in ROADMAP): refused."""
+    named with that row's letter (R1232a of R1232 while R1232a waits in ROADMAP): refused.
+
+    tags: roadmap, id, plan, added, function, collision, baseline, check, validate, row, own plan
+    """
     rel = paths.get("roadmap") or "spec/ROADMAP.md"
     f = Path(repo) / rel
     if not added or not f.is_file():
@@ -1025,7 +1168,10 @@ def roadmap_id_problems(repo, base, paths, added, flabel):
 
 
 def policy_lists(cfg, problems):
-    """[plan] policy_lists = {name = test-name regex}: more Policies id lists (`Cancellable:` -> `cancel`)."""
+    """[plan] policy_lists = {name = test-name regex}: more Policies id lists (`Cancellable:` -> `cancel`).
+
+    tags: policy, lists, config, regex, test name, plan, extra, id lists, cancellable, parse
+    """
     raw = (cfg.get("plan") or {}).get("policy_lists")
     if raw is None:
         return {}
@@ -1042,7 +1188,10 @@ def policy_lists(cfg, problems):
 
 
 def check_policy_lists(extra, lists, rows, problems, alabel, deferred=frozenset()):
-    """Each [plan] policy_lists line exists; each id on it is a function with an acceptance test the regex names."""
+    """Each [plan] policy_lists line exists; each id on it is a function with an acceptance test the regex names.
+
+    tags: policy, lists, ids, acceptance test, regex, check, validate, rows, deferred, function, line
+    """
     by_id = {r.get("rid"): r for r in rows}
     for name, rx in extra.items():
         if name not in lists:
@@ -1063,7 +1212,10 @@ def check_policy_lists(extra, lists, rows, problems, alabel, deferred=frozenset(
 
 def check_policies(text, mods, rows, problems, alabel, deferred=frozenset(), cfg=None, repo=None):
     """One owner per cross-cutting policy, tests for concurrent writers and boundaries, one home per domain rule.
-    Ids of deferred rows on a list are skipped: their tests come with a later plan commit."""
+    Ids of deferred rows on a list are skipped: their tests come with a later plan commit.
+
+    tags: policies, owner, concurrent writers, boundaries, domain rule, home, check, validate, architecture, tests, config
+    """
     extra = policy_lists(cfg or {}, problems)
     pol, lists, rules = parse_policies(text, tuple(extra))
     check_owners(pol, mods, problems, alabel)
@@ -1092,7 +1244,10 @@ def check_policies(text, mods, rows, problems, alabel, deferred=frozenset(), cfg
 
 
 def plan_checks(cfg, problems):
-    """The [plan] checks list (opt-in plan checks), unknown names reported."""
+    """The [plan] checks list (opt-in plan checks), unknown names reported.
+
+    tags: plan, checks, config, opt-in, list, unknown names, problems, validate, toml
+    """
     raw = (cfg.get("plan") or {}).get("checks") or []
     if not isinstance(raw, list):
         problems.append(f"overhaul.toml: [plan] checks must be a list of {', '.join(PLAN_CHECKS)}")
@@ -1104,7 +1259,10 @@ def plan_checks(cfg, problems):
 
 
 def check_ui_verb(rows, problems, flabel):
-    """Every `ui:` row depends on a `cli:` or `http:` row: each GUI action is a verb the harness tests apart (D5)."""
+    """Every `ui:` row depends on a `cli:` or `http:` row: each GUI action is a verb the harness tests apart (D5).
+
+    tags: ui, cli, http, row, dependency, verb, gui action, check, validate, rows, harness
+    """
     by_id = {r.get("rid"): r for r in rows}
     for r in rows:
         if entry_match.parse_entry(r["entry"]).prefix != "ui":
@@ -1116,14 +1274,20 @@ def check_ui_verb(rows, problems, flabel):
 
 
 def cargo_manifests(repo):
-    """Every Cargo.toml of the repo outside target dirs and .overhaul."""
+    """Every Cargo.toml of the repo outside target dirs and .overhaul.
+
+    tags: cargo, manifest, toml, repo, find, rust, target dir, exclude, list, files
+    """
     skip = {"target", ".overhaul", ".git", "node_modules"}
     return sorted(p for p in Path(repo).rglob("Cargo.toml") if not skip & set(p.relative_to(repo).parts[:-1]))
 
 
 def check_float_roundtrip(repo, problems):
     """A Rust project whose documents store floats parses them back exactly: every serde_json dependency (unless it
-    only inherits the workspace's) enables `float_roundtrip` (slice F12: 0.059000000000000004 read back as 0.059)."""
+    only inherits the workspace's) enables `float_roundtrip` (slice F12: 0.059000000000000004 read back as 0.059).
+
+    tags: float, roundtrip, rust, serde json, dependency, exact, parse, manifest, check, precision, validate, documents
+    """
     for path in cargo_manifests(repo):
         try:
             data = load_toml(path)
@@ -1143,7 +1307,10 @@ def check_float_roundtrip(repo, problems):
 
 def check_traces(cfg, mods, every, repo, problems):
     """[plan] traces = [files]: each table row with a module and a test column (PERFORMANCE.md: technique, owner,
-    test) names a module of ARCHITECTURE and a test node that a FUNCTIONS acceptance cell names."""
+    test) names a module of ARCHITECTURE and a test node that a FUNCTIONS acceptance cell names.
+
+    tags: traces, performance, technique, owner, test, module, table rows, files, check, validate, config, every
+    """
     traces = (cfg.get("plan") or {}).get("traces")
     if traces is None:
         return
@@ -1187,7 +1354,10 @@ def check_traces(cfg, mods, every, repo, problems):
 
 
 def ruff_selected(repo, cmd):
-    """The rule codes a ruff lint selects: from --select/--extend-select in the command, else its config file."""
+    """The rule codes a ruff lint selects: from --select/--extend-select in the command, else its config file.
+
+    tags: ruff, lint, rules, select, extend select, command, config, codes, python, parse, selected
+    """
     codes = set()
     for m in re.finditer(r"--(?:extend-)?select[= ]([\w,]+)", cmd):
         codes.update(m.group(1).split(","))
@@ -1212,14 +1382,20 @@ def ruff_selected(repo, cmd):
 
 
 def ruff_covers(codes, code):
-    """True when a selected ruff code or prefix enables `code` (A selects flake8-builtins, not ANN; PL selects PLR)."""
+    """True when a selected ruff code or prefix enables `code` (A selects flake8-builtins, not ANN; PL selects PLR).
+
+    tags: ruff, rule code, prefix, selected, covers, enable, lint, match, python, flake8, check
+    """
     linter = re.match(r"[A-Z]+", code).group(0)
     return any(code.startswith(c) and (c.startswith(linter) or (linter.startswith("PL") and c == "PL"))
                for c in codes)
 
 
 def check_ruff(repo, cmd, problems):
-    """A ruff lint must enforce line length and the strict rule set before builders land."""
+    """A ruff lint must enforce line length and the strict rule set before builders land.
+
+    tags: ruff, lint, line length, strict rules, python, command, check, validate, builders, config, gate
+    """
     if "ruff" not in cmd:
         return
     codes = ruff_selected(repo, cmd)
@@ -1233,7 +1409,10 @@ def check_ruff(repo, cmd, problems):
 
 
 def check_clippy(cmd, problems):
-    """A clippy lint must deny warnings and check every target, so lint-green proves the stubs and tests compile."""
+    """A clippy lint must deny warnings and check every target, so lint-green proves the stubs and tests compile.
+
+    tags: clippy, lint, rust, deny warnings, all targets, stubs, tests compile, check, command, gate, validate
+    """
     if "clippy" not in cmd:
         return
     if not re.search(r"(?:-D|--deny)[= ]?\s*warnings\b", cmd):
@@ -1248,7 +1427,10 @@ CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 def check_control_chars(repo, problems):
     """No raw control characters in the contract (tests/, spec/, overhaul.toml): a `\\b` or `\\x..` that a
-    writing tool turned into the byte itself makes a test no builder can pass (trial 9 F09: backspaces)."""
+    writing tool turned into the byte itself makes a test no builder can pass (trial 9 F09: backspaces).
+
+    tags: control characters, raw, contract, spec, tests, check, validate, escape, backslash, files, scan
+    """
     files = [repo / "overhaul.toml"] + [p for d in ("tests", "spec") for p in sorted((repo / d).rglob("*"))
                                        if p.suffix in TEXT_SUFFIXES and "__pycache__" not in p.parts]
     for path in files:
@@ -1265,7 +1447,10 @@ def check_control_chars(repo, problems):
 def check_lint_green(repo, cmd, problems, timeout=300):
     """The plan commit (and every manager plan fix) must keep the lint gate green: a red main fails every
     builder's pre-review gate and parks functions for a fault that is not theirs. A cargo lint gets at least 1200 s
-    (a cold build of the dependencies)."""
+    (a cold build of the dependencies).
+
+    tags: lint, green, gate, plan commit, run, command, timeout, check, validate, main red, fix
+    """
     if re.search(r"\bcargo\b", cmd):
         timeout = max(timeout, 1200)
     try:
@@ -1284,7 +1469,10 @@ def check_lint_green(repo, cmd, problems, timeout=300):
 
 
 def given_tests(path):
-    """The number of `def test_*` functions decorated with Hypothesis @given (any import form) in a file."""
+    """The number of `def test_*` functions decorated with Hypothesis @given (any import form) in a file.
+
+    tags: hypothesis, given, property test, count, decorator, python, test functions, file, import, tests
+    """
     import ast
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
@@ -1299,7 +1487,10 @@ def given_tests(path):
 
 def check_property(rows, cfg, repo, problems, flabel):
     """Python plans: 1 to 3 Hypothesis property tests per function in tests/property/test_<id>.py, written now.
-    Rust plans: 1 to 3 `#[test]` fns inside `proptest!` in tests/property/test_<id>.rs, a root Cargo.toml [[test]]."""
+    Rust plans: 1 to 3 `#[test]` fns inside `proptest!` in tests/property/test_<id>.rs, a root Cargo.toml [[test]].
+
+    tags: property, hypothesis, tests, python, per function, plan, rows, check, validate, one to three, written
+    """
     if (cfg.get("probe") or {}).get("property_tests") is False:
         return
     files = [anchors.test_file(item) for r in rows for item, _ in r.get("tests", [])]
@@ -1323,6 +1514,10 @@ def check_property(rows, cfg, repo, problems, flabel):
 
 
 def check_property_rust(rows, repo, problems, flabel):
+    """Checks each Rust plan row has its property test file built by a test target.
+
+    tags: property, rust, tests, rows, cargo targets, proptest, check, validate, ids, files, plan
+    """
     targets = cargo_test_targets(repo)
     for r in rows:
         if not ID.match(r["rid"]):
@@ -1344,12 +1539,19 @@ def check_property_rust(rows, repo, problems, flabel):
 
 
 def row_files(r):
+    """Returns the file paths listed in a function row's files cell.
+
+    tags: files, row, cell, split, comma, semicolon, paths, function row, parse, entry
+    """
     return [bare(x) for x in re.split(r"[,;]", r.get("files", "")) if bare(x) and bare(x) not in NO_ENTRY]
 
 
 def api_packets(text):
     """{row id: [(line, signature bullet, packet text or '')]} from the ARCHITECTURE API bullets (`- <sig> [F04]`)
-    and their `Packet:` / `Packet F04:` line (on the bullet or an indented line under it)."""
+    and their `Packet:` / `Packet F04:` line (on the bullet or an indented line under it).
+
+    tags: api, packets, architecture, bullets, signature, row id, work packet, parse, text, function, group
+    """
     out, cur = {}, None
     for n, line in enumerate(text.splitlines(), 1):
         if re.match(r"^\s*[-*]\s+`", line) and not (cur and line[:1].isspace() and PACKET.search(line)):
@@ -1365,7 +1567,10 @@ def api_packets(text):
 
 
 def packet_gaps(fid, bullets, files):
-    """What the row's work packet lacks ('' = complete)."""
+    """What the row's work packet lacks ('' = complete).
+
+    tags: packet, work packet, gaps, missing, signature, files, row, check, complete, problems
+    """
     if not bullets:
         return f"no ARCHITECTURE API bullet tagged [{fid}] (a `- ` bullet with its backticked signature and [{fid}])"
     texts = [t for b in bullets for who, t in b["packets"] if who in (None, fid)]
@@ -1385,7 +1590,10 @@ def packet_gaps(fid, bullets, files):
 
 
 def baseline_rows(repo, ref, flabel):
-    """{id: row} of FUNCTIONS.md at git `ref`, or None when it cannot be read."""
+    """{id: row} of FUNCTIONS.md at git `ref`, or None when it cannot be read.
+
+    tags: baseline, rows, functions, git, ref, read, previous table, plan, id map, compare
+    """
     try:
         p = subprocess.run(["git", "show", f"{ref}:{flabel}"], cwd=str(repo), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=60)
@@ -1399,13 +1607,19 @@ def baseline_rows(repo, ref, flabel):
 
 
 def same_row(a, b):
-    """The two rows hold the same table cells, status aside."""
+    """The two rows hold the same table cells, status aside.
+
+    tags: row, compare, equal, cells, status, ignore, plan, diff, table, same
+    """
     keys = [k for k in (*COLUMNS, *STUB_COLUMNS, *OPTIONAL_COLUMNS) if k != "status"]
     return all(bare(str(a.get(k, ""))) == bare(str(b.get(k, ""))) for k in keys)
 
 
 def packet_text(repo, arch_file, packets_dir):
-    """ARCHITECTURE's text followed by every per-phase work packet file (sorted), or '' without ARCHITECTURE."""
+    """ARCHITECTURE's text followed by every per-phase work packet file (sorted), or '' without ARCHITECTURE.
+
+    tags: packet, architecture, text, work packet files, per phase, sorted, read, concatenate, directory, join
+    """
     if not arch_file.is_file():
         return ""
     d = repo / packets_dir
@@ -1417,7 +1631,10 @@ def check_packets(rows, arch_text, cfg, repo, problems, notes, flabel):
     """Row size and work packets (owner 2026-11-10). Every row's files cell names at most 3 files and its ARCHITECTURE
     bullet carries a work packet. An error for a new or changed unproven row while [plan] work_packets is on (default);
     a stderr warning for an unproven row unchanged since the baseline, or work_packets = false. A proven row is done:
-    not checked. The baseline is [plan] work_packets_since, else (a plan with proven rows: a live build) main."""
+    not checked. The baseline is [plan] work_packets_since, else (a plan with proven rows: a live build) main.
+
+    tags: packets, row size, files cell, architecture, work packet, check, validate, rows, problems, notes, limits
+    """
     plan = cfg.get("plan") or {}
     on = plan.get("work_packets", True) is not False
     ref = plan.get("work_packets_since") or (
@@ -1451,7 +1668,10 @@ def check_packets(rows, arch_text, cfg, repo, problems, notes, flabel):
 
 def validate(repo, run=False, timeout=600, notes=None, lint=True, base=""):
     """Returns (problems, n functions). `repo` is the rebuild repo root; `base` (a rev of it, '' for none) is the tree
-    the plan lands on: a row its FUNCTIONS lacks is one the plan adds (check_stubs' unkeyed-marker refusal)."""
+    the plan lands on: a row its FUNCTIONS lacks is one the plan adds (check_stubs' unkeyed-marker refusal).
+
+    tags: validate, plan, repo, problems, functions, architecture, acceptance tests, check, run, lint, baseline, rebuild, count
+    """
     repo, problems = Path(repo), []
     cfg, paths, toml_ok = {}, dict(DEFAULT_PATHS), False
     toml = repo / "overhaul.toml"
@@ -1630,7 +1850,10 @@ def settle_flaky(template, proven, res, runner, repo):
     """A proven acceptance that did not pass reruns ONCE alone (run_ids), one after another, before it counts: timing
     tests failed only under load on 2026-11-09 (three planners and a build at once). Its rerun's result replaces
     res's; a PASS lists the node as flaky under load, anything else stands as the PLAN FAIL.
-    (flaky nodes, {node: (exit code, tail) of its rerun}), the evidence a PLAN FAIL line quotes."""
+    (flaky nodes, {node: (exit code, tail) of its rerun}), the evidence a PLAN FAIL line quotes.
+
+    tags: flaky, rerun, acceptance test, proven, retry, once, alone, timing, runner, result, settle
+    """
     flaky, ran = [], {}
     for node in dict.fromkeys(proven):
         if not res.get(node) or res[node].outcome is anchors.IdOutcome.PASS:
@@ -1647,7 +1870,10 @@ def settle_flaky(template, proven, res, runner, repo):
 
 
 def feasibility_rows(repo, ids=None):
-    """feasibility.Row for every planned row (or the ids given) of the plan in repo's working tree, the code at HEAD."""
+    """feasibility.Row for every planned row (or the ids given) of the plan in repo's working tree, the code at HEAD.
+
+    tags: feasibility, rows, plan, planned, working tree, head, ids, function, build, estimate
+    """
     import feasibility  # beside this script; only --feasibility needs it
     cfg = drive.load_config(repo)
     frel, arel = cfg["paths"]["functions"], cfg["paths"]["architecture"]
@@ -1676,6 +1902,10 @@ def feasibility_rows(repo, ids=None):
 
 
 def main(argv=None):
+    """Runs the plan validator command for a repo and returns its exit code.
+
+    tags: main, cli, entry point, argparse, plan validator, repo, run, command line, exit code, validate
+    """
     ap = argparse.ArgumentParser(description="overhaul v2 plan validator")
     ap.add_argument("--repo", required=True, help="the rebuild repo root")
     ap.add_argument("--run", action="store_true", help="also run every acceptance test: non-proven must fail, proven must pass")
