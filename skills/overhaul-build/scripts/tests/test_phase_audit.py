@@ -82,7 +82,7 @@ class Units(Base):
     def test_phase_audit_is_due_without_the_barrier_and_locks_nothing(self):
         drv = self.driver()
         self.assertEqual((drv.phase_audit, drv.arch_every), (True, 25))
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertEqual(drv.polish_phase(), 1)
         self.assertEqual(drv.audit_locked(), set())  # the audit itself never locks
         self.assertEqual([f.id for f in drv.ready()], ["F2", "F3"])  # F3 (alpha) builds beside the phase 1 audit
@@ -90,19 +90,19 @@ class Units(Base):
     def test_with_phase_audit_off_and_no_barrier_no_phase_polish(self):
         drv = self.driver()
         drv.phase_audit = False
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertIsNone(drv.polish_phase())
         self.assertEqual(drv.audit_locked(), set())
 
     def test_the_barrier_with_phase_polish_keeps_its_old_hold(self):
         drv = self.driver(barrier=True, phase_polish=True)
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertEqual(drv.ready(), [])
         self.assertFalse(drv.beside_builds())
 
     def test_the_audit_waits_for_no_build_only_for_fix_passes(self):
         drv = self.driver()
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         drv.jobs["F2"] = BUILD  # beta
         drv.jobs["F3"] = BUILD  # alpha, the audited module: the audit starts beside it too
         self.assertFalse(drv.polish_busy())
@@ -135,7 +135,7 @@ class Units(Base):
 
     def test_the_arch_brief_lists_every_module_and_marks_the_phase_scope(self):
         drv = self.driver()
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         with mock.patch.object(drv, "start_polish_job") as job, mock.patch.object(drv, "prepare_worktree"):
             drv.jobs[drive.ARCH_FID] = SimpleNamespace(model="opus", host="")
             drv.start_arch_audit(drive.ARCH_FID, 1, drv.polish_dir() / "arch-1.json")
@@ -151,9 +151,9 @@ class Units(Base):
         drv = self.driver(functions=THREE)
         drv.arch_every = 2
         with mock.patch.object(drv, "start_arch_audit") as start:
-            drv.st["functions"]["F1"]["status"] = "proven"
+            self.land_cells(drv, ["F1"])
             self.assertFalse(drv.arch_step())  # 1 land since 0
-            drv.st["functions"]["F2"]["status"] = "proven"
+            self.land_cells(drv, ["F2"])
             self.assertTrue(drv.arch_step())
             self.assertEqual(start.call_args.args[0], drive.SWEEP_FID)
             self.assertEqual(drv.sweep_state()["at"], 2)
@@ -162,7 +162,7 @@ class Units(Base):
             self.assertEqual(drv.sweep_state(), {"at": 2, "status": "idle", "history": []})
         drv2 = self.driver()
         drv2.arch_every = 1
-        drv2.st["functions"]["F1"]["status"] = "proven"  # phase 1 polish due: the sweep waits for it
+        self.land_cells(drv2, ["F1"])  # phase 1 polish due: the sweep waits for it
         with mock.patch.object(drv2, "start_arch_audit") as start:
             self.assertFalse(drv2.arch_step())
             start.assert_not_called()
@@ -173,8 +173,7 @@ class Units(Base):
         drv.arch_every = 2
         drv.st["polish"] = {"round": 3, "status": "done"}
         with mock.patch.object(drv, "start_arch_audit") as start:
-            drv.st["functions"]["F1"]["status"] = "proven"
-            drv.st["functions"]["F2"]["status"] = "proven"
+            self.land_cells(drv, ["F1", "F2"])
             self.assertTrue(drv.arch_step())
             start.assert_called_once()
 
@@ -213,8 +212,7 @@ class AuditLocksOnlyFixFiles(Base):
 
     def running_audit(self) -> drive.Driver:
         drv = self.driver(functions=EIGHT, phase_polish=False, max_parallel=8, extra="phase_audit_every = 1\n")
-        for fid in ("P1", "P2"):
-            drv.st["functions"][fid]["status"] = "proven"
+        self.land_cells(drv, ["P1", "P2"])
         self.assertEqual(drv.polish_phase(), 1)
         drv.polish_state().update(status="audit", round=1, locked=["alpha", "beta"], at=2)  # the audit is running
         drv.jobs["polish-audit-p1"] = SimpleNamespace(kind="polish_audit", host="")
@@ -262,7 +260,13 @@ class AuditLocksOnlyFixFiles(Base):
 class AppSettings(Base):
     """pf-F item 1: the pilot project (phase_barrier false, phase_polish false, phase_audit true) logged 0 phase audits in 3
     days: its final polish had ended (status done) before the plan grew, and phase 3 waits on needs-plan rows."""
-    THREE_PHASES = LOCKED + "| F4 | 3 | beta | F1 | `toy quad 4` | tests/acceptance/test_f4.py::test_quad | planned |\n"
+    # LOCKED's rows without deps, and F4: a row is proven only after its deps (stack.settle), so a later phase can be
+    # complete while an earlier one is not only where no row waits on another.
+    THREE_PHASES = LOCKED.split("| F2 |")[0] + """\
+| F2 | 2 | beta | - | `toy double 4` | tests/acceptance/test_f2.py::test_double | planned |
+| F3 | 2 | alpha | - | `toy triple 4` | tests/acceptance/test_f3.py::test_triple | planned |
+| F4 | 3 | beta | - | `toy quad 4` | tests/acceptance/test_f4.py::test_quad | planned |
+"""
 
     def app(self, every=15) -> drive.Driver:
         drv = self.driver(functions=self.THREE_PHASES, phase_polish=False,
@@ -274,7 +278,7 @@ class AppSettings(Base):
         drv = self.app()
         self.assertEqual((drv.barrier, drv.phase_polish, drv.phase_audit, drv.phase_audit_every),
                          (False, False, True, 15))
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertEqual(drv.polish_phase(), 1)
         self.assertEqual(drv.polish_state()["why"], "complete")
         with mock.patch.object(drv, "start_polish_audit", return_value=True) as audit:
@@ -287,7 +291,7 @@ class AppSettings(Base):
 
     def test_an_unfinished_phase_is_audited_after_n_lands_and_locks_nothing_of_its_own(self):
         drv = self.app(every=1)
-        drv.st["functions"]["F2"]["status"] = "proven"  # phase 2: 1 of 2 proven, F3 waits (pilot: needs-plan)
+        self.land_cells(drv, ["F2"])  # phase 2: 1 of 2 proven, F3 waits (pilot: needs-plan)
         self.assertEqual(drv.polish_phase(), 2)
         self.assertEqual(drv.polish_state()["why"], "lands")
         self.assertEqual(drv.audit_locked(), set())  # builds go on in beta and alpha beside it
@@ -296,21 +300,20 @@ class AppSettings(Base):
         self.assertEqual(drv.polish_state()["locked"], [])
         drv.polish_state().update(status="done")
         self.assertIsNone(drv.polish_phase())  # no new land since: not due again
-        drv.st["functions"]["F3"]["status"] = "proven"  # phase 2 complete now: audited again, whole phase
+        self.land_cells(drv, ["F3"])  # phase 2 complete now: audited again, whole phase
         self.assertEqual(drv.polish_phase(), 2)
         pol = drv.polish_state()
         self.assertEqual((pol["status"], pol["why"], pol["at"]), ("idle", "complete", 1))
 
     def test_a_later_phase_is_not_held_behind_an_unfinished_earlier_one(self):
         drv = self.app(every=0)  # lands trigger off: only complete phases
-        drv.st["functions"]["F2"]["status"] = "proven"
-        drv.st["functions"]["F3"]["status"] = "proven"  # phase 2 complete, phase 1 (F1) not
+        self.land_cells(drv, ["F2", "F3"])  # phase 2 complete, phase 1 (F1) not
         self.assertEqual(drv.polish_phase(), 2)
 
     def test_a_running_final_polish_still_holds_phase_audits(self):
         drv = self.app()
         drv.st["polish"]["status"] = "audit"
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertIsNone(drv.polish_phase())
 
 
