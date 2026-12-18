@@ -1053,21 +1053,22 @@ class Command(str):
 
 def split_once(template: str) -> list[str]:
     """A [commands] runner string as argv elements, split once before any test id is filled in: quotes group, a
-    backslash is literal (Windows paths). Tags: split, tokenize, argv, template, command-string, shlex, parse,
-    runner, quoting, windows-path."""
+    backslash is literal (Windows paths).
+    tags: split, tokenize, argv, template, command-string, shlex, parse, runner, quoting, windows-path"""
     lex = shlex.shlex(template, posix=True)
     lex.whitespace_split, lex.escape = True, ""
     return list(lex)
 
 
 def as_command(cmd) -> Command:
-    """cmd as a Command: itself, or a plain command string split once (split_once). Tags: command, argv, convert,
-    coerce, string, split, runner, reporter, test-command, normalize."""
+    """cmd as a Command: itself, or a plain command string split once (split_once).
+    tags: command, argv, convert, coerce, string, split, runner, reporter, test-command, normalize"""
     return cmd if isinstance(cmd, Command) else Command(split_once(cmd))
 
 
 def libtest_report(cmd) -> Command:
-    """`--format pretty` after the command's `--` (one added when absent): names every test, overriding `-q`."""
+    """`--format pretty` after the command's `--` (one added when absent): names every test, overriding `-q`.
+    tags: libtest, cargo, rust, format, pretty, argv, reporter, test names, command, flag"""
     argv = list(as_command(cmd).argv)
     at = argv.index("--") + 1 if "--" in argv else len(argv)
     return Command(argv[:at] + (["--format", "pretty"] if at < len(argv) or "--" in argv else ["--", "--format", "pretty"])
@@ -1125,7 +1126,8 @@ def selector_name(item: str) -> str:
 
 
 def node_report(cmd) -> Command:
-    """`--test-reporter=tap` after node's `--test` element: TAP names every test."""
+    """`--test-reporter=tap` after node's `--test` element: TAP names every test.
+    tags: node, javascript, tap, reporter, argv, test names, command, flag, format, test runner"""
     argv, out = as_command(cmd).argv, []
     for i, a in enumerate(argv):
         out += [a, "--test-reporter=tap"] if a == "--test" and "--test" not in argv[:i] else [a]
@@ -1138,7 +1140,8 @@ SCRIPT_RUN = "<run>"  # the one name a script's report holds: the run itself (it
 def script_read(output: str) -> dict[str, IdFact]:
     """A script-style test file (exit 1 on any failure, its own summary line): any printed line is the run's report,
     OK by itself; a non-zero exit is a crash (crashed), so it FAILs; no line at all has no summary: NONE (fail
-    closed). Tags: script-test, exit-code, verdict, reporter, harness-tests, fail-closed, output, read, summary, run."""
+    closed).
+    tags: script-test, exit-code, verdict, reporter, harness-tests, fail-closed, output, read, summary, run"""
     return {SCRIPT_RUN: IdFact.OK} if output.strip() else {}
 
 
@@ -1167,8 +1170,8 @@ def register_reporter(reporter: Reporter) -> None:
 
 def use_runner(name: str) -> None:
     """Register the reporter overhaul.toml `[commands] test_runner` names (RUNNERS), once: a second call is a no-op;
-    an unknown name raises ValueError. Tags: test-runner, register, reporter, settings, overhaul-toml, script,
-    seam, idempotent, config, commands."""
+    an unknown name raises ValueError.
+    tags: test-runner, register, reporter, settings, overhaul-toml, script, seam, idempotent, config, commands"""
     if name not in RUNNERS:
         raise ValueError(f"[commands] test_runner {name!r} is not one of: {', '.join(RUNNERS)}")
     if RUNNERS[name] not in REPORTERS:

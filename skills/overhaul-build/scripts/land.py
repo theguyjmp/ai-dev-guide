@@ -684,7 +684,8 @@ def passes(cmd, code):
 def fill(template, quote=True, **values):
     """A command template with this skill's folders filled in: `{scripts}` is this scripts folder and `<skill>`
     the skill folder, wherever the skill is installed; every other {key} comes from values. The one expansion.
-    `quote=False` fills one argv element (command): a path with a space stays bare."""
+    `quote=False` fills one argv element (command): a path with a space stays bare.
+    tags: fill, template, command, placeholders, values, sha, file, stem, format, substitute"""
     def path_text(path):
         path = path.replace("\\", "/")
         return f'"{path}"' if quote and " " in path else path
@@ -709,7 +710,8 @@ RUN_HEAD = "$ "  # run's first output line names the command; run_body drops it 
 
 def run_body(text):
     """A run's output without run's own `$ <command>` line: what the command printed (a script that printed nothing
-    has no verdict, anchors.SCRIPT)."""
+    has no verdict, anchors.SCRIPT).
+    tags: run, command, argv, process, output, exit code, timeout, subprocess, capture, body"""
     return text.split("\n", 1)[1] if text.startswith(RUN_HEAD) and "\n" in text else \
         "" if text.startswith(RUN_HEAD) else text
 
@@ -717,7 +719,8 @@ def run_body(text):
 def run(cmd, cwd, out_path, timeout, level=priority.NORMAL, label=""):
     """Run one command in cwd (an anchors.Command as argv with shell=False, a [commands] string through the shell) at priority `level` (Windows); output goes to out_path. Returns (exit code,
     last output line). Inside the land's time budget (BUDGET) a command still running at its end is killed and
-    LandTimeout raised. `label` (a test id) records the run's seconds for the land_timeout event."""
+    LandTimeout raised. `label` (a test id) records the run's seconds for the land_timeout event.
+    tags: run, command, shell, process, output, exit code, timeout, subprocess, log, tail"""
     end = BUDGET["end"]
     left = None if end is None else end - time.monotonic()
     if left is not None and left <= 0:
@@ -776,7 +779,8 @@ UNREACHABLE = re.compile(r"Could not resolve hostname|ssh: connect to host|Conne
 
 def load_commands(conf):
     """[commands] of overhaul.toml, plus the heavy runner from [harness] heavy_tests (globs on test files) and
-    heavy_runner (a command template) when both are set."""
+    heavy_runner (a command template) when both are set.
+    tags: commands, overhaul-toml, config, load, gates, acceptance, lint, test runner, read, settings"""
     commands = dict(conf.get("commands", {}))
     globs = anchors.conf_value(conf, HEAVY_TESTS) or []
     globs = [str(g) for g in ([globs] if isinstance(globs, str) else globs) if str(g).strip()]
@@ -801,7 +805,8 @@ def heavy_run(template, node, wt, out_path, timeout, rep):
     """Run one heavy test through the heavy runner: {sha} (wt's HEAD, the tree under test), {test}, {file},
     {stem}, {node} and {slot} (this land's target dir name, so concurrent lands use separate remote checkouts),
     passed through `rep.report`, the reporter of the test's own command, which reads its output (run_ids); argv split
-    before filling, as every test command (command). A runner that cannot reach its host retries once, then the test runs locally. Returns (the command run, code, tail)."""
+    before filling, as every test command (command). A runner that cannot reach its host retries once, then the test runs locally. Returns (the command run, code, tail).
+    tags: heavy, slow test, run alone, test ids, runner, argv, timeout, process, output, isolate"""
     heavy = heavy_of(template, node)
     file, name = anchors.split_item(node)
     sha = git(wt, "rev-parse", "HEAD").stdout.strip()
@@ -892,7 +897,8 @@ def command(template, nodes) -> anchors.Command:
     """The one command for nodes of one test target: the runner string split once (anchors.split_once), then each
     element filled; a `{node}` or `{test}` element becomes one element per id (`-k {test}`: one `a or b` element), so
     an id is never shell text. {file} and {stem} come from the first node; a template with no placeholder gets the
-    ids appended. Tags: test-command, argv, batch, fill, template, placeholder, test-id, shell-free, runner, build."""
+    ids appended.
+    tags: test-command, argv, batch, fill, template, placeholder, test-id, shell-free, runner, build"""
     file, nodes = anchors.test_file(nodes[0]), list(nodes)
     names = [anchors.split_item(n)[1] or n for n in nodes]
     parts = anchors.split_once(template)
@@ -911,7 +917,8 @@ def command(template, nodes) -> anchors.Command:
 
 
 def acceptance_cmds(template, nodes):
-    """[(node, command)], one per test id; template is a string or an acceptance_template dict."""
+    """[(node, command)], one per test id; template is a string or an acceptance_template dict.
+    tags: acceptance, commands, test ids, batch, template, argv, run, file, nodes, plan"""
     return [(node, command(tmpl_for(template, node), [node])) for node in nodes]
 
 
@@ -998,7 +1005,8 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
     and is copied to out_path when the first id not passing is heavy. A run naming no cargo test target raises
     MissingTarget. An id this host compiles out raises NoVerdict before anything runs; a `sweep` prints it and leaves
     it out of the result. `runner(cmd) -> (code, tail, output)` runs every id's own command where the caller runs
-    them (drive's footprint, plan_validate --run: no heavy runner, as before); by default land's run in wt."""
+    them (drive's footprint, plan_validate --run: no heavy runner, as before); by default land's run in wt.
+    tags: run, test ids, runner, batch, reporter, outcome, verdict, heavy, acceptance, timeout"""
     ids = list(dict.fromkeys(ids))
     if off := gated(wt, ids):
         if not sweep:
@@ -1747,7 +1755,8 @@ RUN_ID = re.compile(r"[0-9a-f]{12}")  # a RunId (function-tags.md 8h): the run r
 
 
 class TestVerdict(StrEnum):
-    """`land.py test`'s last line word, and its exit code (TEST_EXIT)."""
+    """`land.py test`'s last line word, and its exit code (TEST_EXIT).
+    tags: verdict, green, red, no verdict, partial, exit code, test run, last line, result, enum"""
     GREEN = "GREEN"
     RED = "RED"
     NO_VERDICT = "NO-VERDICT"
@@ -1758,7 +1767,8 @@ TEST_EXIT = {TestVerdict.GREEN: 0, TestVerdict.RED: 1, TestVerdict.NO_VERDICT: 4
 
 
 class TestWhy(StrEnum):
-    """Why a `test` or `gate` call has no verdict: the typed reason its NO-VERDICT line starts with."""
+    """Why a `test` or `gate` call has no verdict: the typed reason its NO-VERDICT line starts with.
+    tags: reason, no verdict, refusal, why, typed, no units, budget, unknown run, gate, enum"""
     NO_TRUNK = "NO TRUNK"
     NO_BASE = "no_base"
     NO_RUNNER = "no_runner"
@@ -1771,7 +1781,8 @@ class TestWhy(StrEnum):
 
 
 class TestRefusal(LandFail):
-    """A `test` or `gate` call that cannot run: `why` typed, the message its NO-VERDICT line prints."""
+    """A `test` or `gate` call that cannot run: `why` typed, the message its NO-VERDICT line prints.
+    tags: refusal, error, test call, gate call, no verdict, reason, exception, refuse, typed, fail closed"""
     def __init__(self, why: TestWhy, detail: str):
         self.why = why
         super().__init__(detail if why is TestWhy.NO_TRUNK else f"{why.value}: {detail}")
@@ -1780,19 +1791,23 @@ class TestRefusal(LandFail):
 @dataclass(frozen=True)
 class TestRun:
     """One `test` call's state, the run record `--resume` continues: the units in run order, each finished unit's
-    outcome and no-verdict reason, and the seconds spent so far."""
+    outcome and no-verdict reason, and the seconds spent so far.
+    tags: test run, record, resume, run id, units, done, budget, partial, state, json"""
     run_id: str
     units: tuple[str, ...]
     done: dict
     secs: float
 
     def to_json(self) -> dict:
+        """The run record as JSON data.
+        tags: json, record, serialize, test run, resume, run id, units, save, state, dict"""
         return {"run_id": self.run_id, "units": list(self.units), "done": self.done, "secs": round(self.secs, 1)}
 
 
 @dataclass(frozen=True)
 class GateRun:
-    """One `gate` call: the gate's name, exit code, last output line and seconds."""
+    """One `gate` call: the gate's name, exit code, last output line and seconds.
+    tags: gate, run, result, exit code, tail, seconds, check, lint, record, outcome"""
     name: str
     code: int
     tail: str
@@ -1807,8 +1822,8 @@ TEST_ERRORS = (LandFail, affected.AffectedError, anchors.AnchorsGitError, anchor
 def trace_check(step: str, outcome: str, **inputs) -> None:
     """The `check` trace event of a `test` or `gate` call (agent-tools.md section 2: step test or gate, the outcome,
     the inputs). Seam: T1's tracelog is not on this base, so this one call site emits nothing until the stacker
-    points it at tracelog's emit; no other writer. Tags: trace, check, event, test-run, gate, outcome, tracelog,
-    seam, telemetry, audit."""
+    points it at tracelog's emit; no other writer.
+    tags: trace, check, event, test-run, gate, outcome, tracelog, seam, telemetry, audit"""
     return None
 
 
@@ -1848,7 +1863,8 @@ def test_units(repo, conf) -> list[str]:
 
 
 def runs_dir(repo) -> str:
-    """Where `test` keeps its run records and output: under the repo's git dir, so no commit ever holds them."""
+    """Where `test` keeps its run records and output: under the repo's git dir, so no commit ever holds them.
+    tags: runs, folder, git dir, records, output, resume, path, storage, test run, state"""
     path = anchors.git_checked(repo, "rev-parse", "--git-path", "overhaul-test").strip()
     path = path if os.path.isabs(path) else os.path.join(repo, path)
     os.makedirs(os.path.join(path, "runs"), exist_ok=True)
@@ -1856,8 +1872,8 @@ def runs_dir(repo) -> str:
 
 
 def load_run(repo, run_id) -> TestRun:
-    """The run record of `run_id`; an unknown or malformed id is refused (UNKNOWN_RUN). Tags: resume, run-id,
-    record, load, partial, continue, state, json, test-run, budget."""
+    """The run record of `run_id`; an unknown or malformed id is refused (UNKNOWN_RUN).
+    tags: resume, run-id, record, load, partial, continue, state, json, test-run, budget"""
     path = os.path.join(runs_dir(repo), "runs", f"{run_id}.json")
     if not RUN_ID.fullmatch(run_id or "") or not os.path.isfile(path):
         raise TestRefusal(TestWhy.UNKNOWN_RUN, f"no test run {run_id!r} to resume")
@@ -1867,6 +1883,8 @@ def load_run(repo, run_id) -> TestRun:
 
 
 def save_run(repo, run: TestRun) -> None:
+    """Write `run`'s record where load_run reads it.
+    tags: save, record, json, test run, resume, run id, write, state, persist, store"""
     with open(os.path.join(runs_dir(repo), "runs", f"{run.run_id}.json"), "w", encoding="utf-8") as f:
         json.dump(run.to_json(), f)
 
@@ -1970,14 +1988,15 @@ def test_main(argv) -> int:
 
 def gate_names(commands) -> list[str]:
     """The gates `gate` runs by name: the set whole-tree commands but `test` (that is `land.py test`), then
-    [commands.extra]. Tags: gate, names, commands, lint, check, whole-tree, extra, choice, verb, overhaul-toml."""
+    [commands.extra].
+    tags: gate, names, commands, lint, check, whole-tree, extra, choice, verb, overhaul-toml"""
     return [n for n, _ in gate_cmds(commands, tuple(n for n in WHOLE_TREE if n != "test"))]
 
 
 def gate(repo, name, pin=None, out_path=None, timeout=COMMAND_TIMEOUT_S) -> GateRun:
     """Run one [commands] gate by name, the string of `pin`'s overhaul.toml (a policy's pin) or the checkout's with
-    none, through the shell as land does; `test` and unknown names are refused. Tags: gate, check, lint, run,
-    commands, pin, whole-tree, verb, refuse, builder-tool."""
+    none, through the shell as land does; `test` and unknown names are refused.
+    tags: gate, check, lint, run, commands, pin, whole-tree, verb, refuse, builder-tool"""
     commands = load_commands(repo_conf(repo, pin))
     if name not in gate_names(commands):
         raise TestRefusal(TestWhy.NOT_A_GATE, f"{name!r} is not a gate here (one of: "
@@ -1999,8 +2018,8 @@ def gate_argv(name) -> list[str]:
 
 def gate_main(argv) -> int:
     """`land.py gate <name> [--repo R] [--json]`: last line `GATE <name> PASS n secs`, `GATE <name> RED exit c:
-    <tail>` or `GATE NO-VERDICT <reason>` (exit 0, 1, 4). Tags: gate, cli, check, lint, run, verdict, commands,
-    builder-tool, land, exit-code."""
+    <tail>` or `GATE NO-VERDICT <reason>` (exit 0, 1, 4).
+    tags: gate, cli, check, lint, run, verdict, commands, builder-tool, land, exit-code"""
     ap = argparse.ArgumentParser(prog="land.py gate", description=gate_main.__doc__.splitlines()[0])
     ap.add_argument("name")
     ap.add_argument("--repo", default=".")
@@ -2020,6 +2039,8 @@ def gate_main(argv) -> int:
 
 
 def main(argv=None):
+    """The command line: `test` and `gate` run the test tool, `--hand-proven` the guard's call, else one landing.
+    tags: cli, command line, entry point, land, test, gate, landing, lock, push, arguments"""
     args = sys.argv[1:] if argv is None else argv
     if args[:1] in (["test"], ["gate"]):  # the test tool (AT2): no lock, no landing
         return (test_main if args[0] == "test" else gate_main)(args[1:])
