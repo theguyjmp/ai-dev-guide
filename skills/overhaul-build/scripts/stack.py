@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 import subprocess
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
@@ -182,7 +182,7 @@ def unproven_deps(deps: Mapping[str, DepState]) -> list[str]:
 ADMITS: Mapping[StackMode, frozenset[DepState]] = {StackMode.OFF: frozenset(),
                                                    StackMode.REVIEWED: frozenset({DepState.REVIEWED}),
                                                    StackMode.STUBS: frozenset()}
-NO_STUBS: Mapping[str, bool] = MappingProxyType({})  # no dep's called items known on main
+NONE_ON_MAIN: Mapping[str, bool] = MappingProxyType({})  # no dep's called items known on main
 
 
 def stacked_deps(deps: Mapping[str, DepState], mode: StackMode) -> list[str]:
@@ -190,7 +190,7 @@ def stacked_deps(deps: Mapping[str, DepState], mode: StackMode) -> list[str]:
     return [d for d in unproven_deps(deps) if deps[d] in ADMITS[mode]]
 
 
-def buildable(deps: Mapping[str, DepState], mode: StackMode, stubbed: Mapping[str, bool] = NO_STUBS) -> bool:
+def buildable(deps: Mapping[str, DepState], mode: StackMode, stubbed: Mapping[str, bool] = NONE_ON_MAIN) -> bool:
     """May a row with these deps build now: `off` needs every dep proven, `reviewed` also admits reviewed ones, and
     `stubs` admits a dep when `stubbed[dep]` (every item the row calls on it is on main: a stub signature, planned,
     or landed code, held). Outside `stubs` a held dep never admits and `stubbed` is not read."""
@@ -227,7 +227,7 @@ class NoItemIndex:
     then no called item is known on main, so no dep admits by its stubs (stubs mode starts as `off`)."""
 
     def on_main(self, row: str, deps: Sequence[str]) -> Mapping[str, bool]:
-        return NO_STUBS
+        return NONE_ON_MAIN
 
 
 def open_row(cell: str) -> bool:
@@ -239,7 +239,7 @@ def open_row(cell: str) -> bool:
 
 WRITES = (land.PLANNED, land.HELD, land.PROVEN)  # the status values `mark` writes
 HELD_AS = (land.HELD, land.PLANNED)  # a held row's cell: `held`, or `planned` where HELD is read elsewhere (harness)
-NO_STUBS: Mapping[str, Sequence[str]] = MappingProxyType({})
+NO_STUBS: Mapping[str, Sequence[str]] = MappingProxyType({})  # no stub marker keyed to any row
 
 
 class MarkError(ValueError):
@@ -272,7 +272,7 @@ class MarkSettings:
     facts, {row: names of the stub markers keyed to it} in the tree being written (rust_tests.stub_rows), from a caller
     that has the tree; none where the path keeps its own stub rules (the harness)."""
     held_as: str = land.HELD
-    stubs: Mapping[str, Sequence[str]] = NO_STUBS
+    stubs: Mapping[str, Sequence[str]] = field(default_factory=lambda: NO_STUBS)  # a mappingproxy: unhashable on 3.11
 
     def __post_init__(self):
         if self.held_as not in HELD_AS:
@@ -431,7 +431,7 @@ def stackable(drv, dep: str) -> bool:
 
 def drive_stubbed(drv, f, mode: StackMode) -> Mapping[str, bool]:
     """drive's `stubbed` for f: its item index's answer in `stubs` mode; nothing is asked in another mode."""
-    return drv.items.on_main(f.id, f.blocking) if mode is StackMode.STUBS else NO_STUBS
+    return drv.items.on_main(f.id, f.blocking) if mode is StackMode.STUBS else NONE_ON_MAIN
 
 
 def deps_ok(drv, f) -> bool:
