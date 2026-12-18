@@ -1851,12 +1851,13 @@ def test_base(repo, conf) -> str:
 
 def test_units(repo, conf) -> list[str]:
     """The test units a change since test_base can break, through affected.py, the one selector: stems repos from the
-    working tree, rows repos from HEAD; a code change it finds no unit for is refused (N81: NO_UNITS, naming the
-    files), a change of docs only has none. Tags: affected, select, units, test-ids, change, base, stems, rows, plan,
-    tests-to-run."""
-    settings = affected.Settings.from_conf(conf)
+    working tree, rows repos from HEAD, by the base's overhaul.toml (N82: affected.settings_at, never the branch's);
+    a code change it finds no unit for is refused (N81: NO_UNITS, naming the files), a change of docs only has none.
+    Tags: affected, select, units, test-ids, change, base, stems, rows, plan, tests-to-run."""
+    base = test_base(repo, conf)
+    settings = affected.settings_at(repo, base)
     head = None if settings.units is affected.Units.STEMS else "HEAD"
-    got = affected.affected(repo, test_base(repo, conf), head, (), settings)
+    got = affected.affected(repo, base, head, (), settings)
     if got.cover is affected.Cover.UNCOVERED:
         raise TestRefusal(TestWhy.NO_UNITS, f"{affected.UNCOVERED_WHY}: {' '.join(got.code)}")
     return list(got.nodes)

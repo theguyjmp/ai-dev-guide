@@ -16,7 +16,8 @@ Each rule is decided once, in `select`:
 - a changed test file present at head is a node of its own (its whole file);
 - N81: a change that selects no node is NO_UNITS when it changes no code file ([select] docs: docs, notes, specs),
   else UNCOVERED, refused naming its code files (`Affected.cover`).
-A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs.
+A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs. N82:
+`settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
@@ -128,6 +129,14 @@ class Settings:
                    pin_dirs=strs("pin_dirs"), pin_roots=strs("pin_roots"), units=Units(sel.get("units", Units.ROWS)),
                    stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()),
                    docs=tuple(str(g) for g in sel.get("docs", DOCS) if str(g).strip()))
+
+
+def settings_at(repo, base: str) -> Settings:
+    """N82: the selection policy of a change from `base`, read from the BASE commit's overhaul.toml, never the
+    branch's own (a branch could widen its [select] docs globs to skip its tests); a base with no overhaul.toml
+    selects by the built-in defaults (docs = *.md, *.txt). A file that does not parse raises JudgeConfigError.
+    tags: n82, settings, policy, base, overhaul-toml, config, read, select, docs, defaults"""
+    return Settings.from_conf(anchors.toml_at(repo, base, "overhaul.toml"))
 
 
 def tier_globs(conf: dict) -> list[str]:
@@ -355,7 +364,7 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
 
 
 def main(argv=None) -> int:
-    """`affected.py --base B --head H [--repo R]`: the units base..head can break, by R's overhaul.toml at HEAD, one
+    """`affected.py --base B --head H [--repo R]`: the units base..head can break, by B's overhaul.toml (N82), one
     per line, then Affected.line: `UNITS n` or `NO_UNITS pass: ...` (exit 0), `UNCOVERED refused: ...` (exit 1);
     `AFFECTED ERROR <why>` (exit 2). The push door's selector.
     tags: cli, select, affected, door, push, units, base, head, n81, stems"""
@@ -365,7 +374,7 @@ def main(argv=None) -> int:
     ap.add_argument("--head", required=True)
     a = ap.parse_args(argv)
     try:
-        got = affected(a.repo, a.base, a.head, (), Settings.from_conf(anchors.toml_at(a.repo, "HEAD", "overhaul.toml")))
+        got = affected(a.repo, a.base, a.head, (), settings_at(a.repo, a.base))
     except (AffectedError, anchors.AnchorsGitError, anchors.JudgeConfigError, fntable.FnTableError, OSError) as e:
         print(f"AFFECTED ERROR {e}")
         return 2
