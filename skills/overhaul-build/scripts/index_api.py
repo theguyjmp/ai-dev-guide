@@ -29,7 +29,8 @@ tags (spec/tags/) attach by id and re-attach by hash after a rename.
                                          overhaul.toml's `[index] repo` key changed against commit REV
     py -3 index_api.py [repo] --pairs N  print the N strongest duplicate pairs of the tree (threshold tuning)
     py -3 index_api.py [repo] --find "<purpose words>" [--top 25]
-                                         print the index lines most related to the words, best first
+                                         print the index lines most related to the words, best first; under a
+                                         run's lane env (tracelog.SEARCH_ENV) record one SEARCH event
 """
 import ast
 import hashlib
@@ -1299,8 +1300,16 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     repo = argv.pop(0) if argv and not argv[0].startswith("--") else "."
     if "--find" in argv:
-        top = int(argv[argv.index("--top") + 1]) if "--top" in argv else 25
-        lines = find(repo, argv[argv.index("--find") + 1], top)
+        import tracelog  # the CLI only: the search door's SEARCH event (index_api stays a leaf for its importers)
+        try:
+            lane = tracelog.search_lane()
+        except tracelog.TraceRefused as e:
+            print(f"SEARCH NOT TRACED: {e}")
+            return 2
+        top, text = int(argv[argv.index("--top") + 1]) if "--top" in argv else 25, argv[argv.index("--find") + 1]
+        lines = find(repo, text, top)
+        if lane:
+            tracelog.emit_search(lane, "find", text, len(lines))
         print("\n".join(lines) if lines else "no index line shares a word with the search")
         return 0
     import archmap  # the CLI only: the one ARCHITECTURE reader

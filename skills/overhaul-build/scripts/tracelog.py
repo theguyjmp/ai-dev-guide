@@ -105,11 +105,12 @@ class TraceRefused(ValueError):
 
 @dataclass(frozen=True)
 class Search:
-    """A codesearch call's query: find's words, or the item id show and callers take.
+    """A search call's query (find's words, or the item id show and callers take) and how many results it gave.
 
-    tags: search, query, codesearch, find, payload, show, callers, item id, words, trace, event, dataclass, lookup
+    tags: search, query, codesearch, find, payload, show, callers, item id, words, hits, trace, event, dataclass, lookup
     """
     query: str
+    hits: int
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,56 @@ def payload_event(p: Payload, at: float | None = None, /, **kw: object) -> Trace
     """
     kind = next(k for k, cls in PAYLOADS.items() if type(p) is cls)
     return typed(kind, kind.value, at, **kw, **asdict(p))
+
+
+# ---- the search door's lane: who searched, for ALL-AT-ONCE's `searched` check (a SEARCH event before new code) ----
+SEARCH_ENV: Mapping[str, str] = MappingProxyType({"trace": "OVERHAUL_TRACE", "row": "OVERHAUL_ROW", "run": "OVERHAUL_RUN"})
+SEARCH_SESSION = "search"  # a search process's file in the lane's trace dir: search-<pid>.jsonl
+
+
+@dataclass(frozen=True)
+class SearchLane:
+    """A coding agent's search identity as the driver's brief sets it: the absolute trace dir the driver reads
+    (`aao start --trace`), the agent's key (its events' row) and the run.
+
+    tags: search, lane, agent key, run, trace dir, env, identity, brief, driver, coding agent, searched, dataclass
+    """
+    trace: str
+    row: str
+    run: str
+
+    def __post_init__(self) -> None:
+        if missing := [SEARCH_ENV[f.name] for f in fields(self) if not getattr(self, f.name)]:
+            raise TraceRefused(f"a search lane sets {', '.join(SEARCH_ENV.values())}; missing {', '.join(missing)}")
+        if not Path(self.trace).is_absolute():
+            raise TraceRefused(f"a search lane's trace dir is absolute, the one the driver reads: {self.trace!r}")
+
+    def env(self) -> dict[str, str]:
+        """The env that names this lane (what the brief's search command sets).
+
+        tags: env, environment, lane, variables, brief, command, search, export, mapping, names, dict, driver
+        """
+        return {name: getattr(self, f) for f, name in SEARCH_ENV.items()}
+
+
+def search_lane(env: Mapping[str, str] = os.environ) -> SearchLane | None:
+    """The lane env names; None when it names none (a search outside a run). A half-set lane is refused.
+
+    tags: search, lane, env, environment, read, identity, refuse, partial, none, agent key, run, trace dir
+    """
+    got = {f: env.get(name, "") for f, name in SEARCH_ENV.items()}
+    return SearchLane(**got) if any(got.values()) else None
+
+
+def emit_search(lane: SearchLane, step: str, query: str, hits: int) -> TraceEvent:
+    """The one SEARCH emitter: a search door's call (step find, show, callers) as one typed event in this process's
+    file of the lane's trace dir, its row the agent's key.
+
+    tags: emit, search, event, trace, lane, query, hits, step, find, codesearch, searched, write, agent key, process file
+    """
+    ev = payload_event(Search(query, hits), row=lane.row, run=lane.run, step=step, host=host_id())
+    emit(process_file(lane.trace, SEARCH_SESSION), ev)
+    return ev
 
 
 def _frozen(extra: Mapping[str, object]) -> Mapping[str, object]:

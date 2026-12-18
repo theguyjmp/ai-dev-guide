@@ -324,12 +324,13 @@ check("host_id names this machine in lower case", tl.host_id() and tl.host_id() 
 check("a search, tag or vocab_gap kind names a payload type", {k: c.__name__ for k, c in tl.PAYLOADS.items()} == {
     K.SEARCH: "Search", K.TAG: "TagCall", K.VOCAB_GAP: "VocabGap"}, dict(tl.PAYLOADS))
 CALL = tl.TagCall(items=25, model="haiku", input=900, output=400, cache_write=0, cache_read=5000, ms=8000, prefix=5000)
-for p in (tl.Search("rotate a body"), tl.VocabGap("spin", "spin the body"), CALL):
+for p in (tl.Search("rotate a body", 3), tl.VocabGap("spin", "spin the body"), CALL):
     ev = tl.payload_event(p, 5.0, row="S1", run="r1")
     back = tl.parse(json.dumps(ev.record()))
     check(f"a {ev.kind} event is built from its payload and read back with it", ev.kind in tl.PAYLOADS
           and back.kind is ev.kind and tl.payload(back) == p and back.row == "S1", ev.record())
-for kind, kw, why in ((K.SEARCH, {}, "no query"), (K.SEARCH, {"query": ""}, "an empty query"),
+for kind, kw, why in ((K.SEARCH, {}, "no query"), (K.SEARCH, {"query": "", "hits": 1}, "an empty query"),
+                      (K.SEARCH, {"query": "q"}, "no hit count"), (K.SEARCH, {"query": "q", "hits": -1}, "a negative hit count"),
                       (K.VOCAB_GAP, {"word": "spin"}, "no query"),
                       (K.TAG, {**dataclasses.asdict(CALL), "ms": "8000"}, "a text ms"),
                       (K.TAG, {**dataclasses.asdict(CALL), "cache_read": True}, "a bool count"),
@@ -348,10 +349,10 @@ check("a process's trace file is <session>-<pid>.jsonl in the trace dir",
       == f"s-{__import__('os').getpid()}.jsonl")
 for bad in ("", "a/b", "a\\b", "..", "a.jsonl\n"):
     check(f"a session {bad!r} is refused as a file name", "session" in refused(lambda: tl.process_file(PROC, bad)))
-tl.emit(tl.process_file(PROC, "1f2e-aa", 7), tl.payload_event(tl.Search("a"), 10.0))
-tl.emit(tl.process_file(PROC, "1f2e-aa", 9), tl.payload_event(tl.Search("b"), 11.0))
-tl.emit(tl.process_file(PROC, "1f2e-aa", 7), tl.payload_event(tl.Search("c"), 12.0))
-tl.emit(tl.process_file(PROC, "bb", 3), tl.payload_event(tl.Search("d"), 11.5))
+tl.emit(tl.process_file(PROC, "1f2e-aa", 7), tl.payload_event(tl.Search("a", 1), 10.0))
+tl.emit(tl.process_file(PROC, "1f2e-aa", 9), tl.payload_event(tl.Search("b", 1), 11.0))
+tl.emit(tl.process_file(PROC, "1f2e-aa", 7), tl.payload_event(tl.Search("c", 1), 12.0))
+tl.emit(tl.process_file(PROC, "bb", 3), tl.payload_event(tl.Search("d", 1), 11.5))
 write_lines(PROC / "log.jsonl", [{"t": "2026-12-17T10:00:00Z", "event": "claim", "row": "X"}])
 folded = tl.read(PROC)
 check("read of a trace dir folds every process's file in time order, no other file",
@@ -364,9 +365,9 @@ for kw in ({"cursor": tl.Cursor()}, {"tail_bytes": 10}):
 cloud = TMP / "cloudrepo"
 sp.run(["git", "init", "-q", "-b", "main", str(cloud)], check=True)
 (cloud / "trace").mkdir()
-write_lines(cloud / "trace" / "c9-1-5.jsonl", [tl.payload_event(tl.Search("x"), 20.0, host="runner-17").record()])
+write_lines(cloud / "trace" / "c9-1-5.jsonl", [tl.payload_event(tl.Search("x", 2), 20.0, host="runner-17").record()])
 write_lines(cloud / "trace" / "c9-1-6.jsonl", [tl.payload_event(tl.VocabGap("spin", "spin it"), 19.0).record()])
-write_lines(cloud / "trace" / "other-6.jsonl", [tl.payload_event(tl.Search("not this session"), 1.0).record()])
+write_lines(cloud / "trace" / "other-6.jsonl", [tl.payload_event(tl.Search("not this session", 0), 1.0).record()])
 sp.run(["git", "-C", str(cloud), "add", "."], check=True)
 sp.run(["git", "-C", str(cloud), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "trace"], check=True)
 sp.run(["git", "-C", str(cloud), "update-ref", tl.trace_ref("c9-1"), "HEAD"], check=True)
@@ -374,9 +375,30 @@ check("a cloud session's trace ref is refs/trace/<session>", tl.trace_ref("c9-1"
 got = tl.read_ref(cloud, "c9-1")
 check("a fetched refs/trace/<session> folds its process files in time order, every event's host cloud",
       [e.kind for e in got] == [K.VOCAB_GAP, K.SEARCH] and {e.host for e in got} == {tl.CLOUD_HOST} == {"cloud"}
-      and tl.payload(got[1]) == tl.Search("x"), got)
+      and tl.payload(got[1]) == tl.Search("x", 2), got)
 check("a ref that was not fetched is refused, never an empty fold",
       "no trace ref" in refused(lambda: tl.read_ref(cloud, "gone")))
+# ---- the search door's lane (ALL-AT-ONCE `searched`): the env the driver's brief sets, one SEARCH event per search ----
+LANE_DIR = TMP / "lanes"
+LANE = {"OVERHAUL_TRACE": str(LANE_DIR), "OVERHAUL_ROW": "fix:t::a b", "OVERHAUL_RUN": "r1"}
+check("the lane's env names are the skill's one table", dict(tl.SEARCH_ENV) == {
+    "trace": "OVERHAUL_TRACE", "row": "OVERHAUL_ROW", "run": "OVERHAUL_RUN"}, dict(tl.SEARCH_ENV))
+check("no lane env: no lane, so a search outside a run writes nothing", tl.search_lane({}) is None)
+for drop in LANE:
+    check(f"a lane env without {drop} is refused, never a search the check cannot see",
+          drop in refused(lambda: tl.search_lane({k: v for k, v in LANE.items() if k != drop})))
+check("a relative trace dir is refused: the driver reads one absolute dir",
+      "absolute" in refused(lambda: tl.search_lane({**LANE, "OVERHAUL_TRACE": "trace"})))
+lane = tl.search_lane(LANE)
+check("a lane round-trips through its env", lane == tl.SearchLane(str(LANE_DIR), "fix:t::a b", "r1")
+      and tl.search_lane(lane.env()) == lane, lane)
+ev = tl.emit_search(lane, "find", "parse a length", 4)
+got = tl.read(LANE_DIR).events
+check("emit_search writes one typed SEARCH event (row the agent's key, run, step, query, hits) to this process's "
+      "file in the lane's trace dir, read back by the dir's fold", len(got) == 1 and got[0].kind is K.SEARCH
+      and (got[0].row, got[0].run, got[0].step) == ("fix:t::a b", "r1", "find")
+      and tl.payload(got[0]) == tl.Search("parse a length", 4) == tl.payload(ev)
+      and tl.process_file(LANE_DIR, tl.SEARCH_SESSION).is_file(), got)
 # ---- emit_why and emit_defect: the strict emitters of a decision (T2) ----
 WHY = TMP / "why" / "log.jsonl"
 ev = tl.emit_why(WHY, K.REFUSE, "regression", ("S01: t::a",), "S02", "land_fail", "red", 1.25, step="affected",

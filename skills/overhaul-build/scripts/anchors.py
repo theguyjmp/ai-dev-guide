@@ -44,8 +44,10 @@ import rust_src  # beside this script: the one Rust token and item scanner (read
 import rust_tests  # beside this script: the one rule of which include! a test file may hold
 
 # every skill module anchors reads (the lister's scanners; entry_match and fntable inside row_class and
-# acceptance_items; index_api inside stub_index, with the modules its CLI reads): its code identity
-LISTER_MODULES = ("anchors", "rust_src", "rust_tests", "entry_match", "fntable", "index_api", "archmap", "vocab")
+# acceptance_items; index_api inside stub_index, with the modules its CLI reads, tracelog its --find SEARCH event):
+# its code identity
+LISTER_MODULES = ("anchors", "rust_src", "rust_tests", "entry_match", "fntable", "index_api", "archmap", "vocab",
+                  "tracelog", "drivelock")
 
 
 def git(repo, *args):

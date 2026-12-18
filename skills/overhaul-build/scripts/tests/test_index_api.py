@@ -1,8 +1,12 @@
 """index_api.py: the capability INDEX, the semantic duplicate gate and the ranked INDEX lines in the briefs (pass E)."""
+import contextlib
+import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -11,6 +15,7 @@ import archmap  # noqa: E402
 import drive  # noqa: E402
 import index_api  # noqa: E402
 import land  # noqa: E402
+import tracelog  # noqa: E402
 from test_drive import Toy, put  # noqa: E402
 
 ARCH = """# Architecture
@@ -361,6 +366,38 @@ class TestIndex(Repo):
         self.assertIn("spec/INDEX.md", staged)
         self.assertIn("crates/core/src/extra.rs:2  pub fn more() -> u8  // More.",
                       (self.repo / "spec/index/core.md").read_text(encoding="utf-8"))
+
+
+class TestFindTraced(Repo):
+    """--find is the search door the briefs name: with a run's lane env it records one SEARCH event (ALL-AT-ONCE
+    `searched`), without one it searches as before, and a half-set lane is refused before searching."""
+
+    def find_cli(self, env):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            code = index_api.main([str(self.repo), "--find", "build an invalid args refusal", "--top", "2"])
+        return code, out.getvalue()
+
+    def test_a_lane_search_records_one_search_event_with_its_hit_count(self):
+        index_api.main([str(self.repo)])
+        trace = Path(self.tmp.name) / "trace"
+        code, out = self.find_cli({"OVERHAUL_TRACE": str(trace), "OVERHAUL_ROW": "R0101", "OVERHAUL_RUN": "r1"})
+        got = tracelog.read(trace).events
+        self.assertEqual((code, len(got), got[0].kind, got[0].row, got[0].run, got[0].step), (0, 1, tracelog.Kind.SEARCH,
+                         "R0101", "r1", "find"))
+        self.assertEqual(tracelog.payload(got[0]), tracelog.Search("build an invalid args refusal", 2))
+        self.assertEqual(len(out.splitlines()), 2)
+
+    def test_no_lane_writes_nothing_and_a_half_lane_is_refused_before_searching(self):
+        index_api.main([str(self.repo)])
+        trace = Path(self.tmp.name) / "trace"
+        clear = {k: "" for k in tracelog.SEARCH_ENV.values()}
+        self.assertEqual(self.find_cli(clear)[0], 0)
+        code, out = self.find_cli({**clear, "OVERHAUL_TRACE": str(trace)})
+        self.assertEqual(code, 2)
+        self.assertIn("SEARCH NOT TRACED", out)
+        self.assertNotIn("invalid(", out)
+        self.assertFalse(trace.exists())
 
 
 class TestTestKit(unittest.TestCase):
