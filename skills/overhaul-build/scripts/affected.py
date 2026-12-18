@@ -54,7 +54,10 @@ PUB_ITEM = r"^[+-]\s*pub\s+(?:(?:async|unsafe|const|extern)\s+)*(?:fn|struct|enu
 
 
 class AffectedError(ValueError):
-    """A selection asked for a row the FUNCTIONS table at head does not hold (fail closed: never a smaller set)."""
+    """A selection asked for a row the FUNCTIONS table at head does not hold (fail closed: never a smaller set).
+
+    tags: error, exception, selection, row, missing, functions table, fail closed, affected tests, validation, head, plan, value error
+    """
 
 
 class Pick(StrEnum):
@@ -99,7 +102,10 @@ class Reach:
     """A project's test index: which modules a test file can break through, read from text at head. `tests`: the
     files indexed (test files under these paths or globs; none: no index). A test reaches a module whose `sources`
     file holds a literal both quote (`literal`, one group: the literal; `skip` drops literals such as file names), and
-    a module it names (`names`: its first non-empty group, a module name, `_` read as `-` when that is the module)."""
+    a module it names (`names`: its first non-empty group, a module name, `_` read as `-` when that is the module).
+
+    tags: test index, reach, test file, module, literal, names, skip, regex, dependency, affected tests, source file, config, dataclass, coverage
+    """
     tests: tuple[str, ...] = ()
     sources: tuple[str, ...] = ()
     literal: str = ""
@@ -118,7 +124,10 @@ class Reach:
 
     @classmethod
     def from_conf(cls, own: dict) -> Reach:
-        """[affected.reach] of overhaul.toml."""
+        """[affected.reach] of overhaul.toml.
+
+        tags: config, parse, toml, overhaul.toml, affected, reach, build, read settings, tests, sources, literal, names, skip, constructor
+        """
         return cls(**{k: tuple(str(x) for x in own.get(k, ()) if str(x).strip()) for k in ("tests", "sources")},
                    **{k: str(own.get(k, "")) for k in ("literal", "skip", "names")})
 
@@ -181,7 +190,10 @@ def settings_at(repo, base: str) -> Settings:
 
 
 def tier_globs(conf: dict) -> list[str]:
-    """Every glob of every [tiers] list (scale, gpu, ...): test files whose proven tests rerun only by footprint."""
+    """Every glob of every [tiers] list (scale, gpu, ...): test files whose proven tests rerun only by footprint.
+
+    tags: tier, glob, config, toml, scale, gpu, test files, footprint, rerun, proven tests, pattern, list, collect, affected tests
+    """
     tiers = conf.get("tiers")
     if not isinstance(tiers, dict):
         return []
@@ -190,7 +202,10 @@ def tier_globs(conf: dict) -> list[str]:
 
 @dataclass(frozen=True)
 class Row:
-    """The selector's projection of a FUNCTIONS row."""
+    """The selector's projection of a FUNCTIONS row.
+
+    tags: row, functions table, projection, selector, status, module, acceptance, id, dataclass, plan row, affected tests, record
+    """
     id: str
     status: str
     module: str
@@ -199,7 +214,10 @@ class Row:
 
 @dataclass(frozen=True)
 class Changed:
-    """One changed path of base..head; `present` when head holds it (a deleted file is no node)."""
+    """One changed path of base..head; `present` when head holds it (a deleted file is no node).
+
+    tags: changed path, diff, base, head, present, deleted file, node, git, file change, dataclass, record, affected tests
+    """
     path: str
     present: bool
 
@@ -230,7 +248,10 @@ class Affected:
 
 
 def rows_of(text: str | None) -> dict[str, Row]:
-    """{id: Row} in plan order from FUNCTIONS text (none for no file); a table problem raises FnTableError."""
+    """{id: Row} in plan order from FUNCTIONS text (none for no file); a table problem raises FnTableError.
+
+    tags: rows, parse, functions table, text, read, id, status, module, acceptance, plan order, map, dict, fail closed, table error
+    """
     if text is None:
         return {}
     return {fid: Row(fid, r.status, fntable.bare(r.cell("module")),
@@ -245,7 +266,10 @@ def code_files(changes: Sequence[Changed], docs: Sequence[str]) -> tuple[str, ..
 
 
 def public_api_change(diff: str, item: str = PUB_ITEM) -> list[str]:
-    """The public item signatures a -U0 diff adds or removes (a body edit on a signature line keeps its signature)."""
+    """The public item signatures a -U0 diff adds or removes (a body edit on a signature line keeps its signature).
+
+    tags: public api, signature, diff, added, removed, compare, unified diff, regex, counter, change detection, interface, body edit
+    """
     pat, sides = re.compile(item), {"+": Counter(), "-": Counter()}
     for line in diff.splitlines():
         if pat.match(line) and not line.startswith(("+++", "---")):
@@ -255,7 +279,10 @@ def public_api_change(diff: str, item: str = PUB_ITEM) -> list[str]:
 
 def pin_words(paths: Iterable[str], roots: Sequence[str]) -> list[str]:
     """What a pinned test quotes: each changed path under `roots` bare, and each dir holding one below the roots
-    with a closing quote (`dir"` or `dir/"`)."""
+    with a closing quote (`dir"` or `dir/"`).
+
+    tags: pinned test, quote, path, root, directory, parent, quoting, words, search terms, changed paths, bare path, closing quote
+    """
     stop = {r.rstrip("/") for r in roots}
     src = [p for p in paths if not roots or archmap.under(p, roots)]
     dirs = {d for p in src for d in _parents(p) if d not in stop and not any(r.startswith(d + "/") for r in stop)}
@@ -270,7 +297,10 @@ def _parents(path: str):
 
 
 def indexed(path: str, arch: archmap.ArchMap, reach: Reach, kinds: Mapping[str, anchors.Kind]) -> tuple[bool, bool]:
-    """(an indexed test file, a source file) for `path` under `reach`."""
+    """(an indexed test file, a source file) for `path` under `reach`.
+
+    tags: index, test file, source file, classify, path, reach, module, architecture, predicate, test detection, affected tests, kinds
+    """
     return (archmap.under(path, reach.tests) and anchors.is_test(path, kinds),
             bool(reach.literal) and archmap.under(path, reach.sources) and bool(arch.modules_of(path)))
 
@@ -278,7 +308,10 @@ def indexed(path: str, arch: archmap.ArchMap, reach: Reach, kinds: Mapping[str, 
 def reach_index(texts: Mapping[str, str], arch: archmap.ArchMap, reach: Reach,
                 kinds: Mapping[str, anchors.Kind] = anchors.BUILTIN) -> dict[str, frozenset[str]]:
     """{test file: the modules it reaches} for the indexed test files among `texts` (path -> text at head, sources
-    included): `reach`'s literal and name rules, pure."""
+    included): `reach`'s literal and name rules, pure.
+
+    tags: test index, reach, test file, module, literal, regex, names, holders, map, dependency, impact, affected tests, pure, skip
+    """
     lit, skip, names = (re.compile(p) if p else None for p in (reach.literal, reach.skip, reach.names))
     holders: dict[str, set[str]] = {}
     for path, text in texts.items():
@@ -400,7 +433,10 @@ def worktree_changed(repo, base: str) -> list[Changed]:
 
 
 def changed(repo, base: str, head: str, at: anchors.Tree) -> list[Changed]:
-    """base..head's changed paths, a rename as its two sides."""
+    """base..head's changed paths, a rename as its two sides.
+
+    tags: changed files, git diff, name only, base, head, rename, deleted, paths, list, no renames, tree, affected tests
+    """
     out = anchors.git_checked(repo, "diff", "--name-only", "--no-renames", base, head).splitlines()
     return [Changed(p, p in at.files) for p in dict.fromkeys(out) if p]
 

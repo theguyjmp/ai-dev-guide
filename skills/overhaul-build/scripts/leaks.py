@@ -31,29 +31,48 @@ from pathlib import Path
 
 
 class ShapeKind(StrEnum):
+    """Enum of leak pattern kinds: generic, credential or term
+
+    tags: shape, kind, enum, generic, credential, term, leak, classification, scan, secret, pattern, category
+    """
     GENERIC = "generic"
     CREDENTIAL = "credential"
     TERM = "term"
 
 
 class Source(StrEnum):
+    """Enum of where scanned text came from: a line, a file path or a message
+
+    tags: source, enum, line, file, message, leak, commit, added line, path, scan, origin, text kind
+    """
     LINE = "line"  # an added line, where = path:line
     FILE = "file"  # a new file's path
     MESSAGE = "message"  # a commit message line, where = the commit
 
 
 class Refused(ValueError):
-    """The check could not judge (a term list missing, blank or unreadable; a range git cannot read): never a pass."""
+    """The check could not judge (a term list missing, blank or unreadable; a range git cannot read): never a pass.
+
+    tags: refused, error, exception, leak check, term list, missing, unreadable, git range, never a pass, fail closed, value error
+    """
 
 
 @dataclass(frozen=True)
 class Shape:
+    """A named leak pattern with an optional public-value exemption
+
+    tags: shape, pattern, regex, leak, credential, public, match, name, kind, secret, scan, allow, dataclass, detector
+    """
     name: str
     kind: ShapeKind
     pattern: re.Pattern[str]
     public: re.Pattern[str] | None = None  # a match whose `v` group (or whole text) fully matches this is public
 
     def hits(self, text: str) -> bool:
+        """Tell whether a text matches the pattern with a non-public value
+
+        tags: hits, pattern, regex, match, text, public, exemption, leak, secret, detect, search, predicate
+        """
         for m in self.pattern.finditer(text):
             v = m.group("v") if "v" in self.pattern.groupindex else m.group(0)
             if self.public is None or not self.public.fullmatch(v):
@@ -63,6 +82,10 @@ class Shape:
 
 @dataclass(frozen=True)
 class Text:
+    """One text to scan, with its source and location
+
+    tags: text, scanned, source, where, line, path, message, leak scan, dataclass, input, unit, record
+    """
     source: Source
     where: str
     text: str
@@ -70,6 +93,10 @@ class Text:
 
 @dataclass(frozen=True)
 class Hit:
+    """One leak finding with its shape, kind and location
+
+    tags: hit, leak, finding, shape, kind, source, where, report, dataclass, match, secret, string form
+    """
     shape: str
     kind: ShapeKind
     source: Source
@@ -81,6 +108,10 @@ class Hit:
 
 @dataclass(frozen=True)
 class Terms:
+    """A private term list loaded as patterns and allow strings
+
+    tags: terms, term list, private, shapes, allow, path, leak, patterns, dataclass, config, denylist, strings
+    """
     path: Path
     shapes: tuple[Shape, ...]
     allow: tuple[str, ...]
@@ -88,15 +119,27 @@ class Terms:
 
 @dataclass(frozen=True)
 class LeakVerdict:
+    """The result of a leak scan: its hits, count and term list
+
+    tags: verdict, leaks, hits, texts, terms, result, ok, report, dataclass, scan, summary, pass fail
+    """
     hits: tuple[Hit, ...]
     texts: int
     terms: Path | None
 
     @property
     def ok(self) -> bool:
+        """True when the scan found no leaks
+
+        tags: ok, pass, no hits, verdict, leaks, success, property, clean, predicate, result, check, boolean
+        """
         return not self.hits
 
     def line(self) -> str:
+        """The one-line summary of a leak verdict
+
+        tags: summary, line, verdict, leaks ok, leaks found, report, format, count, texts, terms, status, message
+        """
         groups = f"terms {self.terms}" if self.terms else "no term list: generic and credential shapes only"
         head = "LEAKS OK" if self.ok else f"LEAKS FOUND {len(self.hits)} in"
         return f"{head} {self.texts} texts ({groups})"
@@ -130,7 +173,10 @@ _POSIX = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "space": r"\s
 
 def ere(pattern: str) -> str:
     """A `grep -E` pattern as Python re reads it: inside a bracket a backslash is literal (`[\\/]` is backslash or
-    slash) and POSIX classes map; `\\<` and `\\>` are word boundaries. Raises re.error where grep would refuse."""
+    slash) and POSIX classes map; `\\<` and `\\>` are word boundaries. Raises re.error where grep would refuse.
+
+    tags: regex, grep, extended, posix, bracket, translate, convert, pattern, python re, word boundary, character class, backslash
+    """
     out, i, n = [], 0, len(pattern)
     while i < n:
         c = pattern[i]
@@ -169,7 +215,10 @@ def _members(body: str) -> str:
 
 def load_terms(path: Path | str) -> Terms:
     """The private term list at `path` (CRLF or LF; blank lines skipped). Refused: missing, no pattern line, or a
-    pattern grep -E would not read."""
+    pattern grep -E would not read.
+
+    tags: load, terms, term list, file, leak, patterns, grep, allow, crlf, refuse, parse, private, regex, shapes
+    """
     path = Path(path)
     try:
         lines = [ln.strip("\r") for ln in path.read_text(encoding="utf-8").split("\n")]
@@ -189,7 +238,10 @@ def load_terms(path: Path | str) -> Terms:
 
 
 def scan(texts: Iterable[Text], terms: Terms | None) -> LeakVerdict:
-    """Judge each text by every shape: the allow strings cut first, one hit per (shape, text)."""
+    """Judge each text by every shape: the allow strings cut first, one hit per (shape, text).
+
+    tags: scan, texts, leak, shapes, verdict, allow, credential, generic, terms, hits, judge, secrets, filter, detect
+    """
     shapes = GENERIC + CREDENTIAL + (terms.shapes if terms else ())
     allow = terms.allow if terms else ()
     hits, count = [], 0
@@ -213,7 +265,10 @@ def _git(cwd: Path | str, *args: str) -> str:
 def range_texts(cwd: Path | str, base: str, head: str) -> list[Text]:
     """What `base..head` adds, commit by commit (a pushed history is public, so a line a later commit removes still
     counts): each added line (path:line), each new or renamed path, each commit message line. A merge's own diff is
-    not read; the commits it brings in are."""
+    not read; the commits it brings in are.
+
+    tags: git, log, range, diff, added lines, new files, commit message, patch, history, leak scan, base head, paths, extract
+    """
     for ref in (base, head):
         _git(cwd, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
     texts, path, no, in_hunk = [], "", 0, False
@@ -238,14 +293,20 @@ def range_texts(cwd: Path | str, base: str, head: str) -> list[Text]:
 
 
 def check_range(cwd: Path | str, base: str, head: str, terms: Terms | None) -> LeakVerdict:
-    """The push doors' entry: scan what `base..head` adds in the repo at `cwd`."""
+    """The push doors' entry: scan what `base..head` adds in the repo at `cwd`.
+
+    tags: leak, check, git range, base, head, scan, push door, verdict, added, commits, repo, entry point, gate
+    """
     return scan(range_texts(cwd, base, head), terms)
 
 
 def push_base(cwd: Path | str, remote: str, local: str, old: str) -> str:
     """Where a pushed ref's new text starts: its merge-base with the remote's trunk (`<remote>/HEAD`, else
     `<remote>/main`), so a branch is judged whole however often it is pushed; else the remote's old tip. Refused when
-    neither exists (a new root, a push to a bare url)."""
+    neither exists (a new root, a push to a bare url).
+
+    tags: push, base, merge base, remote, trunk, git, pre-push, branch, old tip, refuse, ref, history, judge whole
+    """
     for trunk in (f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main"):
         try:
             return _git(cwd, "merge-base", local, trunk).strip()
@@ -261,7 +322,10 @@ def push_base(cwd: Path | str, remote: str, local: str, old: str) -> str:
 
 def check_push(cwd: Path | str, remote: str, updates: Iterable[str], terms: Terms | None) -> LeakVerdict:
     """The pre-push hook's entry: each `<local ref> <local sha> <remote ref> <remote sha>` line git gives the hook,
-    judged from push_base; a delete adds nothing. One verdict for the whole push."""
+    judged from push_base; a delete adds nothing. One verdict for the whole push.
+
+    tags: pre-push, hook, leak, check, push, updates, refs, verdict, git, delete, remote, scan, gate, stdin lines
+    """
     hits, count = [], 0
     for line in updates:
         parts = line.split()
@@ -274,13 +338,20 @@ def check_push(cwd: Path | str, remote: str, updates: Iterable[str], terms: Term
 
 
 def push_terms(cwd: Path | str) -> Terms | None:
-    """The pre-push hook's term list: VH_LEAK_TERMS, else the git setting leaks.terms; None when neither names one."""
+    """The pre-push hook's term list: VH_LEAK_TERMS, else the git setting leaks.terms; None when neither names one.
+
+    tags: pre-push, terms, term list, environment, git config, leaks terms, load, hook, path, setting, lookup, private
+    """
     named = os.environ.get("VH_LEAK_TERMS") or subprocess.run(
         ["git", "config", "--get", "leaks.terms"], cwd=cwd, capture_output=True, text=True).stdout.strip()
     return load_terms(named) if named else None
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the leak check on a git range or a pre-push from the command line
+
+    tags: leaks, cli, entry point, argparse, range, pre-push, terms, scan, exit code, report, git, gate, hook, refused
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--range", help="<base>..<head>")

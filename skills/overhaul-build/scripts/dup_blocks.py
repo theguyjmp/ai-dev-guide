@@ -24,7 +24,10 @@ VISIBILITY = {"pub", "crate", "super", "self", "in"}
 
 
 def rs_files(repo, paths):
-    """Repo-relative posix product .rs files under the paths."""
+    """Repo-relative posix product .rs files under the paths.
+
+    tags: rust, files, walk, directory, list, source, filter, skip tests, relative path, posix, scan, product code, collect
+    """
     out = []
     for top in paths:
         full = os.path.join(repo, top)
@@ -39,12 +42,18 @@ def rs_files(repo, paths):
 
 
 def is_trivial(toks):
-    """True for a line of only punctuation and visibility words."""
+    """True for a line of only punctuation and visibility words.
+
+    tags: trivial, line, punctuation, visibility, tokens, predicate, filter, noise, rust, check, pub, duplicate detection
+    """
     return all(kind == "punct" or t in VISIBILITY for kind, t in toks)
 
 
 def skipped(toks):
-    """Token indexes left out: `#[cfg(test)]` mods and whole `use`, `mod x;` and `extern crate` statements."""
+    """Token indexes left out: `#[cfg(test)]` mods and whole `use`, `mod x;` and `extern crate` statements.
+
+    tags: skip, token, index, cfg test, use statement, mod declaration, extern crate, rust, span, filter, duplicate detection, exclude
+    """
     skip = set()
     for a, b in rust_src.cfg_test_spans(toks):
         skip.update(range(a, b + 1))
@@ -59,7 +68,10 @@ def skipped(toks):
 
 
 def norm_lines(text):
-    """[(line number, normalised text)] for the non-trivial lines (see the module doc)."""
+    """[(line number, normalised text)] for the non-trivial lines (see the module doc).
+
+    tags: normalize, lines, rust, tokens, strings, whitespace, trivial, filter, line number, duplicate detection, canonical form
+    """
     toks = rust_src.tokens(text)
     skip = skipped(toks)
     by_line = {}
@@ -71,7 +83,10 @@ def norm_lines(text):
 
 
 def windows(files_lines, size):
-    """{window key: [(file, index)]} with overlapping copies in one file dropped."""
+    """{window key: [(file, index)]} with overlapping copies in one file dropped.
+
+    tags: window, sliding, lines, duplicate, repeat, key, overlap, copies, dedupe, group, size, block detection, index
+    """
     seen = {}
     for rel, lines in files_lines.items():
         for i in range(len(lines) - size + 1):
@@ -83,7 +98,10 @@ def windows(files_lines, size):
 
 
 def check(repo, paths, size):
-    """(problems as 'file:line: message', files scanned)."""
+    """(problems as 'file:line: message', files scanned).
+
+    tags: duplicate, repeated block, rust, scan, copy paste, extract function, problems, lint, report, files, window, run, gate
+    """
     files = rs_files(repo, paths)
     files_lines = {}
     for rel in files:
@@ -114,6 +132,10 @@ def check(repo, paths, size):
 
 
 def main(argv=None):
+    """Run the duplicate block check from the command line
+
+    tags: main, cli, entry point, argparse, duplicate, blocks, rust, lint, exit code, report, min lines, repo, paths, gate
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", default=["src"])
     ap.add_argument("--repo", default=".")

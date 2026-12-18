@@ -40,7 +40,10 @@ PREFIX = re.compile(rf"({anchors.PREFIX.pattern})\s*:(?!:)", re.IGNORECASE)
 class Entry:
     """An entry cell parsed: `prefix` its leading token, case-folded (a prefix-less entry's is `http` when it starts
     with an HTTP method, else `cli`, and `implied` is True); `words` the text after it, a trailing `(...)` note and
-    the cell's backticks dropped."""
+    the cell's backticks dropped.
+
+    tags: entry, cell, parsed, prefix, words, implied, http, cli, functions table, dataclass, record, token
+    """
     prefix: str
     words: str
     implied: bool = False
@@ -48,7 +51,10 @@ class Entry:
 
 def parse_entry(cell: str, kinds=anchors.BUILTIN) -> Entry:
     """The one entry parser: every reader of an entry's prefix calls it. anchors.KindError for a prefix that no kind
-    of `kinds` knows (anchors.known_prefixes): never read as a word of a prefix-less entry."""
+    of `kinds` knows (anchors.known_prefixes): never read as a word of a prefix-less entry.
+
+    tags: parse, entry, cell, prefix, kind, http method, cli, lib, functions table, known prefixes, error, regex, case fold, implied
+    """
     text = re.sub(r"\([^)]*\)\s*$", "", cell.strip().strip("`")).strip()
     if m := PREFIX.match(text):
         prefix, known = m.group(1).lower(), anchors.known_prefixes(kinds)
@@ -61,14 +67,20 @@ def parse_entry(cell: str, kinds=anchors.BUILTIN) -> Entry:
 
 
 def tokens(entry):
-    """(kind, tokens) of an entry cell; kind is cli, http, lib or '' (not checkable); KindError as parse_entry."""
+    """(kind, tokens) of an entry cell; kind is cli, http, lib or '' (not checkable); KindError as parse_entry.
+
+    tags: tokens, entry, cell, kind, cli, http, lib, split, regex, words, checkable, parse, verb prefix, arguments
+    """
     e = parse_entry(entry)
     return (e.prefix if e.prefix in anchors.VERB_PREFIXES else ""), re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", e.words)
 
 
 def grammar_regex(parts):
     """A regex over a token stream (each argument followed by NUL) for the CLI grammar. Compiled once per grammar:
-    cross_problems asks for the same few hundred entries once per row x entry (950k times on a 1,000-row plan)."""
+    cross_problems asks for the same few hundred entries once per row x entry (950k times on a 1,000-row plan).
+
+    tags: regex, grammar, cli, token stream, compile, cache, arguments, match, entries, performance, memoize, pattern
+    """
     return _grammar_regex(tuple(parts))
 
 
@@ -91,7 +103,10 @@ def _grammar_regex(parts):
 
 
 def call_args(node):
-    """Positional arguments of a call from its first string literal on: str for a literal, ANY otherwise."""
+    """Positional arguments of a call from its first string literal on: str for a literal, ANY otherwise.
+
+    tags: call, arguments, positional, string literal, ast, rust call, wildcard, extract, test call, first literal, starred, any
+    """
     if isinstance(node, tuple):  # a Rust call: (path, args, texts), None for a non-literal argument
         args = node[1]
     else:
@@ -103,6 +118,10 @@ def call_args(node):
 
 
 def stream(args):
+    """Join call arguments into one NUL-separated token stream string
+
+    tags: stream, join, arguments, nul, separator, string, encode, wildcard, call, cli grammar, serialize
+    """
     return "".join(("\x01" if a is ANY else a.replace("\0", "")) + "\0" for a in args)
 
 
@@ -114,6 +133,10 @@ def test_calls(tree, names):
 
 
 def cli_ok(calls, parts):
+    """Check that some test call runs the CLI entry and hint at near misses
+
+    tags: cli, entry, match, calls, grammar, regex, verify, acceptance test, arguments, invoke, hint, subcommand, check, full match
+    """
     full, short = grammar_regex(parts), grammar_regex(parts[1:]) if len(parts) > 1 else None
     seen = []
     for call in calls:
@@ -130,13 +153,20 @@ def cli_ok(calls, parts):
 
 
 def route_regex(route):
+    """Compile an HTTP route with placeholders into a regex
+
+    tags: route, regex, http, path, url, placeholder, compile, template, query string, segment, match, escape
+    """
     body = "".join("[^/?]+" if p.startswith("<") or p.startswith("{") else re.escape(p)
                    for p in re.split(r"(<[^>]*>|\{[^}]*\})", route))
     return re.compile(body + r"(?:\?.*)?")
 
 
 def strings(call):
-    """String literals and f-string patterns among a call's arguments, as regex-ready text and literals."""
+    """String literals and f-string patterns among a call's arguments, as regex-ready text and literals.
+
+    tags: strings, literals, call, arguments, f-string, ast, keywords, regex ready, extract, rust, wildcard, text
+    """
     if isinstance(call, tuple):
         return list(call[2])
     out = []
@@ -149,6 +179,10 @@ def strings(call):
 
 
 def http_ok(calls, parts):
+    """Check that some test call requests the HTTP entry route and method
+
+    tags: http, entry, match, route, method, calls, verify, acceptance test, url, get, check, regex, request
+    """
     method = parts[0].upper() if parts and parts[0].upper() in HTTP_METHODS else "GET"
     route = next((p for p in parts if p.startswith("/")), None)
     if not route:
@@ -165,7 +199,10 @@ def http_ok(calls, parts):
 
 def lib_ok(calls, parts, uses=()):
     """A Rust call whose path is a whole-segment suffix of the `lib:` entry path; a partial path needs a `use` of
-    the entry's crate (uses: the crate names the test files `use`)."""
+    the entry's crate (uses: the crate names the test files `use`).
+
+    tags: lib, rust, entry, path, suffix, segment, call, use, crate, match, verify, acceptance test, library
+    """
     want = parts[0].replace("-", "_").split("::") if parts else []
     for call in calls:
         if not isinstance(call, tuple) or not call[0]:
@@ -177,19 +214,29 @@ def lib_ok(calls, parts, uses=()):
 
 
 def matches(kind, calls, parts, uses=()):
+    """Dispatch an entry check to the cli, http or lib matcher
+
+    tags: match, entry, kind, dispatch, cli, http, lib, calls, verify, acceptance test, check, router, parts
+    """
     if kind == "lib":
         return lib_ok(calls, parts, uses)
     return (cli_ok if kind == "cli" else http_ok)(calls, parts)
 
 
 def rust_uses(toks):
-    """Crate names `use`d at the top of a path (`use shop_core::cart;` -> shop_core)."""
+    """Crate names `use`d at the top of a path (`use shop_core::cart;` -> shop_core).
+
+    tags: rust, use, crate, names, tokens, extract, imports, top of path, ident, collect, set, statement
+    """
     return {toks[i + 1][1] for i in range(len(toks) - 1) if toks[i][1] == "use" and toks[i + 1][0] == "ident"}
 
 
 def read_calls(repo, r):
     """(every call inside a row's acceptance tests, crates the Rust files `use`, [(path, tokens, text)] of each Rust
-    test file read)."""
+    test file read).
+
+    tags: read, calls, acceptance test, row, rust, python, parse, ast, test functions, crates, use, tokens, files, collect
+    """
     calls, uses, rust_files = [], set(), []
     names = {name for _, name in r.get("tests") or []}
     items = {item for item, _ in r.get("tests") or []}
@@ -218,7 +265,10 @@ def read_calls(repo, r):
 def helper_files(repo, rel, toks, table):
     """The helper module files the Rust test file `rel` (its tokens `toks`) reaches: a `mod x;` it declares (x.rs or
     x/mod.rs beside it), and, when it is a module of a group target (rust_tests `table`), each `use crate::x` that its
-    own group root declares as `mod x;` (beside the root). A `use crate::x` the root does not declare reaches nothing."""
+    own group root declares as `mod x;` (beside the root). A `use crate::x` the root does not declare reaches nothing.
+
+    tags: rust, helper, module, mod declaration, test file, group root, use crate, file, mod.rs, resolve, reach, target
+    """
     found = [((repo / rel).parent, m) for m in rust_src.mod_decls(toks)]
     root = rust_tests.root_of(table, rel)
     if root:
@@ -231,7 +281,10 @@ def helper_files(repo, rel, toks, table):
 
 
 def binary_texts(repo, rust_files, table):
-    """The text of each Rust test file and of every helper module it reaches (helper_files)."""
+    """The text of each Rust test file and of every helper module it reaches (helper_files).
+
+    tags: rust, test file, helper module, text, read, binary, collect, reach, source, group target, files, content
+    """
     out = []
     for rel, toks, text in rust_files:
         out.append(text)
@@ -243,7 +296,10 @@ RUNS_BINARY = re.compile(r"CARGO_BIN_EXE_|cargo_bin\s*\(")
 
 
 def entry_problems(repo, rows, flabel):
-    """Rows whose acceptance tests never invoke the row's entry, as plan_validate problem lines."""
+    """Rows whose acceptance tests never invoke the row's entry, as plan_validate problem lines.
+
+    tags: entry, acceptance, problems, rows, verify, invoke, plan validate, binary, cli, report, never invokes, rust, check, functions table
+    """
     problems = []
     table = rust_tests.targets(repo)  # once per plan: every grouped test file's group root
     for r in rows:
@@ -266,14 +322,20 @@ def entry_problems(repo, rows, flabel):
 
 
 def row_calls(repo, r):
-    """Every call inside a row's acceptance tests."""
+    """Every call inside a row's acceptance tests.
+
+    tags: row, calls, acceptance test, collect, read, every call, test file, entry, wrapper, python, rust, tests
+    """
     return read_calls(repo, r)[0]
 
 
 def cross_problems(repo, rows, flabel, waits_on):
     """Rows whose acceptance tests drive another row's entry without waiting on that row's behaviour: the builder
     cannot make such a test green inside its own paths (trial 8: F02's test ran F05's `stock price`).
-    waits_on(id) is the set of rows whose real behaviour the row's build waits for, transitively."""
+    waits_on(id) is the set of rows whose real behaviour the row's build waits for, transitively.
+
+    tags: cross call, entry, row, acceptance, waits on, dependency, behaviour, problems, plan validate, other row, transitive, owner, creator, fix
+    """
     problems = []
     entries = [(r.get("id", "?"), *tokens(r.get("entry", ""))) for r in rows]
     owners = {}  # one entry may be several rows' (a verb a later row extends), in plan order: the first creates it

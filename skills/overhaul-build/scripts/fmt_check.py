@@ -21,7 +21,10 @@ import rust_tests  # noqa: E402  beside this script: the one map of test files t
 
 
 def roots(repo: Path) -> dict[str, list[str]]:
-    """Target root files by edition, relative to repo, for every workspace member (what cargo fmt --all checks)."""
+    """Target root files by edition, relative to repo, for every workspace member (what cargo fmt --all checks).
+
+    tags: rust, cargo, metadata, workspace, members, edition, target, root files, rustfmt, format, group, repo relative, test targets
+    """
     out = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1", "-q"], cwd=repo,
                          capture_output=True, text=True, check=True).stdout
     meta = json.loads(out)
@@ -43,6 +46,10 @@ def roots(repo: Path) -> dict[str, list[str]]:
 
 
 def main(argv=None) -> int:
+    """Run rustfmt --check over every workspace target root in batches
+
+    tags: rust, format, check, rustfmt, cargo, edition, batch, cli, entry point, exit code, workspace, lint, gate, argparse
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default=".")
     ap.add_argument("--batch", type=int, default=60)

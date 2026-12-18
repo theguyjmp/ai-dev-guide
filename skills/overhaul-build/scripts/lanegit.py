@@ -34,19 +34,30 @@ MARKERS = ("<<<<<<<", ">>>>>>>")  # a conflict hunk's first and last marker line
 
 
 class Outcome(StrEnum):
+    """Enum of how a lane rebase ended: clean, conflict or aborted
+
+    tags: outcome, rebase, result, clean, conflict, aborted, enum, status, git, lane, state, merge result
+    """
     CLEAN = "clean"
     CONFLICT = "conflict"
     ABORTED = "aborted"
 
 
 class Action(StrEnum):
+    """Enum of the rebase actions: start, continue or abort
+
+    tags: action, rebase, start, continue, abort, enum, git, lane, command, step, operation, resolve
+    """
     START = "start"
     CONTINUE = "continue"
     ABORT = "abort"
 
 
 class Refusal(StrEnum):
-    """A typed refusal's name: the trace's rule."""
+    """A typed refusal's name: the trace's rule.
+
+    tags: refusal, rebase, typed, no trunk, pin differs, in progress, dirty, bad names, enum, rule, trace, git, lane
+    """
     NO_TRUNK = "NO_TRUNK"
     PIN_DIFFERS = "PIN_DIFFERS"
     IN_PROGRESS = "IN_PROGRESS"
@@ -56,17 +67,28 @@ class Refusal(StrEnum):
 
 
 class RebaseRefused(RuntimeError):
+    """Error raised when a lane rebase is refused, with its rule and inputs
+
+    tags: rebase, refused, error, exception, rule, inputs, why, typed refusal, git, lane, runtime error, reason
+    """
     def __init__(self, rule: Refusal, inputs: Sequence[str], why: str):
         super().__init__(why)
         self.rule, self.inputs, self.why = rule, tuple(inputs), why
 
 
 class LaneGitError(RuntimeError):
-    """A git call that failed where nothing but success is expected."""
+    """A git call that failed where nothing but success is expected.
+
+    tags: git, error, exception, failure, call, lane, subprocess, runtime error, unexpected, command failed, success only
+    """
 
 
 @dataclass(frozen=True)
 class Commit:
+    """A commit with its sha, subject and the push that landed it
+
+    tags: commit, sha, subject, push, name, git, record, dataclass, landed, lane, history, upstream
+    """
     sha: str
     subject: str
     push: str | None = None  # the push that landed it, from the NameSource; None when no source names it
@@ -74,12 +96,20 @@ class Commit:
 
 @dataclass(frozen=True)
 class Hunk:
+    """A conflict hunk's start and end marker lines in a working file
+
+    tags: hunk, conflict, marker, line, start, end, working file, merge, git, range, dataclass, region
+    """
     start: int  # 1-based line of the <<<<<<< marker in the working file
     end: int  # 1-based line of the >>>>>>> marker
 
 
 @dataclass(frozen=True)
 class Conflict:
+    """A conflicted file with its hunks, the applying commit and upstream commits
+
+    tags: conflict, path, hunks, applying commit, upstream, rebase, merge, git, commits touching, dataclass, file, lane
+    """
     path: str
     hunks: tuple[Hunk, ...]
     applying: Commit
@@ -88,6 +118,10 @@ class Conflict:
 
 @dataclass(frozen=True)
 class RebaseResult:
+    """The outcome of a lane rebase with its target, bases and conflicts
+
+    tags: rebase, result, target, base before, base after, outcome, conflicts, git, lane, dataclass, report, paths
+    """
     target: str
     base_before: str
     base_after: str
@@ -95,18 +129,32 @@ class RebaseResult:
     conflicts: tuple[Conflict, ...] = ()
 
     def paths(self) -> tuple[str, ...]:
+        """The paths of the conflicted files of a rebase
+
+        tags: paths, conflicts, files, list, rebase, result, tuple, conflicted files, git, lane, extract, names
+        """
         return tuple(c.path for c in self.conflicts)
 
 
 class NameSource(Protocol):
+    """Protocol that maps commit shas to the names of the pushes that landed them
+
+    tags: name source, push, names, sha, protocol, lookup, interface, commit, receipts, mapping, git, provider
+    """
     def names(self, shas: Sequence[str]) -> Mapping[str, str]:
-        """{sha: push name} for the shas this source knows."""
+        """{sha: push name} for the shas this source knows.
+
+        tags: names, sha, push name, lookup, mapping, commits, source, protocol, resolve, push, git, receipts
+        """
 
 
 @dataclass(frozen=True)
 class ReceiptNames:
     """Push names from a receipts JSONL (integ's shape: id, name, base, sha): a commit is named by the newest receipt
-    whose base..sha range holds it."""
+    whose base..sha range holds it.
+
+    tags: push, names, receipts, jsonl, ledger, commit, sha, base, range, newest, lookup, source, record, rev-list
+    """
     path: Path
     repo: Path
 
@@ -154,11 +202,19 @@ def register_names(kind: str, factory: NameFactory) -> None:
 
 @dataclass(frozen=True)
 class ToolsConf:
+    """Tools settings: the trunk branch and an optional commit name source
+
+    tags: config, tools, trunk, names, name source, settings, toml, dataclass, target, lane, git, remote branch
+    """
     trunk: str
     names: NameSource | None
 
     @property
     def target(self) -> str:
+        """The remote trunk ref the lane rebases onto
+
+        tags: target, trunk, origin, remote branch, ref, property, rebase, config, git, upstream, name, branch
+        """
         return f"origin/{self.trunk}"
 
 

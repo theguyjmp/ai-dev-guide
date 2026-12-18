@@ -40,12 +40,18 @@ FUNCTIONS = "spec/FUNCTIONS.md"
 
 
 def allowed(name):
-    """True when the dotted module name is one of ALLOWED or a submodule of one."""
+    """True when the dotted module name is one of ALLOWED or a submodule of one.
+
+    tags: allowed, import, module, dotted name, submodule, whitelist, predicate, acceptance test, prefix match, lint, python, permitted
+    """
     return any(name == a or name.startswith(a + ".") for a in ALLOWED)
 
 
 def has_py(path, depth=2):
-    """True when the dir holds a .py file, looking `depth` levels down."""
+    """True when the dir holds a .py file, looking `depth` levels down.
+
+    tags: python, files, directory, scan, depth, recursive, detect, package, predicate, skip hidden, node_modules, check dir
+    """
     try:
         entries = sorted(os.scandir(path), key=lambda e: e.name)
     except OSError:
@@ -57,7 +63,10 @@ def has_py(path, depth=2):
 
 
 def product_names(repo):
-    """The top-level names the repo defines at its root and in src/: its product packages, tests aside."""
+    """The top-level names the repo defines at its root and in src/: its product packages, tests aside.
+
+    tags: product, package, names, top level, repo root, src, directory, python module, collect, detect, tests excluded, scan
+    """
     names = set()
     for base in (repo, os.path.join(repo, "src")):
         try:
@@ -75,7 +84,10 @@ def product_names(repo):
 
 
 def why(mod, names, product):
-    """The message for a module an acceptance test may not import."""
+    """The message for a module an acceptance test may not import.
+
+    tags: message, import, banned, mock, product package, acceptance test, explain, lint, reason, allowed list, error text, patching
+    """
     root = mod.split(".")[0]
     if root == "mock" or mod == "unittest.mock" or mod.startswith("unittest.mock.") \
             or (mod == "unittest" and "mock" in names):
@@ -87,7 +99,10 @@ def why(mod, names, product):
 
 
 def import_problems(node, product):
-    """The messages for one import statement."""
+    """The messages for one import statement.
+
+    tags: import, statement, lint, ast, relative import, banned, allowed, messages, acceptance test, python, check, problems
+    """
     if isinstance(node, ast.Import):
         return [why(a.name, (), product) for a in node.names if not allowed(a.name)]
     names, mod = [a.name for a in node.names], node.module or ""
@@ -107,7 +122,10 @@ def import_problems(node, product):
 
 
 def lint_source(rel, text, product):
-    """[(line, message)] for one acceptance test file."""
+    """[(line, message)] for one acceptance test file.
+
+    tags: lint, python, acceptance test, ast, parse, import, mock, banned names, patching, fake, problems, line number, syntax tree
+    """
     try:
         tree = ast.parse(text, rel)
     except (SyntaxError, ValueError) as err:
@@ -138,7 +156,10 @@ def lint_source(rel, text, product):
 
 
 def crate_names(repo):
-    """Package and lib names (`-` read as `_`) of every Cargo.toml in the repo, test and build dirs aside."""
+    """Package and lib names (`-` read as `_`) of every Cargo.toml in the repo, test and build dirs aside.
+
+    tags: rust, crate, cargo, toml, package, lib, names, parse, walk, repo, product crates, hyphen underscore
+    """
     names = set()
     for root, dirs, files in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if d not in CARGO_SKIP and not d.startswith("."))
@@ -158,7 +179,10 @@ def crate_names(repo):
 
 def lib_crates(repo):
     """{acceptance file: {crate}} for the `lib: <crate>::..` rows of spec/FUNCTIONS.md, through the one reader; a
-    table problem raises FnTableError (the lint never runs on a table it cannot read)."""
+    table problem raises FnTableError (the lint never runs on a table it cannot read).
+
+    tags: rust, crate, lib, functions table, acceptance file, map, entry, row, parse, plan, library entry, fail closed
+    """
     try:
         with open(os.path.join(repo, FUNCTIONS), encoding="utf-8-sig", errors="replace") as fh:
             text = fh.read()
@@ -179,7 +203,10 @@ def lib_crates(repo):
 
 
 def lint_rust(text, crates, allowed_crates=()):
-    """[(line, message)] for one Rust acceptance file."""
+    """[(line, message)] for one Rust acceptance file.
+
+    tags: lint, rust, acceptance test, tokens, mock, banned, include macro, path attribute, product crate, entry point, problems, line number
+    """
     toks, out = rust_src.tokens(text), []
     for i, (kind, tok, line) in enumerate(toks):
         nxt = toks[i + 1][1] if i + 1 < len(toks) else ""
@@ -204,7 +231,10 @@ def lint_rust(text, crates, allowed_crates=()):
 
 
 def collect(repo, paths):
-    """(repo-relative .py and .rs files, problems) for repo-relative files and dirs."""
+    """(repo-relative .py and .rs files, problems) for repo-relative files and dirs.
+
+    tags: collect, files, python, rust, directory, walk, paths, repo relative, not found, problems, scan, dedupe, normalize path
+    """
     files, probs = [], []
     for p in paths:
         rel = posixpath.normpath(p.replace("\\", "/")) if p else "."
@@ -222,6 +252,10 @@ def collect(repo, paths):
 
 
 def main(argv=None):
+    """Lint acceptance tests for mocks and product imports from the command line
+
+    tags: main, cli, entry point, argparse, lint, acceptance test, python, rust, exit code, report, repo, paths, gate
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help=f"repo-relative files or dirs to lint (default {DEFAULT})")
     ap.add_argument("--repo", default=".")

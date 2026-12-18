@@ -36,6 +36,10 @@ DECORATION = "*_~"
 
 
 class ProblemKind(StrEnum):
+    """Enum of the kinds of problem found in a FUNCTIONS table
+
+    tags: problem, kind, enum, table, error, no table, duplicate column, cell count, duplicate id, decorated, orphan row, functions table
+    """
     NO_TABLE = "NO_TABLE"
     DUP_COLUMN = "DUP_COLUMN"
     CELL_COUNT = "CELL_COUNT"
@@ -46,7 +50,10 @@ class ProblemKind(StrEnum):
 
 @dataclass(frozen=True)
 class Cell:
-    """One cell: `text` stripped and unescaped; [start, end) the raw cell's span in its line (BOM and EOL aside)."""
+    """One cell: `text` stripped and unescaped; [start, end) the raw cell's span in its line (BOM and EOL aside).
+
+    tags: cell, table, text, span, start, end, stripped, unescaped, markdown, column, position, dataclass, functions table
+    """
     text: str
     start: int
     end: int
@@ -54,22 +61,37 @@ class Cell:
 
 @dataclass(frozen=True)
 class FnRow:
+    """One parsed FUNCTIONS table row with its id, line and cells
+
+    tags: row, functions table, id, line, cells, status, plan row, record, dataclass, markdown, table row, cell access
+    """
     id: str
     line: int
     cells: Mapping[str, Cell]
 
     @property
     def status(self) -> str:
+        """The row's status cell, bare and lowercased
+
+        tags: status, row, cell, lowercase, bare, strip, functions table, read, plan row, state, backticks, property
+        """
         return bare(self.cell("status")).lower()
 
     def cell(self, name: str) -> str:
-        """The named cell's text; "" when the row's table has no such column."""
+        """The named cell's text; "" when the row's table has no such column.
+
+        tags: cell, row, column, name, text, lookup, functions table, empty, missing column, get, read, accessor
+        """
         c = self.cells.get(name)
         return c.text if c else ""
 
 
 @dataclass(frozen=True)
 class TableProblem:
+    """One problem found in a FUNCTIONS table, printable with its line
+
+    tags: problem, table, line, kind, text, error report, functions table, message, dataclass, validation, format, diagnostic
+    """
     line: int
     kind: ProblemKind
     text: str
@@ -79,7 +101,10 @@ class TableProblem:
 
 
 class FnTableError(Exception):
-    """A FUNCTIONS text with problems was read through a raising accessor; `problems` lists them."""
+    """A FUNCTIONS text with problems was read through a raising accessor; `problems` lists them.
+
+    tags: error, exception, functions table, problems, unreadable, fail closed, raise, table, validation, message, parse, plan
+    """
 
     def __init__(self, problems: tuple[TableProblem, ...] | list[TableProblem], detail: str = ""):
         self.problems = tuple(problems)
@@ -90,26 +115,43 @@ class FnTableError(Exception):
 
 @dataclass(frozen=True)
 class FnTable:
+    """A parsed FUNCTIONS table: rows, problems and header lines
+
+    tags: functions table, table, rows, problems, header lines, parsed, markdown, plan, dataclass, fail closed, ids, read
+    """
     rows: tuple[FnRow, ...]
     problems: tuple[TableProblem, ...]
     header_lines: tuple[int, ...]
 
     def require(self) -> FnTable:
-        """This table, or FnTableError when it has any problem (fail closed)."""
+        """This table, or FnTableError when it has any problem (fail closed).
+
+        tags: require, table, problems, raise, fail closed, error, validate, functions table, guard, strict, unreadable, check
+        """
         if self.problems:
             raise FnTableError(self.problems)
         return self
 
     def by_id(self) -> dict[str, FnRow]:
-        """{id: row} in plan order; FnTableError on any problem (a DUP_ID included)."""
+        """{id: row} in plan order; FnTableError on any problem (a DUP_ID included).
+
+        tags: map, id, rows, plan order, dict, lookup, functions table, index, duplicate id, fail closed, row by id, group
+        """
         return {r.id: r for r in self.require().rows}
 
     def header_of(self, row: FnRow) -> int:
-        """The header line of the table holding `row`."""
+        """The header line of the table holding `row`.
+
+        tags: header, line, row, table, bisect, functions table, find, locate, binary search, section, position, lookup
+        """
         return self.header_lines[bisect.bisect_right(self.header_lines, row.line) - 1]
 
 
 def bare(text: str) -> str:
+    """Strip whitespace and backticks around a cell's text
+
+    tags: strip, backticks, whitespace, text, clean, normalize, cell, markdown, trim, plain, format, bare text
+    """
     return text.strip().strip("`").strip()
 
 
@@ -130,12 +172,18 @@ def _cells(body: str) -> list[Cell]:
 
 
 def cells(line: str) -> list[str]:
-    """The stripped, unescaped cells of one table row (or any pipe-separated line): the one row splitter."""
+    """The stripped, unescaped cells of one table row (or any pipe-separated line): the one row splitter.
+
+    tags: cells, split, pipe, table row, markdown, strip, unescape, line, parse, text, columns, splitter, separator
+    """
     return [c.text for c in _cells(line.rstrip("\r\n"))]
 
 
 def is_separator(texts: list[str]) -> bool:
-    """True for a header separator row's cells (`---`, `:--`, `--:`)."""
+    """True for a header separator row's cells (`---`, `:--`, `--:`).
+
+    tags: separator, header, table, markdown, dashes, row, predicate, detect, alignment, cells, parse, divider
+    """
     return any(texts) and all(SEPARATOR_CELL.fullmatch(t) for t in texts if t)
 
 
@@ -149,7 +197,10 @@ def _decorated(text: str) -> bool:
 
 
 def read(text: str) -> FnTable:
-    """Every FUNCTIONS table of `text` as rows and problems; never raises."""
+    """Every FUNCTIONS table of `text` as rows and problems; never raises.
+
+    tags: read, parse, functions table, markdown, rows, problems, headers, never raises, bom, orphan row, duplicate column, plan, validate
+    """
     lines = text.splitlines()
     if lines and lines[0].startswith(BOM):
         lines[0] = lines[0][len(BOM):]
@@ -229,7 +280,10 @@ def read(text: str) -> FnTable:
 def set_cell(text: str, row: FnRow, name: str, value: str) -> str:
     """`text` with `row`'s `name` cell set to `value` (a pipe in it escaped): only that cell's span changes, its width
     kept when the value fits. FnTableError when the row's table has no such column or `text` no longer holds the
-    row as read."""
+    row as read.
+
+    tags: set, cell, edit, update, replace, row, column, functions table, markdown, escape pipe, width, text, write, in place
+    """
     cell = row.cells.get(name)
     if cell is None:
         raise FnTableError((), f"{row.id}: no {name} column")

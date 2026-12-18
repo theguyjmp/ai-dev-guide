@@ -20,6 +20,10 @@ USAGE = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens
 
 
 def budget():
+    """Read the fleet budget settings file or an empty dict
+
+    tags: budget, read, json, load, config, fleet, settings, file, fallback, empty dict, dashboard, usage limits
+    """
     try:
         with open(os.path.join(FLEET, "BUDGET.json"), encoding="utf-8") as f:
             return json.load(f)
@@ -28,10 +32,18 @@ def budget():
 
 
 def hour_utc(t):
+    """Format a time as its UTC hour bucket string
+
+    tags: hour, utc, format, timestamp, bucket, datetime, strftime, convert, timezone, string, dashboard, history
+    """
     return t.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:00Z")
 
 
 def merges(repo, since):
+    """Count first-parent merges per UTC hour since a time
+
+    tags: merge, count, git log, first parent, hour, bucket, counter, history, commits, since, main branch, dashboard
+    """
     if not repo:
         return collections.Counter()
     out = subprocess.run(["git", "-C", repo, "log", "origin/main", "--first-parent", "--since=" + since.isoformat(),
@@ -40,7 +52,10 @@ def merges(repo, since):
 
 
 def heartbeat(since):
-    """Per hour: the highest value of each heartbeat metric, plus the last phase / functions_proven seen."""
+    """Per hour: the highest value of each heartbeat metric, plus the last phase / functions_proven seen.
+
+    tags: peak, heartbeat, metric, hour, bucket, phase, functions proven, tsv, parse, history, fleet, burn, dashboard, max
+    """
     peak = collections.defaultdict(lambda: collections.defaultdict(list))
     last = collections.defaultdict(dict)
     local = dt.datetime.now().astimezone().tzinfo
@@ -75,6 +90,10 @@ def heartbeat(since):
 
 
 def tokens(folder, since):
+    """Sum token usage per UTC hour from transcript logs
+
+    tags: token, usage, sum, transcript, jsonl, hour, bucket, count, glob, dedupe, cost, dashboard, parse log
+    """
     tok, seen = collections.Counter(), set()
     if not folder:
         return tok
@@ -110,6 +129,10 @@ def tokens(folder, since):
 
 
 def current_status():
+    """Read the first entry of the dashboard status file
+
+    tags: status, read, json, dashboard, current, load, fallback, empty dict, phase, proven, first entry, fleet
+    """
     try:
         with open(os.path.join(FLEET, "dash", "status.json"), encoding="utf-8") as f:
             s = json.load(f)
@@ -119,6 +142,10 @@ def current_status():
 
 
 def main():
+    """Build the hourly history json for the dashboard
+
+    tags: main, entry point, history, hourly, dashboard, merge, tokens, heartbeat, json, write, cumulative, timeline, fleet, report
+    """
     b = budget()
     now = dt.datetime.now(dt.timezone.utc)
     try:

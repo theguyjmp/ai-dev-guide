@@ -22,7 +22,10 @@ STR_RE = re.compile(r'"((?:[^"\\\n]|\\.)*)"' + r"|'((?:[^'\\\n]|\\.)*)'")
 
 
 def files_under(repo, paths):
-    """Repo-relative posix product source files under the paths."""
+    """Repo-relative posix product source files under the paths.
+
+    tags: files, walk, directory, list, source, python, rust, javascript, typescript, filter, skip tests, relative path, scan, collect
+    """
     out = []
     for top in paths:
         full = os.path.join(repo, top)
@@ -38,7 +41,10 @@ def files_under(repo, paths):
 
 
 def py_literals(text):
-    """[(line, literal)] for string constants, f-string text included, docstrings left out."""
+    """[(line, literal)] for string constants, f-string text included, docstrings left out.
+
+    tags: python, string, literal, ast, parse, constant, docstring, f-string, extract, line number, syntax tree, skip docstrings
+    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -55,7 +61,10 @@ def py_literals(text):
 
 
 def other_literals(text):
-    """[(line, literal)] for quoted strings in Rust, JS or TS, comments not stripped (best effort)."""
+    """[(line, literal)] for quoted strings in Rust, JS or TS, comments not stripped (best effort).
+
+    tags: rust, javascript, typescript, string, literal, regex, quoted, extract, line number, best effort, comments, scan
+    """
     out = []
     for m in STR_RE.finditer(text):
         lit = m.group(1) if m.group(1) is not None else m.group(2)
@@ -64,7 +73,10 @@ def other_literals(text):
 
 
 def check(repo, paths, minimum):
-    """(problems as 'file:line: message', files scanned)."""
+    """(problems as 'file:line: message', files scanned).
+
+    tags: duplicate, literal, repeated string, scan, lint, define once, import, report, problems, minimum length, files, gate
+    """
     seen = {}
     files = files_under(repo, paths)
     for rel in files:
@@ -85,6 +97,10 @@ def check(repo, paths, minimum):
 
 
 def main(argv=None):
+    """Run the duplicate literal check from the command line
+
+    tags: main, cli, entry point, argparse, duplicate, literals, lint, exit code, report, min length, repo, paths, gate
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", default=["src"])
     ap.add_argument("--repo", default=".")
