@@ -41,5 +41,5 @@ src/geo.rs:12 tangent_arc: 3 tags, need 8 to 20 (its doc comment's `tags:` line:
 TAGS REFUSED 1
 ```
 
-Run it yourself before you push; the push doors run the same script. Comment-share caps skip the tag line (this check
+Run it yourself before you push; the push doors run the same script. Comment-share caps skip the tag line of an item this check judges (`tags.judged`; it
 bounds it); line caps still count it: fit those elsewhere, never by cutting tags.
