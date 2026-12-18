@@ -15,6 +15,7 @@ from pathlib import Path
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 import anchors  # noqa: E402
+import archmap  # noqa: E402
 import drive  # noqa: E402
 import land  # noqa: E402
 import tracelog  # noqa: E402  events: a land's own records (N69)
@@ -143,7 +144,7 @@ class ModuleDepsTest(unittest.TestCase):
         arch = ("## Module core\nPaths: crates/core/\nDepends on: -\n## Module store\nPaths: crates/store/\n"
                 "Depends on: core\n## Module doc\nPaths: crates/doc/\nDepends on: core, store\n"
                 "## Module ui\nPaths: crates/ui/\nDepends on: doc\n## Module cli\nPaths: src/\nDepends on: none\n")
-        self.assertEqual(land.module_deps(arch)["doc"], {"core", "store"})
+        self.assertEqual(archmap.read(arch).dep_graph()["doc"], {"core", "store"})
         self.assertEqual(land.dependents(arch, {"store"}), {"store", "doc", "ui"})
         self.assertEqual(land.dependents(arch, {"core"}), {"core", "store", "doc", "ui"})
         self.assertEqual(land.dependents(arch, {"cli"}), {"cli"})

@@ -61,6 +61,8 @@ from pathlib import Path
 
 import tracelog  # noqa: E402  beside this script: the one trace reader (log.jsonl)
 
+import archmap  # beside this script: the one ARCHITECTURE reader
+
 CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "main_flake", "load_flake", "oversized",
            "review_quality", "other")
 PLAN_CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "oversized")
@@ -482,8 +484,8 @@ def reruns(d, fid: str, pause: dict) -> bool:
     try:
         foot = d.footprint(fid)
         paths = [pause["path"]] if pause.get("path") else []
-        if pause.get("module") and hasattr(mod, "module_paths"):
-            paths += mod.module_paths(mod.module_section(d.arch, pause["module"]), pause["module"])
+        if pause.get("module"):
+            paths += archmap.read(d.arch).module(pause["module"]).paths
         return bool(paths) and mod.paths_overlap(foot, paths)
     except Exception:  # noqa: BLE001 - never hold a land on an error
         return False

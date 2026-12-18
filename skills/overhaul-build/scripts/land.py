@@ -67,6 +67,7 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 
 import anchors  # beside this script
+import archmap  # beside this script: the one ARCHITECTURE reader
 import codewatch  # beside this script: refuse while the drive that started us runs other code
 import drivelock  # beside this script: NOT_NOW
 import fntable  # beside this script: the one FUNCTIONS reader
@@ -549,7 +550,7 @@ def index_writer(repo, rev, apath):
     """judge_report's index writer for the tree at rev: index_api's generation from its ARCHITECTURE modules, or None
     (every index path judged OTHER, fail closed) when rev has no ARCHITECTURE file."""
     arch = anchors.show_at(repo, rev, apath)
-    return (lambda: index_api.generated(repo, module_paths(arch), rev)) if arch is not None else None
+    return (lambda: index_api.generated(repo, archmap.read(arch).declared_paths(), rev)) if arch is not None else None
 
 
 def judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, own="",
@@ -837,24 +838,6 @@ def tier_globs(conf):
     return [str(g) for v in tiers.values() for g in (v if isinstance(v, list) else [v]) if str(g).strip()]
 
 
-def module_paths(arch):
-    """{module: [paths]} from the `## Module <name>` sections' Paths lines of ARCHITECTURE.md."""
-    mods, cur = {}, None
-    for line in arch.splitlines():
-        m = re.match(r"^##\s+Module\s*:?\s+(\S+)", line, re.I)
-        if m:
-            cur = m.group(1).strip("`:*")
-            mods.setdefault(cur, [])
-            continue
-        if re.match(r"^#{1,2}\s", line):
-            cur = None
-        m = re.match(r"^[\s>*-]*\**\s*Paths\s*:\s*\**\s*(.*)$", line, re.I) if cur else None
-        if m:
-            mods[cur] = [x.strip().strip("`").strip() for x in re.split(r"[,;]", m.group(1).strip().strip("*"))
-                         if x.strip().strip("`").strip()]
-    return mods
-
-
 def under(path, pats):
     """Whether a repo path lies in one of pats (a file, a directory with or without /, or a glob)."""
     for p in pats:
@@ -868,30 +851,12 @@ def under(path, pats):
 
 def touched_modules(arch, touched):
     """The modules whose Paths hold at least one touched file."""
-    return {m for m, pats in module_paths(arch).items() if any(under(t, pats) for t in touched)}
-
-
-def module_deps(arch):
-    """{module: {modules it depends on}} from the `Depends on:` lines of ARCHITECTURE.md's module sections."""
-    deps, cur = {}, None
-    for line in arch.splitlines():
-        m = re.match(r"^##\s+Module\s*:?\s+(\S+)", line, re.I)
-        if m:
-            cur = m.group(1).strip("`:*")
-            deps.setdefault(cur, set())
-            continue
-        if re.match(r"^#{1,2}\s", line):
-            cur = None
-        m = re.match(r"^[\s>*-]*\**\s*Depends on\s*:\s*\**\s*(.*)$", line, re.I) if cur else None
-        if m:
-            deps[cur] = {x.strip().strip("`*").strip() for x in re.split(r"[,;]", m.group(1))
-                         if x.strip().strip("`*").strip() not in ("", "-", "none", "None")}
-    return deps
+    return {m for m, pats in archmap.read(arch).declared_paths().items() if any(under(t, pats) for t in touched)}
 
 
 def dependents(arch, mods):
     """mods plus every module that depends on one of them, directly or through others."""
-    deps, out = module_deps(arch), set(mods)
+    deps, out = archmap.read(arch).dep_graph(), set(mods)
     grew = True
     while grew:
         grew = False
@@ -913,7 +878,7 @@ def regate_rows(repo, old, new, fpath, apath, rows_now, fid):
     proven = {r for r, row in rows_now.items() if row["status"] == "proven" and r != fid}
     newly = {r for r in proven if old_rows.get(r, {}).get("status") != "proven"}
     arch = git(repo, "show", f"{new}:{apath}", check=False).stdout
-    paths = module_paths(arch)
+    paths = archmap.read(arch).declared_paths()
     hit = set()
     for f in files:
         mods = {m for m, pats in paths.items() if under(f, pats)}
@@ -927,9 +892,9 @@ def footprint_rows(arch, rows, mods, fid=""):
     """The proven rows (fid aside) a change to modules `mods` can break: rows of those modules or of a module
     depending on one (ARCHITECTURE.md `Depends on:`), and every row whose module it does not list. regate_rows and
     drive.py pick a footprint this way."""
-    paths, affected = module_paths(arch), dependents(arch, mods)
+    listed, affected = archmap.read(arch).modules, dependents(arch, mods)
     return {r for r, row in rows.items() if row["status"] == "proven" and r != fid
-            and (row.get("module", "") in affected or row.get("module", "") not in paths)}
+            and (row.get("module", "") in affected or row.get("module", "") not in listed)}
 
 
 def acceptance_cmds(template, nodes):
@@ -1319,7 +1284,7 @@ def semantic_dup(repo, conf, main_sha, fn_sha, touched):
     thr = float(conf.get("harness", {}).get("dup_semantic_min", index_api.DUP_SEMANTIC_MIN))
     if thr <= 0:
         return ""
-    mods = module_paths(git(repo, "show", f"{main_sha}:{arch_path(conf)}", check=False).stdout)
+    mods = archmap.read(git(repo, "show", f"{main_sha}:{arch_path(conf)}", check=False).stdout).declared_paths()
     return index_api.semantic_problem(repo, main_sha, fn_sha, touched, mods, thr)
 
 
@@ -1330,7 +1295,7 @@ def stage_index(wt, apath):
     if not os.path.isfile(arch):
         return False
     with open(arch, encoding="utf-8") as f:
-        index_api.regen_and_stage(wt, module_paths(f.read()))
+        index_api.regen_and_stage(wt, archmap.read(f.read()).declared_paths())
     return git(wt, "diff", "--cached", "--quiet", "--", index_api.INDEX_DIR, index_api.SUMMARY,
                check=False).returncode != 0
 

@@ -1180,10 +1180,10 @@ def main(argv=None):
         lines = find(repo, argv[argv.index("--find") + 1], top)
         print("\n".join(lines) if lines else "no index line shares a word with the search")
         return 0
-    import land  # the CLI only: land.py's ARCHITECTURE parser, one copy
+    import archmap  # the CLI only: the one ARCHITECTURE reader
     apath = os.path.join(repo, "spec", "ARCHITECTURE.md")
     with open(apath, encoding="utf-8") as fh:
-        mods = land.module_paths(fh.read())
+        mods = archmap.read(fh.read()).declared_paths()
     if "--pairs" in argv:
         files, read = tree_reader(repo)
         items = [it for v in build(read, files, mods).values() for it in v]

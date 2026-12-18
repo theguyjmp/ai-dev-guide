@@ -54,6 +54,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import anchors  # beside this script: the one split of a test item
+import archmap  # beside this script: the one ARCHITECTURE reader
 import router
 import worker
 
@@ -436,17 +437,18 @@ class Gate:
             "status") == "planned" and rec.get("feasible") != self.key(f)
 
     def key(self, f) -> str:
-        return row_key(self.d.row_table(f), self.dm.module_section(self.d.arch, f.module))
+        return row_key(self.d.row_table(f), archmap.read(self.d.arch).section(f.module))
 
     def row(self, f) -> Row:
-        d, dm = self.d, self.dm
-        section = dm.module_section(d.arch, f.module)
+        d = self.d
+        am = archmap.read(d.arch)
+        section = am.section(f.module)
         paths, unit = d.allowed_lists(f)
         accept = list(dict.fromkeys(anchors.test_file(a) for a in f.acceptance))
         plan = {g.id: (g.module, (d.st["functions"].get(g.id) or {}).get("status", g.status), g.entry)
                 for g in d.order}
         return Row(f.id, f.module, list(f.deps), d.row_table(f), d.acceptance_text(f), section, paths,
-                   dm.module_paths(section, f.module), d.dep_paths([f.module]), tuple(d.protected), unit,
+                   list(am.module(f.module).paths), d.dep_paths([f.module]), tuple(d.protected), unit,
                    list(dict.fromkeys(paths + accept)), plan, d.commands_text(f))
 
     def packet(self, f, attempt: int) -> tuple[str, int]:

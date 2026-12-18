@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
+import archmap  # noqa: E402  overhaul-build's one ARCHITECTURE reader
 import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader
 import brevity_check as bc
 import plan_cache
@@ -278,12 +279,9 @@ def text_files(cwd) -> list:
 
 
 def read_arch(text: str) -> Arch:
-    import plan_validate
-    mods = plan_validate.parse_architecture(text)
-    over = set(re.findall(r"`?([\w./-]+\.\w+::\w+)`?", "\n".join(
-        line for line in text.splitlines() if re.match(r"^[\s>*-]*\**\s*Overlaps\s*\**\s*:", line, re.I))))
-    return Arch({m: list(v["paths"] or []) for m, v in mods.items()}, {m: list(v["stems"]) for m, v in mods.items()},
-                over)
+    """The rules gate's view of ARCHITECTURE.md, read through archmap (the one reader)."""
+    am = archmap.read(text)
+    return Arch(am.declared_paths(), {m: list(v.stems) for m, v in am.modules.items()}, set(am.overlaps))
 
 
 def tree_arch(cwd) -> Arch:

@@ -58,7 +58,10 @@ also refuses a LOOP_TOPS function (drive, supervise, the land worker) with no `e
 handler that emits a defect, and a listed function that is gone. To emit is to call tracelog.emit_why or emit_defect,
 or a function in these files that calls one. Not seen: a refusal returned in another shape, an emitter reached through a second
 call, a same-named function elsewhere counted as an emitter, and a handler that emits on some paths only.
-  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (all six checks)
+
+The ARCHITECTURE check (`arch_parsers`, PB1) refuses, outside archmap.py and tests, a regex over the module grammar
+(a `## Module` heading, a Depends on or Overlaps key line): the one reader returns typed Module records.
+  py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (every check)
 """
 from __future__ import annotations
 
@@ -131,7 +134,7 @@ def requires(skill_dir: Path) -> Requires:
 class Finding:
     path: str  # relative to the skills folder, posix
     line: int
-    kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow
+    kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow | arch-parser
     text: str
 
     def __str__(self) -> str:
@@ -348,21 +351,12 @@ DEP_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
         "a cloud task's footprint over delivered packets (M6-task_loader)",
     (f"{_FT}/task_loader.py", "(d for d in fp.deps if d not in done)"):
         "a cloud task's footprint over done tasks (M6-task_loader)",
-    (f"{_OB}/check_cycles.py", "for (dep, n) in mod['deps']"): "a module's Depends on: list, not a row's deps",
-    (f"{_OB}/check_cycles.py", "{d for d, _ in v['deps'] if d in mods and d != m}"):
-        "a module's Depends on: list, not a row's deps",
-    (f"{_OB}/check_cycles.py", "for cyc in cycles(allowed)"):
-        "the cycles of a module graph built from Depends on: lists, not a row's deps",
-    (f"{_OB}/plan_validate.py", "for cyc in find_cycles({k: v['deps'] or [] for k, v in mods.items()})"):
-        "the cycles of a module graph built from Depends on: lists, not a row's deps",
     (f"{_OB}/drive.py", "for d in f.blocking"):
         "waiters: the reverse index of the rows a dep unblocks (its proven read is RS1's)",
     (f"{_OB}/drive.py", "[d for d in f.deps if d in self.deferred]"):
         "plan_problem: a deferred dep is a plan error, not a state",
     (f"{_OB}/drive.py", "[d for d in f.deps if d not in self.fns]"):
         "plan_problem: an unknown dep is a plan error, not a state",
-    (f"{_OB}/plan_validate.py", "for d in m['deps']"):
-        "the ARCHITECTURE module graph's structure check, not a row's deps",
     (f"{_OB}/plan_validate.py", _UI_VERB):
         "check_ui_verb: a ui row's deps include a verb row, a plan check, not a state",
 })
@@ -792,11 +786,44 @@ def refusal_sites(root: Path, closed: tuple[str, ...] = CLOSED, tops: Mapping[st
     return sorted(found, key=lambda f: (f.path, f.line, f.text))
 
 
+ARCH_OWNERS = (f"{SHARED}/scripts/archmap.py", f"{SHARED}/scripts/skill_lint.py")  # the one reader; this check
+RE_CALLS = ("compile", "match", "fullmatch", "search", "findall", "finditer", "sub", "subn", "split")
+# A regex over ARCHITECTURE.md's module grammar: a `## Module` heading, or a Depends on / Overlaps key line.
+ARCH_GRAMMAR = re.compile(r"#.*Module|Depends\\?\s*on|Overlaps", re.I)
+
+
+def arch_parsers(root: Path, owners: tuple[str, ...] = ARCH_OWNERS) -> list[Finding]:
+    """Every regex over ARCHITECTURE.md's module grammar (a `re` call whose literal pattern matches ARCH_GRAMMAR) in the .py files under root, outside `owners` and tests: a second `## Module` parser."""
+    root, found = Path(root), []
+    for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts and "tests" not in p.parts):
+        rel = f.relative_to(root).as_posix()
+        if rel in owners:
+            continue
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as e:
+            found.append(Finding(rel, 0, "parse", str(e)))
+            continue
+        for n in ast.walk(tree):
+            fn = n.func if isinstance(n, ast.Call) else None
+            regex = (isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "re"
+                     and fn.attr in RE_CALLS)
+            if not regex or not n.args:
+                continue
+            pat = n.args[0]
+            parts = [pat] if isinstance(pat, ast.Constant) else pat.values if isinstance(pat, ast.JoinedStr) else []
+            text = "".join(p.value for p in parts if isinstance(p, ast.Constant) and isinstance(p.value, str))
+            if ARCH_GRAMMAR.search(text):
+                found.append(Finding(rel, n.lineno, "arch-parser",
+                                     f"re.{fn.attr}({text[:60]!r}): ARCHITECTURE.md is read through archmap.py"))
+    return found
+
+
 def main():
     if sys.argv[1:2] == ["--code"]:
         root = Path(sys.argv[2])
         bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root) + trace_writers(root)
-               + trace_readers(root) + jsonl_logs(root) + refusal_sites(root)]
+               + trace_readers(root) + jsonl_logs(root) + refusal_sites(root) + arch_parsers(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")
