@@ -31,7 +31,7 @@ COMMON = f"SCRIPTS = {str(Path(__file__).resolve().parents[1])!r}\n" + r'''
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, SCRIPTS)
-import fntable
+import fntable, stack
 ROOT = Path(sys.argv[1])
 SC = json.loads((ROOT / "scenario.json").read_text(encoding="utf-8"))
 def note(kind, **kw):
@@ -67,12 +67,10 @@ for line in table:
         "planned" if rid(line) in SC.get("unproven", []) else "proven")
     fns[rid(line)] = {"status": status, "resets": SC.get("resets", {}).get(rid(line), 0), "last_reason": "fake"}
 spec = repo / "spec" / "FUNCTIONS.md"
-text = spec.read_text(encoding="utf-8")
-for fid, rec in fns.items():  # a landed row's state is its FUNCTIONS cell on main, its record back at stage planned (RS1)
-    if rec["status"] == "proven":
-        rec["status"] = "planned"
-        row = fntable.read(text).by_id()[fid]
-        text = text if row.status == "proven" else fntable.set_cell(text, row, "status", "proven")
+landed = [fid for fid, rec in fns.items() if rec["status"] == "proven"]
+for fid in landed:  # a landed row's state is its FUNCTIONS cell on main, its record back at stage planned (RS1)
+    fns[fid]["status"] = "planned"
+text = stack.mark(spec.read_text(encoding="utf-8"), landed, "proven").text  # the one status writer
 if code == 0 and text != spec.read_text(encoding="utf-8"):  # drive done: its lands are on main
     spec.write_text(text, encoding="utf-8", newline="")
     git(repo, "commit", "-qam", "land: proven (the fake drive's lands)")
@@ -192,8 +190,8 @@ class Toy(unittest.TestCase):
     def log(self) -> str:
         return (self.repo / ".overhaul" / "supervise.log").read_text(encoding="utf-8")
 
-    def main_rows(self) -> dict[str, str]:
-        text = git(self.repo, "show", "main:spec/FUNCTIONS.md")
+    def main_rows(self, rev: str = "main") -> dict[str, str]:
+        text = git(self.repo, "show", f"{rev}:spec/FUNCTIONS.md")
         return {r.id: r.status for r in fntable.read(text).rows if r.id.startswith("S")}
 
 
@@ -248,7 +246,7 @@ class Exit3(Toy):
         self.assertLess(max(a["start"], b["start"]), min(a["end"], b["end"]), "the plan fixes ran one after another")
         self.assertTrue(all(c["env"] == "0" and c["model"] == "opus" for c in fixes))
         self.assertIn("New ids reserved for you: S04, S05, S06, S07, S08", next(c for c in fixes if c["id"] == "S01")["brief"])
-        rows = self.main_rows()
+        rows = self.main_rows("main~1")  # the round's plan merge, under the fake drive's land commit
         self.assertEqual((rows["S01"], rows["S02"]), ("deferred", "deferred"))
         self.assertEqual((rows["S04"], rows["S09"]), ("planned", "planned"))  # S02's split took its own range
         merge = [c for c in self.calls("claude") if c["role"] == "merge"]
@@ -260,7 +258,8 @@ class Exit3(Toy):
         self.assertEqual(self.calls("reset"), [])  # both rows were replaced, none resets
         self.assertIn("flaky under load: 1", self.log())
         self.assertIn("new rows: S04 S09", self.log())
-        self.assertEqual(git(self.repo, "log", "-1", "--format=%s", "main").strip(), "plan: round merge: fake")
+        self.assertEqual(git(self.repo, "log", "-2", "--format=%s", "main").splitlines(),
+                         ["land: proven (the fake drive's lands)", "plan: round merge: fake"])
         self.assertEqual(len(git(self.repo, "worktree", "list").splitlines()), 1)
 
     def test_a_fixed_row_that_remains_is_reset_without_an_integrator(self):
