@@ -26,6 +26,11 @@ REPLY_OK = json.dumps({"type": "result", "subtype": "success", "is_error": False
 # A real StopFailure hook input for the same limit (paths and ids replaced).
 HOOK_LIMIT = {"session_id": SID, "transcript_path": "x.jsonl", "cwd": ".", "hook_event_name": "StopFailure",
               "error": "rate_limit", "last_assistant_message": "You've hit your weekly limit \u00b7 resets 5am"}
+# An account out of credit: the CLI's words (2.1.352), the reply's and the hook's shape constructed.
+CREDIT = "Credit balance too low \u00b7 Add funds: https://console.anthropic.com/settings/billing"
+REPLY_CREDIT = json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": CREDIT, "session_id": SID})
+HOOK_CREDIT = {**HOOK_LIMIT, "error": "unknown", "last_assistant_message": CREDIT}
+KINDS = {"limit": (REPLY_LIMIT, HOOK_LIMIT), "credit": (REPLY_CREDIT, HOOK_CREDIT)}  # a fake child's out-of-usage replies
 
 
 def at(text: str) -> datetime:
@@ -49,6 +54,46 @@ check("headless 429 without text: held", A.result_limit(json.dumps({"is_error": 
 check("headless other error: no limit", A.result_limit(json.dumps({"is_error": True, "result": "boom"}), NOW)[0] is None)
 check("hook: rate_limit is a limit", (A.hook_limit(HOOK_LIMIT, NOW) or 0) > NOW)
 check("hook: server_error is no limit", A.hook_limit({**HOOK_LIMIT, "error": "server_error"}, NOW) is None)
+
+# Every out-of-usage reply marks the account. R: words in the CLI 2.1.352 binary; C: constructed.
+OUT = {"weekly limit (R)": "You've hit your weekly limit \u00b7 resets 5am",
+       "a model's weekly limit (R)": "You've reached your Fable limit for this week. Switch models?",
+       "old usage limit (C)": "Claude usage limit reached. Your limit will reset at 5pm",
+       "spend limit (R)": "Spend limit: spend limit reached \u00b7 resets Jan 1, 12am",
+       "credit too low, API (R)": "Your credit balance is too low to access the Anthropic API",
+       "credit too low, short (R)": CREDIT,
+       "credit exhausted (C)": "ERR 403 Credit balance exhausted for this organization",
+       "out of usage credits (R)": "You're out of usage credits. Run /usage-credits to continue or switch models with /model.",
+       "usage credit limit (R)": "usage credit limit reached",
+       "quota exceeded (C)": "ERR 429 Quota exceeded for this account",
+       "insufficient quota (C)": "insufficient_quota: you exceeded your current quota",
+       "usage credits required (R)": "Opus requires usage credits",
+       "overage not enabled (C)": "Overage not enabled: turn on extra usage to continue",
+       "billing required (C)": "ERR 402 billing_error: payment required",
+       "429 naming a reset (C)": "ERR 429 rate_limit_error \u00b7 resets 3:45pm"}
+NOT_OUT = {"credit card (C)": "Done: the credit card form validates.",
+           "billing page work (C)": "Fixed the billing page layout and the quota test.",
+           "a routine's rate cap, no reset (harness)": "429 rate limited: too many runs of this routine this hour",
+           "disk quota (R)": 'its own writes may have failed with "Disk quota exceeded"',
+           "usage warning (C)": "You've used 90% of your weekly limit \u00b7 resets 5am",
+           "approaching (C)": "Approaching usage limit \u00b7 resets 5pm",
+           "server error (C)": "500 server_error: overloaded"}
+for k, t in OUT.items():
+    check(f"out of usage: {k}", (A.limit_until(t, NOW) or 0) > NOW, t)
+for k, t in NOT_OUT.items():
+    check(f"no limit: {k}", A.limit_until(t, NOW) is None, t)
+check("credit, no reset named: held HOLD_S, then tried again", A.limit_until(OUT["credit exhausted (C)"], NOW) == NOW + A.HOLD_S)
+check("429 naming a reset: until it", datetime.fromtimestamp(A.limit_until(OUT["429 naming a reset (C)"], NOW) or NOW)
+      .timetuple()[2:5] == (18, 15, 45))
+check("'will reset at 5pm' is its reset", datetime.fromtimestamp(A.limit_until(OUT["old usage limit (C)"], NOW) or NOW)
+      .timetuple()[2:5] == (18, 17, 0))
+check("headless credit reply: held", A.result_limit(REPLY_CREDIT, NOW)[0] == NOW + A.HOLD_S)
+check("headless credit, not JSON: held", A.result_limit(f"warning: sign in soon\n{CREDIT}", NOW)[0] == NOW + A.HOLD_S)
+for k, v in {"402": {"api_error_status": 402}, "billing_error": {"api_error_type": "billing_error"}}.items():
+    check(f"headless {k} without text: held", A.result_limit(json.dumps({"is_error": True, "result": "x", **v}), NOW)[0]
+          == NOW + A.HOLD_S)
+check("hook: billing_error is a limit", A.hook_limit({**HOOK_CREDIT, "error": "billing_error"}, NOW) == NOW + A.HOLD_S)
+check("hook: an untyped error whose text is out of credit is a limit", A.hook_limit(HOOK_CREDIT, NOW) == NOW + A.HOLD_S)
 
 # ---------------------------------------------------------------- choice and twins
 P = lambda: A.Pool([A.Account("a", "~/.c-a", "x@e"), A.Account("b", "~/.c-b", "x@e"), A.Account("c", "~/.c-c", "y@e"),  # noqa: E731
@@ -98,16 +143,16 @@ class Child:
 
     def __init__(self, argv, env, stdout, script):
         self.argv, self.label, self.rc, self.pid = argv, env["ACCOUNT_SWITCH_LABEL"], None, 1
-        kind = script[self.label]
+        reply, hook = KINDS.get(script[self.label], (REPLY_OK, None))
         sid = argv[argv.index("--resume" if "--resume" in argv else "--session-id") + 1]
         marker = Path(json.loads(argv[argv.index("--settings") + 1])["hooks"]["StopFailure"][0]["hooks"][0]["command"]
                       .rsplit('"', 2)[-2])
         if stdout is not None:
-            stdout.write(REPLY_LIMIT if kind == "limit" else REPLY_OK)
+            stdout.write(reply)
             stdout.flush()
-            self.rc = 1 if kind == "limit" else 0
-        elif kind == "limit":
-            marker.write_text(json.dumps({**HOOK_LIMIT, "session_id": sid}))
+            self.rc = 1 if hook else 0
+        elif hook:
+            marker.write_text(json.dumps({**hook, "session_id": sid}))
         else:
             self.rc = 0
         self.sid = sid
@@ -161,6 +206,16 @@ with tempfile.TemporaryDirectory() as d:
     cfg2 = A.Config(cfg.pool, cfg.cwd, cfg.tick_prompt, skip_beat_min=25)
     check("tick skips while an outside beat is fresh", A.tick(cfg2, popen=popen, now=lambda: NOW, log=lambda *_: None)
           == 0 and len(calls) == 2)
+
+for headless in (True, False):
+    with tempfile.TemporaryDirectory() as d:
+        cfg, calls, popen, end = world(d, {"a": "credit", "b": "ok"}, headless)
+        rc = A.run_session(cfg, A.Session(SID), headless, cfg.state_dir() / "manager.lock", popen=popen, now=lambda: NOW,
+                           end=end, log=lambda *_: None)
+        pool = A.Pool.load(cfg.pool)
+        check(f"{'headless' if headless else 'headed'}: a out of credit, marked, the session finished on b",
+              rc == 0 and [c.label for c in calls] == ["a", "b"] and A.limited(pool, "a", NOW) and pool.current == "b",
+              rc, [c.label for c in calls])
 
 with tempfile.TemporaryDirectory() as d:
     cfg, calls, popen, end = world(d, {"a": "limit", "b": "limit"}, True)

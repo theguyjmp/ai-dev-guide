@@ -24,16 +24,29 @@ from pathlib import Path
 
 VERSION = 2
 READS = (1, 2)  # record versions this launcher reads; 1 had no cloud fields
-HOLD_S = 3600  # a limit whose message names no reset: tried again after this
+HOLD_S = 3600  # a limit whose message names no reset (credit, quota, billing): tried again after this, the re-probe
 LOCK_STALE_S = 180  # a lock its holder has not touched for this long is dead (the holder touches it every POLL_S)
 POLL_S = 1.0
 LIMIT_ERRORS = ("rate_limit", "billing_error")  # StopFailure `error` values that mean the account is out
-# The CLI's own words (seen: "You've hit your weekly limit · resets 5am (America/Chicago)"; docs: "session limit ·
-# resets 3:45pm", "resets Mon 12:00am"; older CLIs: "Claude AI usage limit reached|<epoch>").
-LIMIT_TEXT = re.compile(r"hit your [\w -]*limit|usage.limit.reached|out of (?:extra )?usage|credit balance is too low",
-                        re.I)
+UNTYPED_ERRORS = ("unknown", "")  # StopFailure `error` values read by their message (a typed other error is no limit)
+LIMIT_STATUS = (402, 429)  # a headless reply's api_error_status that means the account is out
+LIMIT_API = ("rate_limit_error", "billing_error")  # ... and its api_error_type
+# Every out-of-usage reply, one phrase per kind; bare words (credit, quota, billing) are no limit. The CLI's own words
+# (seen: "You've hit your weekly limit · resets 5am (America/Chicago)"; 2.1.352: "Credit balance too low", "You're out
+# of usage credits", "spend limit reached", "requires usage credits"; older CLIs: "Claude AI usage limit reached|<epoch>").
+LIMIT_KINDS = (r"(?:hit|reached) your [\w -]{0,40}?limit",  # weekly, session, a model's
+               r"(?:usage|weekly|session|daily|monthly|hour|spend|credit)[ _.-]?limit[ _.-]?(?:reached|exceeded)",
+               r"out of (?:extra |usage )?(?:usage|credits?)\b",
+               r"credit balance (?:is )?(?:too low|exhausted|depleted|empty|insufficient)",
+               r"(?:insufficient|exhausted|no remaining) (?:usage )?credits?\b|credits? (?:are |have been )?(?:exhausted|used up)",
+               r"(?<!disk )quota (?:exceeded|exhausted|reached)|exceeded (?:your |the )?[\w ]{0,30}quota|insufficient[_ ]quota",
+               r"requires (?:usage credits|extra usage|overages?)|overages? (?:required|not enabled|disabled)"
+               r"|(?:enable|turn on) (?:extra usage|usage credits|overages?)|usage-credits to continue",
+               r"billing[_ ](?:error|required)|payment required|trial has ended")
+LIMIT_TEXT = re.compile("|".join(LIMIT_KINDS), re.I)
+RATE_TEXT = re.compile(r"\b429\b|rate[ _-]?limit", re.I)  # out only when it names a reset: a routine's rate cap names none
 EPOCH = re.compile(r"usage limit reached\|(\d{9,11})", re.I)
-RESETS = re.compile(r"resets\s+(?:(?P<wday>mon|tue|wed|thu|fri|sat|sun)\w*\s+|(?P<mon>[a-z]{3})\w*\.?\s+(?P<day>\d{1,2}),?"
+RESETS = re.compile(r"resets?\s+(?:(?:at|on)\s+)?(?:(?P<wday>mon|tue|wed|thu|fri|sat|sun)\w*\s+|(?P<mon>[a-z]{3})\w*\.?\s+(?P<day>\d{1,2}),?"
                     r"\s+)?(?P<h>\d{1,2})(?::(?P<m>\d\d))?\s*(?P<ap>[ap])\.?m\b(?:\s*\((?P<tz>[\w/+-]+)\))?", re.I)
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 DAYS = "mon tue wed thu fri sat sun".split()
@@ -214,19 +227,22 @@ def reset_at(text: str, now: float) -> float | None:
 
 
 def limit_until(text: str, now: float) -> float | None:
-    """When an account out of usage may be tried again, or None when `text` is no usage-limit message.
-    tags: limit until, usage limit, detect, limit text, regex, reset, hold, out of credit, parse, account out"""
-    if not LIMIT_TEXT.search(text or ""):
-        return None
-    return reset_at(text, now) or now + HOLD_S
+    """When an account out of usage may be tried again (its reset, else HOLD_S on), or None when `text` is no
+    out-of-usage reply. A rate limit (429) counts only when it names its reset.
+    tags: limit until, usage limit, detect, limit text, regex, reset, hold, out of credit, quota, rate limit, account out"""
+    if LIMIT_TEXT.search(text or ""):
+        return reset_at(text, now) or now + HOLD_S
+    return reset_at(text, now) if RATE_TEXT.search(text or "") else None
 
 
 def hook_limit(d: dict, now: float) -> float | None:
-    """A StopFailure hook's input -> the reset time when its error is a usage or billing limit, else None.
+    """A StopFailure hook's input -> the reset time when its error is a usage or billing limit, or is untyped and its
+    message is an out-of-usage reply; else None.
     tags: stop failure, hook input, error type, rate limit, billing error, last assistant message, reset, detect"""
+    text = str(d.get("last_assistant_message") or "")
     if d.get("error") not in LIMIT_ERRORS:
-        return None
-    return reset_at(str(d.get("last_assistant_message") or ""), now) or now + HOLD_S
+        return limit_until(text, now) if (d.get("error") or "") in UNTYPED_ERRORS else None
+    return reset_at(text, now) or now + HOLD_S
 
 
 def result_limit(out: str, now: float) -> tuple:
@@ -239,7 +255,8 @@ def result_limit(out: str, now: float) -> tuple:
     if not d.get("is_error"):
         return None, d.get("session_id", "")
     text = f"{d.get('result', '')} {d.get('api_error', '')}"
-    until = limit_until(text, now) or (now + HOLD_S if d.get("api_error_status") == 429 else None)
+    out = d.get("api_error_status") in LIMIT_STATUS or d.get("api_error_type") in LIMIT_API
+    until = limit_until(text, now) or (now + HOLD_S if out else None)
     return until, d.get("session_id", "")
 
 
