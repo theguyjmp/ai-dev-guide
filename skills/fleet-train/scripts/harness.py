@@ -22,6 +22,7 @@ import batch, cargo_failures as cf, desk, quarantine, rules_gate
 import fntable
 import dup_review
 from dup_review import review_verdict  # noqa: F401  (submit and the tests read it here)
+import tracelog  # the one trace writer (events.jsonl)
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -226,12 +227,8 @@ def save(name, obj):
     os.replace(tmp, p)
 
 
-EVENT_LOCK = threading.Lock()  # pick threads log too
-
-
 def event(kind, **kw):
-    with EVENT_LOCK, open(ST / "events.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"t": iso(), "ts": now(), "event": kind, **kw}) + "\n")
+    tracelog.emit(ST / "events.jsonl", tracelog.legacy(kind, kw, now()))
 
 
 # ---------------------------------------------------------------- spec

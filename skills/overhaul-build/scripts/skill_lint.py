@@ -38,6 +38,12 @@ attribute or container.
 The status-write check (`status_writes`, parallel-build-core section 2, PB18) refuses a fntable.set_cell of the status
 column (or of a column that is not a literal) outside stack.mark, the one status writer. STATUS_ALLOW lists the
 writers still to move onto it, keyed by (file, function) with the step that moves each; it only shrinks.
+
+The trace-writer check (`trace_writers`, RELEASE-harness-next section 3, T1) refuses, outside tracelog.py (the one
+trace writer) and tests/ folders, an append to log.jsonl or events.jsonl: `open`, `io.open` or `Path.open` with an
+"a" mode, or `os.open` with O_APPEND, whose path holds a literal whose last part is one of tracelog.TRACE_FILES, or a
+local bound to one in the same or an enclosing scope. Not seen: a path passed in as a parameter or kept in an
+attribute, and a write through another library.
   py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (every check)
 """
 from __future__ import annotations
@@ -50,6 +56,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+
+from tracelog import TRACE_FILES  # beside this script: the trace files' names have one home
 
 MECH = re.compile(r"\[by [^\]]+\]")
 DATE = re.compile(r"owner 20\d\d-|\(20\d\d-\d\d-\d\d")
@@ -491,12 +499,78 @@ def status_writes(root: Path, allow: Mapping[tuple[str, str], str] = STATUS_ALLO
                 found.append(Finding(rel, line, "status-write", f"{text}: a status cell is written through stack.mark"))
     return found + [Finding(p, 0, "stale-allow", f"STATUS_ALLOW entry ({p}, {e}) matches nothing: delete it")
                     for p, e in sorted(unused)]
+TRACE_OWNER = f"{SHARED}/scripts/tracelog.py"  # the one writer of a project's trace files (T1)
+_OPENERS = ("io", "codecs", "builtins")  # `<name>.open(path, mode)` opens like the builtin
+
+
+def _names_trace(node: ast.AST, local: frozenset[str] | set[str] = frozenset()) -> bool:
+    """Does the expression hold a trace file's name (a literal whose last path part is one) or a local bound to one."""
+    for n in ast.walk(node):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.split(r"[\\/]", n.value)[-1] in TRACE_FILES:
+            return True
+        if isinstance(n, ast.Name) and n.id in local:
+            return True
+    return False
+
+
+def _append_target(call: ast.Call) -> ast.AST | None:
+    """The path an append-mode open writes to; None when the call is no append."""
+    f, args = call.func, call.args
+    mode = next((k.value for k in call.keywords if k.arg in ("mode", "flags")), None)
+    if isinstance(f, ast.Attribute) and f.attr == "open" and isinstance(f.value, ast.Name) and f.value.id == "os":
+        flags = mode if mode is not None else (args[1] if len(args) > 1 else None)
+        appends = flags is not None and any(isinstance(n, (ast.Attribute, ast.Name)) and "O_APPEND" in (
+            getattr(n, "attr", "") or getattr(n, "id", "")) for n in ast.walk(flags))
+        return args[0] if appends and args else None
+    if isinstance(f, ast.Name) and f.id == "open" or isinstance(f, ast.Attribute) and f.attr == "open" \
+            and isinstance(f.value, ast.Name) and f.value.id in _OPENERS:
+        target, mode = (args[0] if args else None), mode if mode is not None else (args[1] if len(args) > 1 else None)
+    elif isinstance(f, ast.Attribute) and f.attr == "open":  # Path.open(mode)
+        target, mode = f.value, mode if mode is not None else (args[0] if args else None)
+    else:
+        return None
+    appends = isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "a" in mode.value
+    return target if appends else None
+
+
+def _trace_appends(scope: ast.AST, outer: frozenset[str] = frozenset()):
+    """(line, exact call) of each append to a trace file in scope and the scopes inside it (locals as in _walks)."""
+    nodes = list(_own_nodes(scope))
+    local, grew = set(outer), True
+    while grew:
+        grew = False
+        for name, value in (b for n in nodes for b in _binds(n)):
+            if name not in local and _names_trace(value, local):
+                local.add(name)
+                grew = True
+    for n in sorted(nodes, key=lambda x: (getattr(x, "lineno", 0), getattr(x, "col_offset", 0))):
+        if isinstance(n, ast.Call) and (target := _append_target(n)) is not None and _names_trace(target, local):
+            yield n.lineno, ast.unparse(n)
+        if isinstance(n, _SCOPES):
+            yield from _trace_appends(n, frozenset(local))
+
+
+def trace_writers(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
+    """Every append to a trace file in the .py files under root outside `owner` and tests/ folders (fixtures seed
+    logs there). A file that does not parse is dep_walks' finding, run beside this one."""
+    root, found = Path(root), []
+    for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
+        rel = f.relative_to(root).as_posix()
+        if rel == owner or "tests" in Path(rel).parts:
+            continue
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        found += [Finding(rel, line, "trace-writer", f"{text}: {' and '.join(TRACE_FILES)} are appended through "
+                          f"tracelog.emit") for line, text in _trace_appends(tree)]
+    return found
 
 
 def main():
     if sys.argv[1:2] == ["--code"]:
         root = Path(sys.argv[2])
-        bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root)]
+        bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root) + trace_writers(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")

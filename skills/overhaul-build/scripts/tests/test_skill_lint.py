@@ -150,6 +150,43 @@ with tempfile.TemporaryDirectory() as d:
     check("a skill other than the engine may import what it needs: the rule binds overhaul-build only",
           not [f for f in skill_lint.keep_check(root) if f.kind == "direction" and f.path.startswith("fleet-train")])
 
+# The trace-writer check (T1): one writer of log.jsonl and events.jsonl, tracelog.emit.
+WRITERS = {  # file: (text, refused)
+    "x/scripts/w_open.py": ('import os\ndef f(repo):\n    with open(os.path.join(repo, ".overhaul", "log.jsonl"), "a")'
+                            ' as fh:\n        fh.write("x")\n', True),
+    "x/scripts/w_path.py": ('from pathlib import Path\nST = Path("state")\ndef f():\n    p = ST / "events.jsonl"\n'
+                            '    with p.open(mode="a", encoding="utf-8") as fh:\n        fh.write("x")\n', True),
+    "x/scripts/w_module.py": ('LOG = "state/events.jsonl"\nclass W:\n    def f(self):\n        def g():\n'
+                              '            return open(LOG, "ab")\n        return g\n', True),
+    "x/scripts/w_io.py": ('import io\nio.open("log.jsonl", "a+")\n', True),
+    "x/scripts/w_os.py": ('import os\nfd = os.open(r"C:\\p\\log.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT)\n', True),
+    "x/scripts/ok_read.py": ('import json\nrows = [json.loads(x) for x in open("log.jsonl", encoding="utf-8")]\n'
+                             'open("events.jsonl", "w").write("")\n', False),
+    "x/scripts/ok_other.py": ('open("trunk-events.jsonl", "a").write("x")\nopen("perf-debt.jsonl", "a").write("x")\n',
+                              False),
+    "x/scripts/ok_param.py": ('def f(path):\n    open(path, "a").write("x")\n', False),
+    "x/scripts/tests/ok_fixture.py": ('open("log.jsonl", "a").write("{}")\n', False),
+    f"{SHARED}/scripts/tracelog.py": ('open("log.jsonl", "a").write("x")\n', False),
+}
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d) / "skills"
+    for name, (text, _) in WRITERS.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    got = {f.path for f in skill_lint.trace_writers(root)}
+    want = {n for n, (_, bad) in WRITERS.items() if bad}
+    check("a second writer appending to log.jsonl or events.jsonl is refused (open, Path.open, a module or enclosing "
+          "name, io.open, os.open O_APPEND)", got == want, {"wrong": got ^ want})
+    one = [f for f in skill_lint.trace_writers(root) if f.path == "x/scripts/w_open.py"]
+    check("the finding names the file, the line, the call and the owner", len(one) == 1 and one[0].line == 3
+          and one[0].kind == "trace-writer" and "tracelog.emit" in one[0].text, [str(f) for f in one])
+    run = subprocess.run([sys.executable, str(SCRIPTS / "skill_lint.py"), "--code", str(root)], capture_output=True,
+                         text=True)
+    check("skill_lint --code fails on a planted second writer", run.returncode == 1 and "trace-writer" in run.stdout,
+          run.stdout[-400:])
+bad = [str(f) for f in skill_lint.trace_writers(SKILLS)]
+check("this checkout's skills folder appends its trace files through tracelog.emit alone", not bad, bad)
+
 check("the allow-list only shrinks: every entry was there when it landed", skill_lint.ALLOW <= TODAY, skill_lint.ALLOW - TODAY)
 req = skill_lint.requires(SKILLS / "devping")
 check("requires() reads a SKILL.md Requires: line", req.skills == ("overhaul-build",) and "fntable" in req.modules

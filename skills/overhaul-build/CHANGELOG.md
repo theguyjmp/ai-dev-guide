@@ -31,6 +31,22 @@ and returns unknown words as gaps. Terms are kept as written; index_api.words no
 index_api.singular is now the one plural rule: `calculus`, `analysis`, `axis` and `canvas` stay whole, `queries`
 meets `query`, `aliases` meets `alias`, and a cut never lands on a stop word (`refs` stays `refs`).
 
+## Kind gains verified and note, 2026-12-17
+RELEASE-harness-next section 3, T1's fix pass. `Kind.VERIFIED` is a land's verification (drive's proven mark, trunk's
+verified move, the integ verifier); a verified event is keyed by its sha and patch_id and is refused without both (an old
+line without them loads untyped). `Kind.NOTE` is a free-text line. `defect`, `typed()`, `emit_why` and `emit_defect` live here once (N64: T2 and T4 call them, neither defines them); a defect
+needs its rule (the exception's type) and inputs (where it ran, the frame) like a refuse or held. The docstring line that raw-line readers stay is gone: they move in T1r.
+
+## One trace writer and reader: tracelog.py, 2026-12-17
+`t` is UTC with a Z on every record: one stamp format for both trace files (drive's lines were local before).
+tracelog.py owns a project's trace (RELEASE-harness-next section 3, T1): the frozen `TraceEvent`, its ten `Kind`s, `emit`
+(the one append to .overhaul/log.jsonl and fleet-train's state/events.jsonl) and `read` (old and new records as typed
+events). A refuse or held event without its rule and inputs is refused when it is built; `patch_id`
+(`diff_patch_id`, git's stable patch-id) ties a refusal to a later land of the same change. Driver.log, land.py's two
+lines, watchdog's event and verdict's line call `log_event`; fleet-train harness.event calls `emit`. Lines keep the
+keys their readers read, plus `ts` and the typed fields. skill_lint --code refuses any other append to either file
+(`trace_writers`). Not trace.py: the stdlib's `trace` wins that import where this folder is appended to sys.path.
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the
