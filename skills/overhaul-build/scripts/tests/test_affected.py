@@ -219,6 +219,16 @@ class FullTrigger(Tree):
         self.assertEqual(affected.Settings.from_conf({"affected": {"isolated": ["tests/property"]}}).isolated,
                          ("tests/property",))
 
+    def test_full_on_outside_off_leaves_an_outside_file_to_the_declared_triggers(self):
+        s = affected.Settings(full_on_outside=False)
+        got = self.change({"Makefile": "all: x\n"}, settings=s)
+        self.assertFalse(got.full)
+        self.assertEqual(dict(got.rows), {"U1": Pick.UNLISTED})
+        self.assertTrue(self.change({"Makefile": "all: y\n"}, settings=affected.Settings(
+            full_on_outside=False, full_on_files=("Makefile",))).full)  # a declared root file still is full
+        self.assertFalse(affected.Settings.from_conf({"affected": {"full_on_outside": False}}).full_on_outside)
+        self.assertTrue(affected.Settings.from_conf({}).full_on_outside)
+
     def test_spec_text_and_functions_are_not_full(self):
         got = self.change({"spec/NOTES.md": "more\n", "spec/FUNCTIONS.md": functions() + "\n"})
         self.assertFalse(got.full)
@@ -325,6 +335,13 @@ class Reach(Tree):
     def test_no_reach_setting_reaches_nothing(self):
         got = self.change({"src/alpha/a.py": 'A = 2\nVERB = "alpha.run"\nDATA = "alpha.txt"\n'})
         self.assertNotIn("tests/acceptance/test_free.py", got.nodes)
+
+    def test_a_reach_setting_with_no_test_file_indexed_is_full(self):  # no test index: fail closed, never smaller
+        s = affected.Settings(reach=affected.Reach(**{**REACH.__dict__, "tests": ("tests/none/*.py",)}))
+        got = self.change({"src/alpha/a.py": 'A = 2\nVERB = "alpha.run"\nDATA = "alpha.txt"\n'}, settings=s)
+        self.assertTrue(got.full)
+        self.assertIn(affected.NO_INDEX, got.reason)
+        self.assertFalse(affected.affected(self.repo, self.base, self.base, (), s).full)  # no change: nothing to judge
 
     def test_reach_read_from_overhaul_toml_and_a_bad_pattern_refused(self):
         conf = {"affected": {"reach": {"tests": ["tests/acceptance/*.py"], "sources": ["src/*"],

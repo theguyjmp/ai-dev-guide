@@ -12,15 +12,16 @@ Each rule is decided once, in `select`:
 - held rows: exactly the ones the caller passes (J1's INPUTS and NO_VERDICT rows; with PB18 stack.ready_held's DEPS
   rows), whole; readiness is the caller's, and no held row enters by closure;
 - the full trigger: a changed path outside every module's Paths other than spec/*.md, the FUNCTIONS file and a test
-  file under `isolated` (.overhaul/ and tests/ included); then every proven row is picked;
+  file under `isolated` (.overhaul/ and tests/ included), unless `full_on_outside` is off; a `reach` setting whose
+  index holds no test file at head (NO_INDEX: fail closed); then every proven row is picked;
 - a changed test file present at head is a node of its own (its whole file);
 - N81: a change that selects no node is NO_UNITS when it changes no code file ([select] docs: docs, notes, specs),
   else UNCOVERED, refused naming its code files (`Affected.cover`);
 - `reach` (a project's test index): a test file reaching a module of the closure runs whole, whichever row owns it or
   none; a full selection runs every indexed file but a [tiers] file that reaches no module of the closure;
 - `full_tests`: test files every full selection runs, [tiers] notwithstanding (a smoke set).
-A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, pin_dirs, reach,
-full_tests, isolated. N82: `settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
+A project's selection differs only by `Settings`, never a fork: full_on_files, full_on_public_api, full_on_outside,
+pin_dirs, reach, full_tests, isolated. N82: `settings_at`, the one config reader, takes them from the BASE commit's overhaul.toml, never the branch's own.
 
 Unit: a node is a test id as FUNCTIONS acceptance cells and the lister (anchors.proof_tests) give it, or a whole test
 file's path (no `::`); a caller that runs stems maps nodes through anchors.test_file. `Pick` says which rule chose
@@ -45,6 +46,7 @@ import archmap  # beside this script: the one ARCHITECTURE reader
 import fntable  # beside this script: the one FUNCTIONS reader
 
 PROVEN = "proven"
+NO_INDEX = "no test index: reach.tests matches no test file at head"  # the reach floor's full reason
 DOCS = ("*.md", "*.txt")  # [select] docs default: the paths that are no code (N81), matched over the whole path
 NO_CODE = "no code file changed"  # N81's two reasons, worded once: land.py test and this CLI print them
 UNCOVERED_WHY = "no test covers this change"
@@ -139,7 +141,9 @@ class Settings:
     row. pin_dirs: dirs whose tests run when they quote a changed path under pin_roots (any changed path when empty)
     or a quoted dir holding one below those roots. reach: the test index (`Reach`), off by default. full_tests:
     test files (paths or globs) every full selection runs. isolated: dirs whose test files break only themselves (each
-    its own target): a changed one there is its own node, never the full trigger.
+    its own target): a changed one there is its own node, never the full trigger. full_on_outside: whether a changed
+    path outside every module is the full trigger (off: a project whose full triggers are all declared, full_on_files
+    and full_on_public_api).
     tags: settings, config, overhaul-toml, select, tiers, docs, stems, units, pins, full-trigger"""
     functions: str = anchors.FUNCTIONS_DEFAULT
     architecture: str = ARCHITECTURE_DEFAULT
@@ -156,6 +160,7 @@ class Settings:
     reach: Reach = Reach()
     full_tests: tuple[str, ...] = ()
     isolated: tuple[str, ...] = ()
+    full_on_outside: bool = True
 
     @classmethod
     def from_conf(cls, conf: dict) -> Settings:
@@ -178,7 +183,7 @@ class Settings:
                    stem_dirs=tuple(str(d) for d in sel.get("dirs", (".",)) if str(d).strip()),
                    docs=tuple(str(g) for g in sel.get("docs", DOCS) if str(g).strip()),
                    reach=Reach.from_conf(own.get("reach", {})), full_tests=strs("full_tests"),
-                   isolated=strs("isolated"))
+                   isolated=strs("isolated"), full_on_outside=bool(own.get("full_on_outside", True)))
 
 
 def settings_at(repo, base: str) -> Settings:
@@ -346,7 +351,8 @@ def select(changes: Sequence[Changed], arch: archmap.ArchMap, before: Mapping[st
     for c in changes:
         hit, test = arch.modules_of(c.path), anchors.is_test(c.path, settings.kinds)
         touched |= hit
-        if not hit and c.path != settings.functions and not (c.path.startswith("spec/") and c.path.endswith(".md")) \
+        if not hit and settings.full_on_outside and c.path != settings.functions \
+                and not (c.path.startswith("spec/") and c.path.endswith(".md")) \
                 and not (test and archmap.under(c.path, settings.isolated)):
             full.append(f"outside every module: {c.path}")
         if archmap.under(c.path, settings.full_on_files):
@@ -481,6 +487,8 @@ def affected(tree, base: str, head: str, rows: Iterable[str], settings: Settings
                                    if any(indexed(p, arch, settings.reach, settings.kinds)))])
     index = reach_index({p: t for p, t in texts.items() if t is not None}, arch, settings.reach, settings.kinds) \
         if settings.reach.tests else {}
+    if settings.reach.tests and paths and not index:
+        full_why.append(NO_INDEX)
     return select(changes, arch, rows_of(was.read(settings.functions)), rows_of(at.read(settings.functions)), rows,
                   held, settings, full_why, pins, proof, index,
                   [p for p in tests if archmap.under(p, settings.full_tests)])

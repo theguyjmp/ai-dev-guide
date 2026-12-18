@@ -117,6 +117,14 @@ class TestReadersOnOneFixture(unittest.TestCase):
         self.assertEqual(land.footprint_rows(ARCH, ROWS, {"gamma"}, "F3"), {"F4"})
         self.assertEqual(land.dependents(ARCH, {"beta"}), {"beta", "gamma"})
 
+    def test_dependency_path_explains_a_dependent(self):  # the closure's why: each module depends on the one before
+        am = archmap.read(ARCH)
+        self.assertEqual(am.dependency_path({"alpha"}, "gamma"), ("alpha", "beta", "gamma"))
+        self.assertEqual(am.dependency_path({"alpha", "beta"}, "gamma"), ("beta", "gamma"))
+        self.assertEqual(am.dependency_path({"gamma"}, "gamma"), ("gamma",))
+        self.assertEqual(am.dependency_path({"gamma"}, "alpha"), ())  # not a dependent: no path
+        self.assertTrue(all(am.dependency_path({"alpha"}, m) for m in am.dependents({"alpha"})))
+
     def test_check_cycles_problems_and_graph(self):
         am = archmap.read(ARCH)
         self.assertEqual(check_cycles.arch_problems(am), [(15, "module beta depends on itself"),

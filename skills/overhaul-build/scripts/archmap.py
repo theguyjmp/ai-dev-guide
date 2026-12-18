@@ -131,6 +131,23 @@ class ArchMap:
                     grew = True
         return frozenset(out)
 
+    def dependency_path(self, mods, to: str) -> tuple[str, ...]:
+        """Why `to` is in dependents(mods): a shortest chain from a module of `mods` to `to`, each module depending on
+        the one before (`Depends on:`); () when `to` is not one of them.
+        tags: dependency, path, chain, closure, dependents, why, graph, bfs, depends-on, module"""
+        graph, came, todo = self.dep_graph(), {m: None for m in sorted(mods)}, sorted(mods)
+        while todo and to not in came:
+            m = todo.pop(0)
+            for d in sorted(n for n, on in graph.items() if m in on and n not in came):
+                came[d] = m
+                todo.append(d)
+        if to not in came:
+            return ()
+        chain = [to]
+        while came[chain[-1]] is not None:
+            chain.append(came[chain[-1]])
+        return tuple(reversed(chain))
+
     def section(self, name: str) -> str:
         """The text of the first heading section that names `name` (to the next heading of its level or above), or
         ''. Prompts quote it and drive reads non-module sections (`## Policies`) through it.
