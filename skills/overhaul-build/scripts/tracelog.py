@@ -6,6 +6,9 @@ A project's trace stays where it is kept today: drive's .overhaul/log.jsonl and 
 record in either is a `TraceEvent`; `emit` is the only code that appends to them (skill_lint's trace-writer check
 refuses any other append) and `read` loads both today's records and new ones as typed events.
 `report` (T5) is the run report over `read`'s events, every join on patch_id (N65); `tracelog.py report` prints it.
+A search, tag or vocab_gap event (function-tags plan, TG6) carries a typed payload (PAYLOADS). A process that shares a
+trace with others (a hook, the codesearch server) writes its own `process_file`; `read` of the trace dir folds them, and
+`read_ref` folds a cloud session's files pushed on its `trace_ref`, host cloud.
 
 Why new: four writers kept their own shapes (drive `Driver.log`, land.py's two lines, watchdog, verdict; fleet-train
 `harness.event`) and no reader joined them. Their bodies are here now; they call `log_event` or `emit`.
@@ -29,12 +32,14 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
+from typing import get_type_hints
 
 import anchors  # beside this script: HeldWhy, the one held-reason type (N1a)
 import drivelock  # beside this script: the skill's one exclusive-file lock
@@ -68,6 +73,9 @@ class Kind(StrEnum):
     OVERRULE = "overrule"
     NOTE = "note"  # a free-text line a person or agent leaves in the trace (harness `note`)
     DEFECT = "defect"  # a loop top level's uncaught exception: the type is its rule, where it ran its inputs
+    SEARCH = "search"  # a codesearch call (find, show, callers: the event's step), row the searching builder's
+    TAG = "tag"  # one tagger call: its items, model, token counts and time (TagCall)
+    VOCAB_GAP = "vocab_gap"  # a query word outside the vocabulary, searched as typed
 
 
 NEEDS_WHY = frozenset({Kind.REFUSE, Kind.HELD, Kind.DEFECT})  # name the rule and the inputs it read (plan section 3)
@@ -86,6 +94,66 @@ LEGACY_KINDS: Mapping[str, Kind] = MappingProxyType({
 
 class TraceRefused(ValueError):
     """An event the schema refuses, with the reason. Raised at construction, so a bad event is never written."""
+
+
+# ---- payloads: a kind's own fields, written under their names beside the typed fields (function-tags plan, TG6) ----
+# Extension seam: a kind with fields of its own is one frozen dataclass of str and int fields and one PAYLOADS entry.
+
+@dataclass(frozen=True)
+class Search:
+    """A codesearch call's query: find's words, or the item id show and callers take."""
+    query: str
+
+
+@dataclass(frozen=True)
+class VocabGap:
+    """A query word the vocabulary does not hold (searched as typed) and the query it came in."""
+    word: str
+    query: str
+
+
+@dataclass(frozen=True)
+class TagCall:
+    """One tagger call: items tagged, the model, its tokens (input, output, cache write, cache read), its time in ms
+    and the fixed prefix's size in tokens (the run's first call's cache write), which every later call reads whole."""
+    items: int
+    model: str
+    input: int
+    output: int
+    cache_write: int
+    cache_read: int
+    ms: int
+    prefix: int
+
+    @property
+    def under_prefix(self) -> bool:
+        return self.cache_read < self.prefix
+
+
+Payload = Search | VocabGap | TagCall
+PAYLOADS: Mapping[Kind, type] = MappingProxyType({Kind.SEARCH: Search, Kind.TAG: TagCall, Kind.VOCAB_GAP: VocabGap})
+
+
+def _payload_fault(kind: Kind | None, extra: Mapping[str, object]) -> str | None:
+    """Why extra does not hold kind's payload (a field missing, an empty text, a bool or negative count), else None."""
+    cls = PAYLOADS.get(kind) if kind is not None else None
+    if cls is None:
+        return None
+    bad = [n for n, t in get_type_hints(cls).items()
+           if not (type(v := extra.get(n)) is t and (v != "" if t is str else v >= 0))]
+    return f"a {kind} event's payload {cls.__name__} lacks or mistypes {', '.join(bad)}" if bad else None
+
+
+def payload(ev: TraceEvent) -> Payload | None:
+    """ev's payload, typed; None for a kind without one."""
+    cls = PAYLOADS.get(ev.kind) if ev.kind is not None else None
+    return None if cls is None else cls(**{f.name: ev.extra[f.name] for f in fields(cls)})
+
+
+def payload_event(p: Payload, at: float | None = None, /, **kw: object) -> TraceEvent:
+    """The event of payload p: its kind, the typed fields in kw (row, run, step, host...) and p's fields."""
+    kind = next(k for k, cls in PAYLOADS.items() if type(p) is cls)
+    return typed(kind, kind.value, at, **kw, **asdict(p))
 
 
 def _frozen(extra: Mapping[str, object]) -> Mapping[str, object]:
@@ -133,6 +201,8 @@ class TraceEvent:
             raise TraceRefused(f"a {self.kind} event names its rule and the inputs it read (row {self.row})")
         if self.kind in NEEDS_KEY and not (self.sha and self.patch_id):
             raise TraceRefused(f"a {self.kind} event is keyed by its sha and patch_id (row {self.row})")
+        if fault := _payload_fault(self.kind, self.extra):
+            raise TraceRefused(f"{fault} (row {self.row})")
         object.__setattr__(self, "extra", _frozen(self.extra))
         clash = [k for k in self.extra if k in _STAMPS or k in self._set()]
         if clash:
@@ -194,6 +264,8 @@ def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> Tra
         rest["kind"], kind = kind.value, None  # an old refuse or held line without its why: kept, never typed
     if kind in NEEDS_KEY and not (typed.get("sha") and typed.get("patch_id")):
         rest["kind"], kind = kind.value, None  # an old verified line without its key: kept, never typed
+    if _payload_fault(kind, rest):
+        rest["kind"], kind = kind.value, None  # a line without its kind's payload: kept, never typed
     start = at if at is not None else _when(rec)
     return TraceEvent(kind, start=time.time() if start is None else start, name=name, extra=rest, **typed)
 
@@ -451,10 +523,16 @@ def read(path: Path | str, since: float | None = None, tail_bytes: int | None = 
     """The trace file's events in file order and a cursor past the last whole line. `since` (epoch seconds) keeps the
     events from it on; `tail_bytes` reads only the file's last bytes (its first, cut line dropped); `cursor` reads
     what was appended after an earlier read; `archived` puts the rotated archives back first (back to `since`, or
-    after the cursor's line), a crash's duplicates dropped. A half-written last line is left for the next read."""
+    after the cursor's line), a crash's duplicates dropped. A half-written last line is left for the next read.
+    A trace dir folds its process files (`process_file`): their events in time order and no cursor (one is a file's)."""
     if tail_bytes is not None and (cursor is not None or archived or tail_bytes < 0):
         raise TraceRefused("tail_bytes reads the live file's end: never with a cursor or the archives, never negative")
     path = Path(path)
+    if path.is_dir():
+        if cursor is not None or tail_bytes is not None:
+            raise TraceRefused(f"a trace dir's read folds its process files: no cursor or tail_bytes ({path})")
+        files = sorted(f for f in path.glob("*.jsonl") if _PROCESS_FILE.fullmatch(f.name))
+        return Trace(_by_time(e for f in files for e in read(f, since, archived=archived).events), Cursor())
     data, base = _load(path, tail_bytes, cursor)
     begin, lost = 0, False
     if tail_bytes is not None:
@@ -475,6 +553,52 @@ def read(path: Path | str, since: float | None = None, tail_bytes: int | None = 
         events = [e for e in events if e.start >= since]
     last = data[data.rfind(b"\n", 0, stop - 1) + 1:stop] if stop else b""
     return Trace(tuple(events), Cursor(base + stop, _digest(last), len(last)) if stop else cursor or Cursor())
+
+
+# ---- per-process files and a cloud session's trace ref (function-tags plan 8f, TG6) ---------------------------------
+# Hooks and the codesearch server are processes of their own and _APPEND is one process's lock, so each writes its own
+# file; `read` of the dir folds them. A cloud session's files reach the project as a commit on its trace_ref (the kit's
+# push); `read_ref` folds them with host cloud (the fetch, the write into the project trace and the ref's delete: T7).
+CLOUD_HOST = "cloud"
+_PROCESS_FILE = re.compile(r"(?P<session>.+)-(?P<pid>[0-9]+)\.jsonl")
+
+
+def _session(session: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", session):
+        raise TraceRefused(f"session {session!r} is no file or ref name: letters, digits, '.', '_' and '-' only")
+    return session
+
+
+def process_file(trace_dir: Path | str, session: str, pid: int | None = None) -> Path:
+    """The trace file of one process of a session: `<trace_dir>/<session>-<pid>.jsonl` (pid default this one's)."""
+    return Path(trace_dir) / f"{_session(session)}-{os.getpid() if pid is None else pid}.jsonl"
+
+
+def trace_ref(session: str) -> str:
+    """The ref a cloud session's trace files are pushed on and fetched from."""
+    return f"refs/trace/{_session(session)}"
+
+
+def _by_time(events: Iterable[TraceEvent]) -> tuple[TraceEvent, ...]:
+    return tuple(sorted(events, key=lambda e: e.start))  # stable: one file's events with one start keep their order
+
+
+def read_ref(repo: Path | str, session: str) -> tuple[TraceEvent, ...]:
+    """The events of the session's process files in the commit at its fetched trace_ref (any folder), in time order,
+    each with host CLOUD_HOST. A ref not in repo is refused, never an empty fold."""
+    ref = trace_ref(session)
+    got = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd=repo, capture_output=True)
+    if got.returncode:
+        raise TraceRefused(f"no trace ref {ref} in {repo}")
+    names = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", ref], cwd=repo, capture_output=True,
+                           check=True).stdout.decode("utf-8").split("\0")
+    out = []
+    for name in names:
+        m = _PROCESS_FILE.fullmatch(name.rsplit("/", 1)[-1])
+        if m and m["session"] == session:
+            data = subprocess.run(["git", "show", f"{ref}:{name}"], cwd=repo, capture_output=True, check=True).stdout
+            out += [replace(e, host=CLOUD_HOST) for e in map(parse, data.splitlines()) if e is not None]
+    return _by_time(out)
 
 
 def _load(path: Path, tail_bytes: int | None, cursor: Cursor | None) -> tuple[bytes, int]:
@@ -576,6 +700,8 @@ def backfill_lands(trace: Path | str, repo: Path | str, ref: str, lane: str, bef
 # in `lines`; readers (verdict.py's rate, the harness's throughput and devping card) read Report, never a trace file.
 MIN_HOURS = 0.25  # a window shorter than this would swing the rate (verdict.py's floor)
 SLOWEST = 10
+TOP_GAPS = 10  # the vocabulary grows from this list by a reviewed edit (function-tags plan section 7)
+CACHE_HOUR_S = 3600  # a tag call with another this close before it reads the whole prefix (plan section 3)
 
 
 class Outcome(StrEnum):
@@ -630,6 +756,35 @@ class FalseRefusal:
 
 
 @dataclass(frozen=True)
+class Count:
+    """How many events share a key: a row ("-" for none), a rule or a word."""
+    key: str
+    n: int
+
+
+@dataclass(frozen=True)
+class TagCost:
+    """A tag run's calls and TagCall's sums (run "-" for calls with none)."""
+    run: str
+    calls: int
+    items: int
+    input: int
+    output: int
+    cache_write: int
+    cache_read: int
+    ms: int
+
+
+@dataclass(frozen=True)
+class UnderPrefix:
+    """A tag call that read less than its prefix while another call ran less than CACHE_HOUR_S before it."""
+    run: str | None
+    at: float
+    cache_read: int
+    prefix: int
+
+
+@dataclass(frozen=True)
 class Report:
     since: float | None  # epoch seconds, as TraceEvent's start and end
     until: float | None
@@ -644,6 +799,11 @@ class Report:
     refusals: int
     false_refusals: tuple[FalseRefusal, ...]
     defects: int
+    searches: tuple[Count, ...] = ()  # per row, most first
+    refusal_rules: tuple[Count, ...] = ()  # refuse events per rule, most first
+    gaps: tuple[Count, ...] = ()  # the TOP_GAPS vocab_gap words, most first
+    tag_cost: tuple[TagCost, ...] = ()  # per run
+    under_prefix: tuple[UnderPrefix, ...] = ()
 
     @property
     def proven_per_h(self) -> float:
@@ -675,6 +835,16 @@ class Report:
         out.append(f"false refusals {len(self.false_refusals)} of {self.refusals}" +
                    "".join(f"; {f.row or '-'} {f.step} {f.rule} after {f.because}" for f in self.false_refusals))
         out.append(f"defects {self.defects}")
+
+        def counts(cs: tuple[Count, ...]) -> str:
+            return ", ".join(f"{c.key} {c.n}" for c in cs) or "none"
+        out += [f"searches per row {counts(self.searches)}", f"refusals by rule {counts(self.refusal_rules)}",
+                f"top gap words {counts(self.gaps)}",
+                "tag cost " + ("; ".join(f"{t.run}: {t.calls} calls, {t.items} items, tokens in {t.input} out "
+                                         f"{t.output} cache write {t.cache_write} read {t.cache_read}, "
+                                         f"{t.ms / 1000:.1f}s" for t in self.tag_cost) or "none"),
+                "reads under the prefix " + (", ".join(f"{u.run or '-'} {u.cache_read}/{u.prefix}"
+                                                       for u in self.under_prefix) or "none")]
         return out
 
 
@@ -796,6 +966,28 @@ def _false_refusals(evs: list[TraceEvent], changes: _Changes, since: float | Non
     return tuple(out)
 
 
+def _counts(keys: Iterable[str], top: int | None = None) -> tuple[Count, ...]:
+    return tuple(Count(k, n) for k, n in sorted(Counter(keys).items(), key=lambda kn: (-kn[1], kn[0]))[:top])
+
+
+def _tag_cost(win: list[TraceEvent]) -> tuple[TagCost, ...]:
+    runs: dict[str, list[TagCall]] = {}
+    for e in win:
+        if isinstance(c := payload(e), TagCall):
+            runs.setdefault(e.run or "-", []).append(c)
+    sums = ("items", "input", "output", "cache_write", "cache_read", "ms")
+    return tuple(TagCost(run, len(cs), **{f: sum(getattr(c, f) for c in cs) for f in sums})
+                 for run, cs in sorted(runs.items()))
+
+
+def _under_prefix(evs: list[TraceEvent], since: float | None) -> tuple[UnderPrefix, ...]:
+    """The window's tag calls under their prefix that are not the first of their hour (any earlier call counts)."""
+    calls = [(e, c) for e in evs if isinstance(c := payload(e), TagCall)]
+    return tuple(UnderPrefix(e.run, e.start, c.cache_read, c.prefix) for i, (e, c) in enumerate(calls)
+                 if (since is None or e.start >= since) and c.under_prefix
+                 and i and e.start - calls[i - 1][0].start < CACHE_HOUR_S)
+
+
 def report(events: Iterable[TraceEvent], cells: Mapping[str, fntable.FnRow], since: float | None = None, *,
            until: float | None = None) -> Report:
     """The run report of `events` (whole traces, as `read` returns them; several files' events may be mixed): the
@@ -814,7 +1006,11 @@ def report(events: Iterable[TraceEvent], cells: Mapping[str, fntable.FnRow], sin
     return Report(since, until, hours, _proven(win, changes), _red(win), _pushes(win), median, p90,
                   _slowest(win, changes),
                   _held(evs, changes, cells), sum(e.kind is Kind.REFUSE for e in win),
-                  _false_refusals(evs, changes, since), sum(e.kind is Kind.DEFECT for e in win))
+                  _false_refusals(evs, changes, since), sum(e.kind is Kind.DEFECT for e in win),
+                  searches=_counts(e.row or "-" for e in win if e.kind is Kind.SEARCH),
+                  refusal_rules=_counts(e.rule or "-" for e in win if e.kind is Kind.REFUSE),
+                  gaps=_counts((g.word for e in win if isinstance(g := payload(e), VocabGap)), TOP_GAPS),
+                  tag_cost=_tag_cost(win), under_prefix=_under_prefix(evs, since))
 
 
 def _report_cli(a) -> int:
@@ -822,7 +1018,7 @@ def _report_cli(a) -> int:
     repo = Path(a.repo)
     traces = [Path(t) for t in a.trace or [repo / ".overhaul" / "log.jsonl"]]
     try:
-        missing = [str(t) for t in traces if not t.is_file()]
+        missing = [str(t) for t in traces if not t.exists()]  # a file, or a dir of process files
         if missing:  # fail closed: a mistyped path is no empty report
             raise FileNotFoundError(f"no trace file {', '.join(missing)}")
         cells = fntable.read(Path(a.functions or repo / anchors.FUNCTIONS_DEFAULT).read_text(encoding="utf-8")).by_id()
@@ -846,7 +1042,8 @@ def main(argv: list[str] | None = None) -> int:
     one = sub.add_parser("land")
     many = sub.add_parser("backfill-lands")
     rep = sub.add_parser("report", help="the run report over the project's trace files")
-    rep.add_argument("--trace", action="append", help="a trace file, once each (default <repo>/.overhaul/log.jsonl)")
+    rep.add_argument("--trace", action="append",
+                     help="a trace file or process files' dir, once each (default <repo>/.overhaul/log.jsonl)")
     rep.add_argument("--repo", default=".")
     rep.add_argument("--functions", help=f"FUNCTIONS (default <repo>/{anchors.FUNCTIONS_DEFAULT})")
     rep.add_argument("--since", type=lambda s: datetime.fromisoformat(s).timestamp(), help="ISO time")

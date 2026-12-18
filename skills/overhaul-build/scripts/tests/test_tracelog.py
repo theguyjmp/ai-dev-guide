@@ -52,7 +52,7 @@ def refused(make) -> str:
 # ---- the typed event ----
 check("Kind is the plan's kinds, defect included", [k.value for k in K] == [
     "claim", "build", "check", "verdict", "land", "verified", "revert", "refuse", "held", "defer", "overrule", "note",
-    "defect"], list(K))
+    "defect", "search", "tag", "vocab_gap"], list(K))
 check("TraceEvent has the plan's twelve fields first, in order",
       [f.name for f in dataclasses.fields(tl.TraceEvent)][:12] == ["kind", "row", "sha", "host", "step", "start", "end",
                                                                    "outcome", "rule", "inputs", "run", "lane"])
@@ -308,6 +308,63 @@ check("events reads only the named records, in file order (N69)",
       and tl.events(TMP / "missing.jsonl", "land_ok") == [], [e.name for e in tl.events(EV, "land_ok", "land_fail")])
 
 check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
+# ---- TG6: the search, tag and vocab_gap kinds, per-process files and a cloud session's ref ----
+check("a search, tag or vocab_gap kind names a payload type", {k: c.__name__ for k, c in tl.PAYLOADS.items()} == {
+    K.SEARCH: "Search", K.TAG: "TagCall", K.VOCAB_GAP: "VocabGap"}, dict(tl.PAYLOADS))
+CALL = tl.TagCall(items=25, model="haiku", input=900, output=400, cache_write=0, cache_read=5000, ms=8000, prefix=5000)
+for p in (tl.Search("rotate a body"), tl.VocabGap("spin", "spin the body"), CALL):
+    ev = tl.payload_event(p, 5.0, row="S1", run="r1")
+    back = tl.parse(json.dumps(ev.record()))
+    check(f"a {ev.kind} event is built from its payload and read back with it", ev.kind in tl.PAYLOADS
+          and back.kind is ev.kind and tl.payload(back) == p and back.row == "S1", ev.record())
+for kind, kw, why in ((K.SEARCH, {}, "no query"), (K.SEARCH, {"query": ""}, "an empty query"),
+                      (K.VOCAB_GAP, {"word": "spin"}, "no query"),
+                      (K.TAG, {**dataclasses.asdict(CALL), "ms": "8000"}, "a text ms"),
+                      (K.TAG, {**dataclasses.asdict(CALL), "cache_read": True}, "a bool count"),
+                      (K.TAG, {**dataclasses.asdict(CALL), "items": -1}, "a negative count")):
+    check(f"a {kind} event with {why} is refused at construction",
+          "payload" in refused(lambda: tl.typed(kind, kind.value, **kw)), kw)
+old_search = tl.parse(json.dumps({"t": "2026-12-17T10:00:00Z", "event": "search", "kind": "search"}))
+check("an old search line without its query is read untyped, never refused", old_search.kind is None
+      and old_search.extra["kind"] == "search" and tl.payload(old_search) is None, old_search)
+check("a call's reads under its prefix are its miss", CALL.under_prefix is False
+      and dataclasses.replace(CALL, cache_read=4999).under_prefix is True)
+
+PROC = TMP / "proc"
+check("a process's trace file is <session>-<pid>.jsonl in the trace dir",
+      tl.process_file(PROC, "1f2e-aa", 42) == PROC / "1f2e-aa-42.jsonl" and tl.process_file(PROC, "s").name
+      == f"s-{__import__('os').getpid()}.jsonl")
+for bad in ("", "a/b", "a\\b", "..", "a.jsonl\n"):
+    check(f"a session {bad!r} is refused as a file name", "session" in refused(lambda: tl.process_file(PROC, bad)))
+tl.emit(tl.process_file(PROC, "1f2e-aa", 7), tl.payload_event(tl.Search("a"), 10.0))
+tl.emit(tl.process_file(PROC, "1f2e-aa", 9), tl.payload_event(tl.Search("b"), 11.0))
+tl.emit(tl.process_file(PROC, "1f2e-aa", 7), tl.payload_event(tl.Search("c"), 12.0))
+tl.emit(tl.process_file(PROC, "bb", 3), tl.payload_event(tl.Search("d"), 11.5))
+write_lines(PROC / "log.jsonl", [{"t": "2026-12-17T10:00:00Z", "event": "claim", "row": "X"}])
+folded = tl.read(PROC)
+check("read of a trace dir folds every process's file in time order, no other file",
+      [tl.payload(e).query for e in folded.events] == ["a", "b", "d", "c"], folded.events)
+check("a folded read keeps `since`", [tl.payload(e).query for e in tl.read(PROC, since=11.2).events] == ["d", "c"])
+for kw in ({"cursor": tl.Cursor()}, {"tail_bytes": 10}):
+    check(f"a folded read refuses {next(iter(kw))}: one cursor is one file's",
+          "trace dir" in refused(lambda: tl.read(PROC, **kw)))
+
+cloud = TMP / "cloudrepo"
+sp.run(["git", "init", "-q", "-b", "main", str(cloud)], check=True)
+(cloud / "trace").mkdir()
+write_lines(cloud / "trace" / "c9-1-5.jsonl", [tl.payload_event(tl.Search("x"), 20.0, host="runner-17").record()])
+write_lines(cloud / "trace" / "c9-1-6.jsonl", [tl.payload_event(tl.VocabGap("spin", "spin it"), 19.0).record()])
+write_lines(cloud / "trace" / "other-6.jsonl", [tl.payload_event(tl.Search("not this session"), 1.0).record()])
+sp.run(["git", "-C", str(cloud), "add", "."], check=True)
+sp.run(["git", "-C", str(cloud), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "trace"], check=True)
+sp.run(["git", "-C", str(cloud), "update-ref", tl.trace_ref("c9-1"), "HEAD"], check=True)
+check("a cloud session's trace ref is refs/trace/<session>", tl.trace_ref("c9-1") == "refs/trace/c9-1")
+got = tl.read_ref(cloud, "c9-1")
+check("a fetched refs/trace/<session> folds its process files in time order, every event's host cloud",
+      [e.kind for e in got] == [K.VOCAB_GAP, K.SEARCH] and {e.host for e in got} == {tl.CLOUD_HOST} == {"cloud"}
+      and tl.payload(got[1]) == tl.Search("x"), got)
+check("a ref that was not fetched is refused, never an empty fold",
+      "no trace ref" in refused(lambda: tl.read_ref(cloud, "gone")))
 # ---- emit_why and emit_defect: the strict emitters of a decision (T2) ----
 WHY = TMP / "why" / "log.jsonl"
 ev = tl.emit_why(WHY, K.REFUSE, "regression", ("S01: t::a",), "S02", "land_fail", "red", 1.25, step="affected",
@@ -339,4 +396,5 @@ check("emit_defect names the exception's type as its rule and where it ran and t
       and d.inputs[1].startswith("test_tracelog.py:") and "boom" in d.extra["detail"], d)
 check("a defect event read back without its why stays untyped, as an old held line does",
       tl.legacy("defect", {"kind": "defect"}).kind is None)
+
 done()
