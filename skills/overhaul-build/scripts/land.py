@@ -67,6 +67,7 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 
 import anchors  # beside this script
+import affected  # beside this script: the one affected-test selector and [tiers] reader
 import archmap  # beside this script: the one ARCHITECTURE reader
 import codewatch  # beside this script: refuse while the drive that started us runs other code
 import drivelock  # beside this script: NOT_NOW
@@ -537,8 +538,7 @@ def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUN
 
 def prop_of(row, fid) -> str:
     """The row's property file under the kind its first acceptance item names ("" for none)."""
-    kind = anchors.kind_of_item(anchors.test_file(row["acceptance"][0])) if row["acceptance"] else None
-    return anchors.property_file(fid, kind) if kind else ""
+    return anchors.row_property(fid, row["acceptance"])
 
 
 def row_proof(rows, fid, read) -> frozenset[str]:
@@ -830,23 +830,8 @@ def gate_cmds(commands, names=WHOLE_TREE):
     return [(n, str(commands[n])) for n in names if isinstance(commands.get(n), str) and commands[n]] +         extra_cmds(commands)
 
 
-def tier_globs(conf):
-    """Every glob of every [tiers] list (scale, gpu, ...): test files whose proven tests rerun only by footprint."""
-    tiers = conf.get("tiers")
-    if not isinstance(tiers, dict):
-        return []
-    return [str(g) for v in tiers.values() for g in (v if isinstance(v, list) else [v]) if str(g).strip()]
-
-
-def under(path, pats):
-    """Whether a repo path lies in one of pats (a file, a directory with or without /, or a glob)."""
-    for p in pats:
-        if any(c in p for c in "*?["):
-            if fnmatch.fnmatchcase(path, p):
-                return True
-        elif path == p or path.startswith(p.rstrip("/") + "/"):
-            return True
-    return False
+tier_globs = affected.tier_globs  # the one [tiers] reader (drive reads it as land.tier_globs)
+under = archmap.under  # the one path-pattern match (drive and plan_land read it as land.under)
 
 
 def touched_modules(arch, touched):
@@ -856,15 +841,7 @@ def touched_modules(arch, touched):
 
 def dependents(arch, mods):
     """mods plus every module that depends on one of them, directly or through others."""
-    deps, out = archmap.read(arch).dep_graph(), set(mods)
-    grew = True
-    while grew:
-        grew = False
-        for m, ds in deps.items():
-            if m not in out and ds & out:
-                out.add(m)
-                grew = True
-    return out
+    return set(archmap.read(arch).dependents(mods))
 
 
 def regate_rows(repo, old, new, fpath, apath, rows_now, fid):
