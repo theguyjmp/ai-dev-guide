@@ -56,7 +56,7 @@ ol{margin:0;padding-left:20px}li{margin:4px 0}
 
 
 def esc(v):
-    """Escape a value for HTML, None becoming an empty string.
+    """HTML-escape a value.
 
     tags: escape, html, sanitize, string, text, none, empty, render, dashboard, encode, quote, safe output
     """
@@ -77,7 +77,7 @@ def when(t):
 
 
 def fmt_tokens(x):
-    """Format a token count as 1.2M, 3.4k or a plain number.
+    """Format a token count.
 
     tags: format, tokens, count, number, abbreviate, million, thousand, humanize, dashboard, display, cost, usage
     """
@@ -85,7 +85,7 @@ def fmt_tokens(x):
 
 
 def status_chip(status):
-    """Render a status word as an HTML chip with a safe css class.
+    """Status word as an HTML chip.
 
     tags: status, chip, badge, label, html, span, css class, render, dashboard, function status, sanitize
     """
@@ -101,7 +101,7 @@ def on_host(f):
 
 
 def table(head, rows, empty):
-    """Render head and rows as an HTML table card with an empty-row message.
+    """Rows as an HTML table card.
 
     tags: table, html, render, rows, header, columns, card, empty state, dashboard, layout, thead, tbody
     """
@@ -122,7 +122,7 @@ def fails_html(f):
 
 
 def verdict_html(v):
-    """Render the verdict card, its red items and the checks table as HTML.
+    """The verdict card as HTML.
 
     tags: verdict, render, html, report, checks, reds, actions, failures, dashboard, pass, fail, card, main branch
     """
@@ -151,7 +151,7 @@ def verdict_html(v):
 
 
 def render(p, events, v, t_now):
-    """Render the whole dashboard page as HTML from project state, events and verdict.
+    """The whole dashboard page as HTML.
 
     tags: dashboard, render, html, page, progress, proven, rate, tokens, tiles, events, functions, status counts, report, overhaul
     """
@@ -221,7 +221,7 @@ def render(p, events, v, t_now):
 
 
 def main(argv=None):
-    """Write the dashboard HTML page for a project repo.
+    """Write the dashboard page.
 
     tags: dashboard, command line, entry point, write, html, report, atomic, repo, argparse, cli, overhaul, progress page
     """
