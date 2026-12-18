@@ -1,15 +1,16 @@
 # overhaul-build changelog
 
+- 2026-12-18: trace events record a machine hash (sha256 of the lower-cased host name, 16 hex, the aao launch stamp form), never the host name: `tracelog.host_id` is the one owner. Test: test_tracelog.py.
+
 ## plan_validate's cross-call check asks the matcher only of entries a row's calls can reach, 2026-12-18
-entry_match.cross_problems ran `matches` for every row x entry pair (about 5.5M calls, 94% of an 11-minute
-plan_validate on a 2,000-row plan). EntryIndex keys each entry by a necessary condition of its matcher: a CLI entry by
+entry_match.cross_problems ran `matches` for every row x entry pair (6.9M calls on a 2,666-row plan: 381 s of a
+487 s plan_validate; now 8,093 calls, 6 s of 50 s, the same problem lines). EntryIndex keys each entry by a necessary condition of its matcher: a CLI entry by
 its leading words (lead_words, with and without the program name) in a word trie, an http entry by its route's literal
 head, a lib entry by its path's last segment; an entry with no key (no leading word, no route) is a candidate of every
 row. `matches` stays the one judge and runs on candidates only, in plan order, so the problem list is the all-pairs
 one, line for line. is_word, ROUTE_HOLE and HOST are the grammar, route and host rules the matchers and the index
 share. Tests: test_cross_entry (golden list from the all-pairs loop, the index keeps every match the matcher accepts
 over random CLI, http and lib shapes, matcher calls bounded on a 400-row plan; the four cases run the real matcher).
-- 2026-12-18: trace events record a machine hash (sha256 of the lower-cased host name, 16 hex, the aao launch stamp form), never the host name: `tracelog.host_id` is the one owner. Test: test_tracelog.py.
 
 ## index_api reads a struct's fields and an enum's variants as the item's `shape`, 2026-12-18
 A Rust struct, enum or union item carries `shape`: its where clause and its fields (visibility, name, type) or
