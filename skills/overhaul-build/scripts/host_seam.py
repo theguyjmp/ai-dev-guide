@@ -99,10 +99,12 @@ class JobKind(str, Enum):
 
 
 class HostRefusal(str, Enum):
-    """A refuse trace event's rule."""
+    """A refuse trace event's rule.
+    tags: host, refusal, reason, rule, error, entry, transport, config, enum"""
     ENTRY = "host_entry"
     DUPLICATE = "host_duplicate"
     ONE_BUILD_HOST = "one_build_host"  # N60, until PB17c
+    TRANSPORT = "host_transport"
 
 
 class HostError(ValueError):
