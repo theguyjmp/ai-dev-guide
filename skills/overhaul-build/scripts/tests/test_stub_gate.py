@@ -2,11 +2,16 @@
 holds a stub marker keyed to its row (rust_tests.stub_rows, the lister's one pass), and a landing that adds a marker
 keyed to a proven row (a regression, never a demotion). N48: the one proven writer (write_proven) refuses a landing
 or polish that would prove any marked row, and --reprove writes a marked row planned (its code is not built, stack's
-one term-1 rule) with HeldWhy.STUB while the rest prove.
+one term-1 rule) with HeldWhy.STUB while the rest prove. N86: that row's cell is committed planned (builders are
+offered it) and a typed refuse event names it and each marker's path:line; a landing's settle demotions are traced and
+named in its commit body.
 plan_validate reads the rows a plan adds (added_ids) from the rev it lands on (--base: plan_land.py and drive pass
 main).
 Run from the scripts dir:  py -3 -m unittest tests.test_stub_gate
 """
+import argparse
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -94,6 +99,26 @@ class StubGateLandTest(unittest.TestCase):
         code, out, err = self.land(repo)  # it lands held (it changed F1's file, a judge input), not refused
         self.assertEqual((code, tl.git(repo, "log", "-1", "--format=%s", "main")), (0, "land F2: held (inputs)"),
                          out + err)
+        # settle demotes F1 in the same land commit: its cell, the commit body and one typed event record it
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F1 \|.*\| planned *\|$")
+        self.assertIn("demoted F1: proven -> planned (stub: src/f1.rs:2)", tl.git(repo, "log", "-1", "--format=%b", "main"))
+        ev, = [r for r in self.log(repo) if r["event"] == "demoted"]
+        self.assertEqual((ev["kind"], ev["row"], ev["outcome"], ev["was"], ev["now"], ev["by"], ev["inputs"]),
+                         ("held", "F1", "stub", "proven", "planned", "F2", ["src/f1.rs:2"]))
+        self.assertEqual((ev["sha"], ev.get("patch_id")), (tl.git(repo, "rev-parse", "main"), None))
+
+    def test_a_polish_that_only_demotes_commits_the_demotion(self):  # outcome and main agree
+        repo = self.planned({"src/f1.rs": rs('todo!("F1: from before the term")')}, f1=", src/f1.rs")
+        tl.git(repo, "checkout", "-q", "-b", "fn/P1")
+        tl.write(repo, {"toy.py": tl.toy(extra="# polished\n")})
+        tl.git(repo, "commit", "-q", "-am", "polish P1")
+        tl.git(repo, "checkout", "-q", "main")
+        out = land.land_polish(repo, "P1", "main", 120)
+        stub = land.RowState(land.PLANNED, anchors.HeldWhy.STUB, ("src/f1.rs:2",))
+        self.assertEqual(out.demoted, (land.Demotion("F1", stub),))
+        self.assertEqual(out.sha, tl.git(repo, "rev-parse", "main"))
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F1 \|.*\| planned *\|$")
+        self.assertIn("demoted F1: proven -> planned (stub: src/f1.rs:2)", tl.git(repo, "log", "-1", "--format=%b", "main"))
 
     def test_a_shared_file_holding_the_next_rows_keyed_markers_proves_the_row_and_the_next_one_builds(self):
         shared = rs("2", 'todo!("F3: index")', 'unimplemented!("F3: reindex")')
@@ -115,6 +140,8 @@ class StubGateLandTest(unittest.TestCase):
         repo = self.held_f3({"src/shared.rs": rs('todo!("F3: index")')})
         self.assertIn("src/shared.rs:2", self.refused(repo, "F3 still holds stub markers: "))
         self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F3 \|.*\| held *\|$")  # untouched
+        last = self.log(repo)[-1]  # N86: the refusal names the marked row and its marker, typed
+        self.assertEqual((last["kind"], last["rule"], last["inputs"]), ("refuse", "stub-marker", ["F3: src/shared.rs:2"]))
 
     def test_a_polish_that_would_prove_a_marked_held_row_is_refused(self):
         repo = self.held_f3({"src/shared.rs": rs('todo!("F3: index")')})
@@ -127,20 +154,56 @@ class StubGateLandTest(unittest.TestCase):
             land.land_polish(repo, "P1", "main", 120)
         self.assertEqual(tl.git(repo, "rev-parse", "main"), before)
 
-    def test_reprove_sends_a_marked_row_back_to_planned_and_proves_the_rest(self):  # N48: never refuses the sweep
-        # F3 on F1, proven: on F2 the dep term would hold it DEPS (test_land_deps), and this case is term 1's
+    def marked_f2_held(self):
+        """F2 held with a marker keyed to it, F3 held and green on F1 (on F2 the dep term would hold it DEPS,
+        test_land_deps, and these cases are term 1's)."""
         repo = self.held_f3({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs",
                             f3="F1")
         land_held(repo, "F2")
+        return repo
+
+    def test_reprove_sends_a_marked_row_back_to_planned_and_proves_the_rest(self):  # N48, N86: never refuses the sweep
+        repo = self.marked_f2_held()
         out = land.reprove(repo, "main", 120)
         states = {r.row: r.state for r in out.rows}
         self.assertEqual(states["F2"], land.RowState(land.PLANNED, anchors.HeldWhy.STUB, ("src/f2.rs:2",)))
         self.assertEqual(states["F3"], land.RowState(land.PROVEN))
         self.assertEqual(tl.git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F3")
+        self.assertIn("planned F2 (stub: src/f2.rs:2)", tl.git(repo, "log", "-1", "--format=%b", "main"))
         self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| planned *\|$")  # rebuilt
         state = land.apply_outcome({"functions": {}, "proven_history": []}, out)
         self.assertEqual((state["functions"]["F2"]["held_why"], state["functions"]["F2"]["held_names"]),
                          ("stub", ["src/f2.rs:2"]))
+
+    def test_a_reprove_traces_a_refuse_event_naming_the_marked_row_and_its_marker(self):  # N86
+        repo = self.marked_f2_held()
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(printed):
+                code = land.main_reprove(repo, argparse.Namespace(main="main", timeout=120, fid="", evidence=""))
+        finally:
+            land.drivelock.drop(land.lock_path(repo))
+        self.assertEqual(code, 1)  # F2 is not proven: the sweep reports it, it never fails for it
+        self.assertIn("F2 planned (stub: src/f2.rs:2)", printed.getvalue())
+        ev, = [r for r in self.log(repo) if r.get("row") == "F2" and r["kind"] in ("refuse", "held")]
+        self.assertEqual((ev["kind"], ev["event"], ev["rule"], ev["inputs"], ev["outcome"]),
+                         ("refuse", "stub_refused", "stub-marker", ["F2: src/f2.rs:2"], "planned"))
+
+    def test_reprove_of_one_marked_held_row_commits_it_planned(self):  # N86: the outcome and main's cell agree
+        repo = self.planned({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs")
+        land_held(repo, "F2")
+        before = tl.git(repo, "rev-parse", "main")
+        out = land.reprove(repo, "main", 120, fids=["F2"])
+        new = tl.git(repo, "rev-parse", "main")
+        self.assertEqual(([(r.row, r.state.status, r.state.held_why) for r in out.rows], out.sha),
+                         ([("F2", land.PLANNED, anchors.HeldWhy.STUB)], new))
+        self.assertNotEqual(new, before)
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| planned *\|$")
+        subject = tl.git(repo, "log", "-1", "--format=%s", "main")
+        self.assertEqual(subject, "reprove: settle F2")
+        self.assertEqual(land.land_subject(subject), land.LandSubject(land.LandKind.REPROVE, None, frozenset()))
+        self.assertIn("planned F2 (stub: src/f2.rs:2)", tl.git(repo, "log", "-1", "--format=%b", "main"))
+        self.assertEqual(land.hand_proven(repo, before, new, "land"), [])
 
     def test_reprove_of_one_marked_row_holds_it_and_moves_nothing(self):
         repo = self.planned({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs")

@@ -5069,7 +5069,10 @@ class Driver(mainred.MainRed):
         finally:
             drivelock.drop(lock_path(self.repo))
         rs = outcome.rows[0].state
-        if rs.status != land_mod.PROVEN:  # refused with its reason: the row's record stays as it was
+        if rs.status != land_mod.PROVEN:  # refused with its reason, traced (N86): the row's record stays as it was
+            self.refresh_cells()  # a marked held row's cell went planned on main (N86)
+            land_mod.trace_outcome(str(self.repo), fid, "reprove", f"{fid} {rs.status} ({rs.reason()})", 0.0, outcome,
+                                   kind=tracelog.Kind.VERDICT, step_of="reprove", patch_id=None)
             raise DriveError(f"{fid} not proven by its run: {rs.status} "
                              f"({rs.held_why.value if rs.held_why else 'no proof test'}: {', '.join(rs.names)})")
         land_mod.apply_outcome(self.st, outcome)

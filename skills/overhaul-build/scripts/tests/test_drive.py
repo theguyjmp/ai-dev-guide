@@ -1138,11 +1138,16 @@ class TestManagerCommands(Toy):
         self.assertEqual(rc, 1, out)
         self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "planned")
 
+        evidence = self.root / "review-F1.txt"
+        put(evidence, "PASS\nblind review found it real\n")
+        rc, out = self.drive_cli(repo, "--mark-proven", "F1", "--evidence", str(evidence))  # F1's test is red on main
+        self.assertEqual(rc, 1, out)
+        self.assertEqual([e["rule"] for e in self.events(repo) if e["event"] == "held" and e.get("row") == "F1"],
+                         ["HeldWhy.NO_VERDICT"])  # the refusal is traced (N86), the cell untouched
+        self.assertEqual(self.cell(repo, "F1"), "planned")
         put(repo / "toy.py", "import sys\nprint('ok' if sys.argv[1:] == ['add'] else 'no')\n")  # F1's test passes (N41)
         git(repo, "add", "toy.py")
         git(repo, "commit", "-q", "-m", "toy: add")
-        evidence = self.root / "review-F1.txt"
-        put(evidence, "PASS\nblind review found it real\n")
         rc, out = self.drive_cli(repo, "--mark-proven", "F1", "--evidence", str(evidence))
         self.assertEqual(rc, 0, out)
         st = self.state(repo)

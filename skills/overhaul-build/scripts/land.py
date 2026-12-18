@@ -287,7 +287,7 @@ LAND_MSG = re.compile(rf"^(?:(?:land|polish)\s+({FID})|reprove):")
 LAND_SUBJECT = re.compile(
     rf"^(?:land (?P<lfid>{FID}): (?:(?P<proven>proven)|(?P<held>held \([^)]*\))|(?P<lmerge>(?:merge|stack) .+))"
     rf"|polish (?P<pfid>{FID}): (?:(?P<polish>regenerate INDEX)|(?P<pmerge>merge .+))"
-    rf"|reprove: proven (?P<rids>{FID}(?: {FID})*)(?: \(evidence [^)]+\))?)"
+    rf"|reprove: (?:proven (?P<rids>{FID}(?: {FID})*)|settle (?P<sids>{FID}(?: {FID})*))(?: \(evidence [^)]+\))?)"
     rf"(?:; proven (?P<ids>{FID}(?: {FID})*))?$")
 
 
@@ -300,7 +300,7 @@ class LandKind(StrEnum):
     PROVEN = "proven"  # land <fid>: proven[; proven <ids>]
     HELD = "held"  # land <fid>: held (<reason>)[; proven <ids>]
     POLISH = "polish"  # polish <fid>: regenerate INDEX[; proven <ids>]
-    REPROVE = "reprove"  # reprove: proven <ids>[ (evidence <file>)]
+    REPROVE = "reprove"  # reprove: proven <ids>|settle <ids>[ (evidence <file>)]; settle: moved cells, none proven
     MERGE = "merge"  # land <fid>: merge|stack ..., polish <fid>: merge ...
 
 
@@ -326,7 +326,7 @@ def land_subject(subject: str) -> LandSubject | None:
     if m["lmerge"] or m["pmerge"]:
         return LandSubject(LandKind.MERGE, m["lfid"] or m["pfid"], frozenset())
     ids = frozenset((m["ids"] or "").split()) | frozenset((m["rids"] or "").split())
-    if m["rids"]:
+    if m["rids"] or m["sids"]:
         return LandSubject(LandKind.REPROVE, None, ids)
     if m["polish"]:
         return LandSubject(LandKind.POLISH, m["pfid"], ids)
@@ -499,6 +499,24 @@ class RowState:
     held_why: anchors.HeldWhy | None = None  # why not proven: every HELD row, and a PLANNED one stack.mark kept (STUB)
     names: tuple[str, ...] = ()  # the inputs (INPUTS) or `<id>: <why>` (NO_VERDICT) behind a held state
 
+    def reason(self) -> str:
+        """`<held_why>: <names>`, how a commit body and a report line name why the row is not proven.
+
+        tags: reason, held why, names, format, report, commit body, row state, not proven, text, label
+        """
+        return f"{self.held_why.value if self.held_why else '-'}: {', '.join(self.names)}"
+
+
+@dataclass(frozen=True)
+class Demotion:
+    """A row a landing's write moved off proven that the landing did not ask about (stack.mark's `demoted`, settle's
+    terms over the whole table): the row, its state now (the cell written and its Hold) and its cell before. settle
+    demotes proven rows only, so `was` is PROVEN.
+    tags: demotion, demoted, proven, settle, row state, landing, stack.mark, held, planned, trace"""
+    row: str
+    now: RowState
+    was: str = PROVEN
+
 
 @dataclass(frozen=True)
 class RowLanding:
@@ -544,16 +562,37 @@ class LandOutcome:
     sha: str
     rows: tuple[RowLanding, ...]  # the landing's own row (none for a polish or --reprove) and every held row
     cells: int  # the proven cells of FUNCTIONS at `sha`: proven_history's count
+    demoted: tuple[Demotion, ...] = ()  # the other rows its write moved off proven, each traced and named in its body
+
+
+@dataclass(frozen=True)
+class Written:
+    """write_proven's result: the rows as landed, the other rows the same write demoted, and every row whose cell the
+    write changed (none: FUNCTIONS is as it was, so nothing needs a commit).
+
+    tags: write, written, cells, rows, demoted, moved, landing, commit, status writer, result
+    """
+    rows: tuple[RowLanding, ...]
+    demoted: tuple[Demotion, ...]
+    moved: tuple[str, ...]
+
+    def body(self) -> str:
+        """The commit body naming each cell settle decided: a row kept from proven, a row demoted.
+
+        tags: commit body, message, demoted, kept, planned, held, stub, deps, settle, cells, text
+        """
+        return "\n".join([f"{r.kept.status} {r.row} ({r.kept.reason()})" for r in self.rows if r.kept] +
+                         [f"demoted {d.row}: {d.was} -> {d.now.status} ({d.now.reason()})" for d in self.demoted])
 
 
 def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
-    """Write a landing's held evidence (held_why, held_names) into state.json's record, never a row state: the row's
+    """Write a landing's held evidence (held_why, held_names; a demoted row's too) into state.json's record, never a
+    row state: the row's
     state is its cell, write_proven's (RS1). proven_history counts the proven cells (stack.record_history).
     tags: outcome, state.json, held_why, held_names, record, evidence, history, rs1, landing"""
     import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
-    for landing in outcome.rows:
-        rs = landing.state
-        entry = state["functions"].setdefault(landing.row, {"attempts": 0})
+    for row, rs in [(r.row, r.state) for r in outcome.rows] + [(d.row, d.now) for d in outcome.demoted]:
+        entry = state["functions"].setdefault(row, {"attempts": 0})
         if rs.held_why is not None:
             entry.update(held_why=rs.held_why.value, held_names=list(rs.names))
         else:
@@ -666,12 +705,24 @@ def marker_names(markers) -> tuple[str, ...]:
                  for m in markers)
 
 
+STUB_RULE = "stub-marker"  # the rule a stub-marker refusal names (term 1, PB12; N48, N86)
+
+
+def stub_inputs(rid, names) -> tuple[str, ...]:
+    """`<row>: <path:line>` per marker: what a stub-marker refusal read, naming the row and each marker.
+
+    tags: stub, markers, inputs, refusal, row, path line, trace, names, format, n86
+    """
+    return tuple(f"{rid}: {n}" for n in names)
+
+
 def stub_refusal(rid, names) -> LandFail:
-    """Build the refusal for a row that still holds stub markers.
+    """Build the refusal for a row that still holds stub markers, typed: rule STUB_RULE, the row and its markers.
 
     tags: stub, markers, refuse, row, land failure, message, names, error, unfinished, placeholder, reason
     """
-    return LandFail(f"{rid} still holds stub markers: " + ", ".join(names[:5]))
+    return LandFail(f"{rid} still holds stub markers: " + ", ".join(names[:5]), rule=STUB_RULE,
+                    inputs=stub_inputs(rid, names))
 
 
 def stub_gate(repo, wt, base, rows, own, touched) -> None:
@@ -721,14 +772,15 @@ def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
     return head + (f"; proven {' '.join(others)}" if others else "")
 
 
-def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> tuple[RowLanding, ...]:
+def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> Written:
     """A landing's cells in the land commit's tree, written by stack.mark (the one status writer: held rows, then
     the rows that would prove), given the stub markers keyed to each row in that tree (parallel-build term 1, PB12:
     rust_tests.stub_rows, the lister's one pass), so settle's terms decide every cell and the table is settled in the
     same commit. A row a marker keeps from proven, whatever its prior state, refuses a landing or a polish (LandFail,
     to its builder); with `hold_marked` (--reprove) mark writes it planned STUB and the rest prove (N48). A row whose
-    dep is not proven lands held DEPS. A NO_PROOF_TEST row's cell is not asked. Returns the rows as landed: the
-    outcome's, so state.json and the subject agree with the cells.
+    dep is not proven lands held DEPS. A NO_PROOF_TEST row's cell is not asked. Returns the rows as landed (the
+    outcome's, so state.json and the subject agree with the cells), every other row either write demoted, and the
+    rows whose cell changed.
     tags: status writer, stack.mark, cells, proven, held, stub, deps, reprove, landing, pb18"""
     import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
     fp = os.path.join(wt, fpath)
@@ -740,13 +792,24 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> 
     done = stack.mark(held.text, [r.row for r in rows if r.state.status == PROVEN], PROVEN, settings)
     if (stuck := [r.row for r in rows if r.row in done.kept.planned]) and not hold_marked:
         raise stub_refusal(stuck[0], done.kept.planned[stuck[0]].names)
-    cells, text = stack.table(done.text).cells, done.text
+    before, cells = stack.table(text).cells, stack.table(done.text).cells
     rows = tuple(replace(r, kept=RowState(cells[r.row], h.why, h.names))
                  if (h := done.kept.planned.get(r.row) or done.kept.held.get(r.row)) else r for r in rows)
+    demoted = tuple(Demotion(r, RowState(cells[r], h.why, h.names)) for m in (held, done)
+                    for r, h in (*m.demoted.planned.items(), *m.demoted.held.items()))
     with open(fp, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+        f.write(done.text)
     git(wt, "add", "--", fpath)
-    return rows
+    return Written(rows, demoted, tuple(r for r in cells if cells[r] != before[r]))
+
+
+def commit(wt, subject: str, out: Written, *flags: str) -> None:
+    """The land commit of a write: `subject`, and a body naming each cell settle decided (Written.body) when any.
+
+    tags: commit, land commit, subject, body, demoted, kept, settle, git, message, write
+    """
+    body = out.body()
+    git(wt, "commit", "-q", *flags, "-m", subject, *(("-m", body) if body else ()))
 
 
 def proven_ids(rows: tuple[RowLanding, ...]) -> list[str]:
@@ -1680,10 +1743,10 @@ def commit_land(repo, ctx, main, timeout):
 
     # The land commit: the outcome's proven cells (none for a held row), then main and the branch fast-forward to it
     main_sha, fn_sha = ctx["main_sha"], ctx["fn_sha"]
-    rows = write_proven(wt, fpath, landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)], ctx["proof"],
-                                               ctx["bar"], ctx["results"]))
+    out = write_proven(wt, fpath, landed_rows([fid, *sorted(r for r in ctx["proof"] if r != fid)], ctx["proof"],
+                                              ctx["bar"], ctx["results"]))
     stage_index(wt, ctx.get("apath", "spec/ARCHITECTURE.md"))
-    git(wt, "commit", "-q", "--allow-empty", "-m", landing_subject(fid, rows))
+    commit(wt, landing_subject(fid, out.rows), out, "--allow-empty")
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
     try:
@@ -1691,7 +1754,7 @@ def commit_land(repo, ctx, main, timeout):
     except LandFail as e:  # main has landed; a busy builder worktree keeps its branch where it is
         tracelog.emit_why(trace_path(repo), tracelog.Kind.DEFER, *refusal_of(e, branch, new), fid, "branch_kept", str(e),
                           step="advance_branch", sha=new)
-    return LandOutcome(new, rows, proven_cells(wt, fpath))
+    return LandOutcome(new, out.rows, proven_cells(wt, fpath), out.demoted)
 
 
 def stack_ok(before: dict, after: dict, stacked) -> bool:
@@ -1786,20 +1849,21 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     stub_gate(repo, wt, main_sha, rows, (), touched)
     proof, results = gate_merged(repo, wt, rows, held, commands, os.path.join(ovh, "land.out"), timeout)
     out = write_proven(wt, fpath, landed_rows(held, proof, bar, results))
-    proven = proven_ids(out)
-    if stage_index(wt, arch_path(conf)) or proven:
-        git(wt, "commit", "-q", "-m", f"polish {fid}: regenerate INDEX" + (f"; proven {' '.join(proven)}" if proven
-                                                                           else ""))
+    proven = proven_ids(out.rows)
+    if stage_index(wt, arch_path(conf)) or out.moved:
+        commit(wt, f"polish {fid}: regenerate INDEX" + (f"; proven {' '.join(proven)}" if proven else ""), out)
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
-    return LandOutcome(new, out, proven_cells(wt, fpath))
+    return LandOutcome(new, out.rows, proven_cells(wt, fpath), out.demoted)
 
 
 def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     """A landing with an empty candidate (main itself, `bar` empty): each held row's (or each of `fids`', mark_proven's
     one row, planned or held) whole proof set runs at main by id, and the rows UNCHANGED and PASSED are proven in one
-    status commit `reprove: proven <ids>`, never on a file's word. The held rows' run happens once per main sha.
-    The caller holds the lock.
+    status commit `reprove: proven <ids>`, never on a file's word. A marked row goes planned (N86) and a commit that
+    proves nothing but moves a cell is `reprove: settle <ids>`, so the outcome and main's cells agree. A reprove never
+    moves a row to held (held is a landing's): a planned row's red proof writes nothing. The held rows' run happens
+    once per main sha. The caller holds the lock.
 
     tags: reprove, proven, held rows, rerun, proof set, main, status commit, evidence, outcome, lock, rows, planned, mark
     """
@@ -1827,15 +1891,20 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     git(wt, "checkout", "-q", "--detach", main_sha)
     proof, results = run_proofs(repo, wt, rows, targets, commands, os.path.join(repo, ".overhaul", "land.out"),
                                 timeout)
-    out = write_proven(wt, fpath, landed_rows(targets, proof, frozenset(), results), hold_marked=True)
-    proven = proven_ids(out)
-    if not proven:
-        return LandOutcome(main_sha, out, proven_cells(wt, fpath))
+    ran = landed_rows(targets, proof, frozenset(), results)
+    out = write_proven(wt, fpath, tuple(r for r in ran if r.state.status != HELD or rows[r.row]["status"] == HELD),
+                       hold_marked=True)
+    by_row = {w.row: w for w in out.rows}
+    landed = tuple(by_row.get(r.row, r) for r in ran)
+    if not out.moved:
+        return LandOutcome(main_sha, landed, proven_cells(wt, fpath))
+    proven = proven_ids(out.rows)
     why = f" (evidence {evidence})" if evidence else ""
-    git(wt, "commit", "-q", "-m", f"reprove: proven {' '.join(proven)}{why}")
+    head = f"proven {' '.join(proven)}" if proven else f"settle {' '.join(out.moved)}"
+    commit(wt, f"reprove: {head}{why}", out)
     new = git(wt, "rev-parse", "HEAD").stdout.strip()
     advance(repo, main, new, main_sha)
-    return LandOutcome(new, out, proven_cells(wt, fpath))
+    return LandOutcome(new, landed, proven_cells(wt, fpath), out.demoted)
 
 
 def main_reprove(repo, a):
@@ -1860,8 +1929,7 @@ def main_reprove(repo, a):
             apply_outcome(state, outcome)  # one named row (mark_proven's route) not proven: refused, record untouched
         state["reproved"] = outcome.sha
         write_state(spath, state)
-        held = [f"{r.row} held ({r.state.held_why.value}: {', '.join(r.state.names)})" for r in outcome.rows
-                if r.state.status != PROVEN]
+        held = [f"{r.row} {r.state.status} ({r.state.reason()})" for r in outcome.rows if r.state.status != PROVEN]
         proven = [r.row for r in outcome.rows if r.state.status == PROVEN]
         detail = "; ".join(([f"proven {' '.join(proven)}"] if proven else []) + held) or "nothing held"
         trace_outcome(repo, a.fid, "reprove", detail, time.monotonic() - start, outcome, kind=tracelog.Kind.VERDICT,
@@ -1965,7 +2033,9 @@ def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, *, pa
     when its own row is); one land event (land_ok, step `step_of`) per row it proves that the line is not the land of
     (drive's readers count each row's land_ok); one verified event per row it proves, on the commit that writes the
     proven mark (T5 counts a land at its verification); one held event per row it leaves unproven with a HeldWhy
-    (held, or planned STUB), naming it and the names behind it (the landed sha when none). Only the landing's own
+    (held; a row kept planned STUB is a typed refuse event instead, N86: rule STUB_RULE, `<row>: <path:line>` per
+    marker), naming it and the names behind it (the landed sha when none); one held event `demoted` per row its write
+    demoted (was, now, by: the landing's row, else its step), no patch_id. Only the landing's own
     row's hold carries its id: another row it leaves held waits on its own earlier change, not this one (T5 keys a
     hold on its id: two holds on one id would collapse, and a sibling row's verified would clear them). A proven row
     with no id gets no verified event.
@@ -1982,10 +2052,20 @@ def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, *, pa
             if patch_id:
                 trace(path, tracelog.Kind.VERIFIED, r.row, "verified", f"proven mark at {outcome.sha[:12]}",
                       step=step_of, sha=outcome.sha, patch_id=patch_id)
-        if (rs := r.state).held_why is not None:
+        pid = patch_id if r.row == fid else None
+        if (rs := r.state).status == PLANNED and rs.held_why is anchors.HeldWhy.STUB:
+            tracelog.emit_why(path, tracelog.Kind.REFUSE, STUB_RULE, stub_inputs(r.row, rs.names), r.row,
+                              "stub_refused", ", ".join(rs.names)[:300], outcome=PLANNED, sha=outcome.sha,
+                              step=step_of, patch_id=pid)
+        elif rs.held_why is not None:
             tracelog.emit_why(path, tracelog.Kind.HELD, f"HeldWhy.{rs.held_why.name}", rs.names or (outcome.sha,),
                               r.row, "held", ", ".join(rs.names)[:300], outcome=rs.held_why.value, sha=outcome.sha,
-                              patch_id=patch_id if r.row == fid else None)
+                              patch_id=pid)
+    for d in outcome.demoted:
+        tracelog.emit_why(path, tracelog.Kind.HELD, f"HeldWhy.{d.now.held_why.name}", d.now.names or (outcome.sha,),
+                          d.row, "demoted", f"{d.was} -> {d.now.status} by {event} {outcome.sha[:12]}",
+                          outcome=d.now.held_why.value, sha=outcome.sha, step=step_of, was=d.was, now=d.now.status,
+                          by=fid or step_of)
 
 
 def log_line(repo, fid, event, detail, start):
