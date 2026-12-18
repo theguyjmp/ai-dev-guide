@@ -22,7 +22,8 @@ suffix of it by whole `::` segments, and a call shorter than the full path needs
 import ast
 import functools
 import re
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
 
 import anchors  # beside this script: the one test lister and the one split of a test item
 import rust_src  # beside this script
@@ -30,6 +31,9 @@ import rust_tests  # beside this script: which group root builds a grouped test 
 
 HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 ANY = object()  # a call argument that is not a string literal
+NAME = re.compile(r"[A-Z][A-Z0-9_]*")  # an all-caps grammar token: one argument
+ROUTE_HOLE = re.compile(r"(<[^>]*>|\{[^}]*\})")  # a route placeholder: `<id>` or `{id}`
+HOST = re.compile(r"^[a-z]+://[^/]*")  # a URL's scheme and host, cut before a route is matched
 
 
 # an entry's leading prefix token, case-folded; `name::` starts a Rust path (`crate::path`), never a prefix
@@ -75,9 +79,33 @@ def tokens(entry):
     return (e.prefix if e.prefix in anchors.VERB_PREFIXES else ""), re.findall(r"\[|\]|<[^>]*>|[^\s\[\]]+", e.words)
 
 
+def is_word(tok):
+    """A CLI grammar token that matches one literal argument: not `[`, `]`, `...`, `<name>` or an all-caps NAME.
+
+    tags: grammar, token, literal, word, cli, placeholder, optional, repeat, classify, argument, entry, predicate
+    """
+    return tok not in ("[", "]", "...") and not tok.startswith("<") and not NAME.fullmatch(tok)
+
+
+def lead_words(parts):
+    """The literal arguments every call matching the CLI grammar `parts` starts with, one per argument: its leading
+    words up to the first other token (a word repeated by `...` is the last, its next argument may repeat it).
+
+    tags: grammar, leading words, literal, prefix, cli, index key, arguments, stream, entry, repeat, candidates, match
+    """
+    out = []
+    for n, tok in enumerate(parts):
+        if not is_word(tok) or "\0" in tok or "\x01" in tok:  # a NUL or the wildcard byte spans stream items
+            break
+        out.append(tok)
+        if parts[n + 1:n + 2] == ["..."]:
+            break
+    return tuple(out)
+
+
 def grammar_regex(parts):
     """A regex over a token stream (each argument followed by NUL) for the CLI grammar. Compiled once per grammar:
-    cross_problems asks for the same few hundred entries once per row x entry (950k times on a 1,000-row plan).
+    a plan asks for the same few hundred entries once per row that can reach them (EntryIndex).
 
     tags: regex, grammar, cli, token stream, compile, cache, arguments, match, entries, performance, memoize, pattern
     """
@@ -95,7 +123,7 @@ def _grammar_regex(parts):
         elif tok == "...":
             if out:
                 out[-1] = ")*" if out[-1] == ")?" else f"(?:{out[-1]})+"
-        elif tok.startswith("<") or re.fullmatch(r"[A-Z][A-Z0-9_]*", tok):
+        elif not is_word(tok):
             out.append("(?:[^\0]*)\0")
         else:
             out.append(f"(?:{re.escape(tok)}|\x01)\0")
@@ -158,7 +186,7 @@ def route_regex(route):
     tags: route, regex, http, path, url, placeholder, compile, template, query string, segment, match, escape
     """
     body = "".join("[^/?]+" if p.startswith("<") or p.startswith("{") else re.escape(p)
-                   for p in re.split(r"(<[^>]*>|\{[^}]*\})", route))
+                   for p in ROUTE_HOLE.split(route))
     return re.compile(body + r"(?:\?.*)?")
 
 
@@ -190,7 +218,7 @@ def http_ok(calls, parts):
     rx = route_regex(route)
     for call in calls:
         texts = strings(call)
-        hit = any(rx.fullmatch(t.replace("\x01", "x")) or rx.fullmatch(re.sub(r"^[a-z]+://[^/]*", "", t))
+        hit = any(rx.fullmatch(t.replace("\x01", "x")) or rx.fullmatch(HOST.sub("", t))
                   for t in texts)
         if hit and (method == "GET" or any(t.upper() == method for t in texts)):
             return True, ""
@@ -329,6 +357,79 @@ def row_calls(repo, r):
     return read_calls(repo, r)[0]
 
 
+@dataclass
+class _Node:
+    """A word trie node of EntryIndex: the entries whose leading words end here, the next word's nodes."""
+    ends: list = field(default_factory=list)
+    next: dict = field(default_factory=dict)
+
+
+class EntryIndex:
+    """The entries a row's test calls can match at all, so `matches` runs only on those (not every row x entry): a
+    CLI entry by its leading words (lead_words, with and without the program name) in a word trie, an http entry by
+    its route's literal head before the first placeholder, a lib entry by its path's last segment. Each key is a
+    necessary condition of its matcher, so `matches` stays the one judge and a pruned entry is one it refuses; an
+    entry no key covers (no leading word, no route) is a candidate of every row. A new kind adds its key here.
+
+    tags: index, entries, candidates, cross call, trie, cli, http, lib, route, prefix, performance, prune, matches
+    """
+
+    def __init__(self, entries):
+        """entries: [(kind, parts)], an entry's position its id; an entry with no kind or no parts is never a candidate."""
+        self.always, self.cli, self.lib, self.http = set(), _Node(), defaultdict(list), defaultdict(list)
+        for n, (kind, parts) in enumerate(entries):
+            if not kind or not parts:
+                continue
+            if kind == "lib":
+                self.lib[parts[0].replace("-", "_").split("::")[-1]].append(n)
+            elif kind == "cli":
+                for words in [lead_words(parts)] + ([lead_words(parts[1:])] if len(parts) > 1 else []):
+                    node = self.cli
+                    for w in words:
+                        node = node.next.setdefault(w, _Node())
+                    node.ends.append(n)
+            elif route := next((p for p in parts if p.startswith("/")), None):
+                self.http[ROUTE_HOLE.split(route)[0]].append(n)
+            else:
+                self.always.add(n)  # http_ok passes an entry with no route
+        self.always.update(self.cli.ends)
+        self.longest = max(map(len, self.http), default=0)
+
+    def candidates(self, calls):
+        """The positions of the entries some call in `calls` may match; every other entry `matches` refuses.
+
+        tags: candidates, calls, entries, cross call, index lookup, trie walk, route prefix, lib path, prune, set
+        """
+        out = set(self.always)
+        for call in calls:
+            out |= self._cli(call_args(call)) | self._http(strings(call))
+            if isinstance(call, tuple) and call[0]:
+                out.update(self.lib.get(call[0].split("::")[-1], ()))
+        return out
+
+    def _cli(self, args):
+        """Entries whose leading words the call's arguments start with; a non-literal argument may be any word."""
+        out, nodes = set(), [self.cli] if args else []
+        for a in args or ():
+            word = "\x01" if a is ANY else a.replace("\0", "")
+            nodes = [c for node in nodes
+                     for c in (node.next.values() if word == "\x01" else [node.next.get(word)]) if c]
+            for node in nodes:
+                out.update(node.ends)
+            if not nodes:
+                break
+        return out
+
+    def _http(self, texts):
+        """Entries whose route head starts a call string, as http_ok reads it (placeholder bytes as x, or no host)."""
+        out = set()
+        for t in texts:
+            for form in {t.replace("\x01", "x"), HOST.sub("", t)}:
+                for i in range(min(len(form), self.longest) + 1):
+                    out.update(self.http.get(form[:i], ()))
+        return out
+
+
 def cross_problems(repo, rows, flabel, waits_on):
     """Rows whose acceptance tests drive another row's entry without waiting on that row's behaviour: the builder
     cannot make such a test green inside its own paths (trial 8: F02's test ran F05's `stock price`).
@@ -342,13 +443,14 @@ def cross_problems(repo, rows, flabel, waits_on):
     for oid, _, parts in entries:
         owners.setdefault(tuple(parts or ()), []).append(oid)
     proven = {r.get("id") for r in rows if r.get("st") == "proven"}
+    index = EntryIndex([(kind, parts) for _, kind, parts in entries])
     for r in rows:
         calls, uses, _ = read_calls(repo, r)
         if not calls:
             continue
         mine, before, own = r.get("id", "?"), waits_on(r.get("id", "?")), tokens(r.get("entry", ""))[1]
         seen = set()  # one line per entry: the fix is the same for every owner of it
-        for oid, kind, parts in entries:
+        for oid, kind, parts in (entries[n] for n in sorted(index.candidates(calls))):  # in plan order
             if oid == mine or oid in before or not kind or not parts or parts == own or tuple(parts) in seen:
                 continue  # same entry as the row's own: not a cross call
             created = {owners[tuple(parts)][0]} | (proven & set(owners[tuple(parts)]))
