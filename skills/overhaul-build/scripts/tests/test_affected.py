@@ -250,6 +250,75 @@ class Settings(Tree):
         self.assertEqual(land.tier_globs(conf), list(s.tiers))
 
 
+REACH = affected.Reach(tests=("tests/acceptance/*.py",), sources=("src/*", "crates/*/src/*"),
+                       literal=r'"([a-z]+(?:\.[a-z]+)+)"', skip=r"\.(?:txt|py)$", names=r"\bproj_([a-z_]+)\b|crates/([a-z_-]+)/")
+
+
+class Reach(Tree):
+    """A project's test index as a setting: a test file reaches the modules whose sources hold a literal it quotes
+    or that it names; it runs whole when it reaches a module of the closure, owned by any row or by none."""
+
+    def setUp(self):
+        super().setUp()
+        self.base = commit(self.repo, {
+            "src/alpha/a.py": 'A = 1\nVERB = "alpha.run"\nDATA = "alpha.txt"\n',
+            "src/gamma/g.py": 'G = 1\nVERB = "gamma.run"\n',
+            "tests/acceptance/test_g1.py": 'def test_g1():\n    assert call("alpha.run")\n',
+            "tests/acceptance/test_free.py": 'def test_free():\n    assert call("alpha.run")\n',
+            "tests/acceptance/test_data.py": 'def test_data():\n    assert read("alpha.txt")\n',
+            "tests/acceptance/test_gam.py": 'def test_gam():\n    assert call("gamma.run")\n',
+            "tests/acceptance/test_names.py": 'import proj_core\n\ndef test_names():\n    assert proj_core\n',
+            "tests/scale/test_big_alpha.py": 'def test_big():\n    assert call("alpha.run")\n',
+        }, "reach base")
+
+    def test_a_test_quoting_a_closure_modules_literal_runs_owned_or_not(self):
+        got = self.change({"src/alpha/a.py": 'A = 2\nVERB = "alpha.run"\nDATA = "alpha.txt"\n'}, settings=REACH_TIERS)
+        self.assertFalse(got.full)
+        self.assertEqual(got.nodes.get("tests/acceptance/test_g1.py"), Pick.REACH)  # G1's module gamma is untouched
+        self.assertEqual(got.nodes.get("tests/acceptance/test_free.py"), Pick.REACH)  # no row owns it
+        self.assertNotIn("G1", got.rows)
+
+    def test_a_skipped_literal_and_an_untouched_modules_literal_reach_nothing(self):
+        got = self.change({"src/alpha/a.py": 'A = 2\nVERB = "alpha.run"\nDATA = "alpha.txt"\n'}, settings=REACH_TIERS)
+        self.assertNotIn("tests/acceptance/test_data.py", got.nodes)
+        self.assertNotIn("tests/acceptance/test_gam.py", got.nodes)
+
+    def test_a_test_naming_a_module_reaches_it(self):
+        got = self.change({"crates/core/src/lib.rs": "pub fn one() -> u32 {\n    2\n}\n"}, settings=REACH_TIERS)
+        self.assertEqual(got.nodes.get("tests/acceptance/test_names.py"), Pick.REACH)
+        self.assertNotIn("tests/acceptance/test_free.py", got.nodes)
+
+    def test_a_reached_tier_file_runs_like_its_reached_module(self):
+        got = self.change({"src/alpha/a.py": 'A = 2\nVERB = "alpha.run"\nDATA = "alpha.txt"\n'},
+                          settings=affected.Settings(tiers=("tests/scale/",), reach=affected.Reach(
+                              **{**REACH.__dict__, "tests": ("tests/acceptance/*.py", "tests/scale/*.py")})))
+        self.assertEqual(got.nodes.get("tests/scale/test_big_alpha.py"), Pick.REACH)
+
+    def test_full_runs_every_indexed_file_but_unreached_tier_files(self):
+        got = self.change({"Makefile": "all: x\n"}, settings=REACH_TIERS)
+        self.assertTrue(got.full)
+        for t in ("test_gam", "test_data", "test_free"):
+            self.assertEqual(got.nodes.get(f"tests/acceptance/{t}.py"), Pick.FULL)
+
+    def test_no_reach_setting_reaches_nothing(self):
+        got = self.change({"src/alpha/a.py": 'A = 2\nVERB = "alpha.run"\nDATA = "alpha.txt"\n'})
+        self.assertNotIn("tests/acceptance/test_free.py", got.nodes)
+
+    def test_reach_read_from_overhaul_toml_and_a_bad_pattern_refused(self):
+        conf = {"affected": {"reach": {"tests": ["tests/acceptance/*.py"], "sources": ["src/*"],
+                                       "literal": '"([a-z.]+)"', "skip": "x$", "names": "proj_(\\w+)"}}}
+        r = affected.Settings.from_conf(conf).reach
+        self.assertEqual((r.tests, r.sources, r.literal, r.skip, r.names),
+                         (("tests/acceptance/*.py",), ("src/*",), '"([a-z.]+)"', "x$", "proj_(\\w+)"))
+        with self.assertRaises(ValueError):  # a literal needs exactly one group: the literal itself
+            affected.Reach(tests=("tests/",), literal='"[a-z]+"')
+        with self.assertRaises(ValueError):
+            affected.Reach(tests=("tests/",), names="(")
+
+
+REACH_TIERS = affected.Settings(tiers=("tests/scale/",), reach=REACH)
+
+
 class OldSelectorsAreSubsets(Tree):
     """The old selectors stay untouched until M5c-M5g switch them; on the same tree each set is in affected's."""
 
