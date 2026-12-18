@@ -135,11 +135,10 @@ def save(name, obj):
 
 
 def event(name, /, *, started: float | None = None, **kw):
-    """One trace line at `started` (default now); a refuse or held `kind` without rule and inputs is refused."""
-    ev = tracelog.legacy(name, kw, now() if started is None else started)
-    if kw.get("kind") in tracelog.NEEDS_WHY and ev.kind is None:
-        raise tracelog.TraceRefused(f"{name}: a {kw['kind']} event names its rule and the inputs it read")
-    tracelog.emit(ST / "events.jsonl", ev)
+    tracelog.emit(ST / "events.jsonl",
+                  tracelog.typed(kw.pop("kind"), name, now() if started is None else started, **kw)
+                  if kw.get("kind") in tracelog.Kind.__members__.values()
+                  else tracelog.legacy(name, kw, now() if started is None else started))
 
 
 # ---------------------------------------------------------------- spec
