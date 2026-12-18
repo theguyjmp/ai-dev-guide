@@ -135,6 +135,18 @@ lines, watchdog's event and verdict's line call `log_event`; fleet-train harness
 keys their readers read, plus `ts` and the typed fields. skill_lint --code refuses any other append to either file
 (`trace_writers`). Not trace.py: the stdlib's `trace` wins that import where this folder is appended to sys.path.
 
+## A red inside a stacked stub dep's stub item is the required red (PB16), 2026-12-17
+anchors.red_kind is the one rule of which red is the required red (parallel-build-hosts 2.2, ruling a): by panic-site
+span, a failure whose every panic lies in a stub item of a dep the row stacked on is a StubRed, anything else a Fail (a
+row's own `todo!("Fdep")` included). anchors builds the lookup (stub_index over index_api.items_by_row, stub_lookup)
+and reads a whole run (stub_reds). id_results reports a StubRed id NONE STUB_RED; land.run_ids passes the lookup after
+MissingTarget and NoVerdict and never reruns one. drive's pre-review gate and acceptance pass a run red only at stubs:
+the row goes to review uncharged with `required_red` {test: dep}; a BLOCKED-BY inside a stub item starts no depfix and
+no plan fix. plan_validate --run counts STUB_RED as the required red (its messages unchanged). router.STUB's marker half
+is the lister's grammar; stack.brief_note names stub deps; skill_lint.red_owner refuses a second body and an anchors
+load cycle. The stub deps are the record's `stub` bases (PB4s, stack.stub_owners); index_api.items_by_row is
+SEAM(PB3) in anchors.stub_index: no index, so every red stays a Fail, until PB3 lands.
+
 ## The dep-walk lint follows a value derived from a row's deps, 2026-12-17
 skill_lint.dep_walks now treats any value derived from a deps field through a call chain (split, strip, a helper, a
 comprehension, `.get("deps")`, a local bound to one) as a dep list; len/any/sum and the owner's own answers end the

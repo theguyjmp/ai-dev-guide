@@ -789,6 +789,9 @@ class Driver(mainred.MainRed):
             self.refuse_hosts("hosts_refused", e)
             raise DriveError(f"{e} ({e.reason.value})") from None
         self.stack_mode = stack.StackMode.load(har.get("stacked_starts"))  # rows start on deps' reviewed branches
+        if refused := stack.mode_refusal(self.stack_mode, self.barrier):
+            raise DriveError(str(refused))
+        self.items: stack.CalledItems = stack.NoItemIndex()  # stubs mode: which called dep items are on main
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
     # ---- state, shared with land.py under .overhaul/lock (see acquire_lock) ----
@@ -1858,7 +1861,8 @@ class Driver(mainred.MainRed):
         rec = self.st["functions"][f.id]
         attempt = rec["attempts"] + 1
         resume = rec.get("resume") == "building"
-        on = [b.dep for b in stack.bases(rec)] if resume else stack.to_stack(self, f)
+        on = [b.dep for b in stack.merged(rec)] if resume else stack.to_stack(self, f)
+        on_stubs = list(stack.stub_owners(self, f.id)) if resume else stack.stub_starts(self, f)
         retry = not resume and rec["attempts"] > 0 and bool(rec["last_reason"])
         stat = self.branch_stat(f.id) if retry else ""
         dropped = self.keep_branch(f.id, on) if retry else ""
@@ -1884,7 +1888,7 @@ class Driver(mainred.MainRed):
             "policies": self.policies(f), "commands": self.commands_text(f), "max_calls": str(calls),
             "footprint": self.footprint_text(f), "dup_check": self.dup_text(),
             "helpers": self.helpers_text(f), "index_dir": index_api.INDEX_DIR,
-            "previous": previous + stack.brief_note(on),
+            "previous": previous + stack.brief_note(on, on_stubs),
             "retry": self.retry_text(f.id, rec, attempt, stat, dropped) if retry else "",
             **self.standard_values(f)})
         brief = feasibility.embed(brief, packet)  # under the title: the builder starts there
@@ -1897,12 +1901,13 @@ class Driver(mainred.MainRed):
         wt = (self.resume_worktree(f.id) if resume else self.ov / "wt" / f.id if retry and not dropped
               else self.prepare_worktree(f.id))
         if not resume:
+            stubs = stack.stub_bases(self, f, wt)  # read off the fresh worktree before any merge
             merged = stack.merge_deps(self, f.id, wt, on) if on else []
             if merged is None:
                 self.save()
                 return  # a dep branch does not merge: the row waits for its deps to land (no_stack)
             rec.pop("stacked", None)
-            stack.keep(rec, merged)
+            stack.keep(rec, merged + stubs)
         path = self.ov / "briefs" / f"{f.id}.md"
         path.write_text(brief, encoding="utf-8")
         self.limit_writes(wt, f, "build")
@@ -1940,7 +1945,7 @@ class Driver(mainred.MainRed):
             self.commit_leftovers(fid)
         if not self.ahead(fid):
             return "the failed attempt left no commits"
-        gone = [b.dep for b in stack.bases(rec) if b.dep not in on
+        gone = [b.dep for b in stack.merged(rec) if b.dep not in on
                 and stack.drive_state(self, b.dep) is not stack.DepState.PROVEN]
         if gone:
             return f"it was stacked on {', '.join(gone)}, no longer in the stack"
@@ -2017,6 +2022,12 @@ class Driver(mainred.MainRed):
             self.log(fid, "blocked_by", f"contract {path}:{line}: {why}"[:REASON_MAX])
             self.park(fid, f"contract defect reported by the builder in {path}:{line}: {why}")
             return True
+        site = path.replace("\\", "/").removeprefix("./")
+        if line.isdigit() and (stub_of := self.row_stub_of(fid, self.ov / "wt" / fid)) and \
+                (dep := stub_of(site, int(line))):  # ruling a: a stub's red is the required red, on to the gate
+            self.set(fid, required_red={f"{site}:{line}": dep})
+            self.log(fid, "required_red", f"BLOCKED-BY {site}:{line} lies in {dep}'s stub item: {why}"[:REASON_MAX])
+            return False
         module, dfid = self.owner_module(path), f"{DEPFIX_PREFIX}{fid}"
         if fid in self.fns and router.on_blocked(self, fid, path, f"{path}:{line} in {module or '?'}: {why}",
                                                  rec.get("depfixes", 0) >= 1):
@@ -2094,7 +2105,39 @@ class Driver(mainred.MainRed):
         if p.returncode != 0:
             run(["git", "merge", "--abort"], wt)
             return CONFLICT_SYNC
-        return self.gate_problem(wt, fid)
+        red: dict[str, str] = {}
+        problem = self.gate_problem(wt, fid, red)
+        self.keep_required_red(fid, {} if problem else red)
+        return problem
+
+    def row_stub_of(self, fid: str, wt: Path) -> anchors.StubOf | None:
+        """anchors' StubOf over the stub items, in wt, of the deps fid builds on as stubs; None without any."""
+        # Tags: stub, red, lookup, row, worktree, dep, span, required-red
+        owners = stack.stub_owners(self, fid)
+        return anchors.stub_lookup(anchors.stub_index(wt, owners), list(owners)) if owners else None
+
+    def stub_red(self, fid: str, wt: Path, cmd: str, p, red: dict[str, str] | None) -> bool:
+        """A red run that failed only inside fid's stacked stub deps' stub items (ruling a): its {test: dep} goes
+        into `red` (sync_problem's) and the run counts as passed. False for any other red, or with `red` None."""
+        # Tags: stub, red, gate, acceptance, review, route, uncharged, required-red
+        if red is None or not (stub_of := self.row_stub_of(fid, wt)):
+            return False
+        got = anchors.stub_reds(anchors.reporter_for(cmd), p.stdout + p.stderr, p.returncode, stub_of)
+        red.update(got)
+        return bool(got)
+
+    def keep_required_red(self, fid: str, red: dict[str, str]) -> None:
+        """The row record's `required_red` {test: dep}: the stub reds it goes to review with, uncharged (ruling a);
+        dropped when it goes with none."""
+        # Tags: stub, red, record, state, row, review, uncharged, required-red
+        rec = self.st["functions"].get(fid)
+        if rec is None:
+            return
+        if red:
+            self.set(fid, required_red=dict(red))
+            self.log(fid, "required_red", ", ".join(f"{t} at {d}'s stub" for t, d in red.items())[:REASON_MAX])
+        elif rec.pop("required_red", None) is not None:
+            self.save()
 
     def slot(self, fid: str) -> int:
         """The parallel slot whose CARGO_TARGET_DIR fid's worktree commands reuse, so a worktree does not
@@ -2178,9 +2221,9 @@ class Driver(mainred.MainRed):
         except subprocess.TimeoutExpired:
             return None
 
-    def gate_problem(self, wt: Path, fid: str = "") -> str:
+    def gate_problem(self, wt: Path, fid: str = "", red: dict[str, str] | None = None) -> str:
         """The whole-tree gate commands land.py runs ([harness] pre_review names them; default all of them), run
-        in the worktree on the merged branch. '' when all pass."""
+        in the worktree on the merged branch. '' when all pass; with `red`, a stub red passes into it (stub_red)."""
         names = self.cfg["harness"].get("pre_review", land_mod.WHOLE_TREE)
         for name, cmd in self.gate_list(names):
             if name == "cycles":
@@ -2192,21 +2235,22 @@ class Driver(mainred.MainRed):
             p = self.sh(cmd, wt, fid)
             if p is None:
                 return f"{name} timed out in the worktree after merging {self.main}: `{cmd}`"
-            if not land_mod.passes(cmd, p.returncode):
+            if not land_mod.passes(cmd, p.returncode) and not self.stub_red(fid, wt, cmd, p, red):
                 tail = " / ".join([ln.strip() for ln in (p.stdout + p.stderr).splitlines() if ln.strip()][-3:])
                 return memcap.note(p.stdout + p.stderr, f"{name} failed (exit {p.returncode}) in the worktree after "
                                    f"merging {self.main}, before review: `{cmd}`: {tail}. Merge {self.main} and "
                                    "rerun the gate before you hand back")
-        return self.acceptance_problem(wt, fid) or self.footprint_problem(wt, fid)
+        return self.acceptance_problem(wt, fid, red) or self.footprint_problem(wt, fid)
 
     def gate_list(self, names) -> list[tuple[str, str]]:
         """The pre-review commands: the named [commands] that are set, then [commands.extra], as land runs them."""
         return [(n, self.cfg["commands"][n]) for n in names if self.cfg["commands"].get(n)] + \
             list(self.cfg.get("extra", []))
 
-    def acceptance_problem(self, wt: Path, fid: str) -> str:
+    def acceptance_problem(self, wt: Path, fid: str, red: dict[str, str] | None = None) -> str:
         """The function's own acceptance tests, run before review: a red one would only fail at land, after a
-        wasted review. The full output goes to a file the retry brief names. '' when green or not a function."""
+        wasted review. The full output goes to a file the retry brief names. '' when green or not a function; with
+        `red`, a red only inside stacked stub deps' stub items passes into it (stub_red)."""
         tmpl = self.cfg.get("acceptance") or self.cfg["commands"].get("acceptance")
         if fid not in self.fns or not tmpl or not self.cfg["harness"].get("pre_review_acceptance", True):
             return ""
@@ -2220,7 +2264,7 @@ class Driver(mainred.MainRed):
                 p = self.sh(cmd, wt, fid)
             if p is None:
                 return f"acceptance {node} timed out in the worktree after merging {self.main}: `{cmd}`"
-            if p.returncode != 0:
+            if p.returncode != 0 and not self.stub_red(fid, wt, cmd, p, red):
                 out = self.ov / "runs" / f"{fid}-acceptance.out"
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_text(p.stdout + p.stderr, encoding="utf-8")

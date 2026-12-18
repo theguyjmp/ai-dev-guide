@@ -63,6 +63,8 @@ import tracelog  # noqa: E402  beside this script: the one trace reader (log.jso
 
 import archmap  # beside this script: the one ARCHITECTURE reader
 
+import rust_tests  # beside this script: the lister's stub-marker grammar
+
 CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "main_flake", "load_flake", "oversized",
            "review_quality", "other")
 PLAN_CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "oversized")
@@ -131,7 +133,8 @@ CAPABILITY = re.compile(
     r"has no (?:way|api|function|method|support|public)|(?:is|are) missing|missing (?:a |an |the )?"
     r"(?:capability|api|function|method|verb|op|operation|feature|support|kind|variant|write path)\b|"
     r"needs? (?:a |an )?new|is needed|that adds? (?:a )?new|no \w+ (?:kind|variant|op|operation|api|verb)\b)", re.I)
-STUB = re.compile(r"todo!\(|unimplemented|\bstub\b|not yet implemented|not (?:yet )?proven|unproven", re.I)
+# The marker half is the lister's grammar (rust_tests.MARKER_TEXT); the prose half reads a builder's own words.
+STUB = re.compile(rf"{rust_tests.MARKER_TEXT.pattern}|\bunimplemented\b|\bstub\b|not (?:yet )?proven|unproven", re.I)
 VIS_FILES = re.compile(r"^changed (.+?) beyond visibility")
 PATH = re.compile(r"(?<![\w./-])((?:[\w.-]+/)+[\w-]+\.\w+)")
 DEPFIX = re.compile(r"^depfix-(?:flake-)?")

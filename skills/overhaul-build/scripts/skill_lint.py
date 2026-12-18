@@ -61,6 +61,9 @@ call, a same-named function elsewhere counted as an emitter, and a handler that 
 
 The ARCHITECTURE check (`arch_parsers`, PB1) refuses, outside archmap.py and tests, a regex over the module grammar
 (a `## Module` heading, a Depends on or Overlaps key line): the one reader returns typed Module records.
+The red-owner check (`red_owner`, parallel-build-hosts PB16) refuses a def of red_kind's names (RED_NAMES) outside
+anchors.py, a regex reading a panic site (`panicked at (`) outside it, and an anchors import cycle: a module anchors
+imports at load (index_api included) that reaches anchors back at load.
   py -3 skill_lint.py --code <skills folder>   exit 1 on any finding (every check)
 """
 from __future__ import annotations
@@ -135,6 +138,7 @@ class Finding:
     path: str  # relative to the skills folder, posix
     line: int
     kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow | arch-parser
+    #   | red-owner | import-cycle
     text: str
 
     def __str__(self) -> str:
@@ -819,11 +823,59 @@ def arch_parsers(root: Path, owners: tuple[str, ...] = ARCH_OWNERS) -> list[Find
     return found
 
 
+RED_OWNER = f"{SHARED}/scripts/anchors.py"  # which red is the required red: one body (PB16, ruling a)
+RED_NAMES = frozenset({"red_kind", "panic_sites", "StubRed", "PanicSite", "stub_lookup", "stub_reds"})
+
+
+def _load_imports(path: Path) -> set[str]:
+    """The top names a module imports at load: its module-level import statements, inside if/try blocks too."""
+    out, todo = set(), list(ast.parse(path.read_text(encoding="utf-8")).body)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, ast.Import):
+            out.update(a.name.split(".")[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            out.add(n.module.split(".")[0])
+        elif isinstance(n, (ast.If, ast.Try)):
+            todo += [*n.body, *n.orelse, *getattr(n, "finalbody", []), *(h for x in getattr(n, "handlers", [])
+                                                                           for h in x.body)]
+    return out
+
+
+def red_owner(root: Path) -> list[Finding]:
+    """Every red-owner finding over the skills folder root: a RED_NAMES def or a panic-site regex outside
+    RED_OWNER (tests and this lint excluded), and an engine module anchors loads that loads anchors back."""
+    # Tags: lint, owner, red, required-red, import, cycle, anchors, one-body
+    root, found = Path(root), []
+    for f in sorted(p for p in root.glob("*/scripts/**/*.py") if "__pycache__" not in p.parts):
+        rel = f.relative_to(root).as_posix()
+        if rel in (RED_OWNER, f"{SHARED}/scripts/skill_lint.py") or "tests" in f.relative_to(root).parts:
+            continue
+        text = f.read_text(encoding="utf-8")
+        for n in ast.walk(ast.parse(text)):
+            if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in RED_NAMES:
+                found.append(Finding(rel, n.lineno, "red-owner", f"{n.name}: its one body is {RED_OWNER}"))
+        if "panicked at (" in text:  # a regex reading the site; mutate.RUST_CEX only asks whether one panicked
+            found.append(Finding(rel, 0, "red-owner", "a panic-site regex: anchors.panic_sites reads it"))
+    scripts, seen = root / SHARED / "scripts", set()
+    todo = sorted(_load_imports(scripts / "anchors.py")) if (scripts / "anchors.py").is_file() else []
+    while todo:
+        m = todo.pop()
+        if m in seen or not (scripts / f"{m}.py").is_file():
+            continue
+        seen.add(m)
+        if "anchors" in (back := _load_imports(scripts / f"{m}.py")):
+            found.append(Finding(f"{SHARED}/scripts/{m}.py", 0, "import-cycle", "anchors loads it, it loads anchors"))
+        todo += sorted(back)
+    return found
+
+
 def main():
     if sys.argv[1:2] == ["--code"]:
         root = Path(sys.argv[2])
         bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root) + trace_writers(root)
-               + trace_readers(root) + jsonl_logs(root) + refusal_sites(root) + arch_parsers(root)]
+               + trace_readers(root) + jsonl_logs(root) + refusal_sites(root) + arch_parsers(root)
+               + red_owner(root)]
         for b in bad:
             print("FAIL", b)
         print("PASS" if not bad else f"FAIL {len(bad)}")

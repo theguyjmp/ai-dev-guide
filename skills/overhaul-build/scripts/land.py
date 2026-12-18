@@ -966,7 +966,8 @@ def _hit(node, names):
     return False
 
 
-def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> dict[str, anchors.IdResult]:
+def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False,
+            stub_of: anchors.StubOf | None = None) -> dict[str, anchors.IdResult]:
     """{id: IdResult}, the one runner of test ids (the fix-9 ruling, ownership 17): batched by test target
     (batch_cmds), each command passed through its runner's reporter (anchors.REPORTERS) and read by
     anchors.id_results; an id NONE in a batch of several reruns alone once, and every id of a crashed batch
@@ -977,7 +978,8 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
     and is copied to out_path when the first id not passing is heavy. A run naming no cargo test target raises
     MissingTarget. An id this host compiles out raises NoVerdict before anything runs; a `sweep` prints it and leaves
     it out of the result. `runner(cmd) -> (code, tail, output)` runs every id's own command where the caller runs
-    them (drive's footprint, plan_validate --run: no heavy runner, as before); by default land's run in wt."""
+    them (drive's footprint, plan_validate --run: no heavy runner, as before); by default land's run in wt. `stub_of`
+    goes to every id_results call after MissingTarget (PB16): a StubRed id is NONE STUB_RED, decided, never rerun."""
     ids = list(dict.fromkeys(ids))
     if off := gated(wt, ids):
         if not sweep:
@@ -1001,7 +1003,7 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
         if why := missing_target(cmd, output):  # named by the command the plan wrote
             raise MissingTarget(why)
         ran = anchors.IdRun(code, tail, len(group) == 1)
-        return anchors.id_results(rep, output, code, group, ran), anchors.crashed(rep, output, code)
+        return anchors.id_results(rep, output, code, group, ran, stub_of), anchors.crashed(rep, output, code)
     res, errors, heavy_out = {}, [], os.path.splitext(out_path)[0] + "-heavy.out"
 
     def remote():
@@ -1012,7 +1014,7 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
                 output = read_out(heavy_out)
                 if why := missing_target(cmd, output):
                     raise MissingTarget(why)
-                res.update(anchors.id_results(rep, output, code, [i], anchors.IdRun(code, tail, True)))
+                res.update(anchors.id_results(rep, output, code, [i], anchors.IdRun(code, tail, True), stub_of))
         except BaseException as e:  # noqa: BLE001 - re-raised on the calling thread
             errors.append(e)
     thread = threading.Thread(target=remote, daemon=True) if heavy else None
@@ -1022,7 +1024,8 @@ def run_ids(template, ids, wt, out_path, timeout, runner=None, sweep=False) -> d
         for group, cmd in batch_cmds(template, local):
             got, crash = one(group, cmd)
             if len(group) > 1:
-                again = [i for i in group if crash or got[i].outcome is anchors.IdOutcome.NONE]
+                again = [i for i in group if crash or got[i].outcome is anchors.IdOutcome.NONE
+                         and got[i].why is not anchors.IdWhy.STUB_RED]
                 for node, alone in acceptance_cmds(template, again):
                     got.update(one([node], alone)[0])
             res.update(got)
