@@ -20,6 +20,10 @@ was alive). They overwrote each other's .overhaul/state.json (manager resets "di
   .overhaul/jobs/<id>.json (pid, start, kind, out, rc, started, slot, attempt, model). A new drive re-adopts a live one
   as a running job (Adopted: a Popen-like handle on a pid it did not start) instead of killing it; kill_orphans keeps
   every adopted tree. Only the owner's stop (`drive.py --stop`, Ctrl-C) kills them.
+- Other locks: take/drop/path_holder are the one exclusive-file lock of both skills and the harness (land's .overhaul/lock
+  and plan_land.lock, fleet-train's and the harness's state/<name>.lock): a wait loop with on_wait notes, a stale age
+  (a live holder older than it is hung and taken over), a probe interval and beat. While older readers still run, a
+  lock written with a `Legacy` format keeps its old text; path_holder reads the JSON record and all three old formats.
 - Code: the holder's record also carries `code`, {module path: content id} of what the running drive loaded
   (record_code, re-taken each cycle). land.py and plan_land.py started under it exit NOT_NOW when a module both
   loaded differs (codewatch.not_now); supervise.py restarts drive when those modules' installed bytes moved.
@@ -32,9 +36,12 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
+from typing import Callable, Iterable
 
 ENV = "OVERHAUL_DRIVE_LOCK"
 LOCK = "drive.lock"
@@ -49,19 +56,35 @@ class Held(Exception):
 
 # ---- the live process table ------------------------------------------------------------------------------------------
 
-def _start_nt(pid: int) -> str | None:
+ACCESS_DENIED = 5  # ERROR_ACCESS_DENIED: the pid runs under another user
+NO_SUCH_PID = 87  # ERROR_INVALID_PARAMETER: OpenProcess's answer for a pid no process has
+
+
+def _open_nt(pid: int, access: int) -> tuple[int | None, int]:
+    """OpenProcess(access, pid): (handle, 0), or (None, the Windows error) when it fails. The one OpenProcess call of
+    this module; tests fail the OS probe here."""
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.OpenProcess.restype = wintypes.HANDLE
     k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    h = k32.OpenProcess(access, False, pid)
+    return (h, 0) if h else (None, ctypes.get_last_error())
+
+
+def _start_nt(pid: int) -> str | None:
+    import ctypes
+    from ctypes import wintypes
+    h, err = _open_nt(pid, 0x1000)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
-        return "" if ctypes.get_last_error() == 5 else None  # access denied: it runs, start unknown
+        return None if err == NO_SUCH_PID else ""  # access denied (it runs) or a failed probe: start unknown
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     try:
         code = wintypes.DWORD()
-        if not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
-            return None
+        if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+            return ""  # a failed probe: no evidence it ended
+        if code.value != 259:  # STILL_ACTIVE
+            return None  # it has exited
         times = [wintypes.FILETIME() for _ in range(4)]
         if not k32.GetProcessTimes(h, *[ctypes.byref(t) for t in times]):
             return ""
@@ -71,7 +94,9 @@ def _start_nt(pid: int) -> str | None:
 
 
 def proc_start(pid: int) -> str | None:
-    """pid's start time as a string ('' when it runs but the start cannot be read), None when it is not running."""
+    """pid's start time as a string; None only on positive evidence it is not running (no such pid, or it has exited);
+    '' when it runs or may run but the start cannot be read (access denied, or the probe itself failed). A lock is
+    broken only on that evidence (live)."""
     if pid <= 0:
         return None
     if os.name == "nt":
@@ -80,7 +105,7 @@ def proc_start(pid: int) -> str | None:
         os.kill(pid, 0)
     except ProcessLookupError:
         return None
-    except PermissionError:
+    except OSError:  # PermissionError (another user's process) or a failed probe: it may run
         pass
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -182,16 +207,89 @@ def descendants(roots: set[int], table: dict[int, int] | None = None) -> set[int
     return seen
 
 
+TREE_PASSES = 50  # a hang guard on kill_pid's walk; a process tree deeper than this is not one drive starts
+
+
 def kill_pid(pid: int, tree: bool = True) -> bool:
-    """Kill pid and (tree) its children, by pid, never by name."""
-    if os.name == "nt":
-        return subprocess.run(["taskkill", "/PID", str(pid), *(["/T"] if tree else []), "/F"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
+    """Kill pid and (tree) every process under it, by pid, never by name: the one process-tree killer. True when pid ran
+    and has ended. Windows: `taskkill /T` walked the tree once, so a child the process started during the walk outlived
+    it (test_drive TestBudgets: a worker killed inside its child's Popen left the child running). Here each pass kills,
+    parents first, and waits until each kill has ended before one snapshot finds the next generation; the walk ends when
+    a pass finds no live process under the killed ones (a dead process starts nothing). A process counts as a child only
+    while its start time is not before its parent's, so a reused pid is never taken for one.
+    POSIX: a pid that leads its own process group (spawn's start_new_session) takes its whole group."""
+    if os.name != "nt":
+        return _kill_posix(pid, tree)
+    start = proc_start(pid)
+    if start is None:
+        return False
+    family, dead = {pid: start}, set()
+    for _ in range(TREE_PASSES):
+        killed = [p for p, s in family.items() if p not in dead and _terminate_nt(p, s)]
+        dead.update(family)
+        found = _children_nt(family, _ppids_nt() or {}) if tree else {}
+        if not killed and not found:
+            break
+        family.update(found)
+    return proc_start(pid) != start  # the root ended
+
+
+def kill_tree(proc) -> None:
+    """Kill a process this drive started (a Popen, or an Adopted job) and its whole tree (kill_pid), then reap it."""
+    if proc.poll() is None:
+        kill_pid(proc.pid)
     try:
-        os.kill(pid, 9)
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=15)
+
+
+def _kill_posix(pid: int, tree: bool) -> bool:
+    import signal
+    try:
+        if tree and os.getpgid(pid) == pid:
+            os.killpg(pid, signal.SIGKILL)
+        else:
+            os.kill(pid, signal.SIGKILL)
         return True
     except OSError:
         return False
+
+
+def _children_nt(family: dict[int, str], table: dict[int, int]) -> dict[int, str]:
+    """{pid: start} of the live processes table names under a family member and not in it yet."""
+    out = {}
+    for pid, ppid in table.items():
+        if ppid in family and pid not in family and pid != ppid:
+            start, parent = proc_start(pid), family[ppid]
+            if start is not None and not (start and parent and int(start) < int(parent)):
+                out[pid] = start
+    return out
+
+
+def _terminate_nt(pid: int, start: str) -> bool:
+    """Terminate pid if it still runs with that start time and wait (at most 10 s) until it has ended; True when it
+    was killed. Access denied: taskkill, as before."""
+    import ctypes
+    from ctypes import wintypes
+    h, err = _open_nt(pid, 0x1 | 0x1000 | 0x100000)  # TERMINATE, QUERY_LIMITED_INFORMATION, SYNCHRONIZE
+    if not h:
+        if err != ACCESS_DENIED:
+            return False  # gone, or it cannot be opened: not killed
+        return subprocess.run(["taskkill", "/PID", str(pid), "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, check=False).returncode == 0
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    try:
+        if proc_start(pid) != start or not k32.TerminateProcess(h, 1):  # the handle pins pid: no reuse past here
+            return False
+        k32.WaitForSingleObject(h, 10_000)
+        return True
+    finally:
+        k32.CloseHandle(h)
 
 
 def me() -> str:
@@ -205,6 +303,37 @@ def live(pid: int, start: str) -> bool:
     return now is not None and (not start or not now or now == start)
 
 
+PYTHON = re.compile(r"(?:py|pythonw?)(?:\d+(?:\.\d+)*)?(?:\.exe)?", re.I)
+_TOKEN = re.compile(r'"([^"]*)"|(\S+)')
+
+
+def start_epoch(start: str) -> float | None:
+    """A proc_start value as epoch seconds; None when it cannot be read."""
+    try:
+        if os.name == "nt":
+            return int(start) / 1e7 - 11644473600  # FILETIME: 100 ns since 1601
+        boot = next(float(x.split()[1]) for x in Path("/proc/stat").read_text().splitlines() if x.startswith("btime"))
+        return boot + int(start) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, StopIteration, AttributeError):
+        return None
+
+
+def procs(names: Iterable[str], before: float) -> list[tuple[int, str]]:
+    """(pid, command line) of each live Python process running a script named in `names` (by file name, with any path
+    or none: a host loop may run `py -3 -u <script> N` after a cd) that started before `before` (epoch s): code
+    from before an install stamp, still running. One process_table read; a start it cannot read counts as before."""
+    want, out = {n.lower() for n in names}, []
+    for pid, _, cmd in process_table():
+        toks = [re.split(r"[\\/]", a or b)[-1].lower() for a, b in _TOKEN.findall(cmd or "")]
+        if not toks or not PYTHON.fullmatch(toks[0]) or not want & set(toks[1:]):
+            continue
+        start = proc_start(pid)
+        when = start_epoch(start) if start else None
+        if start is not None and (when is None or when < before):
+            out.append((pid, cmd))
+    return out
+
+
 # ---- the drive lock -------------------------------------------------------------------------------------------------
 
 def lock_path(repo: Path) -> Path:
@@ -216,14 +345,89 @@ def holder(repo: Path) -> dict | None:
     return path_holder(lock_path(repo))
 
 
+class Legacy(Enum):
+    """A lock's old text format, still written while a reader from before the JSON record runs (PB9a-r); None: JSON."""
+    LAND = "land"  # "<owner> pid N since <iso>": land.py's .overhaul/lock and plan_land.lock
+    FLEET = "fleet"  # "N": fleet-train's state/<name>.lock
+    HARNESS = "harness"  # "N start" (me()): a harness's state/<name>.lock
+
+
+PROBE_SECS = 5.0  # a waiter asks the process table about one holder at most this often
+UNWRITTEN_S = 60.0  # an empty or unreadable lock younger than this is a taker mid-write (no stale age given)
+NOTE_SECS = 60.0  # take calls on_wait at most this often
+POLL_SECS = 0.2
+_LAND_TEXT = re.compile(r"(?P<owner>.*?) ?\bpid (?P<pid>\d+)\b(?:.*? since (?P<since>.*))?.*", re.S)  # any "pid N", as land
+_PID_TEXT = re.compile(r"(?P<pid>\d+)(?: (?P<start>\d*))?")
+
+
+def parse(text: str) -> dict | None:
+    """The record a lock file's text holds ({"pid": int, "start", "owner", "since"}), from the JSON record or any of
+    the three Legacy formats; None when it holds none (empty, or being written)."""
+    try:
+        rec = json.loads(text)
+    except ValueError:
+        rec = None
+    if isinstance(rec, dict):
+        try:
+            return {**rec, "pid": int(rec["pid"]), "start": str(rec.get("start") or "")}
+        except (KeyError, TypeError, ValueError):
+            return None
+    m = _LAND_TEXT.fullmatch(text.strip()) or _PID_TEXT.fullmatch(text.strip())
+    if not m:
+        return None
+    got = m.groupdict()
+    return {"pid": int(got["pid"]), "start": got.get("start") or "", "owner": got.get("owner") or "?",
+            "since": got.get("since") or ""}
+
+
+def render(rec: dict, legacy: Legacy | None) -> str:
+    """The text take writes for rec: the JSON record, or the lock's old format."""
+    if legacy is Legacy.LAND:
+        return f"{rec['owner']} pid {rec['pid']} since {rec['since']}\n"
+    if legacy is Legacy.FLEET:
+        return str(rec["pid"])
+    if legacy is Legacy.HARNESS:
+        return f"{rec['pid']} {rec['start']}".strip()
+    return json.dumps(rec)
+
+
+def _seen(path: Path) -> tuple[str, float] | None:
+    """(text, age in s) of the lock file; None when it is gone or cannot be read this moment."""
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace"), time.time() - Path(path).stat().st_mtime
+    except OSError:
+        return None
+
+
 def path_holder(path: Path) -> dict | None:
     """The live holder's record of the lock file `path`, or None when it is free or its holder is gone."""
+    seen = _seen(path)
+    rec = parse(seen[0]) if seen else None
+    return rec if rec and live(rec["pid"], rec["start"]) else None
+
+
+def who(path: Path) -> str:
+    """The live holder of `path` for a message, '?' when there is none."""
+    rec = path_holder(path)
+    return describe(rec) if rec else "?"
+
+
+def breakable(path: Path, stale: float | None = None) -> bool:
+    """The lock file `path` exists and holds nothing: its holder is gone, it stayed unwritten (UNWRITTEN_S, or `stale`
+    when given), or it is older than `stale` s (a hung holder; beat keeps a working one young)."""
+    seen = _seen(path)
+    if not seen:
+        return False
+    rec = parse(seen[0])
+    return age_over(seen[1], stale, rec) or (rec is not None and not live(rec["pid"], rec["start"]))
+
+
+def beat(path: Path) -> None:
+    """The holder of `path` is making progress: the lock's mtime says when it last did (the stale age reads it)."""
     try:
-        rec = json.loads(Path(path).read_text(encoding="utf-8"))
-        pid, start = int(rec["pid"]), str(rec.get("start") or "")
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    return rec if live(pid, start) else None
+        os.utime(path)
+    except FileNotFoundError:
+        pass
 
 
 def inherited(repo: Path) -> dict | None:
@@ -236,23 +440,26 @@ def inherited(repo: Path) -> dict | None:
 
 
 def describe(rec: dict) -> str:
-    return f"{rec.get('owner', '?')} pid {rec.get('pid')} (since {rec.get('since', '?')})"
+    return f"{rec.get('owner', '?')} pid {rec.get('pid')}" + (f" (since {rec['since']})" if rec.get("since") else "")
 
 
-def _take_stale(path: Path, seen: str) -> None:
-    """Move a dead holder's lock aside; restore it if another process replaced it after we read it."""
-    aside = path.with_name(f"{path.name}.stale-{os.getpid()}")
+def _take_stale(path: Path, seen: str) -> bool:
+    """Move a dead holder's lock aside; restore it if another process replaced it after we read it. True when gone."""
+    aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
     try:
         os.replace(path, aside)
+    except FileNotFoundError:
+        return True
     except OSError:
-        return
+        return False
     try:
         if aside.read_text(encoding="utf-8") != seen:  # a live taker won the race: give its lock back
             os.rename(aside, path)
-            return
+            return False
     except OSError:
         pass
     aside.unlink(missing_ok=True)
+    return True
 
 
 def acquire(repo: Path, owner: str) -> str:
@@ -265,45 +472,85 @@ def acquire(repo: Path, owner: str) -> str:
     return "taken"
 
 
-def take(path: Path, owner: str, why: str = "") -> dict:
-    """Create the lock file `path` exclusively for this process, taking over a dead holder's; returns the record
-    written. Raises Held at once while a live process holds it (callers that wait retry). The one exclusive-file lock
-    of this skill and fleet-train's desk lease."""
+def take(path: Path, owner: str, why: str = "", wait: float = 0.0, stale: float | None = None,
+         on_wait: Callable[[dict], object] | None = None, legacy: Legacy | None = None) -> dict:
+    """Create the lock file `path` exclusively for this process and return the record written (in `legacy`'s text
+    when given). A free, dead or (`stale`) hung holder's lock is taken over; a live holder is waited for up to `wait`
+    s, its liveness probed at most once per PROBE_SECS, on_wait(holder record) called every NOTE_SECS. Raises Held
+    when it is still held at the end. The one exclusive-file lock of both skills, fleet-train's desk lease and the
+    harness."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(20):
+    end, noted, probe, blips = time.monotonic() + max(wait, 0.0), None, ("", 0.0, False), 0
+    while True:
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except (FileExistsError, PermissionError):  # Windows: a holder's unlink may still be pending
-            try:
-                seen = path.read_text(encoding="utf-8")
-            except OSError:
+            seen = _seen(path)
+            if seen is None and blips < 20:  # gone or unreadable this moment: not a holder
+                blips += 1
                 time.sleep(0.05)
                 continue
-            rec = path_holder(path)
-            if rec:
-                raise Held(f"{path.as_posix()} is held by {describe(rec)}" + (f": {why}" if why else ""))
-            if not seen.strip():  # being written by a taker right now
-                time.sleep(0.05)
-                continue
-            _take_stale(path, seen)
+            rec = parse(seen[0]) if seen else None
+            if rec and (seen[0] != probe[0] or time.monotonic() - probe[1] >= PROBE_SECS):
+                probe = (seen[0], time.monotonic(), live(rec["pid"], rec["start"]))
+            if seen and (age_over(seen[1], stale, rec) or (rec is not None and not probe[2])):
+                if _take_stale(path, seen[0]):
+                    continue  # else it could not be moved this moment: wait as for a holder, never spin
+            if time.monotonic() >= end:
+                held = describe(rec) if rec else "a taker mid-write"
+                raise Held(f"{path.as_posix()} is held by {held}" + (f": {why}" if why else ""))
+            if on_wait and (noted is None or time.monotonic() - noted >= NOTE_SECS):
+                noted = time.monotonic()
+                on_wait(rec or {})
+            time.sleep(POLL_SECS)
             continue
         rec = {"pid": os.getpid(), "start": proc_start(os.getpid()) or "", "owner": owner,
                "since": datetime.now().isoformat(timespec="seconds")}
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(rec))
+        try:
+            try:
+                os.write(fd, render(rec, legacy).encode("utf-8"))
+            finally:
+                os.close(fd)
+        except BaseException:  # an empty lock reads as a young holder: a taker that cannot name itself holds nothing
+            path.unlink(missing_ok=True)
+            raise
         return rec
-    raise Held(f"{path.as_posix()}: could not take the lock")
 
 
-def drop(path: Path) -> bool:
-    """Remove the lock file `path` if this process holds it; True when it did."""
+def try_take(path: Path, owner: str, **how) -> dict | None:
+    """take(path, owner, **how), or None when a live holder keeps it (Held)."""
     try:
-        if int(json.loads(Path(path).read_text(encoding="utf-8"))["pid"]) == os.getpid():
+        return take(path, owner, **how)
+    except Held:
+        return None
+
+
+def age_over(age: float, stale: float | None, rec: dict | None) -> bool:
+    """A lock this old is taken over: past `stale` (hung), or unwritten past UNWRITTEN_S when no stale age is set."""
+    return age > stale if stale is not None else rec is None and age > UNWRITTEN_S
+
+
+def drop(path: Path, tries: int = 100) -> bool:
+    """Remove the lock file `path` if this process holds it (any format); True when it did. A reader holding the file
+    open makes Windows refuse the remove, so it retries, and raises once `tries` are spent."""
+    for n in range(tries):
+        seen = _seen(path)
+        if seen is None and Path(path).exists() and n < tries - 1:  # unreadable this moment, not gone: read again
+            time.sleep(0.05)
+            continue
+        rec = parse(seen[0]) if seen else None
+        if rec is None or rec["pid"] != os.getpid():
+            return False
+        try:
             Path(path).unlink()
             return True
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+        except FileNotFoundError:
+            return False
+        except PermissionError:
+            if n == tries - 1:
+                raise
+            time.sleep(0.05)
     return False
 
 

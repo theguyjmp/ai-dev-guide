@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drive  # noqa: E402
+import drivelock  # noqa: E402
 import worker  # noqa: E402
 from test_drive import Toy  # noqa: E402
 
@@ -114,7 +115,7 @@ class TestStreamWatch(Toy):
         out = drv.ov / "runs" / "F1-a1-build.json"
         start = time.monotonic()
         job = drive.Job("F1", "build", drive.spawn(cmd, self.root, out), out, start, start + 600, 1)
-        self.addCleanup(drive.kill_tree, job.proc)
+        self.addCleanup(drivelock.kill_tree, job.proc)
         return drv, drv.watch(job, cmd)
 
     def test_a_stalled_stream_is_killed_as_a_timeout_naming_its_last_tool(self):
@@ -128,7 +129,7 @@ class TestStreamWatch(Toy):
         self.assertEqual(len(timeouts), 1)
         self.assertIn("build: no worker event for", timeouts[0]["detail"])
         self.assertEqual(timeouts[0]["tokens"], 7010 + 7510)
-        drive.kill_tree(job.proc)
+        drivelock.kill_tree(job.proc)
         job.timed_out = True
         self.assertIn("builder killed: no worker event", drv.build_problem(job, ""))
         progress = json.loads(job.out.with_suffix(".progress").read_text(encoding="utf-8"))

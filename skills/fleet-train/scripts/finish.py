@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cargo_slots  # noqa: E402
 import cargo_failures as cf  # noqa: E402
 import harness as h  # noqa: E402
+import drivelock  # noqa: E402  overhaul-build's, on the path harness set
 
 COMPILE_STAGES = ("clippy", "unit", "quality")  # the gate's train_stage marks
 TRAIN_WAIT = int(os.environ.get("FINISH_TRAIN_WAIT", "2700"))
@@ -26,7 +27,7 @@ class NotSubmitted(Exception):
 def train_compiling() -> str:
     mark = h.load(h.TRAIN_STAGE, {})
     stage = mark.get("stage", "")
-    return stage if stage in COMPILE_STAGES and mark.get("pid") and h.pid_alive(mark["pid"]) else ""
+    return stage if stage in COMPILE_STAGES and mark.get("pid") and drivelock.live(int(mark["pid"]), "") else ""
 
 
 def run(cmd: str, cwd: Path, log: Path, slots, sleep=time.sleep, compiling=train_compiling) -> int:
@@ -162,7 +163,7 @@ def main() -> int:
     ap.add_argument("--name", required=True)
     ap.add_argument("--tests", nargs="*", default=[])
     a = ap.parse_args()
-    slots = cargo_slots.CargoSlots(lambda pid, start: h.pid_alive(pid) and (not start or h.proc_start(pid) == start))
+    slots = cargo_slots.CargoSlots(drivelock.live)
     try:
         finish(a.slot, a.name, a.tests, os.environ.get("FINISH_SCOPE", "crates"), slots)
         print("GATES OK")

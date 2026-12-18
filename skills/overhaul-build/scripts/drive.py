@@ -20,8 +20,8 @@ is reviewed and landed again.
 
 Exit 0 = every function proven (or a command done), 3 = manager needed, 1 = error.
 
-state.json is shared with land.py under the lock file .overhaul/lock (land.py's acquire_lock and
-release_lock, imported). land.py holds it for a whole land, so drive.py holds it only around its own state.json write, never
+state.json is shared with land.py under the lock file .overhaul/lock (drivelock.take and drop, in
+land.LOCK_LEGACY's text). land.py holds it for a whole land, so drive.py holds it only around its own state.json write, never
 while land.py runs, and defers a write (retried every loop pass) while land.py has it.
 
 Live re-plan (owner 2026-11-09): supervise.py lands plan fixes on main while drive runs, then writes
@@ -40,7 +40,6 @@ import re
 import shlex
 from concurrent.futures import Future, ThreadPoolExecutor
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -290,7 +289,7 @@ def run(cmd: list[str], cwd: Path, timeout: float | None = None) -> subprocess.C
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        kill_tree(proc)
+        drivelock.kill_tree(proc)
         try:
             proc.communicate(timeout=10)
         except subprocess.TimeoutExpired:
@@ -492,25 +491,6 @@ def spawn_priority(env: dict[str, str] | None) -> int:
     return priority.flag(priority.BELOW_NORMAL if env is not None else priority.NORMAL)
 
 
-def kill_tree(proc: subprocess.Popen) -> None:
-    """Kill this process and its children, by PID, never by name."""
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    try:
-        proc.wait(timeout=15)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=15)
-
-
 @lru_cache(maxsize=None)
 def supports_max_turns(exe: str) -> bool:
     try:
@@ -661,19 +641,6 @@ def lock_path(repo: Path) -> Path:
     return Path(land_mod.lock_path(str(repo)))
 
 
-def lock_holder(repo: Path) -> str:
-    return read_text(lock_path(repo)).strip()
-
-
-def acquire_lock(repo: Path, wait: float = 0.0, owner: str = "drive.py") -> bool:
-    """land.py's lock: .overhaul/lock, exclusive create; a dead holder's lock is broken. False if kept past `wait` s."""
-    return land_mod.acquire_lock(str(repo), wait, owner)
-
-
-def release_lock(repo: Path) -> None:
-    land_mod.release_lock(str(repo))
-
-
 def load_config(repo: Path) -> dict:
     path = repo / "overhaul.toml"
     if not path.is_file():
@@ -696,6 +663,10 @@ def load_config(repo: Path) -> dict:
 
 class Driver(mainred.MainRed):
     """One run of the harness over one repo."""
+
+    # The one time base of every deadline, start and duration the drive keeps (time.monotonic). A test swaps it on
+    # the instance to fire a timeout from an outcome, never from wall time under load.
+    clock = staticmethod(time.monotonic)
 
     def __init__(self, repo: Path, cfg: dict):
         lim, har = cfg["limits"], cfg["harness"]
@@ -794,7 +765,7 @@ class Driver(mainred.MainRed):
         self.items: stack.CalledItems = stack.NoItemIndex()  # stubs mode: which called dep items are on main
         self.feas = feasibility.Gate(self)  # [harness] feasibility: checked before a row's first build
 
-    # ---- state, shared with land.py under .overhaul/lock (see acquire_lock) ----
+    # ---- state, shared with land.py under .overhaul/lock (drivelock.take) ----
     def disk_state(self) -> dict:
         try:
             data = json.loads(read_text(self.state_path))
@@ -821,7 +792,7 @@ class Driver(mainred.MainRed):
 
     def save(self, wait: float = 0.0) -> bool:
         """Write state.json under .overhaul/lock. False, with `dirty` set, if land.py keeps the lock past `wait`."""
-        if not acquire_lock(self.repo, wait):
+        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=wait, legacy=land_mod.LOCK_LEGACY):
             self.dirty = True
             return False
         try:  # only our own read-merge-write happens under the lock, never a subprocess
@@ -838,19 +809,19 @@ class Driver(mainred.MainRed):
                     time.sleep(0.1)
             raise DriveError(f"cannot replace {self.state_path}")
         finally:
-            release_lock(self.repo)
+            drivelock.drop(lock_path(self.repo))
 
     def flush(self) -> None:
         """Write state.json now, waiting for land.py to release the lock. A live land may hold it for minutes (its
         merged-tree regate with land_parallel lands; the pilot project 2026-11-10 02:15 the old 120 s wait killed the drive
         twice and stopped the run), so it waits up to a land's own timeout plus 10 min; a dead holder's lock is
-        broken by acquire_lock."""
-        deadline = time.monotonic() + max(LOCK_WAIT_S, getattr(self, "land_timeout_s", 0.0) + 600)
+        broken by drivelock.take."""
+        deadline = self.clock() + max(LOCK_WAIT_S, getattr(self, "land_timeout_s", 0.0) + 600)
         while not self.save(LOCK_WAIT_S):
-            if time.monotonic() >= deadline:
+            if self.clock() >= deadline:
                 raise DriveError(f"cannot write {self.state_path.name}: {lock_path(self.repo).as_posix()} is held "
-                                 f"by {lock_holder(self.repo) or '?'} (delete it if that process is gone)")
-            self.log(None, "state_lock_wait", f"{lock_holder(self.repo) or '?'} holds the land lock; still waiting")
+                                 f"by {drivelock.who(lock_path(self.repo)) or '?'} (delete it if that process is gone)")
+            self.log(None, "state_lock_wait", f"{drivelock.who(lock_path(self.repo)) or '?'} holds the land lock; still waiting")
 
     def set(self, fid: str, **fields) -> None:
         self.st["functions"][fid].update(fields, updated=now_iso())
@@ -875,7 +846,7 @@ class Driver(mainred.MainRed):
                       step: str = "review") -> None:
         """A review's or a verifier's verdict on the reviewed head (T2): its step, outcome and the change's patch-id."""
         pid = land_mod.patch_of(str(self.repo), self.main, job.head) if job.head else None
-        self.trace(tracelog.Kind.VERDICT, job.fn, event, detail, time.monotonic() - job.started, tokens, step=step,
+        self.trace(tracelog.Kind.VERDICT, job.fn, event, detail, self.clock() - job.started, tokens, step=step,
                    outcome=outcome, end=time.time(), sha=job.head or None, patch_id=pid)
 
     def log_why(self, kind: tracelog.Kind, fn: str | None, event: str, detail: str, rule: str,
@@ -1153,9 +1124,9 @@ class Driver(mainred.MainRed):
                 if not self.busy() or self.red_done():
                     return self.finish()
                 self.dash_due = self.dash_due or changed
-                if time.monotonic() - self.last_cycle >= self.heartbeat_s:
+                if self.clock() - self.last_cycle >= self.heartbeat_s:
                     self.cycle("heartbeat")
-                elif self.dash_due and time.monotonic() - self.last_dash >= DASH_EVERY_S:
+                elif self.dash_due and self.clock() - self.last_dash >= DASH_EVERY_S:
                     self.dash()
                 time.sleep(POLL_S)
         except KeyboardInterrupt:  # the owner's stop: every builder goes too
@@ -1175,7 +1146,7 @@ class Driver(mainred.MainRed):
         held = [fid for fid in self.fns if recs[fid]["status"] == land_mod.HELD]
         if not held or self.st.get("reproved") == git(self.repo, "rev-parse", self.main).strip():
             return False
-        if not self.save(LOCK_WAIT_S) or not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --reprove"):
+        if not self.save(LOCK_WAIT_S) or not drivelock.try_take(lock_path(self.repo), "drive.py --reprove", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
             return False
         land_mod.main_reprove(str(self.repo), argparse.Namespace(  # releases the lock
             main=self.main, timeout=land_mod.COMMAND_TIMEOUT_S, fid="", evidence=""))
@@ -1281,7 +1252,7 @@ class Driver(mainred.MainRed):
         """Record st["width"] for verdict.py and dash.py: `ready` rows (startable, deps proven, not in flight)
         beside free builder slots. Ready under free slots for [harness] width_red_min is `width red`, naming the
         not-proven rows that unblock the most (pilot 2026-11-09: ~9 of 120 rows ready, slots idle)."""
-        now = time.monotonic()
+        now = self.clock()
         if now - self.last_width < WIDTH_EVERY_S:
             return
         self.last_width = now
@@ -1331,12 +1302,12 @@ class Driver(mainred.MainRed):
 
     def reap(self) -> bool:
         """Handle finished or timed-out jobs; True if any finished."""
-        now, done = time.monotonic(), False
+        now, done = self.clock(), False
         for job in [*self.jobs.values(), *self.land_jobs()]:
             if job.proc.poll() is None:
                 if now < job.deadline and not self.stalled(job, now):
                     continue
-                kill_tree(job.proc)
+                drivelock.kill_tree(job.proc)
                 job.timed_out = True
             if job.stream is not None:  # its last progress line, finished or killed
                 job.stream.poll(now)
@@ -1454,7 +1425,7 @@ class Driver(mainred.MainRed):
             raise DriveError(f"cannot start the {kind} worker {cmd[0]}: {e}") from e
         model = base[base.index("--model") + 1] if "--model" in base[:-1] else (
             "custom" if self.custom_cmd(kind) else "default")
-        start = time.monotonic()
+        start = self.clock()
         remote_job = rslot is not None and self.remote
         limit = self.remote.timeout_s if remote_job else self.timeout_s  # [harness.remote] timeout_min (45)
         job = Job(fid, kind, proc, out, start, start + limit, attempt, model=model, calls=max_calls or 0,
@@ -1492,7 +1463,7 @@ class Driver(mainred.MainRed):
         with its slot re-claimed and its deadline counted from its own start. Returns the adopted pids."""
         pids = []
         for fid, rec in self.adopt.items():
-            started = time.monotonic() - max(0.0, time.time() - float(rec.get("started") or time.time()))
+            started = self.clock() - max(0.0, time.time() - float(rec.get("started") or time.time()))
             out = Path(rec["out"])
             job = Job(fid, str(rec.get("kind") or "build"), drivelock.Adopted(rec), out, started,
                       started + self.timeout_s, int(rec.get("attempt") or 1), model=str(rec.get("model") or ""))
@@ -1519,7 +1490,7 @@ class Driver(mainred.MainRed):
 
     def kill(self, job: Job) -> None:
         """Stop a job dropped from self.jobs (a stack reset): its process tree, and its remote slot."""
-        kill_tree(job.proc)
+        drivelock.kill_tree(job.proc)
         drivelock.drop_job(self.ov, job.fn)
         if job.host and self.remote:
             self.remote.after(job.fn, -1, True, job.out.with_suffix(".err"))
@@ -1989,7 +1960,7 @@ class Driver(mainred.MainRed):
         self.st["functions"][job.fn]["last_summary"] = text.strip()[-SUMMARY_MAX:]  # the retry brief quotes it
         outcome = "timeout" if job.timed_out else "ok" if job.proc.returncode == 0 else "failed"
         self.trace(tracelog.Kind.BUILD, job.fn, "build_end", f"rc={job.proc.returncode} turns={turns}/{cap}{flags} "
-                   f"model={job.model}", time.monotonic() - job.started, tokens, step="build", outcome=outcome,
+                   f"model={job.model}", self.clock() - job.started, tokens, step="build", outcome=outcome,
                    end=time.time(), attempt=job.attempt, host=job.host or tracelog.host_id(), **self.change(job.fn))
         if self.blocked_by(job.fn, text):
             return
@@ -2354,7 +2325,7 @@ class Driver(mainred.MainRed):
         flags = (" over-budget" if turns is not None and turns > self.max_calls else "") + \
                 (" timeout" if job.timed_out else "")
         self.log(job.fn, "conflict_end", f"rc={job.proc.returncode} turns={turns}/{self.max_calls}{flags} "
-                 f"model={job.model}", time.monotonic() - job.started, tokens)
+                 f"model={job.model}", self.clock() - job.started, tokens)
         problem = self.conflict_problem(job, text)
         if problem:  # a conflict pass that fails is a failed attempt: the retry rebuilds from the new main
             self.fail(job.fn, f"conflict pass {self.st['functions'][job.fn].get('conflicts', 0)}: {problem}")
@@ -2694,7 +2665,7 @@ class Driver(mainred.MainRed):
         cmd += ["--target-dir", str(self.ov / "target" / f"land-{k}")]  # one per concurrent land, reused
         log = self.ov / "log.jsonl"
         log_at = tracelog.end(log)
-        start = time.monotonic()
+        start = self.clock()
         # land.py stops itself at land_timeout_min (lock waits excluded); this is the backstop for a hung land
         limit = max(2 * self.timeout_s, 2 * self.land_timeout_s + 600)
         job = Job(fid, "land", spawn(cmd, self.repo, out), out, start, start + limit, 0, log_at=log_at, slot=k)
@@ -2706,7 +2677,7 @@ class Driver(mainred.MainRed):
         return True
 
     def after_land(self, job: Job) -> None:
-        fid, secs = job.fn, time.monotonic() - job.started
+        fid, secs = job.fn, self.clock() - job.started
         out, err = read_text(job.out), read_text(job.out.with_suffix(".err"))
         if job.proc.returncode == 0 and not job.timed_out:  # land.py's outcome is in state.json: adopt it, never assume
             rec = (self.disk_state().get("functions") or {}).get(fid) or {}
@@ -2960,7 +2931,7 @@ class Driver(mainred.MainRed):
             proc = spawn([*base, f"Read and do {brief.as_posix()}"], cwd, out, worker.env(base, self.slot_env(fid)))
         except OSError as e:
             raise DriveError(f"cannot start the {kind} worker {base[0]}: {e}") from e
-        start = time.monotonic()
+        start = self.clock()
         self.jobs[fid] = self.watch(Job(fid, kind, proc, out, start, start + self.timeout_s, rnd, model=model), base)
 
     def polish_commands(self) -> str:
@@ -3055,7 +3026,7 @@ class Driver(mainred.MainRed):
         self.say(f"polish audit round {rnd} failed: {why}")
 
     def after_polish_audit(self, job: Job) -> None:
-        rnd, secs = job.attempt, time.monotonic() - job.started
+        rnd, secs = job.attempt, self.clock() - job.started
         tokens, _, _ = read_result(job.out)
         raw = None if job.timed_out else self.read_audit(self.polish_dir() / f"audit-{rnd}.json")
         nos = None if raw is None else checklist_nos(raw)
@@ -3195,7 +3166,7 @@ class Driver(mainred.MainRed):
         """Commit good's tree on top of main (head) under the land lock; False if main moved or the lock is busy."""
         if good == head:
             return False
-        if not acquire_lock(self.repo, LOCK_WAIT_S):
+        if not drivelock.try_take(lock_path(self.repo), "drive.py", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
             return False
         try:
             tree = git(self.repo, "rev-parse", f"{good}^{{tree}}").strip()
@@ -3210,7 +3181,7 @@ class Driver(mainred.MainRed):
             self.say(f"polish revert failed: {e}")
             return False
         finally:
-            release_lock(self.repo)
+            drivelock.drop(lock_path(self.repo))
 
     def start_polish_fix(self, module: str, items: list[dict], fid: str = "") -> None:
         pol = self.polish_state()
@@ -3271,7 +3242,7 @@ class Driver(mainred.MainRed):
     def after_polish_fix(self, job: Job) -> None:
         tokens, turns, text = read_result(job.out)
         self.log(job.fn, self.fix_event(job.fn), f"built rc={job.proc.returncode} turns={turns}/{self.max_calls}",
-                 time.monotonic() - job.started, tokens)
+                 self.clock() - job.started, tokens)
         module, issues = self.polish_meta[job.fn]
         problem = self.build_problem(job, text) or self.polish_vis_problem(job.fn, module, f"fn/{job.fn}")
         if problem:
@@ -3351,7 +3322,7 @@ class Driver(mainred.MainRed):
         out = self.ov / "runs" / f"{fid}-land.out"
         cmd = [sys.executable, str(self.scripts / "land.py"), "--repo", str(self.repo), "--fn", fid,
                "--main", self.main, "--polish", "--target-dir", str(self.ov / "target" / "land-0")]
-        start = time.monotonic()
+        start = self.clock()
         self.land_job = Job(fid, "polish_land", spawn(cmd, self.repo, out), out, start,
                             start + 2 * self.timeout_s, 0, slot=0)
         return True
@@ -3361,7 +3332,7 @@ class Driver(mainred.MainRed):
             self.periodic.landed()  # a fix on main: the gates run again
         if job.proc.returncode == 0 and not job.timed_out:
             self.log(job.fn, self.fix_event(job.fn), f"landed {self.polish_meta[job.fn][0]}",
-                     time.monotonic() - job.started)
+                     self.clock() - job.started)
             self.say(f"polish landed {job.fn}")
             self.probe_settled(job.fn, True)
             self.depfix_settled(job.fn, True)
@@ -3518,7 +3489,7 @@ class Driver(mainred.MainRed):
         blocking = [n for n in nos or [] if n["severity"] in BLOCKING]
         self.log(None, "arch_audit", f"{job.fn}: " + (f"failed: {why}" if why else
                  f"{len(nos)} NOs, {len(blocking)} blocking: " + " / ".join(f"{n['id']} {where(n)}" for n in blocking)
-                 )[:REASON_MAX] + f" model={job.model}", time.monotonic() - job.started, tokens)
+                 )[:REASON_MAX] + f" model={job.model}", self.clock() - job.started, tokens)
         if job.fn == SWEEP_FID:
             self.sweep_audited(blocking, why)
             return
@@ -3679,7 +3650,7 @@ class Driver(mainred.MainRed):
         cmd = [sys.executable, str(script), "--repo", str(wt), "--paths", *paths, "--tests", *tests,
                "--max-mutants", str(self.max_mutants)] + (["--cmd", self.probe_cmd] if self.probe_cmd else [])
         out = self.ov / "runs" / f"{fid}-mutate.out"
-        start = time.monotonic()
+        start = self.clock()
         self.jobs[fid] = Job(fid, "probe_mutate", spawn(cmd, wt, out, self.slot_env(fid)), out, start,
                              start + 2 * self.timeout_s, 0)
         pst[module] = {**pst.get(module, {}), "status": "mutating"}
@@ -3696,10 +3667,10 @@ class Driver(mainred.MainRed):
             why = "mutate.py timed out" if job.timed_out else (
                 f"mutate.py exit {job.proc.returncode}: " + last_line(read_text(job.out.with_suffix(".err"))))
             self.probe_state()[module] = {"status": "error", "reason": why[:REASON_MAX]}
-            self.log(job.fn, "probe_mutation", f"{module}: error {why[:REASON_MAX]}", time.monotonic() - job.started)
+            self.log(job.fn, "probe_mutation", f"{module}: error {why[:REASON_MAX]}", self.clock() - job.started)
             self.save()
             return
-        self.probe_result(job.fn, module, res, time.monotonic() - job.started)
+        self.probe_result(job.fn, module, res, self.clock() - job.started)
 
     def probe_result(self, fid: str, module: str, res: dict, secs: float = 0.0) -> None:
         """Log probe_mutation; below the floor (or with a counterexample) start the module's ONE fix pass."""
@@ -3822,7 +3793,7 @@ class Driver(mainred.MainRed):
 
     def dash(self) -> None:
         self.script("dash.py")
-        self.last_dash, self.dash_due = time.monotonic(), False
+        self.last_dash, self.dash_due = self.clock(), False
 
     def cycle(self, why: str) -> None:
         """A heartbeat: count it, record the code loaded so far, log it, run verdict.py and dash.py."""
@@ -3837,7 +3808,7 @@ class Driver(mainred.MainRed):
             self.log(None, "verdict", line)
             self.say(line)
         self.dash()
-        self.last_cycle = time.monotonic()
+        self.last_cycle = self.clock()
 
     def finish(self) -> int:
         recs = self.st["functions"]
@@ -3877,7 +3848,7 @@ class Driver(mainred.MainRed):
         kept = [j for j in jobs if j.kind in DETACH_KINDS and j.fn in left and j.proc.poll() is None]
         jobs = [j for j in jobs if j not in kept]
         for job in jobs:
-            kill_tree(job.proc)
+            drivelock.kill_tree(job.proc)
             drivelock.drop_job(self.ov, job.fn)
         for fid in [*(j.fn for j in jobs), *self.land_queue]:
             rec = self.st["functions"].get(fid)
@@ -3926,9 +3897,9 @@ class Driver(mainred.MainRed):
 
     def replan_step(self) -> bool:
         """At a cycle boundary (every REQUEST_POLL_S): reload the plan on main and apply the reset requests."""
-        if time.monotonic() - self.last_request_check < REQUEST_POLL_S:
+        if self.clock() - self.last_request_check < REQUEST_POLL_S:
             return False
-        self.last_request_check = time.monotonic()
+        self.last_request_check = self.clock()
         reqs = self.requests()
         if not reqs:
             return False
@@ -3965,9 +3936,9 @@ class Driver(mainred.MainRed):
     def harness_requests(self) -> bool:
         """watchdog.py requests (HARNESS_REQUESTS), each applied once (event request_applied or request_refused)
         and removed; True if any was applied."""
-        if time.monotonic() - self.last_harness_request < REQUEST_POLL_S:
+        if self.clock() - self.last_harness_request < REQUEST_POLL_S:
             return False
-        self.last_harness_request = time.monotonic()
+        self.last_harness_request = self.clock()
         d = self.ov / REQUESTS_DIR
         names = sorted(p.name for p in d.iterdir() if p.is_file()) if d.is_dir() else []
         reqs = [d / n for n in names if n.startswith(HARNESS_REQUESTS)]
@@ -4147,7 +4118,7 @@ class Driver(mainred.MainRed):
             ph.update(round=0, status="idle", issues=None, best=None, audit_retry=None)
         if not self.save():  # a run (or its land) holds the lock: never wait, never race its state write
             self.st = before
-            raise DriveError(f"{lock_path(self.repo).as_posix()} is held by {lock_holder(self.repo) or '?'}: "
+            raise DriveError(f"{lock_path(self.repo).as_posix()} is held by {drivelock.who(lock_path(self.repo)) or '?'}: "
                              "stop the run (or let its land finish), then --repolish")
         self.log(None, "polish_repolish", f"polish reset ({done + 1} of {self.polish_rounds}), checklist "
                  f"{checklist()[0]}")
@@ -4156,15 +4127,15 @@ class Driver(mainred.MainRed):
     def mark_proven(self, fid: str, evidence: Path) -> None:
         if not evidence.is_file() or not read_text(evidence).strip():
             raise DriveError(f"evidence file missing or empty: {evidence}")
-        if not acquire_lock(self.repo, LOCK_WAIT_S, "drive.py --mark-proven"):
-            raise DriveError(f"lock held by {lock_holder(self.repo)}")
+        if not drivelock.try_take(lock_path(self.repo), "drive.py --mark-proven", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
+            raise DriveError(f"lock held by {drivelock.who(lock_path(self.repo))}")
         try:  # land.py's --reprove of this one row: proven only when its proof set runs and passes on main
             outcome = land_mod.reprove(str(self.repo), self.main, land_mod.COMMAND_TIMEOUT_S, (fid,),
                                        evidence.name)
         except land_mod.LandFail as e:
             raise DriveError(str(e)) from e
         finally:
-            release_lock(self.repo)
+            drivelock.drop(lock_path(self.repo))
         rs = outcome.rows[0].state
         if rs.status != land_mod.PROVEN:  # refused with its reason: the row's record stays as it was
             raise DriveError(f"{fid} not proven by its run: {rs.status} "

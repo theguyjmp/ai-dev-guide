@@ -648,7 +648,9 @@ def land_plan(sup, land_mod, branch: str, merge_wt: Path, work: Path, label: str
     sup.log(f"router plan_validate --run {branch}: {line}")
     if code or not line.startswith("PLAN OK"):
         raise supervise.Stop(f"{branch} is not PLAN OK with --run: {line}")
-    if not land_mod.acquire_lock(str(sup.repo), wait=LOCK_WAIT_S, owner="router.py"):
+    import drivelock  # noqa: PLC0415
+    lock = Path(land_mod.lock_path(str(sup.repo)))
+    if not drivelock.try_take(lock, "router.py", wait=LOCK_WAIT_S, legacy=land_mod.LOCK_LEGACY):
         raise supervise.Stop(".overhaul/lock held too long by land.py")
     try:
         sup.git("rebase", "-q", sup.main, cwd=merge_wt)
@@ -658,7 +660,7 @@ def land_plan(sup, land_mod, branch: str, merge_wt: Path, work: Path, label: str
         sup.git("merge", "-q", "--ff-only", branch)
         sup.log(f"router main -> {branch} {sup.git('rev-parse', '--short=12', 'HEAD').strip()}")
     finally:
-        land_mod.release_lock(str(sup.repo))
+        drivelock.drop(lock)
 
 
 def done(ov: Path, fids: list[str], why: str) -> None:

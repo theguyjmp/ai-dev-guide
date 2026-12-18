@@ -53,7 +53,6 @@ OK, RED = "PLAN LAND OK", "PLAN LAND RED"
 
 LOCK_NAME = "plan_land.lock"
 LOCK_WAIT_S = 6 * 3600.0
-LOCK_NOTE_S = 60.0
 LOCK_ENV = "OVERHAUL_PLAN_LAND_LOCK"  # the pid of a holder that runs this script under its own hold
 
 
@@ -63,11 +62,8 @@ def held_by_caller(repo: Path) -> bool:
     pid = os.environ.get(LOCK_ENV, "")
     if not pid.isdigit():
         return False
-    try:
-        holder = Path(land.lock_path(str(repo), LOCK_NAME)).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return re.search(rf"\bpid {pid}\b", holder) is not None and land.pid_alive(int(pid))
+    rec = drivelock.path_holder(Path(land.lock_path(str(repo), LOCK_NAME)))
+    return rec is not None and str(rec["pid"]) == pid
 
 
 def load_conf(tree: Path) -> dict:
@@ -335,13 +331,14 @@ def main(argv: list[str] | None = None) -> int:
     if not os.environ.get(memcap.ENV):  # run by a planner by hand: the same [limits] proc_mem_gb cap as a land
         memcap.cap_self(land.proc_mem_gb(str(repo)))
     # One plan_land per repo at a time: parallel runs collided on shared test binaries (pilot 2026-11-10, 80 min).
-    def note(holder):
-        m = re.search(r"branch (\S+) pid (\d+)", holder)
-        print(f"waiting for plan_land of {m.group(1) if m else '?'} (pid {m.group(2) if m else '?'})", flush=True)
+    def note(holder: dict) -> None:
+        m = re.search(r"branch (\S+)", str(holder.get("owner", "")))
+        print(f"waiting for plan_land of {m.group(1) if m else '?'} (pid {holder.get('pid', '?')})", flush=True)
 
     inherited = held_by_caller(repo)
-    if not inherited and not land.acquire_lock(str(repo), wait=LOCK_WAIT_S, owner=f"plan_land.py branch {a.branch}",
-                                               name=LOCK_NAME, on_wait=note, every=LOCK_NOTE_S):
+    lock = Path(land.lock_path(str(repo), LOCK_NAME))
+    if not inherited and not drivelock.try_take(lock, f"plan_land.py branch {a.branch}", wait=LOCK_WAIT_S,
+                                                on_wait=note, legacy=land.LOCK_LEGACY):
         print(f"{RED}: {a.branch}: plan_land lock busy", flush=True)
         return 1
     try:
@@ -352,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
             code, line = (0, f"{line}; {why}") if ok else (1, f"{RED}: {a.branch}: fast-forward {why}")
     finally:
         if not inherited:
-            land.release_lock(str(repo), LOCK_NAME)
+            drivelock.drop(lock)
     print(line, flush=True)
     return code
 

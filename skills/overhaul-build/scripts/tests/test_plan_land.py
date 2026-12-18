@@ -154,14 +154,14 @@ class Cli(unittest.TestCase):
     def test_a_second_run_waits_for_the_first_instead_of_running_in_parallel(self):
         self.branch("plan/one", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
         import land
-        self.assertTrue(land.acquire_lock(str(self.repo), 5, "plan_land.py branch plan/first", plan_land.LOCK_NAME))
+        self.assertTrue(plan_land.drivelock.try_take(plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME), "plan_land.py branch plan/first", wait=5, legacy=plan_land.land.LOCK_LEGACY))
         p = subprocess.Popen([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
                               "plan/one", "--tests-only", "--timeout", "120"], stdout=subprocess.PIPE, text=True)
         try:
             first = p.stdout.readline()  # its wait note: it reached the held lock
             self.assertIsNone(p.poll(), "ran while the lock was held")
         finally:
-            land.release_lock(str(self.repo), plan_land.LOCK_NAME)
+            plan_land.drivelock.drop(plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME))
         out = first + p.communicate(timeout=120)[0]
         self.assertEqual(p.returncode, 0, out)
         self.assertIn(f"waiting for plan_land of plan/first (pid {os.getpid()})", out)
@@ -172,8 +172,8 @@ class Cli(unittest.TestCase):
         self.branch("plan/held", {"src/beta/stub.py": "def f():\n    raise NotImplementedError\n"})
         import land
         lp = land.lock_path(str(self.repo), plan_land.LOCK_NAME)
-        self.assertTrue(land.acquire_lock(str(self.repo), 5, "supervise round 1 branch plan/held", plan_land.LOCK_NAME))
-        self.addCleanup(land.release_lock, str(self.repo), plan_land.LOCK_NAME)
+        self.assertTrue(plan_land.drivelock.try_take(plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME), "supervise round 1 branch plan/held", wait=5, legacy=plan_land.land.LOCK_LEGACY))
+        self.addCleanup(plan_land.drivelock.drop, plan_land.land.lock_path(str(self.repo), plan_land.LOCK_NAME))
         p = subprocess.run([sys.executable, str(Path(plan_land.__file__)), "--repo", str(self.repo), "--branch",
                             "plan/held", "--tests-only", "--timeout", "120"], capture_output=True, text=True,
                            env={**os.environ, plan_land.LOCK_ENV: str(os.getpid())})

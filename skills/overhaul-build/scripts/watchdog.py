@@ -505,12 +505,8 @@ class Watchdog:
 
     def stale_lock(self) -> str:
         lock = self.ov / "lock"
-        try:
-            import land  # noqa: PLC0415
-            stale = lock.exists() and land.lock_is_stale(str(lock))
-        except Exception:  # noqa: BLE001
-            stale = False
-        if stale:
+        import drivelock  # noqa: PLC0415
+        if drivelock.breakable(lock):  # its holder is gone, or it stayed unwritten (a taker mid-write is not stale)
             lock.unlink(missing_ok=True)
             return "removed a stale .overhaul/lock (holder dead)"
         return "alert"

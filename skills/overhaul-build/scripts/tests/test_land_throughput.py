@@ -64,11 +64,11 @@ class ParallelLandTest(LandTest):
         code, out, err = self.land(repo)  # F2 (module toy) lands meanwhile
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self.solo_runs(repo), 2)
-        self.assertTrue(land.acquire_lock(repo, 5))
+        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", wait=5, legacy=land.LOCK_LEGACY))
         try:
             land.commit_land(repo, ctx, "main", 120)
         finally:
-            land.release_lock(repo)
+            land.drivelock.drop(land.lock_path(repo))
         self.assertTrue(ctx["regated"])
         self.assertEqual(ctx["regate"], "partial regate: 2 of 3 proven rows (landed modules: toy)")  # F1, F2
         self.assertEqual(self.solo_runs(repo), 2)  # F0's module is untouched: not rerun
@@ -93,12 +93,12 @@ class ParallelLandTest(LandTest):
         code, out, err = self.land(repo)
         self.assertEqual(code, 0, out + err)
         before = git(repo, "rev-parse", "main")
-        self.assertTrue(land.acquire_lock(repo, 5))
+        self.assertTrue(land.drivelock.try_take(land.lock_path(repo), "land.py", wait=5, legacy=land.LOCK_LEGACY))
         try:
             with self.assertRaises(land.LandFail) as cm:
                 land.commit_land(repo, ctx, "main", 120)
         finally:
-            land.release_lock(repo)
+            land.drivelock.drop(land.lock_path(repo))
         self.assertIn("regression: proven F2", str(cm.exception))
         self.assertEqual(git(repo, "rev-parse", "main"), before)
 

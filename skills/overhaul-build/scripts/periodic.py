@@ -49,6 +49,7 @@ import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import drivelock  # beside this script: kill_tree, the one process-tree killer
 import land  # beside this script: fill, the one expansion of {scripts}
 import memcap  # beside this script: names a process memory cap hit in a red's reason
 import priority  # beside this script: periodic gates run at NORMAL, above the builders
@@ -280,12 +281,11 @@ class Periodic:
         return True
 
     def poll(self) -> bool:
-        import drive
         proc, gate, sha, out, deadline, mode = self.job
         if proc.poll() is None:
             if time.monotonic() < deadline:
                 return False
-            drive.kill_tree(proc)
+            drivelock.kill_tree(proc)
             proc.wait()
             code, text = 124, f"timed out after {self.cfg['timeout_min']} min"
         else:
@@ -454,8 +454,7 @@ class Periodic:
 
     def stop(self) -> None:
         if self.job:
-            import drive
-            drive.kill_tree(self.job[0])
+            drivelock.kill_tree(self.job[0])
             self.job = None
 
 

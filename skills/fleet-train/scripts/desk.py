@@ -500,7 +500,8 @@ HELD = "desk-held.json"  # the train's desk job
 
 def held(h) -> bool:
     cur = h.load(HELD, None)
-    return bool(cur) and h.pid_alive(cur["pid"])
+    import drivelock  # noqa: PLC0415  overhaul-build's, on the path harness set
+    return bool(cur) and drivelock.live(int(cur["pid"]), "")
 
 
 def job(h, op: str, limit: float, **spec) -> dict:

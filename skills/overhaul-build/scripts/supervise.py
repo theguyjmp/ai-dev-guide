@@ -290,7 +290,7 @@ class Supervisor:
                             return None, f"installed code changed ({', '.join(p.name for p in moved)})"
                         self.live_step()
             except BaseException:
-                drive.kill_tree(proc)
+                drivelock.kill_tree(proc)
                 raise
         return proc.returncode, last_line(drive.read_text(out))
 
@@ -458,8 +458,10 @@ class Supervisor:
         self.static_gates(branch, merge_wt, work, label)
         self.plan_tests(branch, merge_wt, work, label)
         checked = self.git("rev-parse", self.main).strip()
-        if not drive.acquire_lock(self.repo, LIVE_LOCK_WAIT_S, "supervise.py live plan land"):
-            raise Stop(f".overhaul/lock held by {drive.lock_holder(self.repo) or '?'} for {LIVE_LOCK_WAIT_S:.0f}s")
+        lock = drive.lock_path(self.repo)
+        if not drivelock.try_take(lock, "supervise.py live plan land", wait=LIVE_LOCK_WAIT_S,
+                                  legacy=plan_land.land.LOCK_LEGACY):
+            raise Stop(f".overhaul/lock held by {drivelock.who(lock)} for {LIVE_LOCK_WAIT_S:.0f}s")
         try:  # no land moves main while the plan is rebased, checked and fast-forwarded
             self.check_main()
             self.rebase(branch, merge_wt)
@@ -471,7 +473,7 @@ class Supervisor:
                 self.plan_tests(branch, merge_wt, work, label)
             self.fast_forward(branch)
         finally:
-            drive.release_lock(self.repo)
+            drivelock.drop(lock)
         self.log(f"main -> {branch} {self.git('rev-parse', '--short=12', self.main).strip()} (live)")
 
     def fast_forward(self, branch: str) -> None:
@@ -636,7 +638,7 @@ class Supervisor:
                 if proc.poll() is None and time.monotonic() < deadline:
                     continue
                 if proc.poll() is None:
-                    drive.kill_tree(proc)
+                    drivelock.kill_tree(proc)
                     self.log(f"agent {tag}: killed after {self.agent_timeout_s / 60:.0f} min")
                 elif proc.returncode:
                     self.log(f"agent {tag}: exit {proc.returncode}")
@@ -660,14 +662,16 @@ class Supervisor:
         """land_plan_unlocked under plan_land.py's per-repo lock, so a live round, the manager's plan_land and an
         agent's plan_land never race to fast-forward main (pilot 2026-11-10 22:33: 3 plan lands at once)."""
         repo = str(self.repo)
-        if not plan_land.land.acquire_lock(repo, wait=3600.0, owner=f"supervise round {rnd} branch {branch}",
-                                           name=plan_land.LOCK_NAME,
-                                           on_wait=lambda who: self.log(f"round {rnd}: waiting for plan_land of {who}")):
+        lock = Path(plan_land.land.lock_path(repo, plan_land.LOCK_NAME))
+        if not drivelock.try_take(lock, f"supervise round {rnd} branch {branch}", wait=3600.0,
+                                  on_wait=lambda rec: self.log(f"round {rnd}: waiting for plan_land of "
+                                                               f"{drivelock.describe(rec)}"),
+                                  legacy=plan_land.land.LOCK_LEGACY):
             raise Stop(f"round {rnd}: plan_land lock busy for an hour")
         try:
             self.land_plan_unlocked(branch, merge_wt, work, rnd)
         finally:
-            plan_land.land.release_lock(repo, name=plan_land.LOCK_NAME)
+            drivelock.drop(lock)
 
     def land_plan_unlocked(self, branch: str, merge_wt: Path, work: Path, rnd: int) -> None:
         """Check PLAN OK on the merged branch, fast-forward main to it, then plan_validate --run once on main."""

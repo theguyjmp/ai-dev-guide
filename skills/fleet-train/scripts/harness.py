@@ -24,6 +24,7 @@ import fntable
 import dup_review
 from dup_review import review_verdict  # noqa: F401  (submit and the tests read it here)
 import tracelog  # the one trace writer (events.jsonl)
+import drivelock
 
 REPO = Path(os.environ.get("HARNESS_REPO", "."))
 HOME = Path(os.environ.get("HARNESS_HOME", str(Path(__file__).parent)))
@@ -97,121 +98,26 @@ def git(*a, cwd=REPO, check=True):
     return sh(["git", *a], cwd=cwd, check=check)
 
 
-def lock_holder(name: str) -> str:
-    try:
-        return (ST / f"{name}.lock").read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-
-def release_lock(name: str) -> None:
-    """Drop name's lock only if this process holds it; retry WinError 5, then leave it to lock()'s stale rule."""
-    p = ST / f"{name}.lock"
-    for _ in range(40):
-        try:
-            if lock_holder(name) == str(os.getpid()):
-                p.unlink(missing_ok=True)
-            return
-        except PermissionError:
-            time.sleep(0.25)
-    event("lock_release_failed", lock=name)
-
-
-LOCK_PROBE_SECS = 5.0  # a waiter asks whether the holder still runs at most this often
-
-
-def pid_state(pid: int) -> bool | None:
-    """The one process probe: True runs, False gone (positive evidence only), None unknown."""
-    if os.name != "nt":
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        except OSError:
-            return None
-        return True
-    try:
-        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True,
-                           timeout=30, creationflags=NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode or not r.stdout.strip():
-        return None
-    return f'"{pid}"' in r.stdout
-
-
-def pid_alive(pid: int) -> bool:
-    return pid_state(pid) is True
-
-
-def _break_dead(p: Path, stale: float, probe: bool = True) -> bool:
-    """Move a dead lock aside: its holder pid is gone, or it is older than `stale` (hung). It goes back if it changed
-    since read, so two waiters never both break it. True when p is gone."""
-    try:
-        seen, age = p.read_text(encoding="utf-8").strip(), now() - p.stat().st_mtime
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    if age <= stale and not (probe and seen.isdigit() and pid_state(int(seen)) is False):
-        return False
-    aside = p.with_name(f"{p.name}.dead-{os.getpid()}-{threading.get_ident()}")
-    try:
-        os.replace(p, aside)
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    try:
-        if aside.read_text(encoding="utf-8").strip() != seen:  # replaced since read: a live holder's lock
-            os.rename(aside, p)
-            return False
-    except OSError:
-        pass
-    aside.unlink(missing_ok=True)
-    return True
-
-
 @contextmanager
 def lock(name: str, wait: float = 600):
-    """A taker whose write of its pid fails removes the file: an empty lock reads as a young holder."""
+    """state/<name>.lock via drivelock (the one lock owner), in the old pid text; hung past 120 s (state) or 3600 s."""
     p = ST / f"{name}.lock"
-    t0, probed = now(), None
-    while True:
-        try:
-            fd = os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except (FileExistsError, PermissionError):  # Windows: the holder's unlink is pending
-            probe = probed is None or now() - probed >= LOCK_PROBE_SECS
-            probed = now() if probe else probed
-            if _break_dead(p, 120 if name == "state" else 3600, probe):  # stale (state sections are short)
-                continue
-            if now() - t0 > wait:
-                raise TimeoutError(f"{name} lock held by pid {lock_holder(name) or '?'} for over {wait:.0f}s")
-            time.sleep(0.5)
-            continue
-        try:
-            try:
-                os.write(fd, str(os.getpid()).encode())
-            finally:
-                os.close(fd)
-        except BaseException:
-            p.unlink(missing_ok=True)
-            raise
-        break
+    try:
+        drivelock.take(p, "fleet-train", wait=wait, stale=120 if name == "state" else 3600, legacy=drivelock.Legacy.FLEET)
+    except drivelock.Held as e:
+        raise TimeoutError(f"{name} lock held for over {wait:.0f}s: {e}") from e
     try:
         yield
     finally:
-        release_lock(name)
+        try:
+            drivelock.drop(p)
+        except PermissionError:  # the stale age frees it
+            event("lock_release_failed", lock=name)
 
 
 def beat(name: str) -> None:
     """Marks the holder of state/<name>.lock as making progress: its mtime."""
-    try:
-        os.utime(ST / f"{name}.lock")
-    except FileNotFoundError:
-        pass
+    drivelock.beat(ST / f"{name}.lock")
 
 
 def load(name, default):
