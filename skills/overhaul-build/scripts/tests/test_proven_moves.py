@@ -121,6 +121,27 @@ class HandProvenTest(unittest.TestCase):
         new = self.git("rev-parse", "HEAD")
         self.assertTrue(land.hand_proven(self.repo, self.base, new, "plan"))
 
+    def chain(self, *cells):
+        """A FUNCTIONS text of rows r1..rn, each depending on the one before (stack.settle's dep term)."""
+        return "| id | deps | status | acceptance |\n|---|---|---|---|\n" + "".join(
+            f"| r{i} | {f'r{i - 1}' if i > 1 else '-'} | {c} | tests/acceptance/r{i}.rs::t |\n" for i, c in enumerate(cells, 1))
+
+    def test_settle_s_held_moves_pass_and_a_hand_move_to_held_is_refused(self):
+        """RS1: a move to held is settle's (a proven row whose dep is not proven, a chain in one commit) or J1's own
+        `land <fid>: held`; a proven row whose deps are proven, or a planned row, moved to held by hand is refused."""
+        old = self.commit(self.chain("proven", "proven", "proven", "planned"), "land r3: proven")
+        new = self.commit(self.chain("planned", "held", "held", "planned"), "reprove: settle (r1's stub came back)")
+        self.assertEqual([b for b in land.hand_proven(self.repo, old, new, "plan") if "to_held" in b], [])
+        old = self.commit(self.chain("proven", "proven", "proven", "planned"), "land r1: proven; proven r2 r3")
+        for cells in (("proven", "held", "proven", "planned"), ("proven", "proven", "proven", "held")):
+            new = self.commit(self.chain(*cells), "plan: hold by hand")
+            bad = [b for b in land.hand_proven(self.repo, old, new, "plan") if "to_held" in b]
+            self.assertEqual([b.split()[1] for b in bad], [f"r{cells.index('held') + 1}:"], (cells, bad))
+            self.commit(self.chain("proven", "proven", "proven", "planned"), "revert")
+            old = self.git("rev-parse", "HEAD")
+        new = self.commit(self.chain("proven", "proven", "proven", "held"), "land r4: held (inputs)")
+        self.assertEqual([b for b in land.hand_proven(self.repo, old, new, "land") if "to_held" in b], [])
+
     def test_the_cli_exits_1_with_lines_and_2_on_a_failure(self):
         new = self.commit(table(r1="proven", r2="planned"), "plan: r1 proven")
         run = lambda *a: subprocess.run([sys.executable, str(SCRIPTS / "land.py"), "--hand-proven", *a,  # noqa: E731

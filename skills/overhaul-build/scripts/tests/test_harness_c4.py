@@ -25,7 +25,7 @@ class PhasePolish(Toy):
         drv = self.driver()
         self.assertIsNone(drv.polish_phase())  # F1 not proven yet
         self.assertEqual([f.id for f in drv.ready()], ["F1"])
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertEqual(drv.polish_phase(), 1)
         self.assertEqual(drv.ready(), [])  # the barrier waits for phase 1's polish
         self.assertIs(drv.polish_state(), drv.st["phase_polish"]["1"])
@@ -40,7 +40,7 @@ class PhasePolish(Toy):
 
     def test_no_phase_polish_without_the_barrier_or_once_the_final_polish_started(self):
         drv = self.driver()
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         drv.barrier = False
         self.assertIsNone(drv.polish_phase())
         drv.barrier = True
@@ -49,7 +49,7 @@ class PhasePolish(Toy):
 
     def test_a_failed_phase_polish_also_releases_the_next_phase(self):
         drv = self.driver()
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         drv.st["phase_polish"] = {"1": {"status": "failed"}}
         self.assertEqual([f.id for f in drv.ready()], ["F2"])
 
@@ -60,7 +60,7 @@ class PhasePolish(Toy):
             {"fn": "F1", "module": "alpha", "gap": "export LIMIT"},
             {"fn": "F2", "module": "beta", "gap": "export fmt"},
             {"fn": "polish-r1-x", "gap": "orphan"}]) + "\n", encoding="utf-8")
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertEqual([e["gap"] for e in drv.scope_gaps()], ["export LIMIT"])
         drv.polish_state().update(gaps="started", status="done")  # phase 1 state: its gap pass ran
         self.assertEqual([e["gap"] for e in drv.scope_gaps()], ["export fmt", "orphan"])

@@ -65,6 +65,8 @@ import archmap  # beside this script: the one ARCHITECTURE reader
 
 import rust_tests  # beside this script: the lister's stub-marker grammar
 
+import stack  # stage_of: the one reader of a record's stage
+
 CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "main_flake", "load_flake", "oversized",
            "review_quality", "other")
 PLAN_CLASSES = ("files_gap", "missing_dep", "missing_capability", "contract_defect", "oversized")
@@ -504,7 +506,7 @@ def hold_lands(d) -> None:
     pauses = list(doc["paused"].values())
     back = [fid for fid in held if not any(reruns(d, fid, p) for p in pauses)]
     for fid in back:
-        if fid not in d.land_queue and d.st["functions"][fid].get("status") == "landing":
+        if fid not in d.land_queue and d.stage(fid) == "landing":
             d.land_queue.append(fid)
     keep = [fid for fid in held if fid not in back]
     for fid in list(d.land_queue):
@@ -550,7 +552,7 @@ class Watch:
         """One round for up to plan_fix_parallel routed needs-plan functions. True when one ran."""
         sup = self.sup
         recs = sup.state()
-        todo = [r for r in routes(sup.ov) if recs.get(r["id"], {}).get("status") == "needs-plan"]
+        todo = [r for r in routes(sup.ov) if stack.stage_of(recs.get(r["id"])) is stack.Stage.NEEDS_PLAN]
         todo = todo[:sup.parallel]
         if not todo:
             return False
@@ -702,7 +704,7 @@ def apply_requests(sup) -> list[str]:
     for p in sorted(req.glob("reset-*")):
         fid = p.name[len("reset-"):]
         recs = sup.state()
-        if recs.get(fid, {}).get("status") == "needs-plan":
+        if stack.stage_of(recs.get(fid)) is stack.Stage.NEEDS_PLAN:
             code, line = sup.run([*sup.drive_cmd, "--repo", str(sup.repo), "--reset", fid],
                                  sup.ov / "supervise" / f"reset-{fid}.txt")
             sup.log(f"router reset {fid}: " + ("ok" if not code else line))

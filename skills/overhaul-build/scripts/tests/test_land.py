@@ -16,6 +16,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # land.py's CLI with the pytest_lite.py stand-in registered as a project reporter (N39: never a built-in entry)
 LAND = os.path.join(SCRIPTS, "tests", "lite_reporter.py")
 sys.path.insert(0, SCRIPTS)
+import fntable  # noqa: E402
 import land  # noqa: E402
 import tracelog  # noqa: E402  events: a land's own records (N69)
 from tests import lite_reporter  # noqa: E402,F401  (registers the stand-in's reporter in this process too)
@@ -93,6 +94,11 @@ def git(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def cell(repo, fid):
+    """fid's state: its FUNCTIONS status cell on main, the one store of a row's state (RS1)."""
+    return fntable.read(git(repo, "show", "main:spec/FUNCTIONS.md")).by_id()[fid].status
+
+
 def write(repo, files):
     for rel, text in files.items():
         path = os.path.join(repo, rel)
@@ -158,7 +164,7 @@ class LandTest(unittest.TestCase):
         last = self.log(repo)[-1]
         self.assertEqual((last["fn"], last["event"], last["detail"], last["tokens"]), ("F2", "land_fail", out, None))
         entry = self.state(repo)["functions"]["F2"]
-        self.assertEqual((entry["status"], entry["last_reason"]), ("planned", out))
+        self.assertEqual((entry.get("status"), entry["last_reason"]), (None, out))  # RS1: land writes no row state
 
     def test_landed_ok(self):
         repo = self.make_repo()
@@ -176,7 +182,7 @@ class LandTest(unittest.TestCase):
         with open(os.path.join(repo, "toy.py"), encoding="utf-8") as f:
             self.assertIn('"mul"', f.read())
         st = self.state(repo)
-        self.assertEqual(st["functions"]["F2"]["status"], "proven")
+        self.assertNotIn("status", st["functions"]["F2"])  # RS1: proven is the cell above, never the record
         self.assertEqual(st["functions"]["F2"]["branch"], "fn/F2")
         self.assertEqual(st["proven_history"][-1][1], 2)
         last, verified = self.log(repo)[-2:]  # the land's line, then its row's verified record (T5)

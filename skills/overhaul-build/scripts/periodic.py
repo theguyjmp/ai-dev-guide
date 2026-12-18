@@ -191,8 +191,7 @@ class Periodic:
         return any(isinstance(self.cfg.get(k), dict) and gate in self.cfg[k] for k in ("every_lands", "every_min"))
 
     def all_proven(self) -> bool:
-        recs = self.drv.st.get("functions") or {}
-        return bool(self.drv.fns) and all((recs.get(fid) or {}).get("status") == "proven" for fid in self.drv.fns)
+        return bool(self.drv.fns) and self.drv.proven() >= set(self.drv.fns)
 
     def due_gates(self, idle: bool) -> list[str]:
         """The gates due now, each with lands since its own last run: past its every_lands or every_min, or the

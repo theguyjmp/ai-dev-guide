@@ -316,6 +316,25 @@ def proven_moves(before: str | None, after: str | None, merged=()) -> tuple[Prov
     return tuple(ProvenMove(f, w) for f, w in moves.items())
 
 
+def hand_held(before: str | None, after: str | None, merged=()) -> frozenset[str]:
+    """The rows a FUNCTIONS change moves to `held` (an added row included, against every parent as proven_moves) that
+    are not settle's. A move is settle's when stack.settle, over the after table with every moved row back at its cell
+    before, holds that row (DEPS): it was proven, and a dep is not, so a chain demoted in one change passes whole and
+    a hand move (a proven row whose deps are proven, a planned or an added row) is returned. FnTableError: fail closed."""
+    import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
+    if after is None:
+        return frozenset()
+    was, t = _fn_rows(before), stack.table(after)
+    moved = {f for f, cell in t.cells.items() if cell == HELD}
+    for text in (before, *merged):
+        prior = _fn_rows(text)
+        moved -= {f for f in moved if f in prior and prior[f].status == HELD}
+    if not moved:
+        return frozenset()
+    back = {**t.cells, **{f: was[f].status if f in was else PLANNED for f in moved}}
+    return frozenset(moved - set(stack.settle(back, t.deps).held))
+
+
 def _named(subject: LandSubject | None) -> frozenset[str]:
     return subject.proven if subject and subject.kind is not LandKind.MERGE else frozenset()
 
@@ -327,9 +346,16 @@ def _commit_moves(repo, sha: str, parents: list[str]) -> tuple[ProvenMove, ...]:
     return proven_moves(texts[0], anchors.show_at(repo, sha, fpath), texts[1:])
 
 
+def _commit_hand_held(repo, sha: str, parents: list[str]) -> frozenset[str]:
+    fpath = anchors.functions_at(repo, sha)
+    texts = [anchors.show_at(repo, p, fpath) for p in parents] or [None]
+    return hand_held(texts[0], anchors.show_at(repo, sha, fpath), texts[1:])
+
+
 def hand_proven(repo, old: str, new: str, writer: str) -> list[str]:
     """One line per refused `proven` move in the main update old..new (old empty or zeros: from the root). Only
-    land.py's tip commit (`writer` == "land") may move rows, exactly those its subject names; a land subject on any
+    land.py's tip commit (`writer` == "land") may move rows, exactly those its subject names; a move to `held` is
+    admitted only as that tip's own `land <fid>: held` row or as stack.settle's (RS1); a land subject on any
     other commit, a MERGE tip and every KEPT_PROVEN are refused; then the net check over old..new. AnchorsGitError,
     JudgeConfigError or FnTableError on a failure: fail closed."""
     whole = not old or not old.strip("0")
@@ -351,6 +377,8 @@ def hand_proven(repo, old: str, new: str, writer: str) -> list[str]:
         exact = {m.row for m in moved if m.why is not MoveWhy.KEPT_PROVEN} == named
         out += [f"{sha[:12]} {m.row}: {m.why.value} by {writer}" for m in moved
                 if m.why is MoveWhy.KEPT_PROVEN or not exact or m.row not in named]
+        out += [f"{sha[:12]} {row}: to_held by {writer}" for row in sorted(_commit_hand_held(repo, sha, parents))
+                if not (own_tip and subject.kind is LandKind.HELD and row == subject.fid)]
     tip_named = _named(land_subject(anchors.git_checked(repo, "log", "-1", "--format=%s", tip).strip())) \
         if tip and writer == "land" else frozenset()
     fpath = anchors.functions_at(repo, new)
@@ -425,39 +453,25 @@ class LandOutcome:
 
 
 def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
-    """Write a landing's row states into state.json's record: the one writer of `proven` and `held` there. It takes
-    only a LandOutcome, so no `proven` is written without a RanCall; proven_history counts the proven cells."""
+    """Write a landing's held evidence (held_why, held_names) into state.json's record, never a row state: the row's
+    state is its cell, write_proven's (RS1). proven_history counts the proven cells (stack.record_history)."""
+    import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
     for landing in outcome.rows:
         rs = landing.state
-        entry = state["functions"].setdefault(landing.row, {"status": PLANNED, "attempts": 0})
-        entry["status"] = rs.status
+        entry = state["functions"].setdefault(landing.row, {"attempts": 0})
         if rs.status == HELD:
             entry.update(held_why=rs.held_why.value, held_names=list(rs.names))
         else:
             entry.pop("held_why", None)
             entry.pop("held_names", None)
     if any(landing.state.status == PROVEN for landing in outcome.rows):
-        state["proven_history"].append([now_iso(), outcome.cells])
+        stack.record_history(state, outcome.cells)
     return state
 
 
-def held_rows(repo, state: dict, main: str, rows: dict, fpath: str = anchors.FUNCTIONS_DEFAULT) -> frozenset[str]:
-    """The rows landed `held` (the one reader): a planned cell whose state.json record is `held`, or, with no record
-    (state.json is untracked), whose newest land subject on main since the plan commit is a HELD one."""
-    plan = anchors.plan_commit(repo, main, fpath)
-    out = set()
-    for fid, row in rows.items():
-        if row["status"] == PROVEN:
-            continue
-        rec = state["functions"].get(fid)
-        if rec is not None:
-            out.update([fid] if rec.get("status") == HELD else [])
-            continue
-        span = f"{plan}..{main}" if plan else main
-        log = anchors.git_checked(repo, "log", "--format=%s", "-F", f"--grep=land {fid}:", span)
-        subjects = [s for s in map(land_subject, log.splitlines()) if s and s.fid == fid and s.kind is not LandKind.MERGE]
-        out.update([fid] if subjects and subjects[0].kind is LandKind.HELD else [])
-    return frozenset(out)
+def held_rows(rows: dict) -> frozenset[str]:
+    """The rows landed `held` (the one reader): their FUNCTIONS cell (RS1)."""
+    return frozenset(fid for fid, row in rows.items() if row["status"] == HELD)
 
 
 def prop_of(row, fid) -> str:
@@ -589,8 +603,9 @@ def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> 
     stuck = [r for r in rows if r.state.held_why is anchors.HeldWhy.STUB]
     if stuck and not hold_marked:
         raise stub_refusal(stuck[0].row, stuck[0].state.names)
-    for rid in proven_ids(rows):
-        text = set_status(text, parse_functions(text)[rid], PROVEN)
+    for r in rows:  # proven and held are cells (RS1); a NO_PROOF_TEST row's cell stays planned
+        if r.state.status in (PROVEN, HELD):
+            text = set_status(text, parse_functions(text)[r.row], r.state.status)
     with open(fp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     git(wt, "add", "--", fpath)
@@ -1113,7 +1128,7 @@ def gate_branch(repo, fid, main, timeout, stack=(), own=False):
     touched = git(repo, "diff", "--name-only", f"{main_sha}...{fn_sha}").stdout.splitlines()
     with check_step(repo, fid, "judge", fn_sha, pid):
         bar = judge_gate(repo, main_sha, fn_sha, branch, fpath, rows, touched, fid, arch_path(conf))
-    held = landed_held(repo, main_sha, rows, fpath) - {fid}
+    held = held_rows(rows) - {fid}
     if dup := semantic_dup(repo, conf, main_sha, fn_sha, touched):
         raise LandFail(dup)
 
@@ -1404,7 +1419,7 @@ def commit_land(repo, ctx, main, timeout):
         if not same:  # main moved by something the gate did not see: judge and gate the real tree, under the lock
             ctx["main_now"] = cur
             ctx["bar"] = judge_gate(repo, cur, ctx["fn_sha"], branch, fpath, now, ctx["touched"], fid, ctx["apath"])
-            ctx["held"] = landed_held(repo, cur, now, fpath) - {fid}
+            ctx["held"] = held_rows(now) - {fid}
             regate(repo, ctx, cur, now, timeout)
         ctx["main_sha"] = cur
 
@@ -1430,14 +1445,6 @@ def stack_ok(before: dict, after: dict, stacked) -> bool:
     newly = {r for r, row in after.items() if row["status"] == PROVEN} - \
         {r for r, row in before.items() if row["status"] == PROVEN}
     return bool(stacked) and newly == set(stacked)
-
-
-def landed_held(repo, main_sha, rows, fpath) -> frozenset[str]:
-    """held_rows at main_sha with state.json as it is (fail closed: an unreadable record or git refuses the land)."""
-    try:
-        return held_rows(repo, read_state(state_path(repo)), main_sha, rows, fpath)
-    except (OSError, ValueError, anchors.AnchorsGitError) as e:
-        raise LandFail(f"held rows unreadable: {e}") from e
 
 
 def regate(repo, ctx, cur, now, timeout):
@@ -1501,7 +1508,7 @@ def land_polish(repo, fid, main, timeout) -> LandOutcome:
     bar = judge_gate(repo, main_sha, fn.stdout.strip(), branch, fpath, rows, touched, apath=arch_path(conf))
     if not touched:
         raise LandFail(f"{branch} changes nothing")
-    held = sorted(landed_held(repo, main_sha, rows, fpath))
+    held = sorted(held_rows(rows))
     prepare_worktree(repo, wt)
     git(wt, "checkout", "-q", "--detach", fn.stdout.strip())
     merged = git(wt, "merge", "-q", "--no-edit", "-m", f"polish {fid}: merge {main} into {branch}", main_sha,
@@ -1534,10 +1541,10 @@ def reprove(repo, main, timeout, fids=(), evidence="") -> LandOutcome:
     rows = parse_functions(git(repo, "show", f"{main_sha}:{fpath}").stdout)
     state = read_state(state_path(repo))
     if not fids and state.get("reproved") == main_sha:
-        held = sorted(landed_held(repo, main_sha, rows, fpath))
+        held = sorted(held_rows(rows))
         raise LandFail(f"reprove already ran at {main_sha[:12]}; held: " + ", ".join(
             f"{r} ({state['functions'].get(r, {}).get('held_why', '?')})" for r in held))
-    targets = sorted(fids) if fids else sorted(landed_held(repo, main_sha, rows, fpath))
+    targets = sorted(fids) if fids else sorted(held_rows(rows))
     for rid in targets:
         if rid not in rows:
             raise LandFail(f"unknown function {rid} in {fpath}")
@@ -1754,12 +1761,7 @@ def wait_stack(repo, main, fpath, stack, log_at, timeout, clock=time.monotonic, 
         rows = parse_functions(git(repo, "show", f"{main}:{fpath}", check=False).stdout)
         failed = {e.extra.get("fn") for e in tracelog.read(log, cursor=log_at).events
                   if e.name in ("land_fail", "land_timeout")}
-        try:
-            held = landed_held(repo, main, rows, fpath)
-        except LandFail as e:  # unreadable: keep waiting; commit_land refuses fail closed under the lock
-            held = frozenset()
-            tracelog.emit_why(trace_path(repo), tracelog.Kind.DEFER, *refusal_of(e, main, fpath), None, "stack_wait",
-                              str(e), step="held_rows")
+        held = held_rows(rows)
         if all(s in failed or s in held or rows.get(s, {}).get("status") == PROVEN for s in stack):
             return
         sleep(0.5)
@@ -2217,7 +2219,7 @@ def finish(repo, a, start, step):
             ok, detail = False, f"land error: {type(e).__name__}: {e}"
             tracelog.emit_defect(trace_path(repo), e, f"land fn/{a.fid}", a.fid, "land_fail", detail,
                                  time.monotonic() - start, sha=sha, patch_id=pid)
-        entry = state["functions"].setdefault(a.fid, {"status": "planned", "attempts": 0})
+        entry = state["functions"].setdefault(a.fid, {"attempts": 0})
         entry.setdefault("attempts", 0)
         entry.update(branch=f"fn/{a.fid}", updated=now_iso(), last_reason="" if ok else detail)
         if ok:

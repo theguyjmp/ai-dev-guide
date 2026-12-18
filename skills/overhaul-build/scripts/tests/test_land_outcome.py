@@ -1,6 +1,6 @@
 """The landing's typed outcome (judge-files J1, the fix-8 and fix-9 rulings): RowLanding.state maps the judge's
-verdict and the per-id run onto proven, planned or held (typed by anchors.HeldWhy, N1a); apply_outcome is the one
-writer of a landing's row states in state.json; held_rows reads them back, from git when state.json is gone.
+verdict and the per-id run onto proven, planned or held (typed by anchors.HeldWhy, N1a); apply_outcome writes a
+landing's held evidence into state.json, never a row state (RS1); held_rows reads the held FUNCTIONS cells.
 Run from the scripts dir:  py -3 -m unittest tests.test_land_outcome
 """
 import subprocess
@@ -33,40 +33,23 @@ class StateTest(unittest.TestCase):
 
 
 class ApplyOutcomeTest(unittest.TestCase):
-    def test_writes_held_with_its_reason_then_proven(self):
+    def test_writes_held_evidence_never_a_row_state(self):  # RS1: the record keeps its stage
         state = {"functions": {"F1": {"status": "planned", "attempts": 1}}, "proven_history": []}
         held = LandOutcome("abc", (RowLanding(JudgeCall("F1", Judge.INPUT_CHANGE, frozenset({"toml:commands.test"})), PASSED),), 0)
         land.apply_outcome(state, held)
-        self.assertEqual(state["functions"]["F1"], {"status": "held", "attempts": 1, "held_why": "inputs",
+        self.assertEqual(state["functions"]["F1"], {"status": "planned", "attempts": 1, "held_why": "inputs",
                                                      "held_names": ["toml:commands.test"]})
         self.assertEqual(state["proven_history"], [])
         land.apply_outcome(state, LandOutcome("def", (RowLanding(JudgeCall("F1", Judge.UNCHANGED), PASSED),), 3))
-        self.assertEqual(state["functions"]["F1"], {"status": "proven", "attempts": 1})
+        self.assertEqual(state["functions"]["F1"], {"status": "planned", "attempts": 1})
         self.assertEqual(state["proven_history"][-1][1], 3)  # FUNCTIONS' proven cells
 
 
 class HeldRowsTest(unittest.TestCase):
-    def test_from_state_and_from_main_when_state_is_gone(self):
-        with tempfile.TemporaryDirectory() as repo:
-            git = lambda *a: subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True,  # noqa: E731
-                                            check=True).stdout.strip()
-            git("init", "-q", "-b", "main")
-            git("config", "user.email", "t@e.x")
-            git("config", "user.name", "t")
-            fn = Path(repo, "spec/FUNCTIONS.md")
-            fn.parent.mkdir()
-            fn.write_text("| id | status | acceptance |\n|---|---|---|\n| F1 | planned | t.rs::a |\n"
-                          "| F2 | planned | t.rs::b |\n| F3 | proven | t.rs::c |\n| F-4.x | planned | t.rs::d |\n", encoding="utf-8")
-            git("add", "-A")
-            git("commit", "-qm", "plan: F1 F2 F3")
-            for subject in ("land F1: merge main into fn/F1", "land F1: held (inputs)", "land F2: proven",
-                            "land F-4.x: held (no_verdict)"):
-                git("commit", "-q", "--allow-empty", "-m", subject)
-            rows = land.parse_functions(fn.read_text(encoding="utf-8"))
-            empty = {"functions": {}, "proven_history": []}
-            self.assertEqual(land.held_rows(repo, empty, "main", rows), {"F1", "F-4.x"})
-            recorded = {"functions": {"F1": {"status": "planned"}, "F2": {"status": "held"}}, "proven_history": []}
-            self.assertEqual(land.held_rows(repo, recorded, "main", rows), {"F2", "F-4.x"})  # F-4.x: no record
+    def test_the_held_cells_alone(self):  # RS1: the cell is the row's state; a land subject or record is no store
+        rows = land.parse_functions("| id | status | acceptance |\n|---|---|---|\n| F1 | held | t.rs::a |\n"
+                                    "| F2 | planned | t.rs::b |\n| F3 | proven | t.rs::c |\n| F-4.x | held | t.rs::d |\n")
+        self.assertEqual(land.held_rows(rows), {"F1", "F-4.x"})
 
 
 class FakeClock:
@@ -92,11 +75,10 @@ class StackedLandTest(unittest.TestCase):
             git("config", "user.name", "t")
             fn = Path(repo, "spec/FUNCTIONS.md")
             fn.parent.mkdir()
-            fn.write_text("| id | status | acceptance |\n|---|---|---|\n| F1 | planned | t.rs::a |\n"
-                          "| F2 | planned | t.rs::b |\n", encoding="utf-8")
+            fn.write_text("| id | status | acceptance |\n|---|---|---|\n| F1 | held | t.rs::a |\n"
+                          "| F2 | planned | t.rs::b |\n", encoding="utf-8")  # RS1: F1 landed held, its cell
             git("add", "-A")
-            git("commit", "-qm", "plan: F1 F2")
-            git("commit", "-q", "--allow-empty", "-m", "land F1: held (inputs)")
+            git("commit", "-qm", "land F1: held (inputs)")
             for stack, sleeps in ((["F1"], 0), (["F1", "F2"], 10)):
                 clock = FakeClock()
                 land.wait_stack(repo, "main", "spec/FUNCTIONS.md", stack, land.tracelog.Cursor(), 5.0, clock, clock.sleep)

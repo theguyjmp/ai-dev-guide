@@ -24,7 +24,10 @@ sys.path.insert(0, str(SCRIPTS))
 import tests  # noqa: E402,F401  the package's env (GIT_* scrub, no pytest plugin autoload) on a script run too
 import drive  # noqa: E402
 import drivelock  # noqa: E402
+import fntable  # noqa: E402
 import host_seam  # noqa: E402
+import land  # noqa: E402
+import stack  # noqa: E402
 
 DRIVE = SCRIPTS / "drive.py"
 
@@ -324,6 +327,7 @@ class Toy(unittest.TestCase):
         put(self.root / "scenario.json", json.dumps(scenario or {}))
         scripts.mkdir(parents=True, exist_ok=True)
         shutil.copy(Path(__file__).with_name("fake_land.py"), scripts / "land.py")
+        shutil.copy(SCRIPTS / "fntable.py", scripts / "fntable.py")  # the fake land reads cells through the owner
         put(scripts / "verdict.py", "print('VERDICT GOOD fake')\n")
         put(scripts / "dash.py", "pass\n")
         put(repo / ".gitignore", ".overhaul/\n__pycache__/\n")
@@ -372,6 +376,20 @@ pre_review_footprint = {str(footprint).lower()}
             shutil.rmtree(root, onexc=drive.force_remove)
         except OSError:
             pass
+
+    @staticmethod
+    def cell(repo: Path, fid: str) -> str:
+        """fid's state: its FUNCTIONS status cell on main, the one store of a row's state (RS1)."""
+        return fntable.read(git(repo, "show", "main:spec/FUNCTIONS.md")).by_id()[fid].status
+
+    @staticmethod
+    def land_cells(drv: drive.Driver, ids: list[str], status: str = land.PROVEN) -> None:
+        """ids landed `status`: their cells written on main by stack.mark in a land commit, then read by drv as after
+        a land.py run (refresh_cells). The one write of a row's state in a fixture (RS1)."""
+        spec = drv.repo / drv.cfg["paths"]["functions"]
+        put(spec, stack.mark(spec.read_text(encoding="utf-8"), ids, status).text)
+        git(drv.repo, "commit", "-qam", f"land {', '.join(ids)}: {status}")
+        drv.refresh_cells()
 
     def drive_cli(self, repo: Path, *args: str) -> tuple[int, str]:
         """drive.py's CLI on repo: (exit code, stdout + stderr). Fails the test if the run stops making progress."""
@@ -447,7 +465,8 @@ class TestReadiness(Toy):
         self.assertEqual([f.id for f in drv.ready()], ["F1"])  # F2 waits for F1
         recs["F1"]["attempts"] = 2  # retries_per_function = 1: both attempts used
         self.assertEqual(drv.ready(), [])
-        recs["F1"].update(attempts=0, status="proven")
+        recs["F1"]["attempts"] = 0
+        self.land_cells(drv, ["F1"])
         self.assertEqual([f.id for f in drv.ready()], ["F2"])
 
     def test_build_review_land_in_dependency_order_exit_0(self):
@@ -459,7 +478,7 @@ class TestReadiness(Toy):
         order = [(e["fn"], e["event"]) for e in self.events(repo) if e["event"] in ("build_start", "land_ok")]
         self.assertEqual(order, [("F1", "build_start"), ("F1", "land_ok"), ("F2", "build_start"), ("F2", "land_ok")])
         recs = self.state(repo)["functions"]
-        self.assertEqual({k: v["status"] for k, v in recs.items()}, {"F1": "proven", "F2": "proven"})
+        self.assertEqual({k: self.cell(repo, k) for k in recs}, {"F1": "proven", "F2": "proven"})
         gate = [e["detail"] for e in self.events(repo) if e["event"] == "footprint" and e["fn"] == "F2"]
         self.assertEqual(gate, ["1 proven tests of 1 rows before review: 1 not passing"])  # red on main too: no fail
         files = git(repo, "ls-tree", "-r", "--name-only", "main")
@@ -487,7 +506,7 @@ class TestRetries(Toy):
         self.assertIn("] `src/alpha/f1.py:1` stub left in f1.py", self.seen("F1-build-3.md"))
         self.assertIn("That work is kept", self.seen("F1-build-3.md"))
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"]), ("proven", 2))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"]), ("proven", 2))
 
     def test_retry_brief_continues_the_failed_attempt(self):  # H2: a retry is not a fresh session
         repo = self.make_repo({"F1": {"build": ["ok", "ok"], "review": ["FAIL stub left in f1.py", "PASS"]}},
@@ -538,7 +557,7 @@ class TestRetries(Toy):
         repo = self.make_repo({"F2": {"build": ["blockedby"]}}, retries=0)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F2"), "proven")
         ev = [(e["event"], e["fn"], e["detail"]) for e in self.events(repo)]
         self.assertTrue(any(e == "blocked_by" and f == "F2" and "src/alpha/f1.py:1 in alpha" in d for e, f, d in ev), ev)
         self.assertTrue(any(e == "dep_fix" and f == "depfix-F2" and d == "landed alpha" for e, f, d in ev), ev)
@@ -575,7 +594,7 @@ class TestRetries(Toy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"], rec["files_extra"]), ("proven", 0, ["src/alpha/f1_extra.py"]))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"], rec["files_extra"]), ("proven", 0, ["src/alpha/f1_extra.py"]))
         ev = [e for e in self.events(repo) if e["fn"] == "F1"]
         self.assertTrue(any(e["event"] == "files_widened" for e in ev), ev)
         self.assertEqual([e["detail"].endswith("resumed") for e in ev if e["event"] == "build_start"], [False, True])
@@ -636,7 +655,7 @@ class TestTrial3Waste(Toy):
         repo = self.make_repo({"F1": {"review": ["FAIL PLAN-GAP: " + gap, "PASS"]}}, retries=2)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         self.assertEqual(self.builds(repo, "F1"), 1)
         gaps = [json.loads(ln) for ln in (repo / ".overhaul" / "plan-gaps.jsonl").read_text(
             encoding="utf-8").splitlines()]
@@ -921,7 +940,7 @@ class TestFileLock(Toy):
         for i in range(1, 5):
             self.assertLess(ev.index((f"F{i}", "build_start")), first_end, f"F{i} waited for another build")
         rec = self.state(repo)["functions"]
-        self.assertEqual({k: (v["status"], v["attempts"]) for k, v in rec.items()},
+        self.assertEqual({k: (self.cell(repo, k), v["attempts"]) for k, v in rec.items()},
                          {f"F{i}": ("proven", 0) for i in range(1, 5)})  # no failed attempt: no rework
         self.assertIn("`src/alpha/f2.py`", self.seen("F2-build-1.md"))
         self.assertIn("`src/alpha/__init__.py`", self.seen("F1-build-1.md"))  # the shared file is allowed to all
@@ -970,7 +989,7 @@ class TestConflicts(Toy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"], rec["conflicts"]), ("proven", 0, 1))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"], rec["conflicts"]), ("proven", 0, 1))
         self.assertEqual((len(self.of(repo, "build_start")), len(self.of(repo, "conflict_start"))), (1, 1))
         self.assertEqual(len(self.of(repo, "review_pass")), 2)  # reviewed again after the fix, then landed
         self.assertFalse((self.root / "seen" / "F1-build-2.md").exists())  # never rebuilt
@@ -990,7 +1009,7 @@ class TestConflicts(Toy):
         rc, out = self.drive_cli(repo)  # conflict_retries defaults to 2
         self.assertEqual(rc, 0, out)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"], rec["conflicts"]), ("proven", 1, 0))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"], rec["conflicts"]), ("proven", 1, 0))
         self.assertEqual((len(self.of(repo, "conflict_start")), len(self.of(repo, "build_start"))), (2, 2))
         self.assertIn("Attempt 1 failed: land: merge conflict merging main into fn/F1", self.seen("F1-build-2.md"))
 
@@ -1007,7 +1026,7 @@ class TestConflicts(Toy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"]), ("proven", 1))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"]), ("proven", 1))
         self.assertIn("Attempt 1 failed: conflict pass 1: builder exited rc=7: boom: conflict",
                       self.seen("F1-build-2.md"))
 
@@ -1127,7 +1146,7 @@ class TestManagerCommands(Toy):
         rc, out = self.drive_cli(repo, "--mark-proven", "F1", "--evidence", str(evidence))
         self.assertEqual(rc, 0, out)
         st = self.state(repo)
-        self.assertEqual(st["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         self.assertEqual(st["proven_history"][-1][1], 1)
         row = next(ln for ln in git(repo, "show", "main:spec/FUNCTIONS.md").splitlines() if ln.startswith("| F1 "))
         self.assertIn(" proven ", row)  # the status cell is committed on main, as a land would (vc1 F05)
@@ -1140,9 +1159,14 @@ class TestManagerCommands(Toy):
         self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "needs-plan")
 
     def held_f1(self, repo: Path) -> None:
-        """F1 landed held (inputs): its record in state.json, its cell planned; F2 waits on it."""
+        """F1 landed held (inputs): its cell held on main, written by stack.mark in land's held commit (the subject is
+        the INPUTS evidence); its record back at stage planned with the held evidence, as after_land leaves it (RS1).
+        F2 waits on it."""
+        spec = repo / "spec" / "FUNCTIONS.md"
+        put(spec, stack.mark(spec.read_text(encoding="utf-8"), ["F1"], land.HELD).text)
+        git(repo, "commit", "-qam", "land F1: held (inputs)")
         put(repo / ".overhaul" / "state.json", json.dumps({"cycle": 0, "proven_history": [], "functions": {"F1": {
-            "status": "held", "attempts": 1, "conflicts": 0, "last_reason": "", "branch": "fn/F1",
+            "status": stack.Stage.PLANNED.value, "attempts": 1, "conflicts": 0, "last_reason": "", "branch": "fn/F1",
             "updated": "now", "held_why": "inputs", "held_names": ["file:notes/x.txt"]}}}))
 
     def reproves(self, repo: Path) -> int:
@@ -1158,7 +1182,7 @@ class TestManagerCommands(Toy):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.reproves(repo), 1)
         self.assertIn("reprove: proven F1", git(repo, "log", "--format=%s", "main"))
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
 
     def test_a_row_still_held_after_reprove_on_an_unchanged_main_stops_the_drive_once(self):
         repo = self.make_repo()
@@ -1168,7 +1192,7 @@ class TestManagerCommands(Toy):
             self.assertEqual(rc, 3, out)
             self.assertIn("needs-plan F1: held (no_verdict: tests/acceptance/test_f1.py::test_add: fail)", out)
         self.assertEqual(self.reproves(repo), 1)  # once per main sha, never a loop
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "held")
+        self.assertEqual(self.cell(repo, "F1"), "held")
 
     def test_errors_exit_1(self):
         repo = self.make_repo()
@@ -1190,7 +1214,7 @@ class TestLock(Toy):
         rc, out = self.drive_cli(repo)  # the fake land fails with "lock held" if drive kept the lock
         self.assertEqual(rc, 0, out)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"]), ("proven", 0))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"]), ("proven", 0))
         self.assertFalse(drive.lock_path(repo).exists())
         landed = [e for e in self.events(repo) if e["fn"] == "F1" and e["event"] == "land_ok"]
         self.assertEqual(len(landed), 1)  # land.py logs its own land_ok; drive.py must not add a second
@@ -1229,13 +1253,13 @@ class TestLock(Toy):
         drv = drive.Driver(repo, drive.load_config(repo))
         drv.load()
         st = self.state(repo)
-        st["functions"]["F1"]["status"] = "proven"  # what land.py writes
+        st["functions"]["F1"].update(held_why="inputs", held_names=["file:notes/x.txt"])  # what land.py writes (RS1)
         put(repo / ".overhaul" / "state.json", json.dumps(st))
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         put(drive.lock_path(repo), f"land.py pid {dead.pid} since long ago\n")  # land.py killed hard
         self.assertTrue(drv.save())
-        self.assertEqual(drv.st["functions"]["F1"]["status"], "proven")
+        self.assertEqual(drv.st["functions"]["F1"]["held_why"], "inputs")
         put(drive.lock_path(repo), f"land.py pid {os.getpid()} since now\n")  # a live holder is respected
         self.assertFalse(drive.drivelock.try_take(drive.lock_path(repo), "drive.py", legacy=drive.land_mod.LOCK_LEGACY))
         drive.drivelock.drop(drive.lock_path(repo))
@@ -1394,7 +1418,7 @@ class TestJudge(Toy):
             self.assertIn(text, brief)
         self.assertEqual(self.seen("F1-verify-1.md").count(". [", 0), 3)  # one verify pass for the whole list
         self.assertIn("message twice", (repo / ".overhaul" / "reviews" / "F1-nos.md").read_text(encoding="utf-8"))
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
 
     def test_an_unreproduced_no_does_not_block(self):
         repo = self.make_repo({"F1": {"review": ["FAIL looks like a stub"], "verify": ["none"]}})
@@ -1404,7 +1428,7 @@ class TestJudge(Toy):
         self.assertIn("review_unverified", kinds)
         self.assertNotIn("review_fail", kinds)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"]), ("proven", 0))  # attempts counts failed attempts
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"]), ("proven", 0))  # attempts counts failed attempts
         self.assertFalse((self.root / "seen" / "F1-build-2.md").exists())
 
     def test_only_reproduced_nos_reach_the_retry(self):
@@ -1426,7 +1450,7 @@ class TestJudge(Toy):
         self.assertIn("review_overreach", kinds)
         self.assertFalse((self.root / "seen" / "F1-verify-2.md").exists())  # nothing left to verify
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"]), ("proven", 1))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"]), ("proven", 1))
 
     def test_nits_are_logged_and_never_dispatched(self):
         nits = {"items": [no("C06", i, f"nit {i}") for i in range(1, 8)]}
@@ -1438,7 +1462,7 @@ class TestJudge(Toy):
         self.assertIn("5 nits (+2 over the cap of 5, dropped)", ev[0])
         self.assertFalse((self.root / "seen" / "F1-verify-1.md").exists())
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"]), ("proven", 0))  # attempts counts failed attempts
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"]), ("proven", 0))  # attempts counts failed attempts
 
     def test_polish_runs_the_checklist_and_dedup_verifies_and_stops_after_3_rounds(self):
         repo = self.make_repo({"audit": [[finding("alpha", 3), finding("beta", 7)]]})
@@ -1592,7 +1616,7 @@ class TestScale(Toy):
         self.assertEqual([f.id for f in drv.ready()], ["F1"])  # F2 has no deps but is in phase 2
         drv.st["functions"]["F1"]["status"] = "needs-plan"
         self.assertEqual(drv.ready(), [])  # an unproven phase 1 function still holds phase 2
-        drv.st["functions"]["F1"]["status"] = "proven"
+        self.land_cells(drv, ["F1"])
         self.assertEqual([f.id for f in drv.ready()], ["F2"])
 
     def test_phase_barrier_off(self):
@@ -1632,7 +1656,7 @@ class TestScale(Toy):
         repo = self.make_repo({"F2": {"land": ["flake", "ok"]}}, retries=0)
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F2"), "proven")
         ev = [(e["event"], e["fn"], e["detail"]) for e in self.events(repo)]
         self.assertIn(("main_flake", "F2", "test=tests/acceptance/test_f1.py::test_add path=src/alpha/f1.py "
                                            "module=alpha"), ev)
@@ -1729,7 +1753,7 @@ class TestResume(Toy):
         self.seed(repo, "landing")
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         ev = [(e["event"], e["fn"]) for e in self.events(repo)]
         self.assertNotIn(("build_start", "F1"), ev)
         self.assertIn(("resume", "F1"), ev)

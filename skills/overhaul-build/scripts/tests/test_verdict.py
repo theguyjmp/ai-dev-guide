@@ -14,6 +14,7 @@ import unittest
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
+import stack  # noqa: E402
 import verdict as vd
 import dash  # noqa: E402
 
@@ -170,9 +171,11 @@ class VerdictTest(unittest.TestCase):
         self.assertNotIn("F1", line)
 
     def test_reds_capped_at_five(self):
-        statuses = ["proven"] + ["needs-plan"] * 7
+        # needs-plan is drive's stage (its state.json record, stack.Stage), never a FUNCTIONS cell (RS1)
+        statuses = ["proven"] + ["planned"] * 7
+        state = {"cycle": 4, "functions": {f"F{i}": {"status": stack.Stage.NEEDS_PLAN.value} for i in range(2, 9)}}
         prev = {"t": ago(hours=1), "proven": 0, "needs_plan_since": {f"F{i}": 1 for i in range(2, 9)}}
-        d = self.repo(statuses, state={"cycle": 4}, prev=prev)
+        d = self.repo(statuses, state=state, prev=prev)
         code, line, doc = self.verdict(d, "--no-checks")
         self.assertEqual((len(doc["reds"]), doc["reds_total"]), (5, 7))
         self.assertTrue(line.endswith("(+2 more)"), line)
@@ -219,10 +222,13 @@ class VerdictTest(unittest.TestCase):
 
 class HeldView(unittest.TestCase):
     def test_a_held_row_shows_held_never_proven_and_is_not_counted_proven(self):
-        rows = [{"id": "F1", "status": "planned"}, {"id": "F2", "status": "proven"}]
-        state = {"functions": {"F1": {"status": "held", "held_why": "inputs"}, "F2": {"status": "proven"}}}
+        # RS1: the cell says held or proven; a record's held or proven over a planned cell (older code) is planned
+        rows = [{"id": "F1", "status": "held"}, {"id": "F2", "status": "proven"}, {"id": "F3", "status": "planned"},
+                {"id": "F4", "status": "planned"}]
+        state = {"functions": {"F1": {"status": "planned", "held_why": "inputs"}, "F2": {"status": "planned"},
+                               "F3": {"status": "held"}, "F4": {"status": "proven"}}}
         view = vd.function_view(rows, state)
-        self.assertEqual([v["status"] for v in view], ["held", "proven"])
+        self.assertEqual([v["status"] for v in view], ["held", "proven", "planned", "planned"])
         self.assertIn("held", vd.STATUSES)
         self.assertEqual(sum(v["status"] == "proven" for v in view), 1)
 

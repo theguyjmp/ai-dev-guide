@@ -46,7 +46,13 @@ STATUSES = ("proven", "held", "landing", "planned", "building", "review", "defer
 
 
 def drv(recs: dict, stacked: bool):
-    return SimpleNamespace(st={"functions": recs}, stack_mode=M.load(stacked), fns={})
+    """A fake Drive over `recs`: a record's proven or held is its row's FUNCTIONS cell (RS1), its stage planned."""
+    cells = {i: r["status"] for i, r in recs.items() if r.get("status") in stack.LANDED}
+    st = {"functions": {i: {**r, "status": "planned"} if i in cells else r for i, r in recs.items()}}
+    d = SimpleNamespace(st=st, stack_mode=M.load(stacked), fns={i: SimpleNamespace(status=c, order=0) for i, c in cells.items()})
+    d.stage = lambda fid: stack.stage_of(d.st["functions"].get(fid))
+    d.state = lambda fid: d.fns[fid].status if getattr(d.fns.get(fid), "status", "") in stack.LANDED else d.stage(fid).value
+    return d
 
 
 class Pure(unittest.TestCase):
@@ -117,7 +123,7 @@ class DriveAdapter(unittest.TestCase):
         recs = {"F1": {"status": "landing"}, "F2": {"status": "proven"}, "F3": {"status": "landing"},
                 "F4": {"status": "held"}, "F9": {"status": "planned"}}
         d = drv(recs, True)
-        d.fns = {"F1": SimpleNamespace(order=2), "F3": SimpleNamespace(order=1)}
+        d.fns.update(F1=SimpleNamespace(status="planned", order=2), F3=SimpleNamespace(status="planned", order=1))
         f = SimpleNamespace(id="F9", blocking=["F1", "F2", "F3", "F4"])
         self.assertEqual(stack.to_stack(d, f), ["F3", "F1"])
         self.assertEqual(stack.to_stack(drv(recs, False), f), [])

@@ -143,7 +143,7 @@ class RestartTest(Toy):
         self.assertEqual(len(adopted), 1, out)
         starts = [e for e in ev if e["event"] == "build_start" and e.get("fn") == "F1"]
         self.assertEqual(len(starts), 1, "the adopted build was started again")
-        self.assertEqual(self.state(repo)["functions"]["F1"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F1"), "proven")
         self.assertFalse(pidfile.exists())
 
     def test_owner_stop_kills_detached_builders(self):

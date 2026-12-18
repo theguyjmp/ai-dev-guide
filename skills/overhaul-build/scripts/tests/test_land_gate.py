@@ -108,7 +108,8 @@ class GateTest(unittest.TestCase):
         code, out = self.run_land(repo, "--fn", "F2")
         self.assertEqual(code, 0, out)
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F2: proven")
-        self.assertEqual((self.status(repo, "F2"), self.record(repo, "F2")["status"]), ("proven", "proven"))
+        self.assertEqual(self.status(repo, "F2"), "proven")  # the row's state is its cell (RS1)
+        self.assertNotIn("held_why", self.record(repo, "F2"))
 
     def test_an_input_change_lands_held_and_reprove_proves_it_by_a_run(self):
         repo = self.make_repo({"notes/extra.txt": "x\n"})
@@ -116,12 +117,13 @@ class GateTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "land F2: held (inputs)")
         rec = self.record(repo, "F2")
-        self.assertEqual((self.status(repo, "F2"), rec["status"], rec["held_why"]), ("planned", "held", "inputs"))
+        self.assertEqual((self.status(repo, "F2"), rec["held_why"]), ("held", "inputs"))  # held in its cell (RS1)
         self.assertIn("notes/extra.txt", rec["held_names"])
         code, out = self.run_land(repo, "--reprove")
         self.assertEqual(code, 0, out)
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F2")
-        self.assertEqual((self.status(repo, "F2"), self.record(repo, "F2")["status"]), ("proven", "proven"))
+        self.assertEqual(self.status(repo, "F2"), "proven")
+        self.assertNotIn("held_why", self.record(repo, "F2"))  # apply_outcome drops the held evidence
 
     def test_reprove_never_proves_a_failing_row_and_runs_once_per_main_sha(self):
         repo = self.make_repo({"notes/extra.txt": "x\n"})
@@ -132,8 +134,7 @@ class GateTest(unittest.TestCase):
         code, out = self.run_land(repo, "--reprove")
         self.assertEqual(code, 1, out)
         self.assertIn("F2", out)
-        self.assertEqual((git(repo, "rev-parse", "main"), self.status(repo, "F2")), (before, "planned"))
-        self.assertEqual(self.record(repo, "F2")["status"], "held")
+        self.assertEqual((git(repo, "rev-parse", "main"), self.status(repo, "F2")), (before, "held"))  # main untouched
         code, out = self.run_land(repo, "--reprove")
         self.assertEqual(code, 1, out)
         self.assertIn("already ran", out)
@@ -161,18 +162,19 @@ class GateTest(unittest.TestCase):
     def test_a_polish_runs_the_held_rows_refusing_a_break_and_proving_a_pass(self):  # judge4 P3-1
         repo = self.make_repo({"notes/extra.txt": "x\n"})
         self.assertEqual(self.run_land(repo, "--fn", "F2")[0], 0)
-        self.assertEqual(self.record(repo, "F2")["status"], "held")
+        self.assertEqual(self.status(repo, "F2"), "held")
         self.polish_branch(repo, "P1", {"toy.py": toy()})  # drops mul: breaks held F2's proof test
         before = git(repo, "rev-parse", "main")
         code, out = self.run_land(repo, "--fn", "P1", "--polish")
         self.assertEqual(code, 1, out)
         self.assertIn("regression: held F2 tests/acceptance/test_mul.py::test_mul fails", out)
-        self.assertEqual((git(repo, "rev-parse", "main"), self.record(repo, "F2")["status"]), (before, "held"))
+        self.assertEqual((git(repo, "rev-parse", "main"), self.status(repo, "F2")), (before, "held"))
         self.polish_branch(repo, "P2", {"toy.py": toy(mul="a * b", extra="# tidy\n")})  # no judge change
         code, out = self.run_land(repo, "--fn", "P2", "--polish")
         self.assertEqual(code, 0, out)
         self.assertEqual(git(repo, "log", "-1", "--format=%s", "main"), "polish P2: regenerate INDEX; proven F2")
-        self.assertEqual((self.status(repo, "F2"), self.record(repo, "F2")["status"]), ("proven", "proven"))
+        self.assertEqual(self.status(repo, "F2"), "proven")
+        self.assertNotIn("held_why", self.record(repo, "F2"))
 
     def test_the_index_writer_judges_an_index_path_derived_or_hand_edited(self):  # N38: judge_report's writer
         arch = "# Architecture\n\n## Module toy\n\nPaths: toy.py\n"
@@ -197,7 +199,7 @@ class GateTest(unittest.TestCase):
         repo = self.make_repo({"tests/acceptance/helper.py": "X = 1\n"})
         code, out = self.run_land(repo, "--fn", "F2")
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.record(repo, "F2")["status"], "held")
+        self.assertEqual(self.status(repo, "F2"), "held")
 
     def test_a_functions_edit_and_a_proof_test_change_refuse(self):
         repo = self.make_repo({"spec/FUNCTIONS.md": FUNCTIONS.replace("| planned |", "| proven |")})

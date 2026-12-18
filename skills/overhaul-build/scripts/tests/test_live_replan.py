@@ -127,11 +127,12 @@ class DriveRequests(td.Toy):
         self.request(repo, "reset-F2")
         code, out = self.drive_cli(repo)
         self.assertEqual(code, 0, out[-800:])
-        self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "proven")
+        self.assertEqual(self.cell(repo, "F2"), "proven")
         self.assertIn("reset_applied", self.kinds(repo))
 
 
-LIVE_DRIVE = ts.COMMON + r'''
+FAKE_LANDS = "land: proven (the fake drive's lands)"
+LIVE_DRIVE = ts.COMMON + f"import stack\nFAKE_LANDS = {FAKE_LANDS!r}\n" + r'''
 args = sys.argv[2:]
 repo = Path(args[args.index("--repo") + 1])
 if "--reset" in args:
@@ -141,13 +142,19 @@ runs = sum(1 for l in (ROOT / "calls.jsonl").read_text().splitlines() if '"drive
 note("drive", start=time.time())
 req = repo / ".overhaul" / "requests"
 (repo / ".overhaul").mkdir(exist_ok=True)
-def state(needs):
-    fns = {}
-    for line in rows((repo / "spec" / "FUNCTIONS.md").read_text(encoding="utf-8")):
-        if row_status(line) != "deferred":
-            fns[rid(line)] = {"status": "needs-plan" if rid(line) in needs else "proven", "resets": 0,
-                              "last_reason": "fake"}
+spec = repo / "spec" / "FUNCTIONS.md"
+def ids():
+    return [rid(line) for line in rows(spec.read_text(encoding="utf-8")) if row_status(line) != "deferred"]
+def state(needs):  # a record keeps drive's stage only; a landed row's state is its cell on main (RS1)
+    fns = {fid: {"status": "needs-plan" if fid in needs else "planned", "resets": 0, "last_reason": "fake"}
+           for fid in ids()}
     (repo / ".overhaul" / "state.json").write_text(json.dumps({"functions": fns}))
+def land_all():  # drive exit 0: every row's land is on main, its cell written by the one status writer
+    text = spec.read_text(encoding="utf-8")
+    lands = stack.mark(text, ids(), "proven").text
+    if lands != text:
+        spec.write_text(lands, encoding="utf-8", newline="")
+        git(repo, "commit", "-qam", FAKE_LANDS)
 def pending():
     return sorted(p.name for p in req.iterdir()) if req.is_dir() else []
 def round_ended():  # end_after_round: stop once a live round has ended with no request, not at the wait cap
@@ -172,6 +179,8 @@ for name in got:
     (req / name).unlink()
 code = 0 if got else SC["exits"][min(runs, len(SC["exits"]) - 1)]
 state(SC["needs"] if code == 3 else [])
+if code == 0:
+    land_all()
 print(f"DRIVE EXIT {code}")
 sys.exit(code)
 '''
@@ -194,7 +203,7 @@ class Live(ts.Toy):
         self.assertEqual(self.calls("requests")[0]["names"], ["reset-S01"])
         self.assertEqual(len(self.fixes()), 1)
         self.assertIn("round L1", self.fixes()[0]["brief"])
-        subjects = ts.git(self.repo, "log", "--format=%s", "main").splitlines()
+        subjects = [s for s in ts.git(self.repo, "log", "--format=%s", "main").splitlines() if s != FAKE_LANDS]
         self.assertEqual(subjects[:2], ["plan: S01 acceptance: fake", "S03: land"])  # rebased onto the land
         runs = self.calls("validate")
         self.assertEqual([(Path(r["repo"]).name, r["run"]) for r in runs], [("_merge", False)])
