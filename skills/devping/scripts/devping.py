@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import enum
 import json
 import os
 import re
@@ -154,6 +155,16 @@ class Link:
     url: str
 
 
+class Source(str, enum.Enum):
+    """Who raised an alert, which decides how long the card's "last alert" line stands (standing()).
+
+    tags: alert source, raised by, stats adapter, chat, devping, enum, data model, clear, standing, origin, kind, owner
+    """
+    STATS = "stats"      # the stats adapter: stands only while the adapter still raises its key
+    CHAT = "chat"        # `devping.py alert` from the project chat: stands for LAST_ALERT_SHOWN_S
+    DEVPING = "devping"  # devping's own checks (chat-idle, pace-low): stands only while the check still holds
+
+
 @dataclass(frozen=True)
 class Alert:
     """tags: alert, notify, urgent, cooldown, key, text, mention, data model, dataclass, discord, warning, throttle"""
@@ -161,6 +172,7 @@ class Alert:
     text: str
     cooldown_min: float = 120.0
     urgent: bool = False  # also @-mentions the owner in a message of its own (setup --owner-id)
+    source: Source = field(kw_only=True)  # no default: every raiser names itself
 
 
 def _items(d: dict, key: str, kind: type = dict) -> list:
@@ -219,6 +231,7 @@ class Stats:
     alerts: tuple[Alert, ...] = ()
     quiet_ok: bool = False
     pace: pace.Pace | None = None
+    read: bool = True  # False when no adapter output was read (it failed, or the cycle is stopped): nothing clears
 
     @classmethod
     def parse(cls, d: object) -> Stats:
@@ -245,14 +258,14 @@ class Stats:
             links=tuple(Link(_text(x.get("name"), "link name", True), _text(x.get("url"), "link url", True))
                         for x in _items(d, "links")),
             alerts=tuple(Alert(_text(x.get("key"), "alert key", True), _text(x.get("text"), "alert text", True),
-                               _number(x, "cooldown_min", 120.0), _flag(x, "urgent", False))
+                               _number(x, "cooldown_min", 120.0), _flag(x, "urgent", False), source=Source.STATS)
                          for x in _items(d, "alerts")),
             quiet_ok=_flag(d, "quiet_ok", False), pace=pace.Pace.parse(d["pace"]) if d.get("pace") is not None else None)
 
     @classmethod
     def failed(cls, reason: str) -> Stats:
         """tags: stats, failed, red, error, adapter, reason, headline, fallback, health, truncate, class method, status"""
-        return cls(health="red", headline="Stats adapter failed: %s" % reason.strip()[:80])
+        return cls(health="red", headline="Stats adapter failed: %s" % reason.strip()[:80], read=False)
 
 
 # ---------------------------------------------------------------- config and state
@@ -342,7 +355,7 @@ class CardState:
     dash_channel: str = ""
     stale: list = field(default_factory=list)   # [[message id, webhook]] of old cards still to delete
     keys: dict = field(default_factory=dict)    # alert key -> when it was last recorded
-    sent: list = field(default_factory=list)    # [{ts, key, text}], newest last
+    sent: list = field(default_factory=list)    # [{ts, key, text, source}], newest last (no source: a stats one)
     suppressed: int = 0
     note: str = ""
     pace: dict = field(default_factory=dict)
@@ -487,8 +500,9 @@ def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dic
         lines.append("-# " + " · ".join("[%s](%s)" % (x.name, x.url) for x in s.links))
     if st.note:
         lines.append("📝 " + st.note[:200])
-    last = st.sent[-1] if st.sent else None
-    if last and now - last["ts"] < LAST_ALERT_SHOWN_S:
+    raised = frozenset(a.key for a in s.alerts) if s.read else None
+    last = next((x for x in reversed(st.sent) if standing(x, raised, now)), None)
+    if last:
         lines.append("-# last alert %s: %s" % (rel(last["ts"]), last["text"][:80]))
     if st.suppressed:
         lines.append("-# %d alert(s) held back (cap %d/h)" % (st.suppressed, MAX_ALERTS_PER_HOUR))
@@ -502,6 +516,20 @@ def card(p: Project, st: CardState, s: Stats, chat_ts: float, now: float) -> dic
     else:
         embed["description"] = "\n".join(lines)[:4000]
     return {"content": "", "allowed_mentions": {"parse": []}, "embeds": [embed]}
+
+
+def standing(rec: dict, raised: frozenset[str] | None, now: float) -> bool:
+    """A sent record the card still shows: one from the last LAST_ALERT_SHOWN_S whose source still holds. A chat record
+    holds for the whole window; a stats or devping record (a record with no source is a stats one) only while this
+    tick raises its key; `raised` None (no adapter output read) clears nothing.
+
+    tags: standing, last alert, clear, source holds, raised keys, stale alert, card footer, window, legacy record, adapter failed, chat, stats
+    """
+    if now - rec["ts"] >= LAST_ALERT_SHOWN_S:
+        return False
+    if raised is None or rec.get("source", Source.STATS.value) == Source.CHAT.value:
+        return True
+    return rec["key"] in raised
 
 
 def signature(e: dict) -> str:
@@ -580,7 +608,7 @@ def send_alert(st: CardState, al: Alert, now: float) -> bool:
         st.suppressed += 1
         return False
     st.keys[al.key] = now
-    st.sent = (st.sent + [{"ts": now, "key": al.key, "text": al.text}])[-20:]
+    st.sent = (st.sent + [{"ts": now, "key": al.key, "text": al.text, "source": al.source.value}])[-20:]
     return True
 
 
@@ -611,26 +639,32 @@ def with_pace(s: Stats, st: CardState, now: float) -> Stats:
         return s
     v = pace.evaluate(s.pace, st.pace, now)
     health = "amber" if v.amber and s.health == "green" else s.health
-    return dataclasses.replace(s, health=health, alerts=s.alerts + ((Alert("pace-low", v.alert),) if v.alert else ()),
+    return dataclasses.replace(s, health=health, alerts=s.alerts + ((Alert("pace-low", v.alert, source=Source.DEVPING),) if v.alert else ()),
                                **v.shown(s.tiles, s.lines))
+
+
+def with_idle(s: Stats, p: Project, chat_ts: float, now: float) -> Stats:
+    """The stats plus the chat-idle alert while the chat has been quiet past --idle-min and quiet is not fine.
+
+    tags: chat idle, quiet chat, idle alarm, alert, urgent while red, quiet ok, stats, add, devping check, owner, stopped, waiting
+    """
+    if (s.quiet_ok and s.health != "red") or not chat_ts or now - chat_ts <= p.idle_min * 60:
+        return s
+    # quiet while the card is red: nobody is handling a stop, so the owner is @-mentioned (owner 12-09: ping for what
+    # needs me, not for what the project chat is already fixing)
+    idle = Alert("chat-idle", "the project chat has been quiet for %d min: it has stopped or is waiting on you."
+                 % ((now - chat_ts) // 60), urgent=s.health == "red", source=Source.DEVPING)
+    return dataclasses.replace(s, alerts=s.alerts + (idle,))
 
 
 def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
     """tags: tick, update, cycle, card, refresh, alerts, stats, chat activity, grace, idle, schedule, step, devping"""
-    s = with_pace(collect(p), st, now) if p.active else Stats()
     chat_ts = chat_activity(p.chat_dir)
+    s = with_idle(with_pace(collect(p), st, now), p, chat_ts, now) if p.active else Stats(read=False)
     if p.active and now - p.cycle_ts > GRACE_S:
         for al in s.alerts:
             if send_alert(st, al, now) and al.urgent:
                 ping(cfg, p, al)
-        quiet_ok = s.quiet_ok and s.health != "red"
-        if not quiet_ok and chat_ts and now - chat_ts > p.idle_min * 60:
-            # quiet while the card is red: nobody is handling a stop, so the owner is @-mentioned (owner 12-09: ping
-            # for what needs me, not for what the project chat is already fixing)
-            idle = Alert("chat-idle", "the project chat has been quiet for %d min: it has stopped or is waiting on you."
-                         % ((now - chat_ts) // 60), urgent=s.health == "red")
-            if send_alert(st, idle, now) and idle.urgent:
-                ping(cfg, p, idle)
     refresh(cfg, p, st, card(p, st, s, chat_ts, now), now)
     if p.publish_cmd and not DRY:
         subprocess.Popen(p.publish_cmd, shell=True, cwd=p.dir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -653,7 +687,7 @@ def run_one(cfg: Config, p: Project, a: argparse.Namespace) -> bool:
             elif a.cmd == "note":
                 st.note = a.text.strip()
             elif a.cmd == "alert":
-                al = Alert(a.key or "chat:" + a.text[:40], a.text, a.cooldown, a.urgent)
+                al = Alert(a.key or "chat:" + a.text[:40], a.text, a.cooldown, a.urgent, source=Source.CHAT)
                 if not send_alert(st, al, now):
                     print("held back: same key within its cooldown, or the hourly cap")
                 elif al.urgent:

@@ -56,4 +56,43 @@ try:
 except devping.ContractError as e:
     check("an empty section breaks the contract", "non-empty" in str(e), str(e))
 
+# the "last alert" line stands only while its source holds: a stats alert the adapter no longer raises sat on the card
+# for its whole 6 h, re-sent every cooldown from a retired check, while a chat alert stands for the window
+def footer(st: devping.CardState, stats: devping.Stats, now: float = 1000.0) -> str:
+    d = devping.card(p, st, stats, 0.0, now)["embeds"][0]["description"]
+    return next((x for x in d.split("\n") if x.startswith("-# last alert")), "")
+
+
+raised = devping.Stats(alerts=(devping.Alert("lanes-empty", "work is not reaching the builders",
+                                             source=devping.Source.STATS),))
+legacy = devping.CardState(sent=[{"ts": 900.0, "key": "lanes-empty", "text": "work is not reaching the builders"}])
+check("a legacy record (no source) stands while the adapter still raises its key",
+      "work is not reaching the builders" in footer(legacy, raised), footer(legacy, raised))
+check("a legacy record clears once the adapter stops raising its key", footer(legacy, devping.Stats()) == "",
+      footer(legacy, devping.Stats()))
+check("an adapter that was not read clears nothing", "not reaching" in footer(legacy, devping.Stats.failed("timeout")))
+check("a stopped cycle (no adapter run) clears nothing", "not reaching" in footer(legacy, devping.Stats(read=False)))
+mixed = devping.CardState(sent=[{"ts": 800.0, "key": "chat:deploy", "text": "deploy needs the owner", "source": "chat"},
+                                {"ts": 900.0, "key": "lanes-empty", "text": "work is not reaching", "source": "stats"},
+                                {"ts": 950.0, "key": "chat-idle", "text": "the chat is quiet", "source": "devping"}])
+check("cleared newer records fall through to the newest record still standing (a chat one)",
+      "deploy needs the owner" in footer(mixed, devping.Stats()), footer(mixed, devping.Stats()))
+check("a chat record still ends with the window", footer(mixed, devping.Stats(), 800.0 + devping.LAST_ALERT_SHOWN_S) == "")
+st = devping.CardState()
+for al in (devping.Alert("chat:x", "from chat", source=devping.Source.CHAT), raised.alerts[0]):
+    devping.send_alert(st, al, 100000.0)
+check("each sent record carries its alert's source", [x["source"] for x in st.sent] == ["chat", "stats"], st.sent)
+check("an adapter's alert is a stats one", devping.Stats.parse({"alerts": [{"key": "k", "text": "t"}]}).alerts[0].source
+      is devping.Source.STATS)
+quiet = devping.Project(name="P", dir=".", chat_dir=".", idle_min=20)
+idle = devping.with_idle(devping.Stats(), quiet, 0.0 + 1, 1 + 21 * 60)
+check("chat-idle is raised by devping, so its record clears when the chat is active again",
+      [(a.key, a.source) for a in idle.alerts] == [("chat-idle", devping.Source.DEVPING)]
+      and devping.with_idle(devping.Stats(), quiet, 1000.0, 1060.0).alerts == (), idle.alerts)
+try:
+    devping.Alert("k", "t")
+    check("an alert without a source is refused", False)
+except TypeError:
+    check("an alert without a source is refused", True)
+
 done()

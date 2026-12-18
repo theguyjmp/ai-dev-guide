@@ -53,7 +53,8 @@ Errors from scheduled runs go to `~/.claude/devping/state/devping.log`.
 - Built-in alarm: the card shows "the project chat has been quiet" after `--idle-min` minutes without chat writes.
 
 Blocked means waiting on the owner for a decision, credentials or a payment; at risk includes money.
-An alert shows on the card as "last alert" for 6 hours.
+An alert shows on the card as "last alert" for at most 6 hours: one from `devping alert` for all 6, one from the
+stats adapter or devping's own checks (chat idle, low pace) only while it is still raised.
 The same key shows again at most once per `--cooldown` minutes (default 30).
 At most 4 alerts per project per hour; the rest are held back and counted on the card.
 Urgent means something only the owner can do: a sign-in, a payment, a decision.
