@@ -820,13 +820,19 @@ def diff_patch_id(diff: str, cwd: Path | str | None = None) -> str | None:
     return out[0] if out else None
 
 
-def host_id() -> str:
-    """This machine's id in trace events: the hub Host's id (drive's `Driver.hub` builds host_seam.hub from it), so
-    this module stays a leaf that imports no host code.
+MACHINE_ID_HEX = 16  # the machine hash's length: the form aao's launch stamp (.aao/launch.json "machine") uses
 
-    tags: host, machine, id, hostname, socket, lowercase, trace, identity, name, unknown, leaf, local, event, compute
+
+def host_id() -> str:
+    """This machine's id in trace events and the hub Host's id (drive's `Driver.hub` builds host_seam.hub from it), so
+    this module stays a leaf that imports no host code. It is a hash, never the host name: a trace is committed to
+    product branches and the name is private infrastructure. Same form as the aao launch stamp: sha256 of the
+    stripped, lower-cased host name, first 16 hex.
+
+    tags: host, machine, id, hostname, hash, sha256, socket, lowercase, trace, identity, leak, name, unknown, leaf, local, event, compute
     """
-    return socket.gethostname().lower() or "unknown"
+    name = socket.gethostname().strip().lower() or "unknown"
+    return hashlib.sha256(name.encode()).hexdigest()[:MACHINE_ID_HEX]
 
 
 

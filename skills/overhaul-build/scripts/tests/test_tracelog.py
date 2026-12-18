@@ -319,7 +319,14 @@ check("events reads only the named records, in file order (N69)",
       [e.name for e in tl.events(EV, "land_ok", "land_fail")] == ["land_ok", "land_fail"] and tl.events(EV) == []
       and tl.events(TMP / "missing.jsonl", "land_ok") == [], [e.name for e in tl.events(EV, "land_ok", "land_fail")])
 
-check("host_id names this machine in lower case", tl.host_id() and tl.host_id() == tl.host_id().lower())
+import hashlib as _hl
+import socket as _sk
+check("host_id is the machine hash (sha256 of the lower-cased host name, 16 hex), never the name",
+      tl.host_id() == _hl.sha256(_sk.gethostname().strip().lower().encode()).hexdigest()[:16]
+      and _sk.gethostname().strip().lower() not in tl.host_id(), tl.host_id())
+_search = tl.emit_search(tl.SearchLane(trace=str(TMP / "hosthash"), row="A1", run="r1"), "find", "q", 1)
+check("a search event records the machine hash, not the host name", _search.host == tl.host_id()
+      and _sk.gethostname().lower() not in str(_search.host), _search.host)
 # ---- TG6: the search, tag and vocab_gap kinds, per-process files and a cloud session's ref ----
 check("a search, tag or vocab_gap kind names a payload type", {k: c.__name__ for k, c in tl.PAYLOADS.items()} == {
     K.SEARCH: "Search", K.TAG: "TagCall", K.VOCAB_GAP: "VocabGap"}, dict(tl.PAYLOADS))

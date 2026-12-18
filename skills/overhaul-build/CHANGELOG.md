@@ -1,5 +1,7 @@
 # overhaul-build changelog
 
+- 2026-12-18: trace events record a machine hash (sha256 of the lower-cased host name, 16 hex, the aao launch stamp form), never the host name: `tracelog.host_id` is the one owner. Test: test_tracelog.py.
+
 ## index_api reads a struct's fields and an enum's variants as the item's `shape`, 2026-12-18
 A Rust struct, enum or union item carries `shape`: its where clause and its fields (visibility, name, type) or
 variants (name, payload, discriminant) in source order, each member joined by `join` with its attributes left out, so
