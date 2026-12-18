@@ -528,22 +528,9 @@ def tree_reader(repo, rev=None):
 
 
 def cat_files(repo, rev, paths):
-    """{path: text} of paths at rev, in one git process."""
-    if not paths:
-        return {}
-    inp = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
-    raw = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, input=inp, capture_output=True).stdout
-    out, pos = {}, 0
-    for p in paths:
-        nl = raw.index(b"\n", pos)
-        head = raw[pos:nl].split()
-        pos = nl + 1
-        if len(head) < 3 or head[1] == b"missing":
-            continue
-        size = int(head[2])
-        out[p] = raw[pos:pos + size].decode("utf-8", "replace")
-        pos += size + 1
-    return out
+    """{path: text} of paths at rev, in one git process: anchors.cat_files, the one bulk reader."""
+    import anchors  # inside: the INDEX generator stays importable beside rust_src alone
+    return anchors.cat_files(repo, rev, paths)
 
 
 def generated(repo, mods, rev=None):
