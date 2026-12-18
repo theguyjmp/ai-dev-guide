@@ -651,6 +651,59 @@ class TestItemIds(unittest.TestCase):
         self.assertEqual(index_api.span(js["$sum"], BOX_JS).splitlines()[-1], "}")
 
 
+SHAPES_RS = """pub struct Named<T> where T: Copy {
+    /// The key.
+    #[serde(rename = "k")]
+    pub key: HashMap<T, Vec<u8>>, // trailing note
+    pub(crate) count: u32,
+    secret: fn(u8) -> u8,
+}
+pub struct Pair(pub u32, String);
+pub struct Unit;
+pub enum Kind {
+    #[default]
+    Plain,
+    Tuple(u8, Option<String>),
+    Fields { x: f64, y: f64 },
+    Code = 3,
+}
+"""
+
+
+class TestShapes(unittest.TestCase):
+    """A struct's fields and an enum's variants as the item's `shape` (contracts_frozen hashes it); docs, comments,
+    attributes and a trailing comma stay out."""
+
+    def shape(self, text, lab):
+        return by_label("crates/core/src/shapes.rs", text)[lab]["shape"]
+
+    def test_fields_and_variants_read_with_their_types_visibility_and_payloads(self):
+        self.assertEqual(self.shape(SHAPES_RS, "Named"), "where T: Copy {pub key: HashMap<T, Vec<u8>>, "
+                         "pub(crate)count: u32, secret: fn(u8) -> u8}")  # `pub(crate)count`: join's spacing
+        self.assertEqual(self.shape(SHAPES_RS, "Pair"), "(pub u32, String)")
+        self.assertEqual(self.shape(SHAPES_RS, "Unit"), "")
+        self.assertEqual(self.shape(SHAPES_RS, "Kind"),
+                         "{Plain, Tuple(u8, Option<String>), Fields{x: f64, y: f64}, Code = 3}")
+
+    def test_a_field_or_variant_change_changes_the_shape_and_docs_do_not(self):
+        for old, new, lab in (("pub(crate) count: u32", "pub count: u32", "Named"),
+                              ("count: u32", "count: u64", "Named"),
+                              ("secret: fn", "hidden: fn", "Named"), ("Tuple(u8,", "Tuple(u16,", "Kind"),
+                              ("Code = 3,", "Code = 4,", "Kind"), ("    Plain,\n", "    Plain,\n    Extra,\n", "Kind")):
+            self.assertNotEqual(self.shape(SHAPES_RS.replace(old, new), lab), self.shape(SHAPES_RS, lab), new)
+        quiet = SHAPES_RS.replace("/// The key.", "/// The lookup key.").replace("Code = 3,\n", "Code = 3\n")
+        for lab in ("Named", "Pair", "Unit", "Kind"):
+            self.assertEqual(self.shape(quiet, lab), self.shape(SHAPES_RS, lab), lab)
+
+    def test_every_rust_item_has_a_shape_and_the_index_line_keeps_its_form(self):
+        items = index_api.items_of("crates/core/src/bindings.rs", SER_RS)
+        self.assertTrue(items and all(isinstance(it["shape"], str) for it in items))
+        self.assertTrue(all(it["shape"] == "" for it in items if it["kind"] not in ("struct", "enum", "union")))
+        line = index_api.line_of(by_label("crates/core/src/shapes.rs", SHAPES_RS)["Named"])
+        self.assertIn("pub struct Named<T>", line)
+        self.assertNotIn("count", line)
+
+
 class TestRepoKey(Repo):
     def check(self, key, *args):
         if key is not None:

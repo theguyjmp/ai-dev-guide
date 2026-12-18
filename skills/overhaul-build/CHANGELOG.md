@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## index_api reads a struct's fields and an enum's variants as the item's `shape`, 2026-12-18
+A Rust struct, enum or union item carries `shape`: its where clause and its fields (visibility, name, type) or
+variants (name, payload, discriminant) in source order, each member joined by `join` with its attributes left out, so
+docs, comments, attributes and a trailing comma change nothing (every other item's is ''). A contract freeze hashed
+only kind, generics and return, so every struct and enum hashed alike and a field change passed; the hash of a frozen
+struct or enum now reads this one parser's `shape`. INDEX lines keep their form.
+
 ## The run report counts a record its kind's schema refuses; searches read through Search, 2026-12-18
 A SEARCH line without the hit count Search gained is read untyped (kind None), so the report's `searches` counted it
 as no search at all: a silent 0. tracelog states a kind's schema once (`_kind_fault`: why, key, payload), which the
