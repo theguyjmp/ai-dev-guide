@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as d:
     h.cmd_cloud_kit(argparse.Namespace(out=str(kit)))
     kit_text = (kit / "review_prompt.md").read_text(encoding="utf-8")
     check("the cloud kit carries the rendered prompt for a session's branch, one body with the train's",
-          kit_text == h.cloud_review_prompt(h.P) and "{added}" in kit_text and "{{" not in kit_text and "merged train tree" not in kit_text
+          kit_text == h.dup_review.cloud_review_prompt(h.review_spec(h.P)) and "{added}" in kit_text and "{{" not in kit_text and "merged train tree" not in kit_text
           and h.review_prompt(["a: b"]).splitlines()[2] == "a: b")
     check("no stored copy of the prompt in the skill", not (HERE.parent / "cloud" / "review_prompt.md").exists())
 

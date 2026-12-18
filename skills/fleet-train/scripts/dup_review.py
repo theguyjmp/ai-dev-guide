@@ -8,7 +8,6 @@ from __future__ import annotations
 import json, re
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Protocol
 
 ADDED = "{added}"  # the inline prompt's slot for the added functions (review_prompt, the cloud kit's reader)
 TURNS = 60  # the reviewer's --max-turns unless the project states its own
@@ -28,15 +27,6 @@ class Kind:
     @property
     def name(self) -> str:
         return self.text.split(":", 1)[0]
-
-
-class Double(Protocol):
-    """A capability owned twice that the code audits found (a project's own record type, read by these fields)."""
-    id: str
-    capability: str
-    owner: str
-    second: str
-    packet: str
 
 
 @dataclass(frozen=True)

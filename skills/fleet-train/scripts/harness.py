@@ -1353,11 +1353,6 @@ def review_spec(profile: dict) -> dup_review.ReviewSpec:
     return dup_review.ReviewSpec.from_profile(profile)
 
 
-def cloud_review_prompt(profile: dict) -> str:
-    """The cloud kit's review_prompt.md for a stack profile."""
-    return dup_review.cloud_review_prompt(review_spec(profile))
-
-
 CLAUDE_BIN = (shutil.which("claude.exe") or shutil.which("claude")
               or str(Path.home() / "AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"))
 REVIEW_MAX_FNS = 300
