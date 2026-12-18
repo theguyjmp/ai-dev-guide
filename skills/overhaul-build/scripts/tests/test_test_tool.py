@@ -179,6 +179,32 @@ class NoUnitsTest(unittest.TestCase):
         self.assertEqual(sel(revs[0], "nosuchrev")[0], 2)
 
 
+class BasePolicyTest(unittest.TestCase):
+    """Ruling N82: the selection policy is the BASE commit's overhaul.toml, never the branch's own (a branch could widen
+    its docs globs to skip its tests); a base with none selects by the built-in defaults (docs = *.md, *.txt)."""
+    WIDE = (TOML % 540).replace('dirs = ["."]', 'dirs = ["."]\ndocs = ["*"]')
+
+    def test_a_branch_widening_its_docs_globs_is_still_refused(self):
+        wt = repo({"push.sh": "#\n", "tests/test_x.py": GREEN})
+        base = git(wt, "rev-parse", "HEAD")
+        write(wt, {"overhaul.toml": self.WIDE, "push.sh": "# b\n"})
+        self.assertEqual(affected.settings_at(str(wt), base).docs, affected.DOCS)
+        self.assertEqual(cli(wt, "test"), (4, ["TEST NO-VERDICT no_units: no test covers this change: overhaul.toml push.sh"]))
+        git(wt, "add", "-A")
+        git(wt, "commit", "-qm", "widen")
+        p = subprocess.run([sys.executable, str(SCRIPTS / "affected.py"), "--repo", str(wt), "--base", base, "--head",
+                            "HEAD"], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout.strip().splitlines()),
+                         (1, ["UNCOVERED refused: no test covers this change: overhaul.toml push.sh"]))
+
+    def test_a_base_without_overhaul_toml_selects_by_the_defaults(self):
+        wt = repo({"notes/a.md": "a\n"})
+        git(wt, "rm", "-q", "overhaul.toml")
+        git(wt, "commit", "-qm", "no policy")
+        got = affected.settings_at(str(wt), git(wt, "rev-parse", "HEAD"))
+        self.assertEqual((got, got.docs), (affected.Settings(), ("*.md", "*.txt")))
+
+
 class TestCliTest(unittest.TestCase):
     def test_selected_run_is_green_with_no_base(self):
         wt = repo({"integ.py": "x = 1\n", "tests/test_integ.py": GREEN, "tests/test_other.py": "import sys\nsys.exit(1)\n"})
