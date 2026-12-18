@@ -19,7 +19,8 @@ sys.path.append(str(Path(__file__).resolve().parents[3] / "overhaul-build" / "sc
 import tracelog  # noqa: E402
 from testcheck import check, done  # noqa: E402
 
-body = ast.parse(textwrap.dedent(inspect.getsource(h.event))).body[0].body
+fn = ast.parse(textwrap.dedent(inspect.getsource(h.event))).body[0]
+body = fn.body[1:] if ast.get_docstring(fn) else fn.body  # its docstring (the tags line, N84) is no statement
 check("harness.event is one statement, a call of tracelog.emit", len(body) == 1 and "tracelog.emit(" in ast.unparse(body[0]),
       [ast.unparse(b) for b in body])
 
