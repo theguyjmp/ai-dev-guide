@@ -280,7 +280,12 @@ class Platform(Protocol):
 
     tags: platform, protocol, os, on, interface, config, target os, gate, anchors, predicate, type
     """
-    def on(self, os: str) -> bool: ...
+    def on(self, os: str) -> bool:
+        """Whether the platform matches the named operating system.
+
+        tags: platform, operating system, os, match, check, host, protocol, seam, windows, linux
+        """
+        ...
 
 
 @dataclass(frozen=True)

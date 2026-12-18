@@ -321,7 +321,12 @@ class CalledItems(Protocol):
 
     tags: protocol, item index, called items, on main, deps, interface, seam, row, stubs, lookup
     """
-    def on_main(self, row: str, deps: Sequence[str]) -> Mapping[str, bool]: ...
+    def on_main(self, row: str, deps: Sequence[str]) -> Mapping[str, bool]:
+        """Per dep, whether every item the row calls on it is on main.
+
+        tags: on main, called items, dep, row, index, lookup, protocol, stubs, admit, seam
+        """
+        ...
 
 
 class NoItemIndex:

@@ -1613,7 +1613,12 @@ class StubItems(Protocol):
 
     tags: stub, items, row, protocol, index, spans, marker, lookup
     """
-    def of(self, row: str) -> Sequence[StubSpan]: ...
+    def of(self, row: str) -> Sequence[StubSpan]:
+        """The stub spans recorded for a row.
+
+        tags: stub, span, row, lookup, protocol, items, anchors, source, find, locate
+        """
+        ...
 
 
 def stub_index(tree: Path, owners: Mapping[str, Sequence[str]]) -> StubItems | None:
