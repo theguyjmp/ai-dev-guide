@@ -17,6 +17,7 @@ sys.path.insert(0, SCRIPTS)
 import anchors  # noqa: E402
 import drive  # noqa: E402
 import land  # noqa: E402
+import stack  # noqa: E402
 from tests.test_drive import FILES4, Toy  # noqa: E402
 from tests.test_land import ACCEPTANCE, FUNCTIONS, LAND, PY, TOML, LandTest, git, write  # noqa: E402
 
@@ -233,8 +234,8 @@ class LandTimeoutTest(LandTest):
         last = self.log(repo)[-1]
         self.assertEqual((last["event"], last["slowest"]), ("land_timeout", "tests/acceptance/test_mul.py::test_mul"))
         self.assertLess(last["seconds"], 20)
-        self.assertEqual(git(repo, "rev-parse", "main"), before)
-        self.assertEqual(self.state(repo)["functions"]["F2"]["status"], "planned")
+        self.assertEqual(git(repo, "rev-parse", "main"), before)  # its cell stays planned (RS1: the row state)
+        self.assertIs(stack.stage_of(self.state(repo)["functions"]["F2"]), stack.Stage.PLANNED)
 
 
 class DriveThroughputTest(Toy):
@@ -265,7 +266,7 @@ class DriveThroughputTest(Toy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"], rec["land_timeouts"]), ("proven", 0, 1))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"], rec["land_timeouts"]), ("proven", 0, 1))
         ev = [(e["event"], e["fn"]) for e in self.events(repo)]
         self.assertEqual(ev.count(("land_timeout", "F1")), 1)
         self.assertEqual(ev.count(("land_fail", "F1")), 0)  # land.py's own land_timeout line is the record
@@ -276,7 +277,7 @@ class DriveThroughputTest(Toy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         rec = self.state(repo)["functions"]["F1"]
-        self.assertEqual((rec["status"], rec["attempts"]), ("proven", 1))
+        self.assertEqual((self.cell(repo, "F1"), rec["attempts"]), ("proven", 1))
         self.assertEqual([(e["event"], e["fn"]) for e in self.events(repo)].count(("build_start", "F1")), 2)
 
 
