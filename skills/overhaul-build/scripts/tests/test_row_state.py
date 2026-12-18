@@ -137,6 +137,18 @@ class Records(unittest.TestCase):
         self.assertIs(stack.stage_of(None), stack.Stage.PLANNED)
         self.assertIs(stack.stage_of({"status": "landing"}), stack.Stage.LANDING)
 
+    def test_drive_s_load_read_refuses_a_record_no_stage_names_never_planned(self):
+        self.assertIs(stack.load_stage("F1", {"status": "landing"}), stack.Stage.LANDING)
+        for old in ("proven", "held", None):  # the legacy row states load as planned (RS1)
+            self.assertIs(stack.load_stage("F1", {"status": old}), stack.Stage.PLANNED, old)
+        self.assertIs(stack.load_stage("F1", None), stack.Stage.PLANNED)
+        with self.assertRaises(stack.RecordRefused) as got:
+            stack.load_stage("F7", {"status": "landed"})
+        e = got.exception
+        self.assertEqual((e.fid, e.value, e.why), ("F7", "landed", stack.RecordWhy.NO_STAGE))
+        self.assertIn("F7", str(e))
+        self.assertIn("'landed'", str(e))
+
     def test_a_row_s_state_is_its_held_or_proven_cell_else_its_record_an_unknown_value_named(self):
         self.assertEqual([stack.row_state(c, {"status": "landing"}) for c in ("proven", "held", "planned", "", None)],
                          ["proven", "held", "landing", "landing", "landing"])

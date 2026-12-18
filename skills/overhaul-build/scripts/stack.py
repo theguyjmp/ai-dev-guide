@@ -58,9 +58,36 @@ def record_status(rec: Mapping | None) -> str:
     return Stage.PLANNED.value if status in LANDED else str(status)
 
 
+class RecordWhy(StrEnum):
+    """Why drive refuses a state.json record at load (its trace rule).
+    tags: record, refuse, reason, stage, state.json, typed, load, drive, ruling"""
+    NO_STAGE = "record_no_stage"  # its status names no Stage (nor the proven or held older code wrote)
+
+
+class RecordRefused(ValueError):
+    """A state.json record drive refuses at load, naming the row and the value: never built as planned, never left
+    blocked (ruling, fix batch 1). The owner sets a stage or deletes the record; drive then reads the row's cell.
+    tags: record, refuse, stage, state.json, load, typed, reason, drive, error, ruling"""
+
+    def __init__(self, fid: str, value: str, why: RecordWhy = RecordWhy.NO_STAGE):
+        self.fid, self.value, self.why = fid, value, why
+        super().__init__(f"state.json record {fid}: status {value!r} names no stage ({', '.join(Stage)}); drive "
+                         f"refuses it rather than build or block the row: set one of them, or delete the record")
+
+
+def load_stage(fid: str, rec: Mapping | None) -> Stage:
+    """drive's read of a record at load: record_status's stage, a value no stage names RecordRefused (never planned).
+    tags: stage, record, load, refuse, state.json, drive, unknown, typed, reason, rs1"""
+    status = record_status(rec)
+    try:
+        return Stage(status)
+    except ValueError:
+        raise RecordRefused(fid, status) from None
+
+
 def stage_of(rec: Mapping | None) -> Stage:
-    """A record's stage (drive, and verdict, watchdog and supervise without a Drive): record_status, an unknown value
-    as planned (drive acts on stages only; row_state still names it).
+    """A record's stage after drive's load (load_stage refused every unknown value then), and for verdict, watchdog
+    and supervise without a Drive: record_status, an unknown value as planned (row_state still names it).
     tags: stage, record, state.json, workflow, read, drive, planned, building, landing, rs1"""
     try:
         return Stage(record_status(rec))
@@ -303,10 +330,12 @@ class MarkSettings:
 @dataclass(frozen=True)
 class Marked:
     """One write: the new text; the ids written as asked, in dep order; the ids asked proven that a term keeps from
-    proven (written `held_as`), each with its Hold; and the proven rows settle demoted in the same text."""
+    proven, each with its Hold, by settle's one rule (`kept`: term 1 planned, term 2 `held_as`); and the other proven
+    rows settle demoted in the same text, by the same rule.
+    tags: mark, write, status writer, kept, demoted, settle, hold, cells, pb18"""
     text: str
     marked: tuple[str, ...]
-    held: Mapping[str, Hold]
+    kept: Settle
     demoted: Settle
 
 
@@ -390,9 +419,10 @@ def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = Ma
     """The one status writer: `text` with each of `ids` written `status` (proven, held or planned) through
     fntable.set_cell, then the whole table settled in the same text. A write of `proven` keeps only the ids `settle`
     admits, over the table with every id given proven, so a chain given together proves together; each other id is
-    written `held_as` with settle's Hold (STUB or DEPS). With no ids it only settles (the writer's own recheck); a
-    settled table comes back byte-equal. MarkError on an unknown status or id, fntable.FnTableError on a table
-    problem: nothing is written then."""
+    written as settle demotes a row (`planned` STUB, `held_as` DEPS), with its Hold. With no ids it only settles (the
+    writer's own recheck); a settled table comes back byte-equal. MarkError on an unknown status or id,
+    fntable.FnTableError on a table problem: nothing is written then.
+    tags: status writer, mark, settle, cells, proven, held, planned, stub, deps, pb18"""
     if status not in WRITES:
         raise MarkError(f"status {status!r}: mark writes one of {', '.join(WRITES)}")
     t = table(text)
@@ -403,15 +433,18 @@ def mark(text: str, ids: Iterable[str], status: str, settings: MarkSettings = Ma
     asked = settings.held_as if status == land.HELD else status
     cells = {**t.cells, **{r: asked for r in want}}
     found = settle(cells, t.deps, settings.stubs)  # the one body of the terms: an asked id it demotes is held
-    held = {r: h for r, h in (found.planned | found.held).items() if r in want}
-    demoted = Settle(MappingProxyType({r: h for r, h in found.planned.items() if r not in want}),
-                     MappingProxyType({r: h for r, h in found.held.items() if r not in want}))
-    cells.update({r: land.PLANNED for r in demoted.planned} | {r: settings.held_as for r in [*demoted.held, *held]})
+    cells.update({r: land.PLANNED for r in found.planned} | {r: settings.held_as for r in found.held})
+
+    def part(asked: bool) -> Settle:
+        return Settle(MappingProxyType({r: h for r, h in found.planned.items() if (r in want) is asked}),
+                      MappingProxyType({r: h for r, h in found.held.items() if (r in want) is asked}))
     out = text
     for r, row in t.rows.items():
         if cells[r] != t.cells[r]:
             out = fntable.set_cell(out, row, "status", cells[r])
-    return Marked(out, tuple(r for r in order if r in want and r not in held), MappingProxyType(held), demoted)
+    kept = part(True)
+    return Marked(out, tuple(r for r in order if r in want and r not in kept.planned and r not in kept.held), kept,
+                  part(False))
 
 
 def record_history(state: dict, cells: int) -> bool:

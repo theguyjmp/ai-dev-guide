@@ -469,9 +469,7 @@ def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owne
 STATUS_OWNER = (f"{SHARED}/scripts/stack.py", "mark")  # the one status writer (parallel-build-core section 2, PB18)
 # (file, function) -> the step that moves its status set_cell onto stack.mark. Each entry absorbs that function's
 # writes; it only shrinks.
-STATUS_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({
-    (f"{_OB}/land.py", "set_status"): "land's cell writer: PB18-2 moves apply_outcome onto stack.mark and deletes it",
-})
+STATUS_ALLOW: Mapping[tuple[str, str], str] = MappingProxyType({})
 
 
 def _set_cells(tree: ast.AST):

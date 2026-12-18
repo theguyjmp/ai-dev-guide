@@ -1,5 +1,17 @@
 # overhaul-build changelog
 
+## land writes through stack.mark; a stub keeps a row planned; drive refuses a record no stage names, 2026-12-17
+PB18-2's writer step. land.write_proven writes every landing cell through stack.mark (held rows, then the rows that
+would prove), with the tree's keyed stub markers as its `stubs`, so the table is settled in the land commit and a row
+whose dep is not proven lands `held` DEPS (`land <fid>: held (deps)`, state.json `held_why` deps naming the dep).
+land.set_status and its STATUS_ALLOW entry are deleted: stack.mark is the one status writer on the skill path. One
+term-1 rule, in stack.settle: a row with a stub marker keyed to it is `planned` (its code is not built, so a builder
+takes it; a held row is never offered), whether settle demotes it or a write asks it proven; `Marked.kept` (a
+Settle) replaces `Marked.held`. --reprove still proves the rest and gives the marked row HeldWhy.STUB, now on a
+planned cell. drive's load refuses a state.json record whose status names no stage (stack.load_stage,
+RecordRefused with RecordWhy.NO_STAGE): the reason names the row and the value, is printed (exit 1) and traced as a
+refuse event, and state.json is left as it was; an older record's proven or held still loads as planned.
+
 ## The run report moves to tracereport.py; tracelog imports no scanner, 2026-12-17
 RELEASE-harness-next section 3, T5 x T7. `report`, `Report` and its parts, and the CLI are tracereport.py's now:
 `tracereport.py report [--trace T]... [--repo R] [--functions F] [--since ISO] [--json]` (was `tracelog.py report`).

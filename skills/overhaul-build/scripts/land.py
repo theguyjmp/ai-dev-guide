@@ -227,10 +227,6 @@ def parse_functions(text):
     return rows
 
 
-def set_status(text, row, status):
-    return fntable.set_cell(text, row["row"], "status", status)
-
-
 FID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 # a land.py subject; group 1 its fid, if any (periodic.culprit_fid reads it)
 LAND_MSG = re.compile(rf"^(?:(?:land|polish)\s+({FID})|reprove):")
@@ -412,18 +408,23 @@ PROVEN, PLANNED, HELD = "proven", "planned", "held"  # HELD: landed, not proven 
 
 @dataclass(frozen=True)
 class RowState:
+    """A row's state after a landing: its cell (PROVEN, PLANNED or HELD) and, when it is not proven, why and the names
+    behind it.
+    tags: row state, proven, held, planned, held_why, names, outcome, landing, cell"""
     status: str  # PROVEN, PLANNED or HELD
-    held_why: anchors.HeldWhy | None = None  # set exactly when HELD
+    held_why: anchors.HeldWhy | None = None  # why not proven: every HELD row, and a PLANNED one stack.mark kept (STUB)
     names: tuple[str, ...] = ()  # the inputs (INPUTS) or `<id>: <why>` (NO_VERDICT) behind a held state
 
 
 @dataclass(frozen=True)
 class RowLanding:
-    """One row's landing: the judge's verdict, whether its proof tests ran and passed, by id, and the stub markers
-    keyed to it in the landed tree (`path:line`, write_proven attaches them: parallel-build term 1, PB12)."""
+    """One row's landing: the judge's verdict, whether its proof tests ran and passed, by id, and, when stack.mark kept
+    the row from proven (settle's terms: a stub marker keyed to it, a dep not proven), the cell it wrote and its Hold
+    (`kept`, write_proven attaches it).
+    tags: landing, row, judge, ran, kept, hold, stack.mark, outcome, proof"""
     call: anchors.JudgeCall
     ran: anchors.RanCall
-    marks: tuple[str, ...] = ()
+    kept: RowState | None = None
 
     @property
     def row(self) -> str:
@@ -431,16 +432,17 @@ class RowLanding:
 
     @property
     def state(self) -> RowState:
-        """The one rule (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is proven, or
-        held STUB while markers keyed to the row remain (N48); NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held
-        INPUTS; UNCHANGED but not PASSED is held NO_VERDICT."""
+        """The one rule (N1a maps the verdict onto anchors.HeldWhy here only): UNCHANGED and PASSED is proven, or as
+        stack.mark kept it (planned STUB, held DEPS); NO_PROOF_TEST stays planned; INPUTS or UNKNOWN is held INPUTS;
+        UNCHANGED but not PASSED is held NO_VERDICT.
+        tags: row state, rule, verdict, judge, proven, held, kept, stub, deps, n1a"""
         verdict = self.call.verdict
         if verdict is anchors.Judge.NO_PROOF_TEST:
             return RowState(PLANNED)
         if verdict in (anchors.Judge.INPUT_CHANGE, anchors.Judge.UNKNOWN):
             return RowState(HELD, anchors.HeldWhy.INPUTS, tuple(sorted(self.call.inputs)))
         if self.ran.verdict is anchors.Ran.PASSED:
-            return RowState(HELD, anchors.HeldWhy.STUB, self.marks) if self.marks else RowState(PROVEN)
+            return self.kept or RowState(PROVEN)
         return RowState(HELD, anchors.HeldWhy.NO_VERDICT,
                         tuple(f"{i}: {why.value if why else 'fail'}" for i, why in self.ran.ids))
 
@@ -454,12 +456,13 @@ class LandOutcome:
 
 def apply_outcome(state: dict, outcome: LandOutcome) -> dict:
     """Write a landing's held evidence (held_why, held_names) into state.json's record, never a row state: the row's
-    state is its cell, write_proven's (RS1). proven_history counts the proven cells (stack.record_history)."""
+    state is its cell, write_proven's (RS1). proven_history counts the proven cells (stack.record_history).
+    tags: outcome, state.json, held_why, held_names, record, evidence, history, rs1, landing"""
     import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
     for landing in outcome.rows:
         rs = landing.state
         entry = state["functions"].setdefault(landing.row, {"attempts": 0})
-        if rs.status == HELD:
+        if rs.held_why is not None:
             entry.update(held_why=rs.held_why.value, held_names=list(rs.names))
         else:
             entry.pop("held_why", None)
@@ -590,22 +593,27 @@ def landing_subject(fid, rows: tuple[RowLanding, ...]) -> str:
 
 
 def write_proven(wt, fpath, rows: tuple[RowLanding, ...], hold_marked=False) -> tuple[RowLanding, ...]:
-    """The one proven writer: a landing's proven cells, written in the land commit's tree, one per row whose state is
-    PROVEN once the stub markers keyed to it in that tree are attached (parallel-build term 1, PB12: rust_tests.
-    stub_rows, the lister's one pass). A row they keep from proven, whatever its prior state, refuses a landing or a
-    polish (LandFail, to its builder); with `hold_marked` (--reprove) it stays held STUB and the rest prove (N48).
-    Returns the rows as landed: the outcome's, so state.json and the subject agree with the cells."""
+    """A landing's cells in the land commit's tree, written by stack.mark (the one status writer: held rows, then
+    the rows that would prove), given the stub markers keyed to each row in that tree (parallel-build term 1, PB12:
+    rust_tests.stub_rows, the lister's one pass), so settle's terms decide every cell and the table is settled in the
+    same commit. A row a marker keeps from proven, whatever its prior state, refuses a landing or a polish (LandFail,
+    to its builder); with `hold_marked` (--reprove) mark writes it planned STUB and the rest prove (N48). A row whose
+    dep is not proven lands held DEPS. A NO_PROOF_TEST row's cell is not asked. Returns the rows as landed: the
+    outcome's, so state.json and the subject agree with the cells.
+    tags: status writer, stack.mark, cells, proven, held, stub, deps, reprove, landing, pb18"""
+    import stack  # noqa: PLC0415 - stack imports land (PROVEN, HELD)
     fp = os.path.join(wt, fpath)
     with open(fp, encoding="utf-8", newline="") as f:
         text = f.read()
     marks = rust_tests.stub_rows(wt, {r: row["files"] for r, row in parse_functions(text).items()})
-    rows = tuple(replace(r, marks=marker_names(marks.get(r.row, ()))) for r in rows)
-    stuck = [r for r in rows if r.state.held_why is anchors.HeldWhy.STUB]
-    if stuck and not hold_marked:
-        raise stub_refusal(stuck[0].row, stuck[0].state.names)
-    for r in rows:  # proven and held are cells (RS1); a NO_PROOF_TEST row's cell stays planned
-        if r.state.status in (PROVEN, HELD):
-            text = set_status(text, parse_functions(text)[r.row], r.state.status)
+    settings = stack.MarkSettings(stubs={r: marker_names(ms) for r, ms in marks.items() if ms})
+    held = stack.mark(text, [r.row for r in rows if r.state.status == HELD], HELD, settings)
+    done = stack.mark(held.text, [r.row for r in rows if r.state.status == PROVEN], PROVEN, settings)
+    if (stuck := [r.row for r in rows if r.row in done.kept.planned]) and not hold_marked:
+        raise stub_refusal(stuck[0], done.kept.planned[stuck[0]].names)
+    cells, text = stack.table(done.text).cells, done.text
+    rows = tuple(replace(r, kept=RowState(cells[r.row], h.why, h.names))
+                 if (h := done.kept.planned.get(r.row) or done.kept.held.get(r.row)) else r for r in rows)
     with open(fp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     git(wt, "add", "--", fpath)
@@ -1670,10 +1678,12 @@ def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, *, pa
     land; proving_patch's for a landing with none): its line (`event`, kind `kind`, the new main sha, outcome proven
     when its own row is); one land event (land_ok, step `step_of`) per row it proves that the line is not the land of
     (drive's readers count each row's land_ok); one verified event per row it proves, on the commit that writes the
-    proven mark (T5 counts a land at its verification); one held event per row it leaves held, naming the HeldWhy and
-    the names behind it (the landed sha when none). Only the landing's own row's hold carries its id: another row it
-    leaves held waits on its own earlier change, not this one (T5 keys a hold on its id: two holds on one id would
-    collapse, and a sibling row's verified would clear them). A proven row with no id gets no verified event."""
+    proven mark (T5 counts a land at its verification); one held event per row it leaves unproven with a HeldWhy
+    (held, or planned STUB), naming it and the names behind it (the landed sha when none). Only the landing's own
+    row's hold carries its id: another row it leaves held waits on its own earlier change, not this one (T5 keys a
+    hold on its id: two holds on one id would collapse, and a sibling row's verified would clear them). A proven row
+    with no id gets no verified event.
+    tags: trace, outcome, land, verified, held, held_why, patch_id, events, t2, landing"""
     path = trace_path(repo)
     own = next((r.state for r in outcome.rows if r.row == fid), None)
     trace(path, kind, fid, event, detail, seconds, sha=outcome.sha, outcome=own.status if own else "landed",
@@ -1686,7 +1696,7 @@ def trace_outcome(repo, fid, event, detail, seconds, outcome: LandOutcome, *, pa
             if patch_id:
                 trace(path, tracelog.Kind.VERIFIED, r.row, "verified", f"proven mark at {outcome.sha[:12]}",
                       step=step_of, sha=outcome.sha, patch_id=patch_id)
-        if (rs := r.state).status == HELD:
+        if (rs := r.state).held_why is not None:
             tracelog.emit_why(path, tracelog.Kind.HELD, f"HeldWhy.{rs.held_why.name}", rs.names or (outcome.sha,),
                               r.row, "held", ", ".join(rs.names)[:300], outcome=rs.held_why.value, sha=outcome.sha,
                               patch_id=patch_id if r.row == fid else None)

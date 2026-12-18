@@ -1693,6 +1693,21 @@ class TestResume(Toy):
             "F1": {"status": status, "attempts": 0, "conflicts": 1, "last_reason": "", "branch": "fn/F1"}}}))
         return git(repo, "rev-parse", "fn/F1").strip()
 
+    def test_a_record_whose_status_names_no_stage_is_refused_at_load_named_and_traced(self):
+        repo = self.make_repo()
+        self.seed(repo, "landed")  # no stage: never built as planned, never left blocked
+        before = (repo / ".overhaul" / "state.json").read_bytes()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = drive.main(["--repo", str(repo)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertRegex(out.getvalue(), r"drive: error: .*F1.*'landed'")
+        self.assertEqual((repo / ".overhaul" / "state.json").read_bytes(), before)  # nothing rewritten
+        refused = [e for e in self.events(repo) if e.get("kind") == "refuse"]
+        self.assertEqual([(e["fn"], e["rule"], e["event"]) for e in refused],
+                         [("F1", stack.RecordWhy.NO_STAGE.value, "record_refused")])
+        self.assertIn("'landed'", refused[0]["detail"])
+
     def test_building_restarts_the_builder_on_its_own_branch(self):
         repo = self.make_repo()
         tip = self.seed(repo, "building")

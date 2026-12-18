@@ -904,6 +904,9 @@ class Driver(mainred.MainRed):
 
     # ---- setup ----
     def load(self) -> None:
+        """Read the plan on main and state.json: a record no stage names refuses the load (refuse_records), an older
+        record's proven or held loads as planned, a row a previous drive left mid-flight resumes.
+        tags: load, plan, functions, state.json, records, stage, refuse, resume, adopt, drive"""
         if not (self.scripts / "land.py").is_file():
             raise DriveError(f"land.py not found in {self.scripts}")
         for d in ("wt", "briefs", "reviews", "runs"):
@@ -935,6 +938,7 @@ class Driver(mainred.MainRed):
         recs = self.st["functions"]
         for fid in [k for k in recs if k not in self.fns]:
             del recs[fid]
+        self.refuse_records(recs)  # before any job is adopted or dropped and before anything is written
         for fid, job in drivelock.read_jobs(self.ov).items():
             rec = recs.get(fid) or {}
             if (fid in self.fns and self.fns[fid].status != "proven" and drivelock.job_live(job)
@@ -949,12 +953,24 @@ class Driver(mainred.MainRed):
             if f.id in self.adopt:
                 rec["status"] = "building"
                 continue
-            st = stack.Stage.PLANNED if f.status in stack.LANDED else stack.stage_of(rec)  # landed: planned
+            st = stack.Stage.PLANNED if f.status in stack.LANDED else stack.load_stage(f.id, rec)  # landed: planned
             rec["status"] = st.value  # an older record's proven or held loads as planned (RS1)
             if st in IN_FLIGHT or (stage and st is stack.Stage.PLANNED):
                 self.resume_mark(f.id, rec, stage or st.value)  # a previous drive stopped mid-flight
             rec.pop("blocked_on", None)  # its dependency fix died with the previous drive
         self.flush()
+
+    def refuse_records(self, recs: dict) -> None:
+        """Refuse the load on a record whose status no stage names (stack.load_stage): its reason printed (DriveError)
+        and traced (a refuse event naming the row, the rule and state.json), state.json left as it was.
+        tags: refuse, record, stage, state.json, load, trace, typed, reason, drive, ruling"""
+        for fid, rec in recs.items():
+            try:
+                stack.load_stage(fid, rec)
+            except stack.RecordRefused as e:
+                self.log_why(tracelog.Kind.REFUSE, e.fid, "record_refused", str(e), e.why.value,
+                             (self.state_path.as_posix(),), patch_id=None)
+                raise DriveError(str(e)) from None
 
     def plan_problem(self, f: Fn) -> str:
         if not ID_RE.fullmatch(f.id):

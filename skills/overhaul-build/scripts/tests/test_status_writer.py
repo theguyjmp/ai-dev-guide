@@ -49,14 +49,14 @@ class Writer(unittest.TestCase):
         got = stack.mark(text, ["C", "B", "A"], "proven")
         self.assertEqual(got.marked, ("A", "B", "C"))
         self.assertEqual(cells(got.text), {"A": "proven", "B": "proven", "C": "proven", "D": "planned", "X": "planned"})
-        self.assertEqual((dict(got.held), bool(got.demoted)), ({}, False))
+        self.assertEqual((dict(got.kept.held), bool(got.demoted)), ({}, False))
 
     def test_dep_order_inside_one_outcome(self):
         text = spec(("A", "-", "planned"), ("B", "A", "planned"), ("C", "B, E", "planned"), ("E", "-", "planned"))
         for ids in (["C", "B", "A"], ["A", "C", "B"], ["B", "A", "C"]):  # the given order never matters
             got = stack.mark(text, ids, "proven")
             self.assertEqual(got.marked, ("A", "B"), ids)
-            self.assertEqual(dict(got.held), {"C": Hold(HeldWhy.DEPS, ("E",))}, ids)
+            self.assertEqual(dict(got.kept.held), {"C": Hold(HeldWhy.DEPS, ("E",))}, ids)
             self.assertEqual(cells(got.text), {"A": "proven", "B": "proven", "C": "held", "E": "planned"}, ids)
         self.assertEqual(stack.dep_order({"C": ("B", "E"), "B": ("A",), "A": (), "E": ()}), ["A", "B", "E", "C"])
 
@@ -76,7 +76,7 @@ class Writer(unittest.TestCase):
         text = spec(("F1", "-", "planned"), ("F2", "F1", "planned"), ("F3", "F1", "held"),
                     needs={"F2": "F1: stub", "F3": "stub"})
         got = stack.mark(text, ["F2"], "proven")  # its build never waited on F1; its proof does (N2)
-        self.assertEqual((got.marked, dict(got.held)), ((), {"F2": Hold(HeldWhy.DEPS, ("F1",))}))
+        self.assertEqual((got.marked, dict(got.kept.held)), ((), {"F2": Hold(HeldWhy.DEPS, ("F1",))}))
         self.assertEqual(cells(got.text)["F2"], "held")
         t = stack.table(text)
         self.assertEqual(t.deps["F3"], ("F1",))
@@ -109,16 +109,17 @@ class Writer(unittest.TestCase):
     def test_a_proven_dep_the_same_write_demotes_admits_no_id(self):  # a table proven before the dep term
         text = spec(("X", "-", "planned"), ("D", "X", "proven"), ("R", "D", "planned"))
         got = stack.mark(text, ["R"], "proven")
-        self.assertEqual((got.marked, dict(got.held)), ((), {"R": Hold(HeldWhy.DEPS, ("D",))}))
+        self.assertEqual((got.marked, dict(got.kept.held)), ((), {"R": Hold(HeldWhy.DEPS, ("D",))}))
         self.assertEqual((dict(got.demoted.held), dict(got.demoted.planned)), ({"D": Hold(HeldWhy.DEPS, ("X",))}, {}))
         self.assertEqual(cells(got.text), {"X": "planned", "D": "held", "R": "held"})
 
-    def test_term_one_keeps_a_marked_row_from_proven(self):
+    def test_term_one_keeps_a_marked_row_from_proven_and_writes_it_planned(self):  # one rule: its code is not built
         text = spec(("A", "-", "held"), ("B", "A", "planned"), ("C", "-", "planned"))
         got = stack.mark(text, ["A", "B", "C"], "proven", MarkSettings(stubs={"A": ("src/a.rs:9",)}))
         self.assertEqual(got.marked, ("C",))
-        self.assertEqual(dict(got.held), {"A": Hold(HeldWhy.STUB, ("src/a.rs:9",)), "B": Hold(HeldWhy.DEPS, ("A",))})
-        self.assertEqual(cells(got.text), {"A": "held", "B": "held", "C": "proven"})
+        self.assertEqual((dict(got.kept.planned), dict(got.kept.held)),
+                         ({"A": Hold(HeldWhy.STUB, ("src/a.rs:9",))}, {"B": Hold(HeldWhy.DEPS, ("A",))}))
+        self.assertEqual(cells(got.text), {"A": "planned", "B": "held", "C": "proven"})  # as settle demotes one
 
     def test_held_cells_and_planned_cells_are_written_as_asked(self):
         text = spec(("A", "-", "planned"), ("B", "A", "proven"))

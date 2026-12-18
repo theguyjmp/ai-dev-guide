@@ -220,9 +220,11 @@ class GateTest(unittest.TestCase):
         with open(os.path.join(repo, ".git", "land-marker.log"), encoding="utf-8") as f:
             self.assertIn(git(repo, "rev-parse", "main"), f.read().split())
 
-    def test_commit_status_is_gone_and_set_status_needs_a_status(self):
+    def test_commit_status_and_set_status_are_gone_and_the_one_writer_needs_a_status(self):
+        import stack  # noqa: PLC0415 - stack imports land
         self.assertFalse(hasattr(land, "commit_status"))
-        self.assertIs(inspect.signature(land.set_status).parameters["status"].default, inspect.Parameter.empty)
+        self.assertFalse(hasattr(land, "set_status"))  # PB18-2: land writes through stack.mark
+        self.assertIs(inspect.signature(stack.mark).parameters["status"].default, inspect.Parameter.empty)
 
 
 def proven_writes(path):

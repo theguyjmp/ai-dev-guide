@@ -1,7 +1,8 @@
 """Parallel-build term 1, PB12 commit 2: land.py refuses a landing to its builder while any file of the merged tree
 holds a stub marker keyed to its row (rust_tests.stub_rows, the lister's one pass), and a landing that adds a marker
 keyed to a proven row (a regression, never a demotion). N48: the one proven writer (write_proven) refuses a landing
-or polish that would prove any marked row, and --reprove keeps a marked row held STUB while the rest prove.
+or polish that would prove any marked row, and --reprove writes a marked row planned (its code is not built, stack's
+one term-1 rule) with HeldWhy.STUB while the rest prove.
 plan_validate reads the rows a plan adds (added_ids) from the rev it lands on (--base: plan_land.py and drive pass
 main).
 Run from the scripts dir:  py -3 -m unittest tests.test_stub_gate
@@ -27,7 +28,7 @@ from tests import test_land as tl  # noqa: E402
 HEAD = tl.FUNCTIONS.split("| F1 |")[0]
 F1 = "| F1 | 1 | toy | - | toy.py | toy.py{f1} | `tests/acceptance/test_add.py::test_add` | proven |\n"
 F2 = "| F2 | 1 | toy | F1 | toy.py | toy.py{f2} | `tests/acceptance/test_mul.py::test_mul` | planned |\n"
-F3 = "| F3 | 1 | toy | F2 | toy.py | src/shared.rs | `tests/acceptance/test_sub.py::test_sub` | planned |\n"
+F3 = "| F3 | 1 | toy | {deps} | toy.py | src/shared.rs | `tests/acceptance/test_sub.py::test_sub` | planned |\n"
 SUB = "def test_sub():\n    assert True\n"
 
 
@@ -52,10 +53,11 @@ class StubGateLandTest(unittest.TestCase):
     make_repo, land, log, state, assert_failed = (tl.LandTest.make_repo, tl.LandTest.land, tl.LandTest.log,
                                                   tl.LandTest.state, tl.LandTest.assert_failed)
 
-    def planned(self, main_files, branch=None, f1="", f2="", f3=False):
-        """make_repo, then a plan commit on main: F1's and F2's extra files, F3 when asked, and `main_files`."""
+    def planned(self, main_files, branch=None, f1="", f2="", f3=""):
+        """make_repo, then a plan commit on main: F1's and F2's extra files, F3 with deps `f3` when given, and
+        `main_files`."""
         repo = self.make_repo(branch=branch)
-        rows = HEAD + F1.format(f1=f1) + F2.format(f2=f2) + (F3 if f3 else "")
+        rows = HEAD + F1.format(f1=f1) + F2.format(f2=f2) + (F3.format(deps=f3) if f3 else "")
         tl.write(repo, {"spec/FUNCTIONS.md": rows, **main_files})
         tl.git(repo, "add", "-A")
         tl.git(repo, "commit", "-q", "-m", "plan rust files")
@@ -76,7 +78,7 @@ class StubGateLandTest(unittest.TestCase):
         self.assertIn("src/f1.rs:6", self.refused(repo, "F2 still holds stub markers: "))
 
     def test_an_unkeyed_marker_counts_for_every_row_owning_its_file(self):
-        repo = self.planned({"src/shared.rs": rs("todo!()")}, f2=", src/shared.rs", f3=True)
+        repo = self.planned({"src/shared.rs": rs("todo!()")}, f2=", src/shared.rs", f3="F2")
         self.refused(repo, "F2 still holds stub markers: src/shared.rs:2")
 
     def test_adding_a_marker_keyed_to_a_proven_row_is_a_regression_not_a_demotion(self):
@@ -95,7 +97,7 @@ class StubGateLandTest(unittest.TestCase):
 
     def test_a_shared_file_holding_the_next_rows_keyed_markers_proves_the_row_and_the_next_one_builds(self):
         shared = rs("2", 'todo!("F3: index")', 'unimplemented!("F3: reindex")')
-        repo = self.planned({"src/shared.rs": shared}, f2=", src/shared.rs", f3=True)
+        repo = self.planned({"src/shared.rs": shared}, f2=", src/shared.rs", f3="F2")
         code, out, err = self.land(repo)
         self.assertEqual((code, tl.git(repo, "log", "-1", "--format=%s", "main")), (0, "land F2: proven"), out + err)
         recs = {**self.state(repo)["functions"], "F3": {"status": "planned"}}
@@ -103,9 +105,9 @@ class StubGateLandTest(unittest.TestCase):
         drv = Rows(stack_mode=stack.StackMode.OFF, st={"functions": recs}, fns=fns)  # stacked_starts = false
         self.assertTrue(stack.deps_ok(drv, SimpleNamespace(id="F3", blocking=["F2"])))
 
-    def held_f3(self, main_files, branch=None, f2=""):
-        """planned with F3, its proof test green on any tree, then F3 landed held on main (a held subject)."""
-        repo = self.planned({"tests/acceptance/test_sub.py": SUB, **main_files}, branch=branch, f2=f2, f3=True)
+    def held_f3(self, main_files, branch=None, f2="", f3="F2"):
+        """planned with F3 (deps `f3`), its proof test green on any tree, then F3 landed held on main."""
+        repo = self.planned({"tests/acceptance/test_sub.py": SUB, **main_files}, branch=branch, f2=f2, f3=f3)
         land_held(repo, "F3")
         return repo
 
@@ -125,15 +127,17 @@ class StubGateLandTest(unittest.TestCase):
             land.land_polish(repo, "P1", "main", 120)
         self.assertEqual(tl.git(repo, "rev-parse", "main"), before)
 
-    def test_reprove_keeps_a_marked_row_held_and_proves_the_rest(self):  # N48: never refuses the sweep for one row
-        repo = self.held_f3({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs")
+    def test_reprove_sends_a_marked_row_back_to_planned_and_proves_the_rest(self):  # N48: never refuses the sweep
+        # F3 on F1, proven: on F2 the dep term would hold it DEPS (test_land_deps), and this case is term 1's
+        repo = self.held_f3({"toy.py": tl.toy(mul="a * b"), "src/f2.rs": rs('todo!("F2: left")')}, f2=", src/f2.rs",
+                            f3="F1")
         land_held(repo, "F2")
         out = land.reprove(repo, "main", 120)
         states = {r.row: r.state for r in out.rows}
-        self.assertEqual(states["F2"], land.RowState(land.HELD, anchors.HeldWhy.STUB, ("src/f2.rs:2",)))
+        self.assertEqual(states["F2"], land.RowState(land.PLANNED, anchors.HeldWhy.STUB, ("src/f2.rs:2",)))
         self.assertEqual(states["F3"], land.RowState(land.PROVEN))
         self.assertEqual(tl.git(repo, "log", "-1", "--format=%s", "main"), "reprove: proven F3")
-        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| held *\|$")  # RS1
+        self.assertRegex(tl.git(repo, "show", "main:spec/FUNCTIONS.md"), r"(?m)^\| F2 \|.*\| planned *\|$")  # rebuilt
         state = land.apply_outcome({"functions": {}, "proven_history": []}, out)
         self.assertEqual((state["functions"]["F2"]["held_why"], state["functions"]["F2"]["held_names"]),
                          ("stub", ["src/f2.rs:2"]))
