@@ -406,7 +406,8 @@ class TestReadiness(Toy):
         self.assertEqual([f.id for f in drv.ready()], ["F1"])  # F2 waits for F1
         recs["F1"]["attempts"] = 2  # retries_per_function = 1: both attempts used
         self.assertEqual(drv.ready(), [])
-        recs["F1"].update(attempts=0, status="proven")
+        recs["F1"]["attempts"] = 0
+        self.land_cells(drv, ["F1"])
         self.assertEqual([f.id for f in drv.ready()], ["F2"])
 
     def test_build_review_land_in_dependency_order_exit_0(self):
