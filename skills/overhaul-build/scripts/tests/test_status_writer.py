@@ -20,8 +20,8 @@ from stack import Hold, MarkSettings  # noqa: E402
 
 SKILLS = SCRIPTS.parents[1]
 HARNESS = MarkSettings(held_as="planned")  # the harness path: HELD is RowProof's, the cell stays planned
-# STATUS_ALLOW when PB18's first commit landed: each status writer still to move onto stack.mark. Only shrinks.
-TODAY = frozenset({("overhaul-build/scripts/land.py", "set_status"), ("fleet-train/scripts/harness.py", "mark_proven")})
+# STATUS_ALLOW's ceiling: empty since land.set_status moved onto stack.mark (PB18-2). It never grows back.
+TODAY: frozenset[tuple[str, str]] = frozenset()  # every status writer is stack.mark
 
 
 def spec(*rows: tuple[str, str, str], needs: dict[str, str] | None = None) -> str:
