@@ -73,7 +73,7 @@ class TestHostLink(unittest.TestCase):
         self.assertEqual(self.fake.ran[0][0], ["fake-ssh", "desk-host", "echo ok"])
         self.assertEqual(host_link.reach(self.link(python="python3").host), (list(host_link.SSH), ["python3"]))
         self.link(scp="fake-scp -x").scp(self.dir / "a", "kit")
-        self.assertEqual(self.fake.ran[-1][0], ["fake-scp", "-x", "-q", str(self.dir / "a"), "desk-host:kit"])
+        self.assertEqual(self.fake.ran[-1][0], ["fake-scp", "-x", "-q", "-r", str(self.dir / "a"), "desk-host:kit"])
 
     def test_a_refusal_backs_off_doubling_with_no_client_inside_the_window(self):
         lk, waits = self.link(), []
