@@ -22,18 +22,27 @@ _CLASS = {  # the Win32 priority-class creation flags (subprocess exports them o
 
 
 def flag(level: str, nt: bool | None = None) -> int:
-    """The creationflags bit for level on Windows; 0 elsewhere."""
+    """The creationflags bit for level on Windows; 0 elsewhere.
+
+    tags: priority, creationflags, windows, process class, level, nice, below normal, idle, subprocess, bit, lookup, cpu @@
+    """
     return _CLASS[level] if (os.name == "nt" if nt is None else nt) else 0
 
 
 def popen_kwargs(level: str, nt: bool | None = None) -> dict:
-    """{"creationflags": <class>} for subprocess.run / Popen on Windows; {} elsewhere."""
+    """{"creationflags": <class>} for subprocess.run / Popen on Windows; {} elsewhere.
+
+    tags: priority, popen, subprocess, creationflags, kwargs, windows, run, process class, level, dict, spawn, nice @@
+    """
     f = flag(level, nt)
     return {"creationflags": f} if f else {}
 
 
 def set_self(level: str) -> bool:
-    """Put the calling process in level's priority class (ctypes SetPriorityClass). False off Windows or on error."""
+    """Put the calling process in level's priority class (ctypes SetPriorityClass). False off Windows or on error.
+
+    tags: priority, process, windows, set class, ctypes, kernel32, nice, lower priority, cpu, current process, background @@
+    """
     if os.name != "nt":
         return False
     try:

@@ -42,7 +42,10 @@ KEYED = ":"  # what may follow the row id leading a marker's message
 def member_area(stem: str, areas) -> str | None:
     """The area of the derived group whose member the test file `stem` is: the longest area its stem starts with
     after an optional MEMBER_LEAD (None: no area fits, or `stem` is a group root). The repo's build.rs compiles the
-    files by this same rule; a file no area fits stops that build."""
+    files by this same rule; a file no area fits stops that build.
+
+    tags: test file, area, derived group, member, longest prefix, stem, rust, build script, classify, group root, lookup @@
+    """
     if DERIVED_ROOT.fullmatch(stem):
         return None
     rest = stem.removeprefix(MEMBER_LEAD)
@@ -51,39 +54,61 @@ def member_area(stem: str, areas) -> str | None:
 
 
 def derived_include(rel):
-    """A derived group root's one `include!` (DERIVED); None for any other file."""
+    """A derived group root's one `include!` (DERIVED); None for any other file.
+
+    tags: derived group, include macro, root file, rust, build script, generated, path, regex, test group, folder, line @@
+    """
     m = DERIVED_ROOT.fullmatch(posixpath.splitext(posixpath.basename(rel))[0])
     folder = posixpath.basename(posixpath.dirname(rel))
     return f'{DERIVED}{folder}/{m.group(1)}.rs"));' if m else None
 
 
 def strip_derived_include(rel, text):
-    """`text` less its derived include (once, its line kept)."""
+    """`text` less its derived include (once, its line kept).
+
+    tags: strip, include, derived group, text, remove once, rust, root file, keep line, clean, test group @@
+    """
     own = derived_include(rel)
     return text.replace(own, "", 1) if own else text
 
 
 @dataclass(frozen=True)
 class Target:
+    """A cargo test target and the module a test file has inside it.
+
+    tags: dataclass, cargo test target, module, rust test file, group target, libtest, test name, own target, name, mapping
+    """
     name: str  # the cargo `--test` target
     module: str = ""  # the file's module in a group target; '' when the file is its own target
 
     def test(self, fn: str) -> str:
-        """The libtest name of the file's `fn`: what `--exact` matches and what a run prints."""
+        """The libtest name of the file's `fn`: what `--exact` matches and what a run prints.
+
+        tags: libtest name, test name, module path, function, exact match, rust, prefix, cargo test, qualify, filter, printed @@
+        """
         return f"{self.module}::{fn}" if self.module else fn
 
     def fn(self, printed: str) -> str:
-        """The file's fn name of a libtest name this target printed (`test` undone)."""
+        """The file's fn name of a libtest name this target printed (`test` undone).
+
+        tags: function name, libtest name, printed, strip module, undo, rust, parse output, test result, unqualify, cargo test @@
+        """
         return printed.removeprefix(f"{self.module}::") if self.module else printed
 
     @property
     def filter(self) -> str:
-        """The libtest filter that runs every test of this file and no other ('' = the whole target)."""
+        """The libtest filter that runs every test of this file and no other ('' = the whole target).
+
+        tags: libtest filter, module prefix, run one file, cargo test, rust, whole target, test selection, name filter, tests of file @@
+        """
         return f"{self.module}::" if self.module else ""
 
 
 def targets(repo) -> dict[str, Target]:
-    """{repo-relative posix path: Target} of every Rust test file the root Cargo.toml builds ({} without one)."""
+    """{repo-relative posix path: Target} of every Rust test file the root Cargo.toml builds ({} without one).
+
+    tags: cargo toml, test targets, rust test files, map, path to target, parse toml, group modules, build, workspace, discover, table, test files @@
+    """
     repo = Path(repo)
     try:
         conf = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf-8"))
@@ -117,14 +142,20 @@ def targets(repo) -> dict[str, Target]:
 
 def target_of(table: dict[str, Target], rel: str) -> Target:
     """`rel`'s Target in `table`; a file it lacks is taken as its own target named after its stem (cargo then names
-    the missing target)."""
+    the missing target).
+
+    tags: lookup, test target, path, rust, own target, stem, fallback, cargo, table, normalize path, resolve @@
+    """
     rel = rel.replace("\\", "/").removeprefix("./")
     return table.get(rel) or Target(PurePosixPath(rel).stem)
 
 
 def root_of(table: dict[str, Target], rel: str) -> str:
     """The group root file that declares the test file `rel` as a module ('' when `rel` is its own target or no
-    target builds it)."""
+    target builds it).
+
+    tags: group root, test file, module, declare, lookup, rust, target, table, owner file, find root, parent @@
+    """
     t = table.get(rel.replace("\\", "/").removeprefix("./"))
     if t is None or not t.module:
         return ""
@@ -132,7 +163,10 @@ def root_of(table: dict[str, Target], rel: str) -> str:
 
 
 def problem(rel: str, table: dict[str, Target]) -> str:
-    """A problem line when the Rust test file `rel` is not built by any test target, else ''."""
+    """A problem line when the Rust test file `rel` is not built by any test target, else ''.
+
+    tags: validate, rust test file, no target, not built, problem line, cargo, group root, table, missing, diagnostic, orphan test @@
+    """
     if rel in table:
         return ""
     stem, folder = PurePosixPath(rel).stem, PurePosixPath(rel).parent
@@ -146,7 +180,10 @@ def problem(rel: str, table: dict[str, Target]) -> str:
 
 @dataclass(frozen=True)
 class Marker:
-    """One stub marker: a `todo!` or `unimplemented!` call (as code, not in a comment or string) of a Rust file."""
+    """One stub marker: a `todo!` or `unimplemented!` call (as code, not in a comment or string) of a Rust file.
+
+    tags: stub marker, todo, unimplemented, rust, dataclass, line, path, macro, row id, keyed, unkeyed, placeholder
+    """
     path: str  # repo-relative posix path of its file
     line: int  # 1-based
     macro: str  # one of STUB_MACROS
@@ -162,7 +199,10 @@ def _key(message: str, ids: Collection[str]) -> str | None:
 
 
 def file_markers(rel: str, text: str, ids: Collection[str] = ()) -> tuple[Marker, ...]:
-    """The stub markers of the Rust file `rel` (its text `text`), each keyed to a row of `ids` by its message."""
+    """The stub markers of the Rust file `rel` (its text `text`), each keyed to a row of `ids` by its message.
+
+    tags: stub markers, todo macro, unimplemented, rust, tokens, scan, row id, keyed, message, find stubs, placeholder, file @@
+    """
     toks = rust_src.tokens(text)
     out = []
     for i, (kind, word, line) in enumerate(toks[:-1]):
@@ -173,7 +213,10 @@ def file_markers(rel: str, text: str, ids: Collection[str] = ()) -> tuple[Marker
 
 
 def rust_stubbed(path) -> bool:
-    """True when the Rust file at `path` holds a stub marker."""
+    """True when the Rust file at `path` holds a stub marker.
+
+    tags: stubbed, rust file, todo, unimplemented, predicate, marker, placeholder, check, read file, has stub @@
+    """
     p = Path(path)
     return bool(file_markers(p.name, p.read_text(encoding="utf-8", errors="replace")))
 
@@ -184,7 +227,10 @@ def _norm(rel: str) -> str:
 
 def tree_files(tree) -> list[str]:
     """The repo-relative posix paths of the Rust files of `tree`, sorted; build output (`target`) and hidden folders
-    are not the tree."""
+    are not the tree.
+
+    tags: rust files, walk tree, repo relative, sorted, skip target, skip hidden, list, directory, posix paths, source files @@
+    """
     tree, out = Path(tree), []
     for folder, dirs, files in os.walk(tree):
         dirs[:] = sorted(d for d in dirs if d != "target" and not d.startswith("."))
@@ -194,7 +240,10 @@ def tree_files(tree) -> list[str]:
 
 
 def stub_rows(tree, owners: Mapping[str, Sequence[str]]) -> Mapping[str, tuple[Marker, ...]]:
-    """{row id: its stub markers} over every Rust file of `tree`, in one pass (keyed_rows)."""
+    """{row id: its stub markers} over every Rust file of `tree`, in one pass (keyed_rows).
+
+    tags: stub markers, rows, tree, rust files, owners, one pass, map, row id, placeholder, scan, ownership @@
+    """
     tree = Path(tree)
     return keyed_rows(((rel, (tree / rel).read_text(encoding="utf-8", errors="replace")) for rel in tree_files(tree)),
                       owners)
@@ -204,7 +253,10 @@ def keyed_rows(texts: Iterable[tuple[str, str]],
                owners: Mapping[str, Sequence[str]]) -> Mapping[str, tuple[Marker, ...]]:
     """{row id: its stub markers} of the Rust files `texts` (repo-relative path, text): a keyed marker counts for its
     row wherever it sits (another row's file included), an unkeyed one for every row of `owners` ({row id: its
-    files}) owning its file. A row with no marker is not a key. land.py reads a landing's files at main through it."""
+    files}) owning its file. A row with no marker is not a key. land.py reads a landing's files at main through it.
+
+    tags: stub markers, row id, keyed, unkeyed, owners, file ownership, rust, map, texts, landing, group by row, placeholder @@
+    """
     held: dict[str, list[str]] = {}  # file: the rows owning it
     for rid, files in owners.items():
         for f in files:
@@ -219,6 +271,10 @@ def keyed_rows(texts: Iterable[tuple[str, str]],
 
 
 def main(argv: list[str]) -> int:
+    """CLI entry: print the cargo target and filter for each Rust test file.
+
+    tags: cli, entry point, rust tests, target name, filter, print, test files, argv, lookup, exit code, command line
+    """
     table = targets(argv[1])
     for item in argv[2:]:
         rel = item if item.endswith(".rs") else next((p for p in table if PurePosixPath(p).stem == item), item)

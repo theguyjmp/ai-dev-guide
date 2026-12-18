@@ -41,6 +41,10 @@ PATH_MOD = re.compile(r'^#\[path\s*=\s*"([^"\n]*)"\][ \t]*\r?\n(?:[ \t]*\r?\n)*m
 
 @dataclass(frozen=True)
 class Group:
+    """A group of Rust test files that share one cargo test target.
+
+    tags: dataclass, test group, rust, cargo test target, root file, prefix, helpers, derived, group folder, integration tests, members
+    """
     root: str  # repo-relative group root file
     target: str  # its cargo test target
     prefix: str | None  # what a member's stem starts with (None: its members share no lead, so nothing is matched)
@@ -50,6 +54,10 @@ class Group:
 
 @dataclass
 class Result:
+    """Outcome of converting test files into group targets.
+
+    tags: dataclass, result, moved files, dropped modules, refused, changed files, conversion report, rust tests, group, listed
+    """
     moved: list[tuple[str, str, str]] = field(default_factory=list)  # (file, root, target)
     dropped: list[tuple[str, str]] = field(default_factory=list)  # (root, module whose file is gone)
     listed: list[tuple[str, str]] = field(default_factory=list)  # (derived root, test module a line declared there)
@@ -57,6 +65,10 @@ class Result:
     changed: list[str] = field(default_factory=list)  # repo-relative files written
 
     def lines(self) -> list[str]:
+        """Render the conversion result as printable report lines.
+
+        tags: report lines, format, moved, dropped, refused, conversion, human readable, render, rust tests, summary, output
+        """
         return ([f"refused {r}" for r in self.refused] + [f"moved {f} into {r} ({t})" for f, r, t in self.moved]
                 + [f"dropped mod {m}; from {r} (its file is gone)" for r, m in self.dropped]
                 + [f"dropped mod {m}; from {r} (build.rs declares its modules)" for r, m in self.listed])
@@ -199,7 +211,10 @@ def _drop_mod(text: str, name: str) -> str:
 
 def convert(repo, write: bool = True) -> Result:
     """Move the per-file test targets and untargeted test files of `repo`'s group folders into their group targets.
-    Writes nothing when anything is refused (or `write` is False)."""
+    Writes nothing when anything is refused (or `write` is False).
+
+    tags: convert, move test files, group targets, cargo, rust, refuse, write, dry run, per file target, untargeted, group folder, consolidate, refactor @@
+    """
     repo = Path(repo)
     res = Result()
     table = rust_tests.targets(repo)
@@ -268,6 +283,10 @@ def convert(repo, write: bool = True) -> Result:
 
 
 def main(argv: list[str]) -> int:
+    """CLI entry: convert a repo's Rust test files into group targets and print the report.
+
+    tags: cli, entry point, convert, rust test groups, repo argument, print report lines, usage, exit code, argv, command line
+    """
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[-2].strip())
         return 2

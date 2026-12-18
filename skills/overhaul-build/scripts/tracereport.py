@@ -30,24 +30,39 @@ CACHE_HOUR_S = 3600  # a tag call with another this close before it reads the wh
 
 
 class Outcome(StrEnum):
-    """The outcomes the report decides on; a held event's outcome is an anchors.HeldWhy value instead."""
+    """The outcomes the report decides on; a held event's outcome is an anchors.HeldWhy value instead.
+
+    tags: enum, outcomes, pass, admit, report, check result, held, defer, string enum, trace, decision, verdict @@
+    """
     PASS = "pass"  # a check that passed; any other check outcome is red
     ADMIT = "admit"  # a `defer admit`: the deferred change is let through
 
 
 @dataclass(frozen=True)
 class StepRed:
+    """Red count and run count of one check step.
+
+    tags: dataclass, red share, check step, runs, red count, failure rate, report row, per step, share, trace report
+    """
     step: str  # "-" for a check event with no step
     red: int
     runs: int
 
     @property
     def share(self) -> float:
+        """Share of runs of this step that were red.
+
+        tags: share, red rate, ratio, red over runs, failure rate, property, check step, fraction, percentage, statistic @@
+        """
         return self.red / self.runs
 
 
 @dataclass(frozen=True)
 class Slow:
+    """One slow event with its step, row, run and seconds.
+
+    tags: dataclass, slow step, seconds, duration, row, run, kind, step, slowest, timing, trace event, report
+    """
     kind: Kind | None
     step: str | None
     row: str | None
@@ -59,7 +74,10 @@ class Slow:
 class Held:
     """A change that waits unverified: its row, the row's FUNCTIONS status cell ("" when FUNCTIONS has no such row),
     why (None for a reason HeldWhy does not name: fail closed, shown as unknown) and the rule and inputs of the
-    change's last refuse or held event."""
+    change's last refuse or held event.
+
+    tags: dataclass, held change, waiting, unverified, row status, held reason, refuse event, rule, inputs, report, fail closed, trace @@
+    """
     row: str | None
     status: str
     why: anchors.HeldWhy | None
@@ -71,7 +89,10 @@ class Held:
 @dataclass(frozen=True)
 class FalseRefusal:
     """A refusal whose change (the same patch_id: no code change) later landed after `because`: an OVERRULE, a DEFER
-    admit or a CHECK, the refused step passing on the same change."""
+    admit or a CHECK, the refused step passing on the same change.
+
+    tags: dataclass, false refusal, overruled, refused then landed, patch id, rule, step, admit, check passed, report, trace, defect @@
+    """
     row: str | None
     step: str | None
     rule: str | None
@@ -82,14 +103,20 @@ class FalseRefusal:
 
 @dataclass(frozen=True)
 class Count:
-    """How many events share a key: a row ("-" for none), a rule or a word."""
+    """How many events share a key: a row ("-" for none), a rule or a word.
+
+    tags: dataclass, count, key, events, tally, rule, row, word, report, group by, frequency
+    """
     key: str
     n: int
 
 
 @dataclass(frozen=True)
 class TagCost:
-    """A tag run's calls and TagCall's sums (run "-" for calls with none)."""
+    """A tag run's calls and TagCall's sums (run "-" for calls with none).
+
+    tags: dataclass, tag run, calls, items, input tokens, output tokens, cost, llm usage, report, per run, totals @@
+    """
     run: str
     calls: int
     items: int
@@ -102,7 +129,10 @@ class TagCost:
 
 @dataclass(frozen=True)
 class UnderPrefix:
-    """A tag call that read less than its prefix while another call ran less than CACHE_HOUR_S before it."""
+    """A tag call that read less than its prefix while another call ran less than CACHE_HOUR_S before it.
+
+    tags: dataclass, cache, prefix, cache read, under read, tag call, cache hour, prompt caching, report, defect, miss @@
+    """
     run: str | None
     at: float
     cache_read: int
@@ -111,6 +141,10 @@ class UnderPrefix:
 
 @dataclass(frozen=True)
 class Report:
+    """The run report: rates, red shares, rounds, slow steps and held changes.
+
+    tags: dataclass, run report, trace, proven rows, red shares, rounds, slowest steps, refusals, held changes, window, hours, metrics, summary @@
+    """
     since: float | None  # epoch seconds, as TraceEvent's start and end
     until: float | None
     hours: float | None  # the window, at least MIN_HOURS; None with no events
@@ -132,21 +166,35 @@ class Report:
 
     @property
     def proven_per_h(self) -> float:
+        """Rows proven per hour over the report window.
+
+        tags: proven per hour, throughput, rate, rows, window hours, divide, property, speed, metric, productivity @@
+        """
         return len(self.proven) / self.hours if self.hours else 0.0
 
     @property
     def red_share(self) -> float | None:
-        """The push red share: red checked changes over all of them; None with no check."""
+        """The push red share: red checked changes over all of them; None with no check.
+
+        tags: red share, pushes, checked changes, ratio, failure rate, none if no check, property, metric, quality, statistic @@
+        """
         return self.pushes.share if self.pushes.runs else None
 
     def to_json(self) -> dict:
-        """The fields, and the shares and rate derived from them, so no reader derives them again."""
+        """The fields, and the shares and rate derived from them, so no reader derives them again.
+
+        tags: json, serialize, asdict, derived fields, shares, rate, export, dict, report, machine readable, output @@
+        """
         out = json.loads(json.dumps(asdict(self)))
         for step, red in zip(out["red"], self.red):
             step["share"] = red.share
         return out | {"proven_per_h": self.proven_per_h, "red_share": self.red_share}
 
     def lines(self) -> list[str]:
+        """Render the run report as printable text lines.
+
+        tags: format, render, text lines, report, proven per hour, red share, verifier round median, human readable, summary, print, output
+        """
         def sec(s: float | None) -> str:
             return "-" if s is None else f"{s / 60:.1f}m"
         out = [f"proven/h {self.proven_per_h:.2f} ({len(self.proven)} rows in {self.hours or 0:.2f} h)",
@@ -184,9 +232,17 @@ class _Changes:
                 self.of.setdefault(e.patch_id, []).append(e)
 
     def row(self, e: TraceEvent) -> str | None:
+        """Row id of an event, taken from a sibling event of the same change if needed.
+
+        tags: row lookup, event, patch id, change, fallback, related events, trace, row id, resolve, find owner row @@
+        """
         return e.row or next((o.row for o in self.of.get(e.patch_id or "", ()) if o.row), None)
 
     def landed(self, patch_id: str) -> bool:
+        """Whether a change with this patch id has a land event.
+
+        tags: landed, patch id, land event, predicate, change, trace, any, kind land, check, merged
+        """
         return any(o.kind is Kind.LAND for o in self.of.get(patch_id, ()))
 
 
@@ -318,7 +374,10 @@ def report(events: Iterable[TraceEvent], cells: Mapping[str, fntable.FnRow], sin
     """The run report of `events` (whole traces, as `read` returns them; several files' events may be mixed): the
     rates, red shares, rounds, slowest steps, refusals and defects of the events starting at or after `since` up to
     `until` (default: the last one's end), both epoch seconds; why each held change waits and what followed a refusal
-    read every event. `cells`: the FUNCTIONS rows by id (fntable.FnTable.by_id)."""
+    read every event. `cells`: the FUNCTIONS rows by id (fntable.FnTable.by_id).
+
+    tags: run report, trace events, red share, rounds, slowest steps, refusals, held changes, false refusals, time window, rates, proven per hour, function rows, analysis @@
+    """
     evs = sorted(events, key=lambda e: e.start)  # stable: one file's events with one start keep their order
     changes = _Changes(evs)
     win = [e for e in evs if since is None or e.start >= since]  # the rates' window; held and landings read all
@@ -357,7 +416,10 @@ def _report_cli(a) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """py -3 tracereport.py report [--trace T]... [--repo R] [--functions F] [--since ISO] [--json]
-    Prints the run report (exit 2, no report, on a missing trace or an unreadable FUNCTIONS)."""
+    Prints the run report (exit 2, no report, on a missing trace or an unreadable FUNCTIONS).
+
+    tags: cli, entry point, trace report, argparse, trace files, repo, functions, since, json, print report, exit code, command line, subcommand
+    """
     import argparse  # noqa: PLC0415
     ap = argparse.ArgumentParser(description="the run report over a project's trace files (RELEASE-harness-next "
                                              "section 3)")

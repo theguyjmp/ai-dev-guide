@@ -46,7 +46,10 @@ SEGMENT = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 
 class VocabError(ValueError):
-    """The vocabulary is malformed; `problems` holds one line per finding."""
+    """The vocabulary is malformed; `problems` holds one line per finding.
+
+    tags: exception, vocabulary, malformed, validation error, problems, refused, findings, tags, terms, load error @@
+    """
 
     def __init__(self, problems: Iterable[str]):
         self.problems = tuple(problems)
@@ -54,6 +57,10 @@ class VocabError(ValueError):
 
 
 class Via(StrEnum):
+    """How a query word reached a vocabulary concept.
+
+    tags: enum, match kind, typed, synonym, narrower, broader, query expansion, vocabulary, hit source, string enum
+    """
     TYPED = "typed"
     SYNONYM = "synonym"
     NARROWER = "narrower"
@@ -66,6 +73,10 @@ PRECEDENCE = tuple(Via)  # at equal weight the earlier way wins
 
 @dataclass(frozen=True)
 class Concept:
+    """One vocabulary concept with its label, synonyms and narrower concepts.
+
+    tags: dataclass, concept, vocabulary, label, synonyms, narrower, search words, terms, id, taxonomy, thesaurus
+    """
     id: str
     label: str
     synonyms: tuple[str, ...]  # as written, sorted, the label excluded
@@ -74,11 +85,19 @@ class Concept:
 
     @property
     def terms(self) -> tuple[str, ...]:
+        """The concept label followed by its synonyms.
+
+        tags: terms, label, synonyms, concept, vocabulary, tuple, names, words, alternatives, property @@
+        """
         return (self.label, *self.synonyms)
 
 
 @dataclass(frozen=True)
 class Vocabulary:
+    """The validated tag vocabulary with its term index and hash.
+
+    tags: dataclass, vocabulary, concepts, term index, broader, narrower, hash, thesaurus, taxonomy, search words, tags, merged
+    """
     concepts: Mapping[str, Concept]
     by_term: Mapping[str, tuple[str, ...]]  # search word -> sorted ids of the concepts holding it
     broader: Mapping[str, tuple[str, ...]]  # id -> sorted ids listing it as narrower
@@ -86,10 +105,17 @@ class Vocabulary:
 
     @property
     def categories(self) -> tuple[str, ...]:
+        """Sorted ids of the top-level categories.
+
+        tags: categories, top level, concepts, vocabulary, sorted, no dot, roots, list, taxonomy, property @@
+        """
         return tuple(sorted(c for c in self.concepts if "." not in c))
 
     def below(self, cid: str) -> tuple[str, ...]:
-        """Every concept reachable from `cid` through narrower edges, itself excluded, sorted."""
+        """Every concept reachable from `cid` through narrower edges, itself excluded, sorted.
+
+        tags: descendants, narrower, traversal, reachable, concept, graph walk, sorted, transitive, children, vocabulary, taxonomy @@
+        """
         seen, todo = set(), list(self.concepts[cid].narrower)
         while todo:
             n = todo.pop()
@@ -101,6 +127,10 @@ class Vocabulary:
 
 @dataclass(frozen=True)
 class Hit:
+    """One expanded query word with its weight and the concept it came from.
+
+    tags: dataclass, hit, weight, via, concept, search match, expansion, query word, gap word, score
+    """
     weight: float
     via: Via
     concept: str | None  # the concept whose term this word is; None for a typed gap word
@@ -108,6 +138,10 @@ class Hit:
 
 @dataclass(frozen=True)
 class Expansion:
+    """Result of expanding a query: weighted hits and words no concept knows.
+
+    tags: dataclass, expansion, hits, gaps, query words, search, synonyms, weighted words, vocabulary, unknown words, result
+    """
     hits: Mapping[str, Hit]  # word -> its best hit, in the order first reached
     gaps: tuple[str, ...]  # query words that are no term of any concept, in query order
 
@@ -241,7 +275,10 @@ def _digest(concepts: Mapping[str, Concept]) -> str:
 
 
 def build(base: Mapping, extension: Mapping | None = None) -> Vocabulary:
-    """The validated Vocabulary from parsed TOML documents; VocabError lists every problem."""
+    """The validated Vocabulary from parsed TOML documents; VocabError lists every problem.
+
+    tags: build, vocabulary, validate, toml, parse, merge extension, problems, concepts, synonyms, narrower, load, construct, taxonomy @@
+    """
     problems: list[str] = []
     raw_base: dict[str, _Raw] = {}
     _tables(base, "", raw_base, problems)
@@ -272,19 +309,28 @@ def _load(extension: Path | None) -> Vocabulary:
 
 
 def load(repo: str | Path | None = None) -> Vocabulary:
-    """The base vocabulary merged with `repo`'s spec/vocabulary.toml when it has one; loaded once per process."""
+    """The base vocabulary merged with `repo`'s spec/vocabulary.toml when it has one; loaded once per process.
+
+    tags: load, vocabulary, base, extension, repo, toml, cached once, merge, spec vocabulary, read, process cache @@
+    """
     ext = Path(repo).resolve() / EXTENSION if repo is not None else None
     return _load(ext if ext and ext.is_file() else None)
 
 
 def vocab_hash(repo: str | Path | None = None) -> str:
-    """sha256 of the merged, sorted tables: the version a TagSource records."""
+    """sha256 of the merged, sorted tables: the version a TagSource records.
+
+    tags: hash, sha256, vocabulary, version, merged tables, tag source, fingerprint, digest, repo, cache key @@
+    """
     return load(repo).hash
 
 
 def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
     """Every word the query words reach in `v` (load(repo): the base plus that repo's extension), each at its best
-    weight; words that are no term come back in gaps. No default vocabulary: a caller never drops an extension."""
+    weight; words that are no term come back in gaps. No default vocabulary: a caller never drops an extension.
+
+    tags: query expansion, synonyms, narrower, broader, weights, search words, gaps, vocabulary, hits, thesaurus, search, typed word @@
+    """
     hits: dict[str, Hit] = {}
     gaps: list[str] = []
 
@@ -310,7 +356,10 @@ def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
 
 def reach(tag: str, e: Expansion, v: Vocabulary) -> float:
     """How strongly an expanded query reaches an item's tag, 0.0 to 1.0: a concept id by its best hit on that concept,
-    any other tag (a free word) by the hit on its search word; 0.0 when the query does not reach it."""
+    any other tag (a free word) by the hit on its search word; 0.0 when the query does not reach it.
+
+    tags: relevance, score, tag, expanded query, weight, concept, search ranking, match strength, vocabulary, free word, hit @@
+    """
     if tag in v.concepts:
         return max((h.weight for h in e.hits.values() if h.concept == tag), default=0.0)
     got = index_api.words(tag)
@@ -318,6 +367,10 @@ def reach(tag: str, e: Expansion, v: Vocabulary) -> float:
 
 
 def main(argv: list[str]) -> int:
+    """CLI entry: load the vocabulary and print how many concepts it holds.
+
+    tags: cli, entry point, vocabulary check, load, validate, print counts, categories, concepts, search words, exit code, command line
+    """
     try:
         v = load(argv[0] if argv else None)
     except VocabError as e:

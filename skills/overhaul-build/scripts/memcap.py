@@ -39,7 +39,10 @@ PROCESS_MEMORY = 0x100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
 
 def cap_self(gb: float, kill_on_close: bool = False) -> str:
     """Cap every process of this tree at gb GB and, with kill_on_close, kill the whole tree when this process ends.
-    Returns what it did ('' when neither is on or not Windows)."""
+    Returns what it did ('' when neither is on or not Windows).
+
+    tags: memory cap, limit, job object, windows, kill on close, process tree, gigabytes, ctypes, resource limit, oom, child processes, sandbox @@
+    """
     global _job
     gb = float(gb or 0)
     if (gb <= 0 and not kill_on_close) or os.name != "nt":
@@ -90,7 +93,10 @@ def cap_self(gb: float, kill_on_close: bool = False) -> str:
 
 
 class NotFound(Exception):
-    """A child program that is not installed or not on PATH."""
+    """A child program that is not installed or not on PATH.
+
+    tags: exception, error, program missing, not installed, path, executable, command not found, child program @@
+    """
 
 
 def _wsl_bash(path: str) -> bool:
@@ -99,7 +105,10 @@ def _wsl_bash(path: str) -> bool:
 
 
 def git_bash() -> str | None:
-    """Git for Windows' bash.exe: from `git --exec-path` (<git>/mingw64/libexec/git-core), else Program Files."""
+    """Git for Windows' bash.exe: from `git --exec-path` (<git>/mingw64/libexec/git-core), else Program Files.
+
+    tags: git bash, bash exe, windows, locate, git exec path, program files, find, shell, not wsl, resolve path @@
+    """
     roots = []
     git = shutil.which("git")
     if git:
@@ -122,7 +131,10 @@ def git_bash() -> str | None:
 
 
 def which(name: str) -> str | None:
-    """The full path of program name, or None. Windows: bash is Git Bash only; a bare name tries .exe, .cmd, .bat."""
+    """The full path of program name, or None. Windows: bash is Git Bash only; a bare name tries .exe, .cmd, .bat.
+
+    tags: which, find executable, path lookup, full path, windows, extension, exe cmd bat, git bash, resolve program, shutil @@
+    """
     if os.name != "nt" or os.path.dirname(name):
         return shutil.which(name)
     if Path(name).stem.lower() == "bash" and Path(name).suffix.lower() in ("", ".exe"):
@@ -135,7 +147,10 @@ def which(name: str) -> str | None:
 
 
 def resolve(cmd: list[str]) -> list[str]:
-    """cmd with its program replaced by its full path; NotFound when there is none."""
+    """cmd with its program replaced by its full path; NotFound when there is none.
+
+    tags: resolve command, full path, program, argv, not found error, executable, path lookup, git bash, command line, replace first @@
+    """
     if not cmd:
         raise NotFound("no command given")
     exe = which(cmd[0])
@@ -146,7 +161,10 @@ def resolve(cmd: list[str]) -> list[str]:
 
 
 def note(text: str, reason: str) -> str:
-    """reason, prefixed with the cap when the cap is on and text shows a failed allocation."""
+    """reason, prefixed with the cap when the cap is on and text shows a failed allocation.
+
+    tags: out of memory, memory cap, reason, prefix, error message, allocation failure, annotate, environment, oom, diagnose, failure text @@
+    """
     cap = os.environ.get(ENV, "")
     if not cap or not OOM.search(text or ""):
         return reason
@@ -155,7 +173,10 @@ def note(text: str, reason: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    """py -3 memcap.py GB -- cmd...: run cmd under the cap. A program that cannot be found is an error (127)."""
+    """py -3 memcap.py GB -- cmd...: run cmd under the cap. A program that cannot be found is an error (127).
+
+    tags: cli, entry point, memory cap, run command, limit gigabytes, exit code 127, usage, subprocess, wrapper, argv, process tree @@
+    """
     if len(argv) < 3 or argv[1] != "--":
         print("usage: memcap.py GB -- cmd [args...]", file=sys.stderr)
         return 2

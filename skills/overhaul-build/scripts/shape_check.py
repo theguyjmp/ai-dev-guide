@@ -31,7 +31,10 @@ ITEM_START = {None, ";", "}", "]", "pub", ")"}  # the token before a file-level 
 
 
 def py_files(repo, paths, ext=".py"):
-    """Repo-relative posix files ending in ext under the paths."""
+    """Repo-relative posix files ending in ext under the paths.
+
+    tags: python files, collect, repo relative, extension, walk, paths, posix, list sources, directory, filter, rglob, find files @@
+    """
     out = []
     for top in paths:
         full = os.path.join(repo, top)
@@ -47,13 +50,19 @@ def py_files(repo, paths, ext=".py"):
 
 
 def is_test(rel):
-    """True for a test file or a file under a test dir."""
+    """True for a test file or a file under a test dir.
+
+    tags: test file, predicate, test dir, filename pattern, path, classify, python, regex, skip tests, detect @@
+    """
     parts = rel.split("/")
     return bool(TEST_FILE.search(parts[-1])) or any(p in TEST_DIRS for p in parts[:-1])
 
 
 def long_functions(rel, tree, max_lines):
-    """Problems for functions (nested and methods too) longer than max_lines."""
+    """Problems for functions (nested and methods too) longer than max_lines.
+
+    tags: function length, too long, lint, ast, max lines, nested, methods, python, shape, problems, size check @@
+    """
     out = []
     for node in ast.walk(tree):
         if isinstance(node, FUNCS):
@@ -66,7 +75,10 @@ def long_functions(rel, tree, max_lines):
 
 def late_constants(rel, tree):
     """Problems for UPPER_CASE module constants assigned after the first def or class, unless the value uses one
-    of the defs or classes above it (a dispatch table must follow its handlers)."""
+    of the defs or classes above it (a dispatch table must follow its handlers).
+
+    tags: constants, order, module level, upper case, after def, dispatch table, ast, lint, python, shape, definition order @@
+    """
     out, defined = [], set()
     for node in tree.body:
         if isinstance(node, (*FUNCS, ast.ClassDef)):
@@ -84,7 +96,10 @@ def late_constants(rel, tree):
 
 
 def is_fixture(node):
-    """True for a function decorated with fixture, pytest.fixture or a call of either."""
+    """True for a function decorated with fixture, pytest.fixture or a call of either.
+
+    tags: pytest fixture, decorator, ast, predicate, function, detect, python, test helper, call decorator, fixture @@
+    """
     for dec in node.decorator_list:
         dec = dec.func if isinstance(dec, ast.Call) else dec
         if getattr(dec, "id", None) == "fixture" or getattr(dec, "attr", None) == "fixture":
@@ -93,13 +108,19 @@ def is_fixture(node):
 
 
 def fixtures(tree):
-    """[(key, line, name)] for module-level fixtures; the key is the whole function's code."""
+    """[(key, line, name)] for module-level fixtures; the key is the whole function's code.
+
+    tags: fixtures, module level, ast dump, key, line, name, pytest, python, duplicate detection, extract, test helpers @@
+    """
     return [(ast.dump(node, include_attributes=False), node.lineno, node.name)
             for node in tree.body if isinstance(node, FUNCS) and is_fixture(node)]
 
 
 def duplicate_fixtures(found):
-    """Problems for a fixture whose code repeats in another test file."""
+    """Problems for a fixture whose code repeats in another test file.
+
+    tags: duplicate, fixtures, repeated code, test files, group by key, problems, pytest, shape, copy paste, dedupe check @@
+    """
     by_key = {}
     for rel, line, name, key in found:
         by_key.setdefault(key, []).append((rel, line, name))
@@ -114,13 +135,19 @@ def duplicate_fixtures(found):
 
 
 def rs_is_test(rel):
-    """True for a Rust test file (tests.rs, *_test.rs, *_tests.rs) or a file under a test dir."""
+    """True for a Rust test file (tests.rs, *_test.rs, *_tests.rs) or a file under a test dir.
+
+    tags: rust test file, predicate, test dir, filename pattern, tests rs, path, classify, skip tests, detect, regex @@
+    """
     parts = rel.split("/")
     return bool(RS_TEST_FILE.search(parts[-1])) or any(p in TEST_DIRS for p in parts[:-1])
 
 
 def rs_long_functions(rel, toks, max_lines):
-    """Problems for Rust fns with a body longer than max_lines, `#[cfg(test)]` mods and #[test] fns aside."""
+    """Problems for Rust fns with a body longer than max_lines, `#[cfg(test)]` mods and #[test] fns aside.
+
+    tags: function length, too long, rust, tokens, max lines, lint, skip test code, cfg test, shape, problems, size check @@
+    """
     spans = rust_src.cfg_test_spans(toks)
     out = []
     for f in rust_src.functions(toks):
@@ -135,7 +162,10 @@ def rs_long_functions(rel, toks, max_lines):
 
 def rs_late_constants(rel, toks):
     """Problems for file-level const/static items after the first file-level fn or impl, unless the value names
-    one of the fns above it (a dispatch table must follow its handlers)."""
+    one of the fns above it (a dispatch table must follow its handlers).
+
+    tags: constants, order, rust, const static, after fn, dispatch table, tokens, lint, file level, shape, definition order @@
+    """
     out, fns, depth, seen = [], set(), 0, False
     for i, (kind, tok, line) in enumerate(toks):
         if kind == "punct" and tok in "{}":
@@ -162,7 +192,10 @@ def rs_late_constants(rel, toks):
 
 
 def rs_check(repo, files, max_lines):
-    """Problems for the Rust product files."""
+    """Problems for the Rust product files.
+
+    tags: rust, shape check, product files, skip tests, long functions, late constants, lint, tokens, problems, scan, files @@
+    """
     out = []
     for rel in files:
         if rs_is_test(rel):
@@ -174,7 +207,10 @@ def rs_check(repo, files, max_lines):
 
 
 def check(repo, paths, max_lines):
-    """(problems as 'file:line: message', files scanned)."""
+    """(problems as 'file:line: message', files scanned).
+
+    tags: shape check, python, rust, problems, files scanned, long functions, late constants, duplicate fixtures, lint, repo, paths, max lines
+    """
     out, found = [], []
     files = py_files(repo, paths)
     for rel in files:
@@ -194,6 +230,10 @@ def check(repo, paths, max_lines):
 
 
 def main(argv=None):
+    """CLI entry: run the shape check and print each problem.
+
+    tags: cli, entry point, shape check, argparse, paths, repo, max lines, print problems, exit code, lint, command line
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", default=["src", "tests"])
     ap.add_argument("--repo", default=".")

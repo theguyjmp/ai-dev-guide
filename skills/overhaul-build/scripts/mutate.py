@@ -68,7 +68,10 @@ TAIL = 30
 
 
 def sites(tree: ast.AST) -> list[tuple[int, str]]:
-    """(node index in ast.walk order, mutation op) for every mutable spot of a parsed module."""
+    """(node index in ast.walk order, mutation op) for every mutable spot of a parsed module.
+
+    tags: mutation, ast, walk, mutable spots, operators, flip compare, parsed module, node index, python, enumerate, candidates, mutation testing @@
+    """
     out = []
     for i, node in enumerate(ast.walk(tree)):
         if isinstance(node, ast.Compare):
@@ -94,7 +97,10 @@ def sites(tree: ast.AST) -> list[tuple[int, str]]:
 
 
 def apply(source: str, index: int, op: str) -> tuple[str, int, str, str]:
-    """Mutate node `index` of `source` with `op`; returns (new source, line, before, after)."""
+    """Mutate node `index` of `source` with `op`; returns (new source, line, before, after).
+
+    tags: mutate, apply mutation, ast, node index, flip compare, rewrite source, unparse, before after, line number, python, mutant, operator @@
+    """
     tree = ast.parse(source)
     node = next(n for i, n in enumerate(ast.walk(tree)) if i == index)
     before = ast.get_source_segment(source, node) or ast.unparse(node)
@@ -125,7 +131,10 @@ def apply(source: str, index: int, op: str) -> tuple[str, int, str, str]:
 
 
 def py_files(repo: Path, paths: list[str]) -> list[str]:
-    """Repo-relative .py files under `paths`, test files left out."""
+    """Repo-relative .py files under `paths`, test files left out.
+
+    tags: python files, collect, repo relative, directory, glob, rglob, skip tests, paths, find sources, filter, mutation @@
+    """
     found = set()
     for p in paths:
         full = repo / p.rstrip("/")
@@ -139,13 +148,20 @@ def py_files(repo: Path, paths: list[str]) -> list[str]:
 
 
 def copy_repo(repo: Path) -> Path:
+    """Copy the repo to a temp directory, leaving out ignored folders.
+
+    tags: copy, repo, temp directory, copytree, skip dirs, sandbox, scratch copy, mutation, isolate, clone tree
+    """
     dst = Path(tempfile.mkdtemp(prefix="mutate_"))
     shutil.copytree(repo, dst / "r", ignore=lambda _d, names: [n for n in names if n in SKIP_DIRS])
     return dst / "r"
 
 
 def run_tests(cmd: str, cwd: Path, timeout: float | None) -> tuple[str, str]:
-    """('pass' | 'fail' | 'timeout', output tail). A fresh process each time: nothing is forked."""
+    """('pass' | 'fail' | 'timeout', output tail). A fresh process each time: nothing is forked.
+
+    tags: run tests, subprocess, pass fail timeout, output tail, shell command, new process group, timeout, exit code, test command, fresh process @@
+    """
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     kw = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
     proc = subprocess.Popen(cmd, cwd=cwd, shell=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -161,6 +177,10 @@ def run_tests(cmd: str, cwd: Path, timeout: float | None) -> tuple[str, str]:
 
 
 def counterexamples(text: str) -> list[str]:
+    """Pick the failing-example lines out of test output, or its last lines.
+
+    tags: counterexample, failing test, falsifying example, parse output, hypothesis, property test, failure lines, extract, tail, report
+    """
     lines = text.splitlines()
     picks = [i for i, ln in enumerate(lines) if "Falsifying example" in ln or ln.startswith(("FAILED", "E "))]
     return [lines[i].strip()[:300] for i in picks][:10] or [ln[:300] for ln in lines[-10:]]
@@ -168,6 +188,10 @@ def counterexamples(text: str) -> list[str]:
 
 def mutate(repo: Path, paths: list[str], tests: list[str], cmd: str = DEFAULT_CMD, max_mutants: int = 40,
            timeout: float = 0, seed: int = 0) -> dict:
+    """Run Python mutation testing on the given files against their tests and score the result.
+
+    tags: mutation testing, python, score, mutants, killed, survived, test quality, ast mutation, sample, seed, timeout, baseline, max mutants, probe
+    """
     files = py_files(repo, paths)
     pool = []
     for rel in files:
@@ -212,7 +236,10 @@ def mutate(repo: Path, paths: list[str], tests: list[str], cmd: str = DEFAULT_CM
 
 # ---- Rust backend (cargo-mutants) ----
 class ToolError(Exception):
-    """cargo or cargo-mutants is missing or ended without a result."""
+    """cargo or cargo-mutants is missing or ended without a result.
+
+    tags: exception, error, cargo, cargo mutants, missing tool, no result, rust, tool failure @@
+    """
 
 
 RE_META = set("\\.+*?()|[]{}^$#&-~")
@@ -220,12 +247,18 @@ RUST_CEX = re.compile(r"minimal failing input|panicked at|^test \S+ \.\.\. FAILE
 
 
 def walk(full: Path, repo: Path) -> list[Path]:
-    """Files under `full`, skipping SKIP_DIRS."""
+    """Files under `full`, skipping SKIP_DIRS.
+
+    tags: walk, files, rglob, directory tree, skip dirs, list files, recursive, filter, repo relative, path @@
+    """
     return [f for f in full.rglob("*") if f.is_file() and not (set(f.relative_to(repo).parts) & SKIP_DIRS)]
 
 
 def is_rust(repo: Path, paths: list[str]) -> bool:
-    """True when every path is a .rs file or a directory holding .rs files and no .py files."""
+    """True when every path is a .rs file or a directory holding .rs files and no .py files.
+
+    tags: detect rust, language, rs files, python files, predicate, suffix, directory, paths, classify, dispatch, check language @@
+    """
     def one(p: str) -> bool:
         full = repo / p.rstrip("/\\")
         if full.is_file():
@@ -236,7 +269,10 @@ def is_rust(repo: Path, paths: list[str]) -> bool:
 
 
 def rs_files(repo: Path, paths: list[str]) -> list[str]:
-    """Repo-relative .rs files under `paths`, tests/ directories left out."""
+    """Repo-relative .rs files under `paths`, tests/ directories left out.
+
+    tags: rust files, collect, repo relative, directory, skip tests, rs suffix, paths, find sources, filter, mutation @@
+    """
     found = set()
     for p in paths:
         full = repo / p.rstrip("/\\")
@@ -272,7 +308,10 @@ def test_targets(repo: Path) -> dict[str, str]:
 
 
 def rust_test_args(repo: Path, tests: list[str]) -> tuple[list[str], list[str]]:
-    """(cargo test options, test-name filters) for the probe's --tests."""
+    """(cargo test options, test-name filters) for the probe's --tests.
+
+    tags: cargo test, options, test targets, filters, test names, probe, arguments, rust, split tests, integration test, command line @@
+    """
     targets, opts, filters = test_targets(repo), [], []
     for t in tests:
         rel = t.replace("\\", "/").rstrip("/")
@@ -285,18 +324,28 @@ def rust_test_args(repo: Path, tests: list[str]) -> tuple[list[str], list[str]]:
 
 
 def re_exact(name: str) -> str:
-    """A regex matching exactly `name` (cargo-mutants examine_re)."""
+    """A regex matching exactly `name` (cargo-mutants examine_re).
+
+    tags: regex, exact match, escape, anchor, cargo mutants, examine, name, metacharacters, pattern, quote @@
+    """
     return "^" + "".join("\\" + c if c in RE_META else c for c in name) + "$"
 
 
 def rust_counterexamples(text: str) -> list[str]:
+    """Pick the failing-test lines out of cargo output, or its last lines.
+
+    tags: counterexample, rust, failing test, parse output, proptest, failure lines, extract, tail, report, regex
+    """
     lines = [ln.strip() for ln in text.splitlines()]
     picks = [ln for ln in lines if RUST_CEX.search(ln)]
     return [ln[:300] for ln in picks][:10] or [ln[:300] for ln in lines[-10:]]
 
 
 def span_text(repo: Path, rel: str, span: dict) -> str:
-    """The first line of the source a mutant replaces (columns 1-based, end exclusive)."""
+    """The first line of the source a mutant replaces (columns 1-based, end exclusive).
+
+    tags: source span, mutant, first line, columns, line number, read file, snippet, replaced text, rust, position, extract @@
+    """
     try:
         lines = (repo / rel).read_text(encoding="utf-8").splitlines()
         a, b = span["start"], span["end"]
@@ -308,6 +357,10 @@ def span_text(repo: Path, rel: str, span: dict) -> str:
 
 
 def cargo_mutants(args: list[str], cwd: Path, env: dict) -> subprocess.CompletedProcess:
+    """Run cargo mutants and raise ToolError when cargo is missing.
+
+    tags: cargo mutants, run, subprocess, rust, mutation testing, tool missing, not on path, arguments, environment, wrapper
+    """
     try:
         return subprocess.run(["cargo", "mutants", *args], cwd=cwd, env=env, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, check=False)
@@ -317,7 +370,10 @@ def cargo_mutants(args: list[str], cwd: Path, env: dict) -> subprocess.Completed
 
 def clean_members(repo: Path, env: dict) -> None:
     """`cargo clean -p` every workspace package in CARGO_TARGET_DIR, keeping the compiled dependencies; with no
-    package list, cargo-mutants' own build dir in its temp copy instead."""
+    package list, cargo-mutants' own build dir in its temp copy instead.
+
+    tags: cargo clean, workspace packages, cargo metadata, target dir, keep dependencies, rebuild, rust, stale build, mutants, package list, cleanup @@
+    """
     kw = {"cwd": repo, "env": env, "capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace",
           "stdin": subprocess.DEVNULL, "check": False}
     try:
@@ -334,11 +390,19 @@ def clean_members(repo: Path, env: dict) -> None:
 
 
 def tail_of(proc: subprocess.CompletedProcess) -> str:
+    """Last five output lines of a finished process, joined on one line.
+
+    tags: tail, last lines, stdout stderr, process output, join, summary, completed process, error text, excerpt, subprocess
+    """
     return " | ".join((proc.stdout + proc.stderr).strip().splitlines()[-5:])
 
 
 def mutate_rust(repo: Path, paths: list[str], tests: list[str], cmd: str = DEFAULT_CMD, max_mutants: int = 40,
                 timeout: float = 0, seed: int = 0) -> dict:
+    """Run Rust mutation testing with cargo-mutants and score how many mutants the tests kill.
+
+    tags: mutation testing, rust, cargo mutants, score, killed, survived, unviable, timeouts, baseline, survivors, counterexamples, probe, test quality
+    """
     files = rs_files(repo, paths)
     result = {"score": 1.0, "mutants": 0, "killed": 0, "survived": 0, "timeouts": 0, "unviable": 0, "sites": 0,
               "files": len(files), "baseline": "green", "survivors": [], "counterexamples": []}
@@ -406,6 +470,10 @@ def mutate_rust(repo: Path, paths: list[str], tests: list[str], cmd: str = DEFAU
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry: run the mutation tester on Python or Rust and print the result.
+
+    tags: cli, entry point, mutation tester, argparse, repo, paths, tests, max mutants, timeout, seed, python or rust, probe, json report
+    """
     ap = argparse.ArgumentParser(description="mutation tester (overhaul v3 probe): Python AST or Rust cargo-mutants")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--paths", nargs="+", required=True, help="the module's source files or directories")

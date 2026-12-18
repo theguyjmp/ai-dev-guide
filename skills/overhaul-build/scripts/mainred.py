@@ -34,14 +34,20 @@ NODE_RE = re.compile(r"tests/[\w./-]+\.(?:rs|py|js|ts)::\w+")
 
 def check_name(reason: str, names: set[str]) -> str:
     """The whole-tree check a pre-review or land failure names ('dup failed (exit 1) in the worktree ...',
-    'land: test failed (exit 1) on merged tree: ...'), or '' when the reason is not one of `names`."""
+    'land: test failed (exit 1) on merged tree: ...'), or '' when the reason is not one of `names`.
+
+    tags: parse, failure reason, whole tree check, name, regex, extract, land failure, pre review, classify, match, check name @@
+    """
     m = _CHECK.match(reason or "")
     return m.group(1) if m and m.group(1) in names else ""
 
 
 def normalize(reason: str, ids: set[str] = frozenset()) -> str:
     """One key per kind of failure: ids, every path after the first and numbers stripped. Backticked commands are
-    dropped first, so the first path kept is the first file the failure names, not the check's own script."""
+    dropped first, so the first path kept is the first file the failure names, not the check's own script.
+
+    tags: normalize, failure reason, key, dedupe, strip paths, strip numbers, group failures, regex, fingerprint, canonical, systemic, error message @@
+    """
     s = re.sub(r"`[^`]*`", "`cmd`", (reason or "")[:600])
     seen = [False]
 
@@ -59,12 +65,19 @@ def normalize(reason: str, ids: set[str] = frozenset()) -> str:
 
 
 class Window:
-    """Events (key, who) in a sliding time window; `add` returns the distinct who-count for the key."""
+    """Events (key, who) in a sliding time window; `add` returns the distinct who-count for the key.
+
+    tags: sliding window, time window, events, distinct count, deque, counter, rate, clock, systemic failure, expire @@
+    """
 
     def __init__(self, minutes: float, clock=time.monotonic):
         self.span, self.clock, self.items = minutes * 60, clock, deque()
 
     def add(self, key: str, who: str) -> int:
+        """Record an event and return how many distinct sources hit the key in the window.
+
+        tags: sliding window, add event, record, distinct who, count, expire old, deque, time window, key, tally
+        """
         now = self.clock()
         self.items.append((now, key, who))
         while self.items and now - self.items[0][0] > self.span:
@@ -73,7 +86,10 @@ class Window:
 
 
 def failing_files(output: str, tracked: set[str]) -> list[str]:
-    """The tracked files a check's output names, in order of first mention (a path may carry :line)."""
+    """The tracked files a check's output names, in order of first mention (a path may carry :line).
+
+    tags: parse output, failing files, tracked files, path extraction, regex, line number, check output, first mention order, dedupe, normalize path, locate culprit @@
+    """
     out: list[str] = []
     for m in _FILE.finditer(output or ""):
         p = m.group(1).replace("\\", "/")
@@ -84,7 +100,10 @@ def failing_files(output: str, tracked: set[str]) -> list[str]:
 
 
 def plan_only(repo: Path, rev: str, path: str) -> bool:
-    """True when every commit on rev that touched path is a plan or m0 commit (a pure plan stub)."""
+    """True when every commit on rev that touched path is a plan or m0 commit (a pure plan stub).
+
+    tags: git log, commit subjects, plan commit, stub, history check, path, revision, predicate, plan only, subprocess @@
+    """
     r = subprocess.run(["git", "log", "--format=%s", rev, "--", path], cwd=repo, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
     subjects = [s for s in r.stdout.splitlines() if s.strip()]
@@ -92,6 +111,10 @@ def plan_only(repo: Path, rev: str, path: str) -> bool:
 
 
 def first_lines(text: str, n: int = 3) -> str:
+    """Join the first few non-empty lines of text into one short line.
+
+    tags: first lines, head, summary, truncate, join, text, non empty lines, one line, shorten, excerpt
+    """
     return " / ".join([ln.strip() for ln in (text or "").splitlines() if ln.strip()][:n])
 
 
@@ -102,9 +125,16 @@ def _now() -> str:
 class MainRed:
     """Driver mixin: main-red detection, the systemic-failure detector and the dead-depfix detector. drive.py calls
     red_init, red_fail (top of fail), red_hold (launch and land gate), red_step (each loop), red_depfix (top of
-    depfix_settled), red_dead_block (blocked_by) and red_done / red_stop_reason (exit)."""
+    depfix_settled), red_dead_block (blocked_by) and red_done / red_stop_reason (exit).
+
+    tags: main red, mixin, driver, failing main, detect, systemic failure, dead fix, hold builds, stop, whole tree check, recovery, state machine @@
+    """
 
     def red_init(self, har: dict) -> None:
+        """Set up the main-red and systemic-failure state from the harness config.
+
+        tags: init, setup, main red, state, systemic window, cache, config, driver, counters, pending, reset
+        """
         win = float(har.get("systemic_window_min", 30) or 0)
         self.red_win_min = win
         self.red_window = Window(win) if win > 0 else None
@@ -117,16 +147,27 @@ class MainRed:
 
     # ---- main red ----
     def red_names(self) -> set[str]:
+        """Names of all whole-tree checks the gates know.
+
+        tags: names, whole tree checks, gate list, check names, set, config, main red, list, lookup, gates
+        """
         return {n for n, _ in self.gate_list(land.WHOLE_TREE)} | set(land.WHOLE_TREE)
 
     def main_sha(self) -> str:
+        """Current commit sha of the main branch.
+
+        tags: git, rev parse, commit sha, main branch, head, hash, resolve, revision, subprocess, current commit
+        """
         r = subprocess.run(["git", "rev-parse", self.main], cwd=self.repo, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
         return r.stdout.strip()
 
     def main_check(self, name: str) -> tuple[bool, str, str]:
         """One whole-tree check on clean main, cached per main sha: (ok, output, sha). A check that is not configured
-        or times out counts as green: only a measured failure makes main red."""
+        or times out counts as green: only a measured failure makes main red.
+
+        tags: run check, clean main, whole tree, cached, per sha, worktree, checkout, cycles, measure, green, red, detached @@
+        """
         sha = self.main_sha()
         if (sha, name) not in self.red_cache:
             wt = self.prepare_worktree("main-check")
@@ -145,7 +186,10 @@ class MainRed:
 
     def red_fail(self, fid: str, reason: str) -> bool:
         """Top of fail(): a whole-tree check that fails on clean main too is not this function's attempt. It waits
-        (before review, or at landing) for main to go green, and main gets one fix. Else feeds the systemic window."""
+        (before review, or at landing) for main to go green, and main gets one fix. Else feeds the systemic window.
+
+        tags: failure, main red, attribute, not this function, hold, wait, systemic window, whole tree check, fail hook, retry, land @@
+        """
         if fid not in self.fns:
             return False
         check = check_name(reason, self.red_names())
@@ -168,7 +212,10 @@ class MainRed:
 
     def red_set(self, check: str, sha: str, out: str) -> None:
         """Main just went red on check: one fix. Pure plan stubs stop the build for a plan fix; else one
-        depfix-main-<check> goes to the module owning the first failing file."""
+        depfix-main-<check> goes to the module owning the first failing file.
+
+        tags: main red, set, flag, one fix, depfix, plan stub, stop build, failing file, owner module, record, git ls-tree @@
+        """
         if self.st.get("main_red") or self.red_stop_reason:
             return
         tracked = set(subprocess.run(["git", "ls-tree", "-r", "--name-only", sha], cwd=self.repo, capture_output=True,
@@ -199,15 +246,25 @@ class MainRed:
                                                     f"build fails it: {head}"}], fid=dfid)
 
     def red_hold(self) -> bool:
-        """No new build (and no plain land) while main is red or the build is stopping for the manager."""
+        """No new build (and no plain land) while main is red or the build is stopping for the manager.
+
+        tags: hold, gate, block builds, block landing, main red, stopping, predicate, launch gate, pause, freeze @@
+        """
         return bool(self.st.get("main_red") or self.red_stop_reason)
 
     def red_fix_running(self, dfid: str) -> bool:
+        """Whether the given fix job is still running or landing.
+
+        tags: fix running, depfix, job active, polish land, land job, predicate, check running, in flight, lookup, status
+        """
         return bool(dfid) and (dfid in self.jobs or dfid in self.polish_lands
                                or any(j.fn == dfid for j in self.land_jobs()))
 
     def red_step(self) -> bool:
-        """Each loop: act on a systemic flag, and recheck a red main once it moved (cached per sha)."""
+        """Each loop: act on a systemic flag, and recheck a red main once it moved (cached per sha).
+
+        tags: loop step, main red, recheck, systemic flag, cached per sha, recover, poll, driver loop, act, green again @@
+        """
         if self.red_pending and not self.red_stop_reason:
             key, check, reason = self.red_pending
             self.red_pending = None
@@ -239,6 +296,10 @@ class MainRed:
         return True
 
     def red_clear(self, sha: str) -> None:
+        """Mark main green again and release the functions it had blocked.
+
+        tags: clear, main green, resume, unblock, log, say, save state, blocked functions, landing, recovery, reset
+        """
         mr = self.st.pop("main_red", None) or {}
         self.log(None, "main_green", f"{mr.get('check', '?')} green on {self.main} {sha[:12]}")
         self.say(f"main green again ({mr.get('check', '?')}); builds and lands resume")
@@ -255,7 +316,10 @@ class MainRed:
                 self.to_review(_Resume(fid, rec["attempts"] + 1), self.sync_problem(fid))
 
     def red_stop(self, reason: str) -> None:
-        """Stop starting work; drive exits 3 with `needs-plan: <reason>` once what runs has finished."""
+        """Stop starting work; drive exits 3 with `needs-plan: <reason>` once what runs has finished.
+
+        tags: stop, needs plan, exit, halt starts, reason, log, announce, manager, build stop, drain, stop reason @@
+        """
         if self.red_stop_reason:
             return
         self.red_stop_reason = reason
@@ -263,6 +327,10 @@ class MainRed:
         self.say(f"stopping: needs-plan: {reason}")
 
     def red_done(self) -> bool:
+        """Whether a requested stop has finished draining all running work.
+
+        tags: done, exit ready, stopped, no jobs, drained, predicate, idle, stop reason, bus empty, finished
+        """
         return bool(self.red_stop_reason) and not self.jobs and not self.land_jobs() and not self.periodic.busy()
 
     # ---- systemic ----
@@ -270,13 +338,19 @@ class MainRed:
         """A systemic reason with no shared red on main is per-branch (or flaky under load): each function keeps its
         own retry or needs-plan and the build goes on (pilot 2026-11-10: three whole-build stops in one night on a
         test green on main 03:04 (57 min), builder timeouts 04:35 and 'no committed change' 05:01 (rows BLOCKED on
-        real plan gaps), each stopping every launch while ready rows waited)."""
+        real plan gaps), each stopping every launch while ready rows waited).
+
+        tags: clear, systemic, per branch, flaky, no shared red, keep going, retry, log, false alarm, load, continue build @@
+        """
         self.log(None, "systemic_clear", f"{why}; not stopping: {key}"[:1500])
         return True
 
     def main_test_ok(self, node: str) -> bool:
         """One acceptance test on clean main (the main-check worktree), cached per main sha; True when it passes or
-        cannot be run (only a measured failure on main stops the build)."""
+        cannot be run (only a measured failure on main stops the build).
+
+        tags: acceptance test, clean main, cached per sha, worktree, run test, pass, measured failure, unrunnable, subprocess, check @@
+        """
         tmpl = self.cfg.get("acceptance") or self.cfg["commands"].get("acceptance")
         if not tmpl:
             return False
@@ -291,7 +365,10 @@ class MainRed:
         return self.red_cache[(sha, node)][0]
 
     def red_flag(self, key: str, count: int, check: str = "") -> bool:
-        """Record a systemic reason in state.json (verdict.py shows it); True the first time."""
+        """Record a systemic reason in state.json (verdict.py shows it); True the first time.
+
+        tags: flag, systemic reason, record, state json, count, first time, log, verdict, dedupe, window, rows @@
+        """
         rows = self.st.setdefault("systemic", [])
         row = next((r for r in rows if r.get("reason") == key), None)
         if row:
@@ -305,6 +382,10 @@ class MainRed:
         return True
 
     def red_systemic(self, fid: str, reason: str, check: str) -> None:
+        """Feed a failure into the window and queue a check when many functions share it.
+
+        tags: systemic, failure window, normalize reason, count functions, distinct, threshold, pending, detect, same reason, many functions
+        """
         if not self.red_window:
             return
         key = normalize(reason, set(self.fns))
@@ -314,7 +395,10 @@ class MainRed:
 
     def red_depfix(self, dfid: str, ok: bool, reason: str) -> bool:
         """Top of depfix_settled: the main fix settling, and a dead depfix ("builder left no committed change") a
-        second time for one owner module: its BLOCKED-BY claim is a plan gap, the waiting function parks at once."""
+        second time for one owner module: its BLOCKED-BY claim is a plan gap, the waiting function parks at once.
+
+        tags: depfix, settled, dead fix, main fix, second failure, plan gap, park, owner module, blocked by, stop, recovery @@
+        """
         mr = self.st.get("main_red")
         if mr and dfid == mr.get("fix"):
             if ok:
@@ -337,7 +421,10 @@ class MainRed:
         return True
 
     def red_dead_block(self, fid: str, module: str, text: str) -> bool:
-        """blocked_by: a BLOCKED-BY on a module whose depfixes died twice this window parks without a depfix."""
+        """blocked_by: a BLOCKED-BY on a module whose depfixes died twice this window parks without a depfix.
+
+        tags: blocked by, dead depfix, module, park, plan gap, log, window, predicate, owner, no depfix, skip @@
+        """
         if module not in self.red_dead_modules:
             return False
         self.log(fid, "blocked_by", f"{text} in {module}: plan gap (dead depfixes in {module})"[:1500])

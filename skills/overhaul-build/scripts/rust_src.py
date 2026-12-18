@@ -21,6 +21,10 @@ ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'"
 
 
 def unescape(body):
+    """Decode the escape sequences in a Rust string literal body.
+
+    tags: unescape, string literal, escape sequences, unicode, hex escape, regex, rust, decode, line continuation, body, lexer
+    """
     return re.sub(r"\\(u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|\n\s*|.)", lambda m: _esc(m.group(1)), body, flags=re.S)
 
 
@@ -33,7 +37,10 @@ def _esc(e):
 
 
 def tokens(text):
-    """[(kind, text, line)]; a string token's text is its value."""
+    """[(kind, text, line)]; a string token's text is its value.
+
+    tags: tokenize, lexer, rust, source, comments, strings, line numbers, tokens, punctuation, identifiers, nested comments, scan @@
+    """
     out, pos, line, n = [], 0, 1, len(text)
     while pos < n:
         if text.startswith("/*", pos):
@@ -72,7 +79,10 @@ def tokens(text):
 
 
 def match_close(toks, i):
-    """Index of the bracket closing the one at toks[i] ( ( [ { ), or len(toks)."""
+    """Index of the bracket closing the one at toks[i] ( ( [ { ), or len(toks).
+
+    tags: bracket matching, closing bracket, parentheses, braces, stack, tokens, index, rust, balance, find end, pair @@
+    """
     pairs = {"(": ")", "[": "]", "{": "}"}
     stack = []
     for j in range(i, len(toks)):
@@ -89,7 +99,10 @@ def match_close(toks, i):
 
 
 def is_test_attr(toks, i):
-    """True when toks[i] starts `#[test]` or `#[<path>::test]` (tokio::test and the like)."""
+    """True when toks[i] starts `#[test]` or `#[<path>::test]` (tokio::test and the like).
+
+    tags: test attribute, rust, detect, tokio test, attribute, tokens, predicate, hash bracket, unit test, path attribute @@
+    """
     if not (toks[i][1] == "#" and i + 1 < len(toks) and toks[i + 1][1] == "["):
         return False
     j = match_close(toks, i + 1)
@@ -98,7 +111,10 @@ def is_test_attr(toks, i):
 
 
 def item_attrs(toks, i):
-    """(`#`, `]`) token spans of the `#[..]`s before the item keyword toks[i] and its bare qualifiers, in order."""
+    """(`#`, `]`) token spans of the `#[..]`s before the item keyword toks[i] and its bare qualifiers, in order.
+
+    tags: attributes, rust, item, qualifiers, pub async unsafe, token spans, hash bracket, preceding, extract, decorators, parse @@
+    """
     out, j = [], i - 1
     while j >= 0 and toks[j][0] == "ident" and toks[j][1] in ("pub", "async", "unsafe", "const", "extern"):
         j -= 1
@@ -118,7 +134,10 @@ def item_attrs(toks, i):
 
 
 def functions(toks):
-    """[{name, line, end_line, body: (start, end) or None, test, attrs: item_attrs, start}] for every `fn` item."""
+    """[{name, line, end_line, body: (start, end) or None, test, attrs: item_attrs, start}] for every `fn` item.
+
+    tags: rust functions, fn items, parse, name, line, body span, test flag, attributes, tokens, end line, extract, scan, index @@
+    """
     out = []
     for i, (k, t, ln) in enumerate(toks):
         if not (k == "ident" and t == "fn" and i + 1 < len(toks) and toks[i + 1][0] == "ident"):
@@ -143,7 +162,10 @@ def functions(toks):
 
 
 def cfg_test_spans(toks):
-    """Token spans of `#[cfg(test)] mod x { ... }` blocks (in-crate unit tests)."""
+    """Token spans of `#[cfg(test)] mod x { ... }` blocks (in-crate unit tests).
+
+    tags: cfg test, test module, spans, unit tests, rust, in crate tests, tokens, mod block, find, exclude tests @@
+    """
     spans = []
     for i in range(len(toks) - 6):
         if [t for _, t, _ in toks[i:i + 6]] == ["#", "[", "cfg", "(", "test", ")"]:
@@ -156,7 +178,10 @@ def cfg_test_spans(toks):
 
 
 def macro_spans(toks, name):
-    """Token spans of `name! { ... }` / `name!( ... )` invocations."""
+    """Token spans of `name! { ... }` / `name!( ... )` invocations.
+
+    tags: macro, invocation, spans, rust, name bang, tokens, find, brackets, match close, locate, macro call @@
+    """
     spans = []
     for i in range(len(toks) - 2):
         if toks[i][1] == name and toks[i + 1][1] == "!" and toks[i + 2][1] in "({[":
@@ -167,7 +192,10 @@ def macro_spans(toks, name):
 def calls(toks, start, end):
     """(path, args, texts) for every call, macro call, array literal and `.arg(..)`/`.args([..])` chain in a span.
     args: each top-level item, a str for a lone string literal, else None (any expression); texts: every string
-    literal in the call, `{..}` format holes as \\x01."""
+    literal in the call, `{..}` format holes as \\x01.
+
+    tags: calls, macro calls, array literals, arguments, string literals, format holes, args chain, rust, tokens, extract, command arguments, parse @@
+    """
     out, i = [], start
     while i < end:
         k, t, _ = toks[i]
@@ -190,6 +218,10 @@ def calls(toks, start, end):
 
 
 def depth(toks, a, b):
+    """Net bracket nesting depth across a token range.
+
+    tags: bracket depth, nesting, tokens, count, parens braces, balance, rust, range, net depth, level
+    """
     d = 0
     for k, t, _ in toks[a:b]:
         if k == "punct":
@@ -241,19 +273,28 @@ def _arg_chains(toks, start, end):
 
 
 def mod_items(toks):
-    """[(token index, name, "decl" or "inline")] of every `mod x;` and `mod x { .. }`."""
+    """[(token index, name, "decl" or "inline")] of every `mod x;` and `mod x { .. }`.
+
+    tags: rust modules, mod declarations, inline, out of line, tokens, parse, names, find, index, mod x @@
+    """
     return [(i, toks[i + 1][1], "decl" if toks[i + 2][1] == ";" else "inline") for i in range(len(toks) - 2)
             if toks[i][:2] == ("ident", "mod") and toks[i + 1][0] == "ident" and toks[i + 2][1] in (";", "{")]
 
 
 def mod_decls(toks):
-    """Names of `mod x;` declarations (out-of-line modules)."""
+    """Names of `mod x;` declarations (out-of-line modules).
+
+    tags: rust modules, mod declarations, out of line, names, parse, tokens, files, list, mod x semicolon, submodule @@
+    """
     return [n for _, n, k in mod_items(toks) if k == "decl"]
 
 
 def crate_uses(toks):
     """First path segments a `use crate::` names, in order, once each: `use crate::entry;`,
-    `use crate::entry::run;` and `use crate::{entry, fixtures::load};` name entry (and fixtures)."""
+    `use crate::entry::run;` and `use crate::{entry, fixtures::load};` name entry (and fixtures).
+
+    tags: use crate, rust, imports, first path segment, tokens, dependencies, modules, parse, use tree, ordered unique, extract @@
+    """
     out = {}
     for i in range(len(toks) - 3):
         if not (toks[i][:2] == ("ident", "use") and toks[i + 1][:2] == ("ident", "crate") and toks[i + 2][1] == "::"):

@@ -44,12 +44,19 @@ SHOW = 12  # allowed paths named in a refusal
 
 
 def in_paths(path: str, allowed: list[str]) -> bool:
-    """Whether a repo-relative file is under one of the allowed paths (a dir ends in /, * ? [ make a glob)."""
+    """Whether a repo-relative file is under one of the allowed paths (a dir ends in /, * ? [ make a glob).
+
+    tags: allowed paths, glob, fnmatch, prefix, directory, repo relative, predicate, write limit, match, path check, file scope @@
+    """
     return any(fnmatch.fnmatchcase(path, p) if any(c in p for c in "*?[") else
                path.startswith(p) if p.endswith("/") else path == p for p in allowed)
 
 
 def find_root(start: Path) -> Path | None:
+    """Walk up from a directory to the one holding the limits file.
+
+    tags: find, locate, project root, walk up, limits file, parent directories, search, directory, path, config lookup
+    """
     for d in (start, *start.parents):
         if (d / LIMITS).is_file():
             return d
@@ -57,13 +64,20 @@ def find_root(start: Path) -> Path | None:
 
 
 def under(path: str, root: str) -> bool:
+    """Whether a path is the given root or lies under it.
+
+    tags: path, under directory, prefix, normcase, containment, predicate, root, separator, subpath, inside, compare
+    """
     path, root = os.path.normcase(path), os.path.normcase(root).rstrip("\\/")
     return path == root or path.startswith(root + os.sep)
 
 
 def scratch(path: str) -> bool:
     """Whether path is a scratch file in the system temp dir: under it, and in no git checkout below it (a worktree
-    or clone that itself sits under %TEMP% must not open its sibling checkouts to the builder)."""
+    or clone that itself sits under %TEMP% must not open its sibling checkouts to the builder).
+
+    tags: scratch file, temp dir, system temp, git checkout, predicate, allowed write, path, realpath, sandbox, tempfile, outside repo @@
+    """
     tmp = tempfile.gettempdir()
     for p, t in ((p, t) for p in (path, os.path.realpath(path)) for t in (tmp, os.path.realpath(tmp))):
         if under(p, t):
@@ -73,7 +87,10 @@ def scratch(path: str) -> bool:
 
 
 def refusal(event: dict) -> str:
-    """Why this write is outside the limits, or '' when it is allowed (or there are no limits)."""
+    """Why this write is outside the limits, or '' when it is allowed (or there are no limits).
+
+    tags: write guard, refuse, limits, allowed paths, tool input, file path, hook event, reason, scratch, notebook, root, deny write @@
+    """
     tool = event.get("tool_input") or {}
     target = str(tool.get("file_path") or tool.get("notebook_path") or "")
     cwd = Path(os.path.abspath(event.get("cwd") or "."))
@@ -783,6 +800,10 @@ def setup_policy(kit: Kit) -> Policy:
 
 
 def main() -> int:
+    """Hook entry: block an edit outside the allowed paths and say why.
+
+    tags: hook, entry point, write guard, stdin json, refuse write, exit code, permission, pre tool use, deny, stderr message, cli
+    """
     try:
         why = refusal(json.loads(sys.stdin.read() or "{}"))
     except (ValueError, OSError, AttributeError, TypeError):

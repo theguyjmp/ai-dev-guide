@@ -84,6 +84,10 @@ DATE = re.compile(r"owner 20\d\d-|\(20\d\d-\d\d-\d\d")
 
 
 def lint(skill_dir):
+    """Lint one skill folder's SKILL.md and return the problems found.
+
+    tags: skill lint, SKILL.md, line count, sections, markdown, validate skill, length limit, problems, front matter, check skill folder, lint, paths
+    """
     path = os.path.join(skill_dir, "SKILL.md")
     lines = open(path, encoding="utf-8").read().splitlines()
     bad, section = [], ""
@@ -119,14 +123,20 @@ ALLOW: frozenset[tuple[str, str]] = frozenset()
 
 @dataclass(frozen=True)
 class Requires:
-    """A skill's SKILL.md requirements line: the skills it needs beside it and the shared modules it imports."""
+    """A skill's SKILL.md requirements line: the skills it needs beside it and the shared modules it imports.
+
+    tags: dataclass, requires line, skill requirements, skills needed, shared modules, imports, SKILL.md, parsed, scripts stems, dependency, tuple @@
+    """
     line: str  # "" when the skill has none
     skills: tuple[str, ...]
     modules: tuple[str, ...]  # stems of files in overhaul-build/scripts
 
 
 def requires(skill_dir: Path) -> Requires:
-    """The one reader of a SKILL.md `Requires:` line."""
+    """The one reader of a SKILL.md `Requires:` line.
+
+    tags: parse, requires line, SKILL.md, regex, skills needed, shared modules, reader, dependency, extract, skill folder, requirements @@
+    """
     md = Path(skill_dir) / "SKILL.md"
     m = REQUIRES.search(md.read_text(encoding="utf-8")) if md.is_file() else None
     line = m.group(0).strip() if m else ""
@@ -135,6 +145,10 @@ def requires(skill_dir: Path) -> Requires:
 
 @dataclass(frozen=True)
 class Finding:
+    """One lint finding: file, line, kind and message.
+
+    tags: dataclass, lint finding, path, line, kind, text, problem record, report, static check, diagnostic, result row
+    """
     path: str  # relative to the skills folder, posix
     line: int
     kind: str  # parse | path-write | join | direction | requires | partial-install | stale-allow | arch-parser
@@ -152,6 +166,10 @@ class _Loc:
     parts: tuple[str, ...]
 
     def parent(self, n: int = 1) -> _Loc:
+        """The location one or more folders above this one.
+
+        tags: path, parent, folder, up levels, location, tuple of parts, __file__, static path evaluation, ast, dataclass method, navigate
+        """
         cut = min(n, len(self.parts))
         return _Loc(self.up + n - cut, self.parts[:len(self.parts) - cut])
 
@@ -176,6 +194,10 @@ class _Paths:
                         self.names[t.id] = node.value if t.id not in self.names else None  # bound twice: unknown
 
     def loc(self, e: ast.expr | None, depth: int = 0) -> _Loc | None:
+        """Evaluate an expression to a folder location built from __file__ and parents.
+
+        tags: ast, path expression, evaluate, __file__, parent, names, static analysis, resolve, location, recursion limit, path building, lint @@
+        """
         if e is None or depth > 20:
             return None
         if isinstance(e, ast.Name):
@@ -205,7 +227,10 @@ class _Paths:
         return None
 
     def where(self, e: ast.expr | None) -> tuple[str, ...] | None:
-        """The folder e names, relative to the skills folder; None when it is not built from `__file__` alone."""
+        """The folder e names, relative to the skills folder; None when it is not built from `__file__` alone.
+
+        tags: ast, folder, relative to skills folder, __file__, static path, resolve, none if unknown, lint, path expression, location @@
+        """
         loc = self.loc(e)
         if loc is None or loc.up > len(self.rel):
             return None
@@ -302,7 +327,10 @@ def _direction(loads: list[_Load], name: str, own: set[str], root: Path) -> list
 
 
 def keep_check(root: Path) -> list[Finding]:
-    """Every keep-check finding over the skills folder root, ALLOW applied (a stale entry is itself a finding)."""
+    """Every keep-check finding over the skills folder root, ALLOW applied (a stale entry is itself a finding).
+
+    tags: keep check, skills folder, partial install, requires, imports, stale allow, direction, path write, join, lint, findings, shared modules, architecture @@
+    """
     root = Path(root)
     shared = {p.stem for p in (root / SHARED / "scripts").glob("*.py")}
     found: list[Finding] = []
@@ -446,7 +474,10 @@ def _walks(scope: ast.AST, outer: frozenset[str] = frozenset()):
 
 def dep_walks(root: Path, allow: Mapping[tuple[str, str], str] = DEP_ALLOW, owner: str = DEP_OWNER) -> list[Finding]:
     """Every walk over a row's dep list in the .py files under root, outside `owner`, `allow` applied (a stale entry
-    is itself a finding). The skill passes its skills folder; the harness its tree and its own list."""
+    is itself a finding). The skill passes its skills folder; the harness its tree and its own list.
+
+    tags: dep list, walk, row dependencies, owner module, allow list, stale entry, findings, ast, lint, python files, one owner @@
+    """
     root, found, unused = Path(root), [], set(allow)
     for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
         rel = f.relative_to(root).as_posix()
@@ -496,7 +527,10 @@ def status_writes(root: Path, allow: Mapping[tuple[str, str], str] = STATUS_ALLO
                   owner: tuple[str, str] = STATUS_OWNER) -> list[Finding]:
     """Every status set_cell in the .py files under root outside `owner`'s function, `allow` applied (a stale entry is
     itself a finding). Tests build their fixtures as they need and are not read. Not seen: set_cell reached under
-    another name, or a cell rewritten by other means."""
+    another name, or a cell rewritten by other means.
+
+    tags: status cell, set_cell, writes, owner function, allow list, findings, ast, lint, row status, one writer, tests excluded @@
+    """
     root, found, unused = Path(root), [], set(allow)
     for f in sorted(p for p in root.rglob("*.py") if not {"__pycache__", "tests"} & set(p.relative_to(root).parts)):
         rel = f.relative_to(root).as_posix()
@@ -652,21 +686,30 @@ def _scan(root: Path, owner: str):
 
 
 def trace_writers(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
-    """Every append to a trace file in the .py files under root outside `owner` and tests/ folders."""
+    """Every append to a trace file in the .py files under root outside `owner` and tests/ folders.
+
+    tags: trace file, append, writer, owner, tracelog emit, findings, ast, lint, one writer, event log, outside owner @@
+    """
     return [Finding(rel, line, "trace-writer", f"{text}: {' and '.join(TRACE_FILES)} are appended through "
                     f"tracelog.emit") for rel, tree in _scan(root, owner)
             for line, text, _ in _file_calls(tree, _append_target, _is_trace)]
 
 
 def trace_readers(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
-    """Every open, read_text, read_bytes or json parse of a trace file outside `owner` and tests/ folders (T1r)."""
+    """Every open, read_text, read_bytes or json parse of a trace file outside `owner` and tests/ folders (T1r).
+
+    tags: trace file, read, open, read_text, json parse, owner, tracelog, findings, lint, one reader, outside owner @@
+    """
     return [Finding(rel, line, "trace-reader", f"{text}: {' and '.join(TRACE_FILES)} are read through tracelog.read")
             for rel, tree in _scan(root, owner) for line, text, _ in _file_calls(tree, _read_target, _is_trace)]
 
 
 def jsonl_logs(root: Path, owner: str = TRACE_OWNER) -> list[Finding]:
     """Every append to another .jsonl file outside `owner` and tests/ folders, unless it is a typed ledger's: inside a
-    `with` whose body writes `json.dumps(asdict(record))` (T1r: a new log is an event, never a second trace)."""
+    `with` whose body writes `json.dumps(asdict(record))` (T1r: a new log is an event, never a second trace).
+
+    tags: jsonl, log append, typed ledger, trace event, lint, findings, second trace, owner, ast, json dumps, outside owner @@
+    """
     found = []
     for rel, tree in _scan(root, owner):
         typed = _typed_appends(tree)
@@ -754,7 +797,10 @@ def _defect_handler(fn: ast.AST, emitters: set[str]) -> bool:
 def refusal_sites(root: Path, closed: tuple[str, ...] = CLOSED, tops: Mapping[str, tuple[str, ...]] = LOOP_TOPS,
                   refusal_types: tuple[str, ...] = REFUSAL_TYPES) -> list[Finding]:
     """Every refusal or hold decided in `closed` that does not emit, and every loop top in `tops` without a defect
-    handler (see the module docstring). A file in either that is missing or does not parse is a finding."""
+    handler (see the module docstring). A file in either that is missing or does not parse is a finding.
+
+    tags: refusal, hold, emit, trace, closed modules, loop top, handler, lint, findings, decision site, ast, missing emit @@
+    """
     root, trees, found = Path(root), {}, []
     for rel in dict.fromkeys((*closed, *tops)):
         try:
@@ -795,7 +841,10 @@ ARCH_GRAMMAR = re.compile(r"#.*Module|Depends\\?\s*on|Overlaps", re.I)
 
 
 def arch_parsers(root: Path, owners: tuple[str, ...] = ARCH_OWNERS) -> list[Finding]:
-    """Every regex over ARCHITECTURE.md's module grammar (a `re` call whose literal pattern matches ARCH_GRAMMAR) in the .py files under root, outside `owners` and tests: a second `## Module` parser."""
+    """Every regex over ARCHITECTURE.md's module grammar (a `re` call whose literal pattern matches ARCH_GRAMMAR) in the .py files under root, outside `owners` and tests: a second `## Module` parser.
+
+    tags: architecture, regex, module grammar, parser, owners, lint, findings, one parser, ast, markdown grammar, duplicate parser @@
+    """
     root, found = Path(root), []
     for f in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts and "tests" not in p.parts):
         rel = f.relative_to(root).as_posix()
@@ -842,7 +891,10 @@ def _load_imports(path: Path) -> set[str]:
 
 def red_owner(root: Path) -> list[Finding]:
     """Every red-owner finding over the skills folder root: a RED_NAMES def or a panic-site regex outside
-    RED_OWNER (tests and this lint excluded), and an engine module anchors loads that loads anchors back."""
+    RED_OWNER (tests and this lint excluded), and an engine module anchors loads that loads anchors back.
+
+    tags: lint, owner, red names, required red, panic site regex, import cycle, anchors, one body, findings, engine module, duplicate definition @@
+    """
     # Tags: lint, owner, red, required-red, import, cycle, anchors, one-body
     root, found = Path(root), []
     for f in sorted(p for p in root.glob("*/scripts/**/*.py") if "__pycache__" not in p.parts):
@@ -1003,6 +1055,10 @@ def row_state(root: Path, allow: Mapping[tuple[str, str], str] = STATE_ALLOW,
 
 
 def main():
+    """CLI entry: lint the skills folder (or its code) and print the findings.
+
+    tags: cli, entry point, skill lint, code mode, run all checks, keep check, print findings, exit code, skills folder, argv, command line
+    """
     if sys.argv[1:2] == ["--code"]:
         root = Path(sys.argv[2])
         bad = [str(f) for f in keep_check(root) + dep_walks(root) + status_writes(root) + trace_writers(root)

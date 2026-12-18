@@ -24,6 +24,10 @@ CODE_SUFFIXES = {".py", ".rs", ".js", ".ts", ".jsx", ".tsx", ".mjs"}
 
 
 def find_root(start: Path) -> Path | None:
+    """Walk up from a directory to the one holding the project config file.
+
+    tags: find, locate, project root, walk up, parent directories, overhaul config, search, directory, path
+    """
     for d in (start, *start.parents):
         if (d / "overhaul.toml").is_file():
             return d
@@ -31,7 +35,10 @@ def find_root(start: Path) -> Path | None:
 
 
 def file_cmd(commands: dict, rel: str, root: Path) -> str:
-    """The lint command for one file, or '' when this file is not linted per edit."""
+    """The lint command for one file, or '' when this file is not linted per edit.
+
+    tags: lint, command, per file, edit hook, build command, config lookup, linter, ruff, suffix filter, skip, shell command, fill template @@
+    """
     if commands.get("lint_file"):
         return land.fill(str(commands["lint_file"]), file=f'"{rel}"')
     lint = land.fill(str(commands.get("lint") or "")).strip()
@@ -44,6 +51,10 @@ def file_cmd(commands: dict, rel: str, root: Path) -> str:
 
 
 def main() -> int:
+    """Hook entry: lint the edited file and report failures to the agent.
+
+    tags: hook, entry point, lint, after edit, stdin, json event, run linter, report errors, exit code, subprocess, timeout, cli
+    """
     try:
         event = json.loads(sys.stdin.read() or "{}")
         path = Path((event.get("tool_input") or {}).get("file_path") or "")

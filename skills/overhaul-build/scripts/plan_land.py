@@ -58,7 +58,10 @@ LOCK_ENV = "OVERHAUL_PLAN_LAND_LOCK"  # the pid of a holder that runs this scrip
 
 def held_by_caller(repo: Path) -> bool:
     """True when the caller holds the plan_land lock and handed it down: LOCK_ENV and the lock file name the same live
-    pid. supervise's plan land runs plan_land.py --tests-only under its hold, where acquiring waited 6 h on itself."""
+    pid. supervise's plan land runs plan_land.py --tests-only under its hold, where acquiring waited 6 h on itself.
+
+    tags: lock, held, caller, environment, pid, lock file, plan land, handed down, predicate, deadlock avoidance, holder, reentrant @@
+    """
     pid = os.environ.get(LOCK_ENV, "")
     if not pid.isdigit():
         return False
@@ -67,6 +70,10 @@ def held_by_caller(repo: Path) -> bool:
 
 
 def load_conf(tree: Path) -> dict:
+    """Load the tree's overhaul config, or an empty dict when unreadable.
+
+    tags: load config, toml, parse, overhaul config, read file, empty on error, tree, settings, project config
+    """
     try:
         return tomllib.loads((tree / "overhaul.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
@@ -74,13 +81,19 @@ def load_conf(tree: Path) -> dict:
 
 
 def touched(tree: Path, main: str) -> list[str]:
-    """Files the tree's HEAD changes against its merge base with main."""
+    """Files the tree's HEAD changes against its merge base with main.
+
+    tags: changed files, git diff, merge base, name only, head, main, branch, list, files touched, plan commit @@
+    """
     base = land.git(str(tree), "merge-base", main, "HEAD", check=False).stdout.strip() or main
     return [f for f in land.git(str(tree), "diff", "--name-only", base, "HEAD").stdout.splitlines() if f]
 
 
 def plan_rows(arch: str, rows: dict, files: list[str], fpath: str) -> tuple[set[str], set[str], set[str]]:
-    """(proven row ids to rerun, modules touched, rows whose own acceptance file is touched) for a plan commit."""
+    """(proven row ids to rerun, modules touched, rows whose own acceptance file is touched) for a plan commit.
+
+    tags: plan, proven rows, rerun, acceptance tests, modules touched, architecture, function rows, plan commit, select, owned test file, impact @@
+    """
     proven = {r for r, row in rows.items() if row["status"] == "proven"}
     owned = {anchors.test_file(node): set() for row in rows.values() for node in row["acceptance"]}
     for r, row in rows.items():
@@ -102,18 +115,28 @@ def plan_rows(arch: str, rows: dict, files: list[str], fpath: str) -> tuple[set[
 
 
 def arch_of(conf: dict) -> str:
+    """Path of the architecture file named in the config, with its default.
+
+    tags: architecture, path, config, default, spec, lookup, architecture file, paths table, setting
+    """
     return str((conf.get("paths") or {}).get("architecture") or "spec/ARCHITECTURE.md")
 
 
 def refused(repo: Path, rule: str, inputs: tuple[str, ...], line: str, step: str) -> str:
-    """Record a plan land's refusal (T2: kind refuse, the rule it applied, the inputs it read) and return its line."""
+    """Record a plan land's refusal (T2: kind refuse, the rule it applied, the inputs it read) and return its line.
+
+    tags: refusal, trace, log, rule, inputs, plan land, record, emit, audit, reason, line @@
+    """
     tracelog.emit_why(land.trace_path(str(repo)), tracelog.Kind.REFUSE, rule, inputs, None, "plan_land_refused", line,
                       step=step, lane="plan")
     return line
 
 
 def proven_check(repo: Path, tree: Path, main: str, conf: dict, timeout: float, out: Path) -> tuple[bool, str]:
-    """Rerun the proven acceptance tests the tree's change can break (plan_rows). (green, one line); red is recorded."""
+    """Rerun the proven acceptance tests the tree's change can break (plan_rows). (green, one line); red is recorded.
+
+    tags: proven, acceptance tests, rerun, plan commit, regression, green red, timeout, functions, run tests, merged tree, check @@
+    """
     paths = conf.get("paths") or {}
     fpath = str(paths.get("functions") or "spec/FUNCTIONS.md")
     apath = arch_of(conf)
@@ -135,7 +158,10 @@ def proven_check(repo: Path, tree: Path, main: str, conf: dict, timeout: float, 
 
 def static_check(tree: Path, conf: dict, out_dir: Path, base: str = "") -> str:
     """'' when plan_validate says PLAN OK and the dup and literals gates pass in tree, else the first problem. `base`
-    (main): the rows of tree's FUNCTIONS it lacks are the ones the plan adds (plan_validate --base)."""
+    (main): the rows of tree's FUNCTIONS it lacks are the ones the plan adds (plan_validate --base).
+
+    tags: plan validate, static check, plan ok, duplicates, literals gates, tree, first problem, subprocess, base, validate plan, lint @@
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     p = subprocess.run([sys.executable, str(HERE / "plan_validate.py"), "--repo", str(tree),
                         *(["--base", base] if base else [])], check=False,
@@ -156,7 +182,10 @@ def static_check(tree: Path, conf: dict, out_dir: Path, base: str = "") -> str:
 
 
 def merged_tree(repo: Path, branch: str, main: str) -> tuple[Path, str]:
-    """A detached worktree of branch with main merged in: (path, '' or why it could not be made)."""
+    """A detached worktree of branch with main merged in: (path, '' or why it could not be made).
+
+    tags: worktree, detached, merge main, branch, checkout, git, temp tree, plan land, create, conflict, merged result @@
+    """
     wt = repo / ".overhaul" / "plan-land" / re.sub(r"[^\w.-]", "_", branch)
     drop_tree(repo, wt)
     wt.parent.mkdir(parents=True, exist_ok=True)
@@ -172,13 +201,20 @@ def merged_tree(repo: Path, branch: str, main: str) -> tuple[Path, str]:
 
 
 def drop_tree(repo: Path, wt: Path) -> None:
+    """Remove a git worktree and its directory and prune stale entries.
+
+    tags: remove worktree, delete, prune, force, git, cleanup, rmtree, temp tree, teardown, directory
+    """
     land.git(str(repo), "worktree", "remove", "--force", str(wt), check=False)
     shutil.rmtree(wt, ignore_errors=True)
     land.git(str(repo), "worktree", "prune", check=False)
 
 
 def lint_check(tree: Path, conf: dict, out_dir: Path) -> str:
-    """'' when the repo's [commands] lint passes in tree (or none is configured), else the first output line."""
+    """'' when the repo's [commands] lint passes in tree (or none is configured), else the first output line.
+
+    tags: lint, command, config, tree, first output line, pass, subprocess, shell, no lint configured, check, commands table @@
+    """
     cmd = (conf.get("commands") or {}).get("lint")
     if not isinstance(cmd, str) or not cmd.strip():
         return ""
@@ -193,6 +229,10 @@ def lint_check(tree: Path, conf: dict, out_dir: Path) -> str:
 
 
 def check(repo: Path, branch: str, main: str, wt: Path | None, tests_only: bool, timeout: float) -> tuple[int, str]:
+    """Run every plan-land gate on the merged tree and return an exit code and message.
+
+    tags: plan land, check, merged tree, static check, lint, proven tests, tests only, refuse, exit code, timeout, worktree, gate
+    """
     out = repo / ".overhaul" / "plan-land" / "tests.out"
     tree, why = (wt, "") if wt else merged_tree(repo, branch, main)
     try:
@@ -232,7 +272,10 @@ def _g(cwd: Path, *args: str, env: dict | None = None) -> subprocess.CompletedPr
 
 
 def main_checkout(repo: Path, main: str) -> Path | None:
-    """The worktree where main is checked out (the repo itself or a linked worktree), else None."""
+    """The worktree where main is checked out (the repo itself or a linked worktree), else None.
+
+    tags: worktree list, main branch, checked out, porcelain, find path, git, linked worktree, locate, repo, branch checkout @@
+    """
     path = None
     for ln in _g(repo, "worktree", "list", "--porcelain").stdout.splitlines():
         if ln.startswith("worktree "):
@@ -250,7 +293,10 @@ def fast_forward(repo: Path, branch: str, main: str = "main", harness: bool | No
     (2) `git update-ref` main old -> new, the one step the guard judges, with no file touched, (3) only then the
     checkout's index and files move old -> new (`read-tree -m -u`, local changes kept). A failed step 3 puts the ref
     back. `git status --porcelain` is the same after a refusal as before, checked. harness: the caller runs under
-    the harness (supervise.py); default: OVERHAUL_HARNESS was set before plan_land.py imported land.py."""
+    the harness (supervise.py); default: OVERHAUL_HARNESS was set before plan_land.py imported land.py.
+
+    tags: fast forward, move main, update ref, read tree, checkout safe, refusal, guard hook, dry run, rollback, git, clean status, land, branch @@
+    """
     harness = CALLER_HARNESS if harness is None else harness
     env = _git_env(harness)
     new = _g(repo, "rev-parse", "--verify", "-q", f"{branch}^{{commit}}").stdout.strip()
@@ -314,6 +360,10 @@ def _last(text: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry: check a plan branch and fast-forward main onto it.
+
+    tags: cli, entry point, plan land, argparse, repo, branch, main, worktree, tests only, timeout, exit code, land plan, command line
+    """
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--branch", required=True)

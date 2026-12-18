@@ -208,6 +208,10 @@ def spawn_env(launch: str, role: Role | str, base: Mapping[str, str] | None = No
 
 @cache
 def help_text(exe: str) -> str:
+    """Output of the program run with --help, or empty when it fails.
+
+    tags: help, claude, cli, subprocess, flags, --help, executable, supported options, timeout, output, probe @@
+    """
     try:
         return subprocess.run([exe, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=60, stdin=subprocess.DEVNULL, check=False).stdout
@@ -216,7 +220,10 @@ def help_text(exe: str) -> str:
 
 
 def lean_flags(exe: str, role: str) -> list[str]:
-    """The lean flags for a worker of this role, each one only if the installed claude lists it in --help."""
+    """The lean flags for a worker of this role, each one only if the installed claude lists it in --help.
+
+    tags: lean, flags, claude cli, tools, mcp config, setting sources, slash commands, worker role, read only, help check, build tools, options @@
+    """
     tools = READ_TOOLS if role in READ_ROLES else BUILD_TOOLS
     # --tools and --mcp-config take a variable number of values: a plain flag follows each, never the prompt
     wanted = [("--tools", [tools]), ("--mcp-config", ['{"mcpServers":{}}']), ("--setting-sources", ["project,local"]),
@@ -230,14 +237,20 @@ def lean_flags(exe: str, role: str) -> list[str]:
 
 
 def env(cmd: list[str], base: dict[str, str] | None) -> dict[str, str] | None:
-    """base plus LEAN_ENV for a lean claude command; a custom worker_cmd keeps base unchanged."""
+    """base plus LEAN_ENV for a lean claude command; a custom worker_cmd keeps base unchanged.
+
+    tags: environment, lean, base env, worker command, merge, claude, variables, copy, custom command, subprocess @@
+    """
     if LEAN_MARK not in cmd:
         return base
     return {**(base if base is not None else dict(os.environ)), **LEAN_ENV}
 
 
 def tool_label(block: dict) -> str:
-    """`Bash: cargo test -q` from a tool_use block: the tool and the first 100 characters of what it ran."""
+    """`Bash: cargo test -q` from a tool_use block: the tool and the first 100 characters of what it ran.
+
+    tags: tool use, label, bash command, file path, truncate, stream json, block, describe, name, summary, claude event, first 100 characters @@
+    """
     name, arg = str(block.get("name") or "?"), block.get("input") or {}
     if isinstance(arg, dict):
         what = next((arg[k] for k in ("command", "file_path", "pattern", "path", "url") if arg.get(k)), "")
@@ -248,7 +261,10 @@ def tool_label(block: dict) -> str:
 
 
 class Stream:
-    """Reads a worker's stream-json output as it grows. poll() parses the new complete lines."""
+    """Reads a worker's stream-json output as it grows. poll() parses the new complete lines.
+
+    tags: stream json, worker output, reader, incremental, poll, events, usage, tokens, progress, idle, claude cli, tail file, parser
+    """
 
     def __init__(self, out: Path, started: float):
         self.out, self.pos, self.rest = out, 0, b""
@@ -262,7 +278,10 @@ class Stream:
         self.written = 0.0
 
     def poll(self, now: float | None = None) -> bool:
-        """Parse what the worker wrote since the last poll; True if it wrote at least one event."""
+        """Parse what the worker wrote since the last poll; True if it wrote at least one event.
+
+        tags: poll, read new lines, stream json, parse events, file offset, incremental, worker output, tail, complete lines, events written, bool @@
+        """
         now = time.monotonic() if now is None else now
         try:
             with open(self.out, "rb") as fh:
@@ -288,6 +307,10 @@ class Stream:
         return seen
 
     def take(self, ev: dict) -> None:
+        """Fold one stream event into the reader's counters and last result.
+
+        tags: take event, process event, stream json, assistant message, result, usage, tokens, last tool, count events, update state
+        """
         self.events += 1
         kind = ev.get("type")
         if kind == "result":
@@ -310,23 +333,42 @@ class Stream:
 
     @property
     def turns(self) -> int:
+        """Number of assistant turns seen so far.
+
+        tags: turns, count, assistant messages, usage, worker, stream, number of turns, property, metric, conversation @@
+        """
         return len(self.usage)
 
     @property
     def tokens(self) -> int:
+        """Total context and output tokens used so far.
+
+        tags: tokens, total, usage, sum, context, output, worker, stream, property, metric, cost @@
+        """
         return sum(self.usage.values())
 
     def idle_s(self, now: float) -> float:
+        """Seconds since the worker last wrote an event.
+
+        tags: idle seconds, last event, elapsed, worker, stall, time since, silence, stream, duration, now @@
+        """
         return now - self.last_event
 
     def progress(self, now: float) -> dict:
+        """Snapshot dict of the worker run: age, idle time, turns, tokens, last tool.
+
+        tags: progress, snapshot, dict, age, idle, events, turns, tokens, context, last tool, done, worker status, timestamp @@
+        """
         return {"t": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "age_s": round(now - self.started), "idle_s": round(self.idle_s(now)), "events": self.events,
                 "turns": self.turns, "tokens": self.tokens, "ctx": self.ctx, "first_ctx": self.first_ctx,
                 "last_tool": self.last_tool, "done": self.result is not None}
 
     def write_progress(self, now: float, force: bool = False) -> None:
-        """One JSON line in <run>.progress beside the run file, at most every PROGRESS_EVERY_S seconds."""
+        """One JSON line in <run>.progress beside the run file, at most every PROGRESS_EVERY_S seconds.
+
+        tags: write progress, json line, progress file, throttle, every seconds, force, worker, status file, heartbeat, persist @@
+        """
         if not force and now - self.written < PROGRESS_EVERY_S:
             return
         self.written = now
@@ -336,7 +378,10 @@ class Stream:
             pass
 
     def stalled(self, now: float, idle_min: float) -> str:
-        """'' while the worker is live; else the timeout note naming the last tool it ran."""
+        """'' while the worker is live; else the timeout note naming the last tool it ran.
+
+        tags: stalled, idle timeout, worker, no events, last tool, note, detect hang, minutes, watchdog, stuck, timeout message @@
+        """
         if idle_min <= 0 or self.result is not None or self.idle_s(now) < idle_min * 60:
             return ""
         return (f"no worker event for {self.idle_s(now) / 60:.0f} min (worker_idle_min {idle_min:g}); "
@@ -344,13 +389,19 @@ class Stream:
 
 
 def launch_cmd(cmd: list[str], mem_gb: float, rc: Path) -> list[str]:
-    """cmd wrapped in the detached launcher (this file's main)."""
+    """cmd wrapped in the detached launcher (this file's main).
+
+    tags: launch, wrap command, detached launcher, memory cap, exit code file, subprocess, worker, python, argv, run in job, prefix @@
+    """
     return [sys.executable, str(Path(__file__).resolve()), "--mem", f"{float(mem_gb or 0):g}", "--rc", str(rc),
             "--", *cmd]
 
 
 def main(argv: list[str]) -> int:
-    """--mem GB --rc FILE -- cmd...: run cmd in a fresh job with the cap, write its exit code to FILE."""
+    """--mem GB --rc FILE -- cmd...: run cmd in a fresh job with the cap, write its exit code to FILE.
+
+    tags: cli, entry point, launcher, memory cap, exit code file, run command, fresh job, detached, worker, argv, subprocess, rc file
+    """
     try:
         cut = argv.index("--")
         opts, cmd = dict(zip(argv[:cut:2], argv[1:cut:2])), argv[cut + 1:]

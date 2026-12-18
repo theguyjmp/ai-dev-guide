@@ -23,6 +23,10 @@ BEAT_MAX = 25  # owner 2026-11-06: heartbeat incl. management every 20 min, heav
 
 
 def age_min(path):
+    """Minutes since a file was last modified, or None when it is missing.
+
+    tags: file age, minutes, mtime, modified time, stat, elapsed, staleness, path, timestamp, none on error
+    """
     try:
         return (time.time() - os.path.getmtime(path)) / 60
     except OSError:
@@ -30,6 +34,10 @@ def age_min(path):
 
 
 def read(path):
+    """Read a text file, returning an empty string when it cannot be read.
+
+    tags: read file, text, utf-8, ignore errors, safe, empty on error, io, load, path, contents
+    """
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
             return f.read()
@@ -38,6 +46,10 @@ def read(path):
 
 
 def budget(fleet):
+    """Load the fleet budget JSON, or an empty dict when it is missing or broken.
+
+    tags: budget, json, load, fleet, config, read, parse, limits, transcripts, safe default
+    """
     try:
         return json.loads(read(os.path.join(fleet, "BUDGET.json")) or "{}")
     except ValueError:
@@ -45,6 +57,10 @@ def budget(fleet):
 
 
 def subagent_files(transcripts, minutes):
+    """Subagent transcript files modified within the last given minutes.
+
+    tags: transcripts, subagent, jsonl, glob, recent, modified since, minutes, running agents, list files, activity, mtime
+    """
     if not transcripts:
         return []
     since = time.time() - minutes * 60
@@ -60,7 +76,10 @@ def subagent_files(transcripts, minutes):
 
 
 def launched_briefs(transcripts):
-    """Brief file names the prompts of the last 24 h of agents named (first 16 KB of each transcript)."""
+    """Brief file names the prompts of the last 24 h of agents named (first 16 KB of each transcript).
+
+    tags: briefs, launched, transcripts, prompt, regex, names, last 24 hours, agents, scan head, set, markdown files @@
+    """
     names = set()
     for f in subagent_files(transcripts, 24 * 60):
         try:
@@ -73,7 +92,10 @@ def launched_briefs(transcripts):
 
 
 def table_rows(text):
-    """Pipe-table rows (header and separator dropped) as lists of stripped cells."""
+    """Pipe-table rows (header and separator dropped) as lists of stripped cells.
+
+    tags: parse, markdown table, pipe, rows, cells, header, separator, split, strip, dict, dispatch, text @@
+    """
     rows, header = [], None
     for line in text.splitlines():
         if "|" not in line:
@@ -90,6 +112,10 @@ def table_rows(text):
 
 
 def brief_name(cell):
+    """Pull the brief file name out of a table cell, or None.
+
+    tags: brief, file name, regex, extract, markdown, cell, parse, path, name, match, none if missing
+    """
     m = re.search(r"briefs[/\\]+([\w.\-]+\.md)", cell or "")
     return m.group(1) if m else None
 
@@ -104,7 +130,10 @@ AHEAD_OK = re.compile(r"accept|note|\bdn\b|review|audit|ruling|merge|\bland|mech
 
 
 def row_phase(row_id, row=None):
-    """Phase number of a packet: its DISPATCH `phase` column, else its id prefix (m0-, m1-, p2-, phase0-)."""
+    """Phase number of a packet: its DISPATCH `phase` column, else its id prefix (m0-, m1-, p2-, phase0-).
+
+    tags: phase, packet, dispatch, id prefix, number, parse, regex, row, milestone, column, int @@
+    """
     ph = str((row or {}).get("phase", "")).strip()
     if ph[:1].isdigit():
         return int(re.match(r"\d+", ph).group())
@@ -113,13 +142,20 @@ def row_phase(row_id, row=None):
 
 
 def dispatch_rows(fleet):
+    """Rows of the fleet dispatch table.
+
+    tags: dispatch, table, rows, read, markdown, fleet, parse, queue, packets, status
+    """
     return table_rows(read(os.path.join(fleet, "DISPATCH.md")))
 
 
 def phase_state(fleet, rows):
     """(current phase, Phase 0 gate proven). FLEET/PHASE, written by health.py, is `<phase> [phase0_proven]`;
     without it the current phase is the lowest phase with an unfinished DISPATCH row, and the gate counts as
-    proven only when no phase-0 row is unfinished."""
+    proven only when no phase-0 row is unfinished.
+
+    tags: phase, current, gate, proven, lowest unfinished, dispatch, fleet file, parse, state, phase zero, rows, status @@
+    """
     text = read(os.path.join(fleet, "PHASE")).strip().lower()
     m = re.match(r"\s*(?:phase\s*)?(\d+)", text)
     if m:
@@ -131,7 +167,10 @@ def phase_state(fleet, rows):
 
 
 def not_launchable(row_id, text, row, phase0_proven):
-    """Why a line may not be launched now, or None if it may."""
+    """Why a line may not be launched now, or None if it may.
+
+    tags: launch, blocked, reason, status, phase gate, ahead, packet, check, predicate, hold back, build packet @@
+    """
     st = (row or {}).get("status", "").strip().lower()
     if st.startswith(NOT_STARTABLE):
         return f"status {st[:30]}"
@@ -142,7 +181,10 @@ def not_launchable(row_id, text, row, phase0_proven):
 
 
 def launch_lines(fleet, rows=None, phase0_proven=True):
-    """(file, launchable brief names, count of lines not launchable) for the newest LAUNCH-*.md."""
+    """(file, launchable brief names, count of lines not launchable) for the newest LAUNCH-*.md.
+
+    tags: launch, lines, newest file, brief names, held, count, phase gate, markdown, launchable, dispatch, queue, parse @@
+    """
     files = sorted(glob.glob(os.path.join(fleet, "LAUNCH-*.md")), key=os.path.getmtime)
     if not files:
         return None, [], 0
@@ -162,6 +204,10 @@ def launch_lines(fleet, rows=None, phase0_proven=True):
 
 
 def dispatch_ready(fleet, rows=None, phase0_proven=True):
+    """Names of dispatch rows that are ready and may be launched now.
+
+    tags: dispatch, ready, rows, launchable, brief names, status, phase gate, filter, queue, packets, list
+    """
     rows = dispatch_rows(fleet) if rows is None else rows
     return [brief_name(" ".join(r.values())) or r.get("id", "?") for r in rows
             if r.get("status", "").strip().lower() == "ready"
@@ -169,7 +215,10 @@ def dispatch_ready(fleet, rows=None, phase0_proven=True):
 
 
 def latest_run(path, state_col):
-    """Rows (as cell lists) of the newest run in a TSV: rows sharing the last row's time stamp."""
+    """Rows (as cell lists) of the newest run in a TSV: rows sharing the last row's time stamp.
+
+    tags: tsv, newest run, rows, time stamp, last run, red rows, filter, tail, parse, heartbeat, state column, split @@
+    """
     lines = [l.split("\t") for l in read(path).splitlines()[-400:] if l.strip()]
     if not lines:
         return []
@@ -179,6 +228,10 @@ def latest_run(path, state_col):
 
 
 def heartbeat_value(fleet, metric):
+    """Value of one metric from the newest heartbeat run, or None.
+
+    tags: heartbeat, metric, tsv, latest run, lookup, value, fleet, health, read, none if missing, column
+    """
     for row in latest_run(os.path.join(fleet, "HEARTBEAT.tsv"), 0):
         if len(row) > 3 and row[2] == metric:
             return row[3]
@@ -186,13 +239,20 @@ def heartbeat_value(fleet, metric):
 
 
 def queue_pass(fleet):
+    """Packets in the queue that passed review but have not landed yet.
+
+    tags: queue, pass, packets, not landed, merged, done, filter, markdown table, review, ready to land, list
+    """
     return [r.get("packet", "?") for r in table_rows(read(os.path.join(fleet, "QUEUE.md")))
             if any(v.upper() == "PASS" for v in r.values()) and not any(
                 v.lower() in ("landed", "merged", "done") for v in r.values())]
 
 
 def health_entry(name):
-    """True or False when the scheduler can be asked, None when it cannot."""
+    """True or False when the scheduler can be asked, None when it cannot.
+
+    tags: scheduler, health, schtasks, crontab, windows, cron, task exists, query, subprocess, check, tri state @@
+    """
     try:
         if os.name == "nt":
             r = subprocess.run(["schtasks", "/query", "/tn", name], capture_output=True, text=True, timeout=15)
@@ -204,11 +264,18 @@ def health_entry(name):
 
 
 def fmt(m):
+    """Format a minute count for display, or the word missing for None.
+
+    tags: format, minutes, missing, age, string, display, number, round, label, text
+    """
     return "missing" if m is None else f"{m:.0f} min"
 
 
 def landed_3h(repo):
-    """Gate merge commits on origin/main in the last 3 hours, or None when it cannot be measured."""
+    """Gate merge commits on origin/main in the last 3 hours, or None when it cannot be measured.
+
+    tags: landed, merges, git log, last 3 hours, origin main, count, gate merge, throughput, since, commits, repo @@
+    """
     if not repo:
         return None
     try:
@@ -221,6 +288,10 @@ def landed_3h(repo):
 
 
 def status(fleet, check_scheduler=True):
+    """Gather the fleet state (agents, queue, phase, health) into one dict.
+
+    tags: fleet status, paused, finished, target, running agents, launchable, budget, heartbeat, queue, scheduler, report dict, summary
+    """
     b = budget(fleet)
     tr = b.get("transcripts", "")
     s = {"paused": os.path.exists(os.path.join(fleet, "PAUSE.md")),
@@ -321,6 +392,10 @@ def status(fleet, check_scheduler=True):
 
 
 def lines(s, fleet, mark=True):
+    """Render the fleet status dict as the lines the manager reads.
+
+    tags: report, format, status lines, paused, finished, agents running, launch advice, text output, manager, render, fleet
+    """
     out = []
     if s["paused"] or s["finished"]:
         return ["PAUSED (PAUSE.md): launch nothing; resume per PAUSE.md" if s["paused"] else
@@ -402,6 +477,10 @@ def lines(s, fleet, mark=True):
 
 
 def main():
+    """CLI entry: print the fleet status lines.
+
+    tags: cli, entry point, fleet status, print, arguments, fleet option, no mark, output, command line, report, exit code
+    """
     args = sys.argv[1:]
     fleet = args[args.index("--fleet") + 1] if "--fleet" in args else os.path.dirname(HERE)
     s = status(fleet)

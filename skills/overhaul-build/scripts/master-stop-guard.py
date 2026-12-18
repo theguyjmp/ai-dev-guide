@@ -13,6 +13,10 @@ MARKERS = (b"overhaul-build", b"MASTER-CARD")
 
 
 def load_status():
+    """Load the sibling master-status script as a module.
+
+    tags: import, load module, importlib, master status, dynamic, spec from file location, helper, plugin, load, exec module
+    """
     spec = importlib.util.spec_from_file_location("master_status", os.path.join(HERE, "master-status.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -20,7 +24,10 @@ def load_status():
 
 
 def is_master(path):
-    """True when the transcript shows this chat runs overhaul-build (scanned in 4 MB chunks)."""
+    """True when the transcript shows this chat runs overhaul-build (scanned in 4 MB chunks).
+
+    tags: transcript, master chat, scan, chunks, detect, predicate, overhaul build, read binary, 4 MB, tail, path, session @@
+    """
     if not path:
         return True
     try:
@@ -38,6 +45,10 @@ def is_master(path):
 
 
 def decide(hook, fleet):
+    """Stop-hook verdict: block the master chat from stopping while launchable work remains.
+
+    tags: stop hook, decide, block stop, fleet, paused, finished, subagent, transcript, budget, status, guard, launchable work, keep going @@
+    """
     path = str(hook.get("transcript_path") or "")
     if hook.get("stop_hook_active") or "subagents" in path:
         return None
@@ -55,6 +66,10 @@ def decide(hook, fleet):
 
 
 def main():
+    """Hook entry: decide whether the master chat may stop and print the verdict.
+
+    tags: hook, entry point, stop guard, stdin json, fleet option, print json, never wedge, exception safe, exit code, cli, master chat
+    """
     args = sys.argv[1:]
     fleet = args[args.index("--fleet") + 1] if "--fleet" in args else os.path.dirname(HERE)
     try:

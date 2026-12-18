@@ -18,6 +18,10 @@ import sys
 
 
 def field(text, name):
+    """Values of a named `Name:` header line in a brief, as a list.
+
+    tags: parse, field, regex, header line, brief, values, split, comma, backticks, multiline, list, packet
+    """
     vals = []
     for m in re.finditer(rf"^{name}:\s*(.+)$", text, re.M | re.I):
         vals += [v.strip().strip("`") for v in re.split(r"[,\s]+", m.group(1)) if v.strip().strip("`")]
@@ -25,10 +29,18 @@ def field(text, name):
 
 
 def git(repo, *args):
+    """Run a git command in the repo and return its output.
+
+    tags: git, subprocess, run, repo, stdout, command, wrapper, arguments, capture output, shell out
+    """
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, errors="replace").stdout
 
 
 def brief_mode(path, repo, budget):
+    """Check a brief against the size budget and that its Read files exist.
+
+    tags: brief, size check, budget, read files, bytes, packet, missing files, validate, context budget, token cost, report problems @@
+    """
     text = open(path, encoding="utf-8", errors="replace").read()
     total, bad = len(text.encode()), []
     for f in field(text, "Read"):
@@ -48,6 +60,10 @@ def brief_mode(path, repo, budget):
 
 
 def diff_mode(path, repo, base):
+    """Check a diff stays inside its Allowed paths and Lines cap.
+
+    tags: diff check, allowed paths, line cap, fnmatch, git diff, numstat, outside scope, changed lines, validate, packet, base revision, glob @@
+    """
     text = open(path, encoding="utf-8", errors="replace").read()
     allowed = field(text, "Allowed")
     cap = int((field(text, "Lines") or ["300"])[0])
@@ -63,6 +79,10 @@ def diff_mode(path, repo, base):
 
 
 def main():
+    """CLI entry: check a packet brief or its diff and print the problems.
+
+    tags: cli, entry point, packet check, brief mode, diff mode, repo option, budget option, usage, validate packet, exit code, arguments
+    """
     a = sys.argv[1:]
     if len(a) < 2 or a[0] not in ("brief", "diff"):
         print(__doc__)
