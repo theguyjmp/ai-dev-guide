@@ -76,7 +76,7 @@ class TestRemoteDrive(RemoteToy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         recs = self.state(repo)["functions"]
-        self.assertEqual({r["status"] for r in recs.values()}, {"proven"})
+        self.assertEqual({self.cell(repo, k) for k in recs}, {"proven"})  # a row's state is its cell (RS1)
         starts = {e["fn"]: e["detail"] for e in self.events(repo) if e["event"] == "build_start"}
         self.assertIn("host=desk", starts["F2"])  # F1 took the one local slot, F2 the remote one
         self.assertNotIn("host=", starts["F1"])
@@ -93,7 +93,7 @@ class TestRemoteDrive(RemoteToy):
         rc, out = self.drive_cli(repo)
         self.assertEqual(rc, 0, out)
         recs = self.state(repo)["functions"]
-        self.assertEqual({r["status"] for r in recs.values()}, {"proven"})
+        self.assertEqual({self.cell(repo, k) for k in recs}, {"proven"})  # a row's state is its cell (RS1)
         self.assertEqual(recs["F2"]["attempts"], recs["F1"]["attempts"])  # the offline try cost nothing
         offline = [e for e in self.events(repo) if e["event"] == "remote_offline"]
         self.assertEqual(len(offline), 1, offline)  # 10 min offline: no second try in this run
