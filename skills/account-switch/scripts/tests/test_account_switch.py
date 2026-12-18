@@ -214,4 +214,60 @@ check("child env: own folder, no token or key", e.get("CLAUDE_CONFIG_DIR", "").e
 check("default folder sets no CLAUDE_CONFIG_DIR", "CLAUDE_CONFIG_DIR" not in A.Account("d", "~/.claude").env({}))
 s = json.loads(A.hook_settings(Path("m.json")))
 check("hook settings: StopFailure runs this script's hook", "hook --marker" in s["hooks"]["StopFailure"][0]["hooks"][0]["command"])
+# ---------------------------------------------------------------- the one account record: cloud fields, lock, migration
+with tempfile.TemporaryDirectory() as d:
+    f = Path(d) / "pool.json"
+    f.write_text(json.dumps({"version": 1, "accounts": [{"label": "a", "config_dir": "~/.c-a", "who": "x@e"}],
+                             "limits": {}, "current": "a", "beat_ts": 5.0}), encoding="utf-8")
+    v1 = A.Pool.load(f)
+    check("a version 1 record reads, with empty cloud fields", v1.current == "a" and v1.accounts[0].cloud == A.Cloud()
+          and v1.cloud == A.Binding(), v1)
+    with A.Pool.edit(f) as q:
+        q.accounts[0] = A.Account("a", "~/.c-a", "x@e", A.Cloud("env_1", {"shard": "trig_1"}))
+        q.cloud = A.Binding("a", 7.0, "")
+    raw = json.loads(f.read_text(encoding="utf-8"))
+    r = A.Pool.load(f)
+    check("edit saves version 2 with the cloud binding and the account's environment and routines",
+          raw["version"] == 2 and r.cloud.label == "a" and r.get("a").cloud.routines == {"shard": "trig_1"}
+          and r.get("a").cloud.env == "env_1" and not (Path(d) / "pool.json.lock").exists(), raw)
+    f.write_text(json.dumps({**raw, "version": 3}), encoding="utf-8")
+    try:
+        A.Pool.load(f)
+        newer = False
+    except SystemExit:
+        newer = True
+    check("a newer record version refuses", newer)
+    f.write_text(json.dumps(raw), encoding="utf-8")
+    (Path(d) / "pool.json.lock").write_text("1 0", encoding="utf-8")
+    old_stale, A.LOCK_STALE_S = A.LOCK_STALE_S, 0.5
+    try:
+        with A.Pool.edit(f) as q:
+            q.beat_ts = 9.0
+        check("a dead holder's lock is broken; the edit lands", A.Pool.load(f).beat_ts == 9.0)
+    finally:
+        A.LOCK_STALE_S = old_stale
+    home = Path(d) / "h"
+    (home / ".c-u").mkdir(parents=True)
+    (home / ".c-u" / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "u-1"}}), encoding="utf-8")
+    (home / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "u-1"}}), encoding="utf-8")
+    old_home = os.environ.get("USERPROFILE"), os.environ.get("HOME")
+    os.environ["USERPROFILE"] = os.environ["HOME"] = str(home)
+    try:
+        u = A.Pool([A.Account("u", "~/.c-u", "one@e"), A.Account("m", "~/.claude", "two@e"), A.Account("o", "~/.c-o")])
+        check("identity is the login's account uuid (default folder: ~/.claude.json)",
+              u.get("u").identity() == "u-1" and u.get("m").identity() == "u-1" and u.get("o").identity() == "")
+        check("twins by account uuid even with two emails", A.mark(u, "m", NOW + 60, "limit") == ["u", "m"])
+        check("one account free: not all limited", A.all_limited(u, NOW) is None)
+        A.mark(u, "o", NOW + 30, "limit")
+        check("every account limited: the first reset", A.all_limited(u, NOW) == NOW + 30)
+        check("an empty pool is not all limited", A.all_limited(A.Pool(), NOW) is None)
+    finally:
+        for k, v in zip(("USERPROFILE", "HOME"), old_home):
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+lines = []
+A.print = lambda line, **kw: lines.append(line)  # stamped prints through the module's print
+A.stamped("SKIP x")
+del A.print
+check("a headless log line starts with the local time", len(lines) == 1 and lines[0][:2] == "20" and lines[0].endswith(" SKIP x"),
+      lines)
 done()

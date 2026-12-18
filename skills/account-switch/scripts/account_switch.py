@@ -10,6 +10,9 @@ is copied into the next account's folder and the same conversation goes on there
 - headless: `account_switch.py --config C --headless [--once]` runs the config's tick prompt with `claude -p` every
   interval_min minutes, one tick at a time (a lock), a fresh session per tick, resumed only across a switch.
 Accounts: list, add <label>, remove <label> [--delete], check, beat, carry-test <from> <to>. SKILL.md: setup.
+The pool record is the one store of a project's account settings: a project tool reads it with Pool.load and changes it
+only inside Pool.edit (one lock), and keeps its own per-account cloud data (environment, routine ids) in Account.cloud
+and the account its cloud runs on in Pool.cloud.
 """
 from __future__ import annotations
 
@@ -19,7 +22,8 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-VERSION = 1
+VERSION = 2
+READS = (1, 2)  # record versions this launcher reads; 1 had no cloud fields
 HOLD_S = 3600  # a limit whose message names no reset: tried again after this
 LOCK_STALE_S = 180  # a lock its holder has not touched for this long is dead (the holder touches it every POLL_S)
 POLL_S = 1.0
@@ -41,12 +45,37 @@ CARRY_WORD = "HERON-7"
 
 # ------------------------------------------------------------------ records
 @dataclass(frozen=True)
+class Cloud:
+    """The account's Claude Code cloud: the environment its routines run in and the routine ids by the project's key.
+    tags: cloud, environment id, routines, routine ids, trigger ids, remote trigger, per account, dataclass, project keys"""
+    env: str = ""
+    routines: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Account:
     """One login: `label` is its stable id; `config_dir` is home-relative (~/...) so one pool fits every machine.
     tags: account, login, label, config dir, claude config dir, pool member, identity, email, dataclass, stable id"""
     label: str
     config_dir: str
-    who: str = ""  # the signed-in email when last read: two folders with one email are one account (twins)
+    who: str = ""  # the signed-in email when last read (list, check)
+    cloud: Cloud = field(default_factory=Cloud)
+
+    @staticmethod
+    def read(d: dict) -> "Account":
+        """tags: read account, deserialize, dict, cloud, json record, typed, version 1, defaults"""
+        return Account(d["label"], d["config_dir"], d.get("who", ""), Cloud(**(d.get("cloud") or {})))
+
+    def identity(self) -> str:
+        """The Claude account this login is on: oauthAccount.accountUuid of the folder's .claude.json (~/.claude.json
+        for the default folder), else the email last read. Two folders with one identity are one account (twins).
+        tags: identity, account uuid, claude json, oauth account, twins, same account, email, login, file read"""
+        f = Path.home() / ".claude.json" if self.path() == Path.home() / ".claude" else self.path() / ".claude.json"
+        try:
+            return str((json.loads(f.read_text(encoding="utf-8")).get("oauthAccount") or {}).get("accountUuid") or
+                       self.who)
+        except (OSError, ValueError, AttributeError):
+            return self.who
 
     def path(self) -> Path:
         """tags: path, config folder, expanduser, home relative, account, resolve, directory, location"""
@@ -68,26 +97,52 @@ class Limit:
     why: str
 
 
+@dataclass(frozen=True)
+class Binding:
+    """The account a project's cloud runs on (its routines fire there), since when, and the one before it. Apart from
+    `current`, the account the manager itself runs on.
+    tags: binding, cloud account, bound account, since, previous, failover, routines, dataclass, project cloud"""
+    label: str = ""
+    since: float = 0.0
+    previous: str = ""
+
+
 @dataclass
 class Pool:
-    """The pool record: accounts in switch order, limits by label, the current account, the last outside beat.
+    """The pool record: accounts in switch order, limits by label, the current account, the last outside beat, the
+    account the cloud is bound to.
     tags: pool, account pool, record, state file, limits, current account, beat, json, load save, typed"""
     accounts: list = field(default_factory=list)
     limits: dict = field(default_factory=dict)
     current: str = ""
     beat_ts: float = 0.0
+    cloud: Binding = field(default_factory=Binding)
     version: int = VERSION
 
     @staticmethod
     def load(p: Path) -> "Pool":
-        """tags: load, read pool, json, typed records, version check, missing file, empty pool, deserialize"""
+        """tags: load, read pool, json, typed records, version check, missing file, empty pool, deserialize, migrate"""
         if not p.exists():
             return Pool()
         d = json.loads(p.read_text(encoding="utf-8"))
-        if d.get("version") != VERSION:
-            raise SystemExit(f"pool {p} is version {d.get('version')}, this launcher reads {VERSION}")
-        return Pool([Account(**a) for a in d.get("accounts", [])], {k: Limit(**v) for k, v in d.get("limits", {}).items()},
-                    d.get("current", ""), float(d.get("beat_ts", 0.0)))
+        if d.get("version") not in READS:
+            raise SystemExit(f"pool {p} is version {d.get('version')}, this launcher reads {READS}")
+        return Pool([Account.read(a) for a in d.get("accounts", [])],
+                    {k: Limit(**v) for k, v in d.get("limits", {}).items()}, d.get("current", ""),
+                    float(d.get("beat_ts", 0.0)), Binding(**(d.get("cloud") or {})))
+
+    @staticmethod
+    @contextmanager
+    def edit(p: Path):
+        """The one way to change the record: load, change, save, all under its lock, so two writers (a tick, a beat,
+        a project tool) never lose each other's change. Raises SystemExit when the lock stays held.
+        tags: edit, lock, read modify write, atomic update, writers, concurrency, save, pool record, context manager"""
+        with lock(p.with_name(p.name + ".lock"), wait_s=LOCK_STALE_S + 10) as held:
+            if not held:
+                raise SystemExit(f"pool {p}: its lock stayed held")
+            pool = Pool.load(p)
+            yield pool
+            pool.save(p)
 
     def save(self, p: Path) -> None:
         """tags: save, write pool, atomic write, json, replace, persist, state file, serialize"""
@@ -199,8 +254,8 @@ def mark(pool: Pool, label: str, until: float, why: str) -> list:
     """Mark the account and its twins (same signed-in email) limited until `until`. -> the labels marked.
     tags: mark limited, twins, same email, limit, until, why, pool update, account out, record"""
     acc = pool.get(label)
-    who = acc.who if acc else ""
-    labels = [a.label for a in pool.accounts if a.label == label or (who and a.who == who)]
+    who = acc.identity() if acc else ""
+    labels = [a.label for a in pool.accounts if a.label == label or (who and a.identity() == who)]
     for lb in labels:
         pool.limits[lb] = Limit(until, why[:300])
     return labels
@@ -215,6 +270,14 @@ def choose(pool: Pool, now: float, prefer: str = "") -> Account | None:
     at = next((i for i, a in enumerate(accs) if a.label == prefer), -1)
     order = accs[at:] + accs[:at] if at >= 0 else accs
     return next((a for a in order if not limited(pool, a.label, now)), None)
+
+
+def all_limited(pool: Pool, now: float) -> float | None:
+    """When every account of a non-empty pool is limited: the first reset; else None (an account is free, or none).
+    tags: all limited, every account, no account left, first reset, alarm, pool, stopped, usage limit, owner alarm"""
+    if not pool.accounts or choose(pool, now) is not None:
+        return None
+    return min((lim.until for lb, lim in pool.limits.items() if lim.until > now and pool.get(lb)), default=now)
 
 
 # ------------------------------------------------------------------ session carry
@@ -329,16 +392,15 @@ def run_session(cfg: Config, s: Session, headless: bool, lock_path: Path, popen=
     tags: run session, switch, failover, usage limit, resume, carry, marker, headless, headed, loop, relaunch"""
     prev = None
     while True:
-        pool = Pool.load(cfg.pool)
-        acc = choose(pool, now(), pool.current)
+        with Pool.edit(cfg.pool) as pool:
+            acc = choose(pool, now(), pool.current)
+            pool.current = acc.label if acc else pool.current
         if acc is None:
-            soon = min((lim.until for lim in pool.limits.values()), default=now())
+            soon = all_limited(pool, now()) or now()
             log(f"ALL LIMITED: every account is limited; the first reset is {time.strftime('%Y-%m-%d %H:%M', time.localtime(soon))}")
             return 3
         if prev is not None and prev.label != acc.label and s.started:
             carry(s.id, prev.path(), acc.path())
-        pool.current = acc.label
-        pool.save(cfg.pool)
         marker = cfg.state_dir() / f"stopfailure-{s.id}.json"
         marker.unlink(missing_ok=True)
         out_file = cfg.state_dir() / "last-tick.json"
@@ -362,9 +424,8 @@ def run_session(cfg: Config, s: Session, headless: bool, lock_path: Path, popen=
         marker.unlink(missing_ok=True)
         if until is None:
             return child.returncode or 0
-        pool = Pool.load(cfg.pool)
-        marked = mark(pool, acc.label, until, f"usage limit (session {s.id})")
-        pool.save(cfg.pool)
+        with Pool.edit(cfg.pool) as pool:
+            marked = mark(pool, acc.label, until, f"usage limit (session {s.id})")
         log(f"LIMITED {', '.join(marked)} until {time.strftime('%Y-%m-%d %H:%M', time.localtime(until))}; switching")
         prev, s.prompt = acc, CONTINUE
 
@@ -445,8 +506,9 @@ def cmd_accounts(cfg: Config, a, run=subprocess.run, log=print) -> int:
     tags: accounts, add account, remove account, list, check, beat, login, config dir, pool record"""
     pool, now = Pool.load(cfg.pool), time.time()
     if a.cmd in ("list", "check"):
-        lines, pool, missing = account_lines(pool, now, run)
-        pool.save(cfg.pool)
+        lines, read, missing = account_lines(pool, now, run)  # auth reads run outside the lock
+        with Pool.edit(cfg.pool) as pool:
+            pool.accounts = [next((r for r in read.accounts if r.label == x.label), x) for x in pool.accounts]
         if a.cmd == "list":
             log("\n".join(lines) or "no accounts: add one (account_switch.py --config C add <label>)")
             return 0
@@ -455,13 +517,15 @@ def cmd_accounts(cfg: Config, a, run=subprocess.run, log=print) -> int:
         log("CHECK OK" if not missing else f"CHECK {len(missing)} not signed in")
         return 1 if missing else 0
     if a.cmd == "add":
-        if pool.get(a.label):
-            log(f"REFUSED {a.label} is already in the pool")
-            return 1
         acc = Account(a.label, a.config_dir or f"~/.claude-{a.label}")
-        acc.path().mkdir(parents=True, exist_ok=True)
-        pool.accounts.append(acc)
-        pool.save(cfg.pool)
+        with Pool.edit(cfg.pool) as pool:
+            if known := bool(pool.get(a.label)):
+                log(f"REFUSED {a.label} is already in the pool")
+            else:
+                acc.path().mkdir(parents=True, exist_ok=True)
+                pool.accounts.append(acc)
+        if known:
+            return 1
         if not a.no_login and not auth_status(acc, run).get("loggedIn"):
             run([claude_bin(), "auth", "login"], env=acc.env())
         log(f"ADDED {acc.label} ({acc.config_dir})")
@@ -474,16 +538,16 @@ def cmd_accounts(cfg: Config, a, run=subprocess.run, log=print) -> int:
         if a.delete and acc.path() == Path.home() / ".claude":
             log("REFUSED the default folder ~/.claude is never deleted")
             return 1
-        pool.accounts = [x for x in pool.accounts if x.label != a.label]
-        pool.limits.pop(a.label, None)
-        pool.current = "" if pool.current == a.label else pool.current
-        pool.save(cfg.pool)
+        with Pool.edit(cfg.pool) as pool:
+            pool.accounts = [x for x in pool.accounts if x.label != a.label]
+            pool.limits.pop(a.label, None)
+            pool.current = "" if pool.current == a.label else pool.current
         if a.delete:
             shutil.rmtree(acc.path(), ignore_errors=True)
         log(f"REMOVED {a.label}" + (f" and deleted {acc.config_dir}" if a.delete else f" (kept {acc.config_dir})"))
         return 0
-    pool.beat_ts = now  # beat
-    pool.save(cfg.pool)
+    with Pool.edit(cfg.pool) as pool:  # beat
+        pool.beat_ts = now
     log("BEAT")
     return 0
 
@@ -519,6 +583,12 @@ def cmd_hook(marker: Path) -> int:
     return 0
 
 
+def stamped(line: str) -> None:
+    """A headless log line: local time first, flushed (a scheduled task appends these to its log file).
+    tags: log, timestamp, headless, scheduled task, flush, print, local time, log line, tick log"""
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}", flush=True)
+
+
 def main(argv: list) -> int:
     """tags: main, cli, argparse, headed, headless, once, accounts, hook, carry test, entry point"""
     ap = argparse.ArgumentParser(prog="account_switch.py", description=__doc__.splitlines()[0])
@@ -549,7 +619,7 @@ def main(argv: list) -> int:
     if not a.headless:
         return headed(cfg, a.resume)
     while True:
-        rc = tick(cfg)
+        rc = tick(cfg, log=stamped)
         if a.once:
             return rc
         time.sleep(cfg.interval_min * 60 - time.time() % (cfg.interval_min * 60))
