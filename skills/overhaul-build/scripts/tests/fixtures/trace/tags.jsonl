@@ -1,10 +1,10 @@
-{"t": "2026-12-17T09:00:00Z", "ts": 1797498000.0, "event": "search", "kind": "search", "row": "S1", "step": "find", "query": "rotate body"}
-{"t": "2026-12-17T10:00:00Z", "ts": 1797501600.0, "event": "search", "kind": "search", "row": "S1", "step": "find", "query": "rotate body"}
+{"t": "2026-12-17T09:00:00Z", "ts": 1797498000.0, "event": "search", "kind": "search", "row": "S1", "step": "find", "query": "rotate body", "hits": 1}
+{"t": "2026-12-17T10:00:00Z", "ts": 1797501600.0, "event": "search", "kind": "search", "row": "S1", "step": "find", "query": "rotate body", "hits": 2}
 {"t": "2026-12-17T10:01:00Z", "ts": 1797501660.0, "event": "vocab_gap", "kind": "vocab_gap", "row": "S1", "word": "spin", "query": "spin the body"}
-{"t": "2026-12-17T10:02:00Z", "ts": 1797501720.0, "event": "search", "kind": "search", "row": "S1", "step": "show", "query": "skill:a.py:spin"}
-{"t": "2026-12-17T10:03:00Z", "ts": 1797501780.0, "event": "search", "kind": "search", "row": "S2", "step": "find", "query": "gyroid lattice"}
+{"t": "2026-12-17T10:02:00Z", "ts": 1797501720.0, "event": "search", "kind": "search", "row": "S1", "step": "show", "query": "skill:a.py:spin", "hits": 1}
+{"t": "2026-12-17T10:03:00Z", "ts": 1797501780.0, "event": "search", "kind": "search", "row": "S2", "step": "find", "query": "gyroid lattice", "hits": 2}
 {"t": "2026-12-17T10:03:00Z", "ts": 1797501780.0, "event": "vocab_gap", "kind": "vocab_gap", "row": "S2", "word": "gyroid", "query": "gyroid lattice"}
-{"t": "2026-12-17T10:04:00Z", "ts": 1797501840.0, "event": "search", "kind": "search", "step": "callers", "query": "skill:a.py:spin"}
+{"t": "2026-12-17T10:04:00Z", "ts": 1797501840.0, "event": "search", "kind": "search", "step": "callers", "query": "skill:a.py:spin", "hits": 1}
 {"t": "2026-12-17T10:04:00Z", "ts": 1797501840.0, "event": "vocab_gap", "kind": "vocab_gap", "word": "spin", "query": "spin it"}
 {"t": "2026-12-17T10:05:00Z", "ts": 1797501900.0, "event": "refuse", "kind": "refuse", "row": "S1", "step": "guard", "rule": "8b fence", "inputs": ["Bash"]}
 {"t": "2026-12-17T10:06:00Z", "ts": 1797501960.0, "event": "refuse", "kind": "refuse", "row": "S2", "step": "guard", "rule": "8b fence", "inputs": ["Grep"]}

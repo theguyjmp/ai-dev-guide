@@ -162,6 +162,16 @@ def _payload_fault(kind: Kind | None, extra: Mapping[str, object]) -> str | None
     return f"a {kind} event's payload {cls.__name__} lacks or mistypes {', '.join(bad)}" if bad else None
 
 
+def _kind_fault(kind: Kind | None, own: Mapping[str, object], extra: Mapping[str, object]) -> str | None:
+    """Why a record with typed fields `own` and `extra` is no `kind` event (its why, key or payload missing), else
+    None: the one statement of a kind's schema, which the constructor refuses, legacy demotes and untyped reports."""
+    if kind in NEEDS_WHY and not (own.get("rule") and own.get("inputs")):
+        return f"a {kind} event names its rule and the inputs it read"
+    if kind in NEEDS_KEY and not (own.get("sha") and own.get("patch_id")):
+        return f"a {kind} event is keyed by its sha and patch_id"
+    return _payload_fault(kind, extra)
+
+
 def payload(ev: TraceEvent) -> Payload | None:
     """ev's payload, typed; None for a kind without one.
 
@@ -274,11 +284,8 @@ class TraceEvent:
         object.__setattr__(self, "inputs", inputs)
         if self.patch_id is not None and not PATCH_ID.fullmatch(self.patch_id):
             raise TraceRefused(f"{self.name}: patch_id {self.patch_id!r} is not a git patch-id")
-        if self.kind in NEEDS_WHY and not (self.rule and inputs):
-            raise TraceRefused(f"a {self.kind} event names its rule and the inputs it read (row {self.row})")
-        if self.kind in NEEDS_KEY and not (self.sha and self.patch_id):
-            raise TraceRefused(f"a {self.kind} event is keyed by its sha and patch_id (row {self.row})")
-        if fault := _payload_fault(self.kind, self.extra):
+        own = {"rule": self.rule, "inputs": inputs, "sha": self.sha, "patch_id": self.patch_id}
+        if fault := _kind_fault(self.kind, own, self.extra):
             raise TraceRefused(f"{fault} (row {self.row})")
         object.__setattr__(self, "extra", _frozen(self.extra))
         clash = [k for k in self.extra if k in _STAMPS or k in self._set()]
@@ -344,14 +351,35 @@ def legacy(name: str, rec: Mapping[str, object], at: float | None = None) -> Tra
     kind = Kind(rest.pop("kind")) if raw_kind in Kind.__members__.values() else None
     if kind is None and "kind" not in rest:
         kind = LEGACY_KINDS.get(name)
-    if kind in NEEDS_WHY and not (typed.get("rule") and typed.get("inputs")):
-        rest["kind"], kind = kind.value, None  # an old refuse or held line without its why: kept, never typed
-    if kind in NEEDS_KEY and not (typed.get("sha") and typed.get("patch_id")):
-        rest["kind"], kind = kind.value, None  # an old verified line without its key: kept, never typed
-    if _payload_fault(kind, rest):
-        rest["kind"], kind = kind.value, None  # a line without its kind's payload: kept, never typed
+    if _kind_fault(kind, typed, rest):  # a line without its kind's why, key or payload: kept, never typed (untyped)
+        rest["kind"], kind = kind.value, None
     start = at if at is not None else _when(rec)
     return TraceEvent(kind, start=time.time() if start is None else start, name=name, extra=rest, **typed)
+
+
+@dataclass(frozen=True)
+class Untyped:
+    """A read record that names a kind whose schema it fails (legacy keeps it with kind None): the kind and why.
+
+    tags: untyped, unreadable, record, schema, kind, why, legacy, demoted, payload missing, trace, read, dataclass
+    """
+    kind: Kind
+    why: str
+
+
+def untyped(ev: TraceEvent) -> Untyped | None:
+    """The kind ev's record names and why it is no such event, when legacy kept it untyped; None for a typed event or
+    a name with no kind. A reader counts these: a record its kind's schema refuses is never silently no event.
+
+    tags: untyped, unreadable, schema, kind, why, legacy, demoted, count, reader, report, payload, refuse, loud
+    """
+    named = ev.extra.get("kind") if ev.kind is None else None
+    if named not in Kind.__members__.values():
+        return None
+    kind = Kind(named)
+    own = {"rule": ev.rule, "inputs": ev.inputs, "sha": ev.sha, "patch_id": ev.patch_id}
+    why = _kind_fault(kind, own, {k: v for k, v in ev.extra.items() if k != "kind"})
+    return Untyped(kind, why) if why else None
 
 
 _TYPED = frozenset(f.name for f in fields(TraceEvent)) - {"kind", "start", "name", "extra"}

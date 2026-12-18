@@ -1,5 +1,12 @@
 # overhaul-build changelog
 
+## The run report counts a record its kind's schema refuses; searches read through Search, 2026-12-18
+A SEARCH line without the hit count Search gained is read untyped (kind None), so the report's `searches` counted it
+as no search at all: a silent 0. tracelog states a kind's schema once (`_kind_fault`: why, key, payload), which the
+constructor refuses, `legacy` demotes and the new `untyped(ev) -> Untyped(kind, why) | None` reports. The report's
+searches count events whose payload is a `Search`, and `Report.unreadable` (kind, why, n; text line `unreadable
+records N: ...`, JSON `unreadable`) counts the window's untyped records, so a record the schema refuses is loud.
+
 ## land writes through stack.mark; a stub keeps a row planned; drive refuses a record no stage names, 2026-12-17
 PB18-2's writer step. land.write_proven writes every landing cell through stack.mark (held rows, then the rows that
 would prove), with the tree's keyed stub markers as its `stubs`, so the table is settled in the land commit and a row

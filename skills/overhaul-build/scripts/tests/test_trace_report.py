@@ -185,5 +185,24 @@ class SearchAndTags(unittest.TestCase):  # TG6: function-tags plan sections 3, 7
         self.assertEqual(json.loads(r.stdout)["gaps"][0], {"key": "spin", "n": 2})
 
 
+class Unreadable(unittest.TestCase):  # a record naming a kind its schema refuses is counted by kind and why, never 0
+    LINE = {"t": "2026-12-17T10:00:00Z", "event": "search", "kind": "search", "row": "S1", "step": "find",
+            "query": "rotate body"}  # a search door's line from before Search gained its hit count
+
+    def test_a_search_without_its_hits_is_counted_unreadable_not_dropped(self):
+        rep = rp.report([tr.parse(json.dumps(self.LINE)), tr.parse(json.dumps(self.LINE | {"hits": 3}))], {})
+        self.assertEqual(rep.searches, (rp.Count("S1", 1),))
+        self.assertEqual(rep.unreadable, (rp.Unreadable(
+            tr.Kind.SEARCH, "a search event's payload Search lacks or mistypes hits", 1),))
+        text = "\n".join(rep.lines())
+        self.assertIn("unreadable records 1: search 1 (a search event's payload Search lacks or mistypes hits)", text)
+        self.assertEqual(rep.to_json()["unreadable"], [{"kind": "search", "why": rep.unreadable[0].why, "n": 1}])
+
+    def test_a_typed_trace_has_none(self):
+        rep = run("tags", since=at("10:00"))
+        self.assertEqual(rep.unreadable, ())
+        self.assertIn("unreadable records 0", rep.lines())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import anchors  # beside this script: HeldWhy, the one held-reason type (N1a)
 import fntable  # beside this script: the one FUNCTIONS reader
-from tracelog import Kind, TagCall, TraceEvent, VocabGap, payload, read  # beside: the one trace reader
+from tracelog import Kind, Search, TagCall, TraceEvent, VocabGap, payload, read, untyped  # beside: the one trace reader
 
 MIN_HOURS = 0.25  # a window shorter than this would swing the rate (verdict.py's floor)
 SLOWEST = 10
@@ -112,6 +112,17 @@ class Count:
 
 
 @dataclass(frozen=True)
+class Unreadable:
+    """How many read records name `kind` but fail its schema (tracelog.untyped), by why: counted, never no event.
+
+    tags: dataclass, unreadable, untyped, record, kind, why, schema, count, loud, legacy, payload missing, report
+    """
+    kind: Kind
+    why: str
+    n: int
+
+
+@dataclass(frozen=True)
 class TagCost:
     """A tag run's calls and TagCall's sums (run "-" for calls with none).
 
@@ -163,6 +174,7 @@ class Report:
     gaps: tuple[Count, ...] = ()  # the TOP_GAPS vocab_gap words, most first
     tag_cost: tuple[TagCost, ...] = ()  # per run
     under_prefix: tuple[UnderPrefix, ...] = ()
+    unreadable: tuple[Unreadable, ...] = ()  # the window's records their kind's schema refuses, most first
 
     @property
     def proven_per_h(self) -> float:
@@ -217,7 +229,9 @@ class Report:
                                          f"{t.output} cache write {t.cache_write} read {t.cache_read}, "
                                          f"{t.ms / 1000:.1f}s" for t in self.tag_cost) or "none"),
                 "reads under the prefix " + (", ".join(f"{u.run or '-'} {u.cache_read}/{u.prefix}"
-                                                       for u in self.under_prefix) or "none")]
+                                                       for u in self.under_prefix) or "none"),
+                f"unreadable records {sum(u.n for u in self.unreadable)}" +
+                "".join(f"{';' if i else ':'} {u.kind} {u.n} ({u.why})" for i, u in enumerate(self.unreadable))]
         return out
 
 
@@ -351,6 +365,12 @@ def _counts(keys: Iterable[str], top: int | None = None) -> tuple[Count, ...]:
     return tuple(Count(k, n) for k, n in sorted(Counter(keys).items(), key=lambda kn: (-kn[1], kn[0]))[:top])
 
 
+def _unreadable(win: list[TraceEvent]) -> tuple[Unreadable, ...]:
+    bad = Counter(u for e in win if (u := untyped(e)) is not None)
+    return tuple(Unreadable(u.kind, u.why, n) for u, n in sorted(bad.items(), key=lambda un: (-un[1], un[0].kind,
+                                                                                               un[0].why)))
+
+
 def _tag_cost(win: list[TraceEvent]) -> tuple[TagCost, ...]:
     runs: dict[str, list[TagCall]] = {}
     for e in win:
@@ -391,10 +411,10 @@ def report(events: Iterable[TraceEvent], cells: Mapping[str, fntable.FnRow], sin
                   _slowest(win, changes),
                   _held(evs, changes, cells), sum(e.kind is Kind.REFUSE for e in win),
                   _false_refusals(evs, changes, since), sum(e.kind is Kind.DEFECT for e in win),
-                  searches=_counts(e.row or "-" for e in win if e.kind is Kind.SEARCH),
+                  searches=_counts(e.row or "-" for e in win if isinstance(payload(e), Search)),
                   refusal_rules=_counts(e.rule or "-" for e in win if e.kind is Kind.REFUSE),
                   gaps=_counts((g.word for e in win if isinstance(g := payload(e), VocabGap)), TOP_GAPS),
-                  tag_cost=_tag_cost(win), under_prefix=_under_prefix(evs, since))
+                  tag_cost=_tag_cost(win), under_prefix=_under_prefix(evs, since), unreadable=_unreadable(win))
 
 
 def _report_cli(a) -> int:

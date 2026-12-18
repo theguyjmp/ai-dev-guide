@@ -340,6 +340,14 @@ for kind, kw, why in ((K.SEARCH, {}, "no query"), (K.SEARCH, {"query": "", "hits
 old_search = tl.parse(json.dumps({"t": "2026-12-17T10:00:00Z", "event": "search", "kind": "search"}))
 check("an old search line without its query is read untyped, never refused", old_search.kind is None
       and old_search.extra["kind"] == "search" and tl.payload(old_search) is None, old_search)
+for line, kind, why in (({"query": "q"}, K.SEARCH, "a search event's payload Search lacks or mistypes hits"),
+                        ({"kind": "held", "rule": "N1a"}, K.HELD, "a held event names its rule and the inputs it read"),
+                        ({"kind": "verified", "sha": "abc"}, K.VERIFIED, "a verified event is keyed by its sha and patch_id")):
+    ev = tl.parse(json.dumps({"t": "2026-12-17T10:00:00Z", "event": "search", "kind": "search"} | line))
+    check(f"untyped names the kind an old line claims and why its schema refuses it ({why})",
+          ev.kind is None and tl.untyped(ev) == tl.Untyped(kind, why), (ev, tl.untyped(ev)))
+check("a typed event or a name with no kind is no untyped record", tl.untyped(back) is None
+      and tl.untyped(tl.parse(json.dumps({"t": "2026-12-17T10:00:00Z", "event": "spin"}))) is None)
 check("a call's reads under its prefix are its miss", CALL.under_prefix is False
       and dataclasses.replace(CALL, cache_read=4999).under_prefix is True)
 
