@@ -73,7 +73,7 @@ class LandTraceTest(test_land.LandTest):
         try:
             return land.main_reprove(repo, argparse.Namespace(main="main", timeout=300, fid="F2", evidence=""))
         finally:
-            land.release_lock(repo)
+            land.drivelock.drop(land.lock_path(repo))  # PB9a-r: drivelock owns the lock
 
     def test_a_reprove_keys_the_row_it_proves_by_its_proving_commit(self):  # no change of its own: no branch diff
         repo = self.make_repo(main_toy=test_land.toy(mul="a * b"),

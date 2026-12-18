@@ -124,7 +124,7 @@ def test_conflict_and_continue() -> None:
     check("--continue after a fix completes", p.returncode == 0 and out.get("outcome") == "clean", p.stdout, p.stderr)
     check("the lane sits on the target", git(lane, "rev-parse", "HEAD~1") == target)
     check("the fix is the lane's commit", (lane / "a.txt").read_text(encoding="utf-8") == "one\nmerged two\nthree\n")
-    events = [e for e in tl.read(lane / ".overhaul" / "log.jsonl") if e.step == "rebase"]
+    events = [e for e in tl.read(lane / ".overhaul" / "log.jsonl").events if e.step == "rebase"]
     check("the CLI traces a check step rebase with its outcome",
           [(e.kind, e.outcome) for e in events] == [(tl.Kind.CHECK, "clean")], events)
 
@@ -141,12 +141,12 @@ def test_cli_conflict_markers_and_abort() -> None:
     p = cli(lane, "rebase", "--abort", "--json")
     check("--abort is the aborted outcome", p.returncode == 0 and '"aborted"' in p.stdout, p.stdout, p.stderr)
     check("--abort restores the lane", git(lane, "rev-parse", "HEAD") == head)
-    events = [e for e in tl.read(lane / ".overhaul" / "log.jsonl") if e.step == "rebase"]
+    events = [e for e in tl.read(lane / ".overhaul" / "log.jsonl").events if e.step == "rebase"]
     check("a conflict's trace inputs are its paths", events and events[0].inputs == ("a.txt", "b.txt"), events)
     p = cli(lane, "rebase", "--continue")
     check("--continue with no rebase in progress is refused", p.returncode == 2 and "REFUSED" in p.stdout, p.stdout)
     check("the refusal is traced with its rule", any(e.kind is tl.Kind.REFUSE and e.rule == "NOT_IN_PROGRESS"
-          for e in tl.read(lane / ".overhaul" / "log.jsonl")))
+          for e in tl.read(lane / ".overhaul" / "log.jsonl").events))
 
 
 def test_pin_refusal() -> None:
