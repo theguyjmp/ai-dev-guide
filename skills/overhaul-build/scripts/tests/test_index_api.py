@@ -320,13 +320,16 @@ class Repo(unittest.TestCase):
         changed = self.branch(name, files)
         return index_api.semantic_problem(self.repo, "main", name, changed, self.mods)
 
-    def moved(self, name, moves, renames=True):
-        """A branch that `git mv`s each (old, new) of moves; the changed list as the gate's callers read it: a plain
-        `git diff --name-only` names only a rename's new path (renames=False: both paths)."""
+    def moved(self, name, moves, renames=True, files=None):
+        """A branch that `git mv`s each (old, new) of moves, then writes files; the changed list as the gate's callers
+        read it: a plain `git diff --name-only` names only a rename's new path (renames=False: both paths)."""
         git(self.repo, "checkout", "-q", "-b", name, "main")
         for old, new in moves:
             (self.repo / new).parent.mkdir(parents=True, exist_ok=True)
             git(self.repo, "mv", old, new)
+        for p, text in (files or {}).items():
+            put(self.repo / p, text)
+        git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", name)
         git(self.repo, "checkout", "-q", "main")
         return git(self.repo, "diff", "--name-only", "-M" if renames else "--no-renames", "main", name).split()
@@ -463,6 +466,20 @@ class TestSemanticGate(Repo):
         changed = self.moved("rename-both", moves, renames=False)
         self.assertEqual(sorted(changed), ["crates/samples/src/gen/whole.rs", "crates/samples/src/generate.rs"])
         self.assertEqual(index_api.semantic_problem(self.repo, "main", "rename-both", changed, self.mods), "")
+
+    def test_a_moved_function_is_not_new_code(self):
+        """A function the change only moves (its content that of one it removes) is not judged again: a near copy base
+        already had elsewhere is no new duplicate."""
+        put(self.repo / PAIRS[2][0], PAIRS[2][1])
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "a near copy base already has")
+        index_api._AT.clear()
+        moves = [("crates/samples/src/generate.rs", "crates/samples/src/gen/whole.rs")]
+        self.assertEqual(index_api.semantic_problem(self.repo, "main", "moved", self.moved("moved", moves), self.mods),
+                         "")
+        head = "fn whole(params: &Value, field: &str, message: &str) -> Result<u64, Refusal> {"
+        edited = self.moved("moved-edited", moves, files={moves[0][1]: GENERATE.replace(head, head + "\n    // edited")})
+        self.assertIn("reuse", index_api.semantic_problem(self.repo, "main", "moved-edited", edited, self.mods))
 
     def test_a_copy_that_keeps_the_old_file_is_a_duplicate(self):
         msg = self.problem("copy-kept", {"crates/samples/src/gen/whole.rs": GENERATE})
