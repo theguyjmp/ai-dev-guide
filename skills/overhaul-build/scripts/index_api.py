@@ -1222,8 +1222,8 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
     """Why head's new functions duplicate one base already has, or ''. changed: the files the change touches.
     A function is new when its file at head defines it and the same file at base does not; one the change removes
     from base, its file deleted at head included, is never named for reuse (a move is not a duplicate, whether or not
-    changed names a rename's old path). A function of a file module that compiles only in tests is never named to
-    production code.
+    changed names a rename's old path), and one it only moves (content_hash that of a removed one) is not new. A
+    function of a file module that compiles only in tests is never named to production code.
 
     tags: duplicate, semantic, check, new functions, base, head, changed files, reuse, moved, gate, problem, threshold
     """
@@ -1238,9 +1238,12 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
     removed = set(changed) | set(_deleted(repo, base_rev, head_rev))
     had = {(it["path"], label(it)) for it in base}
     now = {(it["path"], label(it)) for it in head}
-    new = [it for it in head if (it["path"], label(it)) not in had]
-    gone = {(it["path"], label(it)) for it in base if it["path"] in removed and (it["path"], label(it)) not in now}
-    hits = dups(new, base, threshold, gone)
+    gone = [it for it in base if it["path"] in removed and (it["path"], label(it)) not in now]
+    base_text = cat_files(repo, base_rev, {it["path"] for it in gone})
+    moved = {content_hash(it, base_text[it["path"]]) for it in gone if it["path"] in base_text}
+    new = [it for it in head
+           if (it["path"], label(it)) not in had and content_hash(it, head_text[it["path"]]) not in moved]
+    hits = dups(new, base, threshold, {(it["path"], label(it)) for it in gone})
     if not hits:
         return ""
     names = "; ".join(f"new `{label(a)}` ({a['path']}:{a['line']}) does what `{b['path']}::{label(b)}` "
