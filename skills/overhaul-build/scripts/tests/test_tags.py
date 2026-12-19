@@ -5,7 +5,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import index_api  # noqa: E402
@@ -192,47 +191,26 @@ class TestCheck(Repo):
         self.assertNotIn("tangent", tags.new_terms(self.repo, self.base))
 
 
-class TestAao(Repo):
-    """aao_check(run): the all-at-once driver's tags item (harness aao.CHECKS "tags" -> "tags:aao_check"): each
-    wave task branch, or the combined branch after the wave, judged against the contracts branch; a missing branch
-    fails closed."""
-
-    def branch(self, name, files):
-        git(self.repo, "checkout", "-q", "-b", name, self.base)
-        for rel, text in files.items():
-            self.put(rel, text)
-        self.commit()
-
-    def aao_run(self, step, rows):
-        task = [SimpleNamespace(row=r) for r in rows]
-        return SimpleNamespace(repo=str(self.repo), step=step, branch=lambda kind: f"aao/r/{kind}",
-                               wave_tasks=lambda: task)
+class TestHead(Repo):
+    """faults(head=sha) judges that commit against base (a driver's per-branch check), never the working tree."""
 
     def setUp(self):
         super().setUp()
-        git(self.repo, "branch", "aao/r/contracts", self.base)
-        self.branch("aao/r/t/A", {"src/geo.rs": BASE_RS + "\npub fn loose() {}\n"})
-        self.branch("aao/r/t/B", {"src/geo.rs": BASE_RS + f"\n/// Tight.\n/// {EIGHT}\npub fn tight() {{}}\n"})
-        self.branch("aao/r/combined", {"src/geo.rs": BASE_RS + "\npub fn loose() {}\n"})
+        self.add_rs("pub fn loose() {}\n")
+        self.commit()
+        self.head = git(self.repo, "rev-parse", "HEAD").strip()
         git(self.repo, "checkout", "-q", "--detach", self.base)
 
-    def test_wave_names_each_task_branch_short_of_tags(self):
-        p = tags.aao_check(self.aao_run("wave", ["A", "B"]))
+    def test_the_head_commit_is_judged(self):
+        p = [str(f) for f in tags.faults(self.repo, self.base, head=self.head)]
         self.assertEqual(len(p), 1, p)
-        self.assertTrue(p[0].startswith("A: src/geo.rs:") and "loose" in p[0], p)
-
-    def test_missing_branch_fails_closed(self):
-        p = tags.aao_check(self.aao_run("wave", ["B", "C"]))
-        self.assertEqual(p, ["C: no branch aao/r/t/C"])
-
-    def test_after_the_wave_the_combined_branch_is_judged(self):
-        p = tags.aao_check(self.aao_run("fix", ["B"]))
-        self.assertEqual(len(p), 1, p)
-        self.assertTrue(p[0].startswith("combined: src/geo.rs:") and "loose" in p[0], p)
+        self.assertTrue(p[0].startswith("src/geo.rs:") and "loose" in p[0], p)
 
     def test_the_working_tree_is_not_judged(self):
         self.put("src/geo.rs", BASE_RS + "\npub fn stray() {}\n")
-        self.assertEqual(tags.aao_check(self.aao_run("wave", ["B"])), [])
+        p = [str(f) for f in tags.faults(self.repo, self.base, head=self.head)]
+        self.assertEqual(len(p), 1, p)
+        self.assertNotIn("stray", p[0])
 
 
 if __name__ == "__main__":

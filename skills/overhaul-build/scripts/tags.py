@@ -9,9 +9,8 @@ brevity's caps skip it on the items this check judges (rulings N79, N79b; `judge
 items and test folders out) that is new, or whose own text changed, with fewer than MIN_TAGS or more than MAX_TAGS tags is
 one Fault naming it. An item's own text runs from its doc comment and attributes to the next item's, so tagging one item never makes
 its neighbour changed. `new_terms` lists tag words outside the vocabulary (vocab.py): allowed, reported so the
-vocabulary grows from them. Every push door calls this module; none holds a copy of the rule. `aao_check(run)` is
-the all-at-once driver's "tags" item (harness aao.CHECKS): each wave task branch, or combined after the wave, against
-the contracts branch.
+vocabulary grows from them. Every push door calls this module; none holds a copy of the rule. A driver that judges branches lists them itself and
+calls `faults(repo, base, head=<branch sha>)` once per branch.
 
     py -3 tags.py --check-diff <base> [repo]   exit 1 naming each item out of range; last line TAGS OK or TAGS REFUSED <n>
 """
@@ -193,31 +192,6 @@ def faults(repo, base, min_tags=MIN_TAGS, max_tags=MAX_TAGS, head=None):
     """
     return [Fault(it["path"], it["line"], index_api.label(it), len(it["tags"]), min_tags, max_tags)
             for it in touched(repo, base, head) if not min_tags <= len(it["tags"]) <= max_tags]
-
-
-def _sha(repo, ref):
-    r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"], cwd=repo, capture_output=True,
-                       text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
-
-
-def aao_check(run):
-    """The all-at-once driver's tags item: "<who>: <fault>" per item out of range on each wave task branch (or on
-    combined after the wave) against the contracts branch; a missing branch is a problem (fails closed). `run` is the
-    driver's Run: repo, step, branch(kind), wave_tasks() of tasks with a row.
-
-    tags: all at once, aao, driver, check, tags, branches, wave, combined, contracts, gate
-    """
-    pairs = ([("t/" + t.row, t.row) for t in run.wave_tasks()] if run.step == "wave" else [("combined", "combined")])
-    base = _sha(run.repo, run.branch("contracts"))
-    if not base:
-        return [f"contracts: no branch {run.branch('contracts')}"]
-    out = []
-    for kind, who in pairs:
-        head = _sha(run.repo, run.branch(kind))
-        out += [f"{who}: {f}" for f in faults(run.repo, base, head=head)] if head else [
-            f"{who}: no branch {run.branch(kind)}"]
-    return out
 
 
 def new_terms(repo, base):
