@@ -17,6 +17,7 @@ TOKEN = re.compile(r"""
   | (?P<num>\d[\w.]*)
   | (?P<punct>::|->|=>|\.\.=?|.)
 """, re.X | re.S)
+CFG_TEST = re.compile(r"cfg\s*\(\s*test\s*\)")  # the cheap pre-check of a file before its lexing
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
 
 
@@ -161,20 +162,91 @@ def functions(toks):
     return out
 
 
-def cfg_test_spans(toks):
-    """Token spans of `#[cfg(test)] mod x { ... }` blocks (in-crate unit tests).
-
-    tags: cfg test, test module, spans, unit tests, rust, in crate tests, tokens, mod block, find, exclude tests @@
-    """
-    spans = []
+def _cfg_test_items(toks):
+    """(i, j) of each `#[cfg(test)]` item: i its `#`, j its first `{` or `;` (len(toks) when it has none)."""
     for i in range(len(toks) - 6):
         if [t for _, t, _ in toks[i:i + 6]] == ["#", "[", "cfg", "(", "test", ")"]:
             j = i + 7
             while j < len(toks) and toks[j][1] != "{" and toks[j][1] != ";":
                 j += 1
-            if j < len(toks) and toks[j][1] == "{":
-                spans.append((i, match_close(toks, j)))
-    return spans
+            yield i, j
+
+
+def cfg_test_spans(toks):
+    """Token spans of `#[cfg(test)] mod x { ... }` blocks (in-crate unit tests).
+
+    tags: cfg test, test module, spans, unit tests, rust, in crate tests, tokens, mod block, find, exclude tests @@
+    """
+    return [(i, match_close(toks, j)) for i, j in _cfg_test_items(toks) if j < len(toks) and toks[j][1] == "{"]
+
+
+def cfg_test_mods(toks):
+    """Names of the file modules declared `#[cfg(test)] mod x;`: the files cfg_test_spans' blocks live in.
+
+    tags: cfg test, test module, file module, mod declaration, unit tests, rust, tokens, tests rs, find, exclude tests @@
+    """
+    return [toks[j - 1][1] for i, j in _cfg_test_items(toks)
+            if j < len(toks) and toks[j][1] == ";" and toks[j - 2][1] == "mod" and toks[j - 1][0] == "ident"]
+
+
+CRATE_ROOTS = ("lib.rs", "main.rs")
+
+
+def module_parents(path):
+    """(module name, the files that may declare it) of Rust file `path`: `a/b.rs` and `a/b/mod.rs` are `mod b;` of
+    a.rs, a/mod.rs, a/lib.rs or a/main.rs; a crate root has no parent.
+
+    tags: module tree, parent module, mod declaration, file module, mod rs, crate root, rust, path, resolve, declare @@
+    """
+    d, _, name = path.rpartition("/")
+    if name in CRATE_ROOTS:
+        return "", []
+    stem = name[:-len(".rs")]
+    if stem == "mod":
+        d, _, stem = d.rpartition("/")
+    up = d + "/" if d else ""
+    return stem, [x for x in (d + ".rs" if d else "", up + "mod.rs", up + "lib.rs", up + "main.rs") if x and x != path]
+
+
+def module_ancestors(paths):
+    """Every file that may declare a Rust file of `paths`, or declare one of those (module_parents up to the root):
+    what cfg_test_files reads besides `paths` to judge them.
+
+    tags: module tree, ancestors, parent module, mod declaration, file module, rust, paths, resolve, read set, walk @@
+    """
+    out, todo = set(), [p for p in paths if p.endswith(".rs")]
+    while todo:
+        for q in module_parents(todo.pop())[1]:
+            if q not in out:
+                out.add(q)
+                todo.append(q)
+    return out
+
+
+def cfg_test_files(paths, read):
+    """The Rust files of `paths` that compile only in tests: a file module its parent declares `#[cfg(test)] mod x;`,
+    and every module file below one. read(path) is the text of a path of `paths`; a parent outside `paths` is not
+    read, so its children are not known to be test-only.
+
+    tags: cfg test, test only, file module, unit tests, rust, module tree, tests rs, files, find, exclude tests @@
+    """
+    paths = {p for p in paths if p.endswith(".rs")}
+    mods, memo = {}, {}
+
+    def declared(q):
+        if q not in mods:
+            text = read(q) or ""
+            mods[q] = set(cfg_test_mods(tokens(text))) if CFG_TEST.search(text) else set()
+        return mods[q]
+
+    def test_only(p):
+        if p not in memo:
+            memo[p] = False  # a cycle is no test module
+            name, parents = module_parents(p)
+            memo[p] = any(q in paths and (name in declared(q) or test_only(q)) for q in parents)
+        return memo[p]
+
+    return {p for p in paths if test_only(p)}
 
 
 def macro_spans(toks, name):

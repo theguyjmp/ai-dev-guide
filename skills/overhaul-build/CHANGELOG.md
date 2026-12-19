@@ -1,5 +1,6 @@
 # overhaul-build changelog
 
+- 2026-12-19: the semantic duplicate gate (index_api.semantic_problem) reads the paths a change deletes itself (`git diff --no-renames --diff-filter=D base...head`), so a renamed file's functions are gone, never a reuse target, whatever rename detection gave the caller's changed list. rust_src.cfg_test_files finds the file modules declared `#[cfg(test)] mod x;` and every module file below one (module_parents, module_ancestors); index items carry `test`, and a test-only item is never a production function's reuse target (test against test is judged as before). Tests: test_index_api.py (rename, deleted path read, copy kept, test module), test_rust.py (cfg_test_files).
 - 2026-12-18: trace events record a machine hash (sha256 of the lower-cased host name, 16 hex, the aao launch stamp form), never the host name: `tracelog.host_id` is the one owner. Test: test_tracelog.py.
 
 ## plan_validate's cross-call check asks the matcher only of entries a row's calls can reach, 2026-12-18

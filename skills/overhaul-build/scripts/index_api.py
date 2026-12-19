@@ -822,8 +822,9 @@ def line_of(item):
     return f"{item['path']}:{item['line']}  {vis}{item['kind']} {label(item)}{sig}{ret}{doc}{tags}"
 
 
-def items_of(path, text):
+def items_of(path, text, test=False):
     """Parses a source file into its items, numbering twins and clearing private tags.
+    test: the file compiles only in tests (rust_src.cfg_test_files), each item's `test`.
 
     tags: parse, items, source file, language, functions, ordinal, visibility, tags, extension, parser, index, public items
     """
@@ -839,6 +840,7 @@ def items_of(path, text):
         seen[_plain_label(it)] += 1
         it["ordinal"] = seen[_plain_label(it)]
     for it in items:  # the tags format reads a public item's tags; a private helper's are not read
+        it["test"] = test
         if not it["vis"]:
             it["tags"] = ()
     return items
@@ -888,11 +890,11 @@ def build(read, files, mods, tests=False):
 
     tags: build, index, modules, items, parse, files, read, source, tests, collect, map, repo
     """
-    out = {}
+    out, test = {}, rust_src.cfg_test_files(files, read)
     for m, paths in source_files(files, mods, tests).items():
         items = []
         for p in paths:
-            items += items_of(p, read(p))
+            items += items_of(p, read(p), p in test)
         items.sort(key=lambda it: (it["path"], it["line"], it["name"]))
         out[m] = items
     return out
@@ -1130,7 +1132,8 @@ def score(a, b, idf, names, sigs=None):
 
 def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
     """[(new item, base item, score)] for each new function whose best match in base scores >= threshold.
-    gone: (path, label) pairs the change removes, never a reuse target.
+    gone: (path, label) pairs the change removes, never a reuse target. A test-only item (`test`) is never a
+    production function's reuse target: production code cannot call test code.
 
     tags: duplicates, detect, new functions, base, similarity, threshold, reuse, match, score, semantic, gone, best match
     """
@@ -1148,6 +1151,8 @@ def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
         best = None
         for b in base:
             if b.item["path"] == a.item["path"] and b.name == a.name or sibling_convention(a, b, conv):
+                continue
+            if b.item["test"] and not a.item["test"]:
                 continue
             if not (a.purpose & b.purpose) and a.name != b.name:
                 continue
@@ -1206,10 +1211,19 @@ def index_at(repo, rev, mods):
     return _AT[key]
 
 
+def _deleted(repo, base_rev, head_rev):
+    """The paths head deletes since its fork from base: a rename's old path too (--no-renames)."""
+    import anchors
+    return anchors.git_checked(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D",
+                               f"{base_rev}...{head_rev}").splitlines()
+
+
 def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMANTIC_MIN):
     """Why head's new functions duplicate one base already has, or ''. changed: the files the change touches.
     A function is new when its file at head defines it and the same file at base does not; one the change removes
-    from base is never named for reuse (a move is not a duplicate).
+    from base, its file deleted at head included, is never named for reuse (a move is not a duplicate, whether or not
+    changed names a rename's old path). A function of a file module that compiles only in tests is never named to
+    production code.
 
     tags: duplicate, semantic, check, new functions, base, head, changed files, reuse, moved, gate, problem, threshold
     """
@@ -1217,13 +1231,15 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
     if not changed or not mods:
         return ""
     base = [it for v in index_at(repo, base_rev, mods).values() for it in v]
-    head_text = cat_files(repo, head_rev, changed)
-    srcs = {p for v in source_files(head_text, mods).values() for p in v}
-    head = [it for p in sorted(srcs) for it in items_of(p, head_text[p])]
+    head_text = cat_files(repo, head_rev, set(changed) | rust_src.module_ancestors(changed))  # a deleted path: absent
+    test = rust_src.cfg_test_files(head_text, head_text.get)
+    srcs = {p for v in source_files([p for p in changed if p in head_text], mods).values() for p in v}
+    head = [it for p in sorted(srcs) for it in items_of(p, head_text[p], p in test)]
+    removed = set(changed) | set(_deleted(repo, base_rev, head_rev))
     had = {(it["path"], label(it)) for it in base}
     now = {(it["path"], label(it)) for it in head}
     new = [it for it in head if (it["path"], label(it)) not in had]
-    gone = {(it["path"], label(it)) for it in base if it["path"] in changed and (it["path"], label(it)) not in now}
+    gone = {(it["path"], label(it)) for it in base if it["path"] in removed and (it["path"], label(it)) not in now}
     hits = dups(new, base, threshold, gone)
     if not hits:
         return ""
