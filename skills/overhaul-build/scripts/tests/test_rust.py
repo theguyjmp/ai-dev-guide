@@ -220,6 +220,20 @@ class RustSrcTest(unittest.TestCase):
                          "# R9\ndef test_x():\n    pass\n")
 
 
+    def test_cfg_test_files_are_the_file_modules_declared_under_cfg_test_and_below(self):
+        tree = {"src/lib.rs": "pub mod grid;\n#[cfg(test)]\npub(crate) mod fixtures;\n#[cfg(not(test))]\nmod live;\n",
+                "src/grid.rs": "#[cfg(test)]\nmod tests;\n#[cfg(test)]\nmod inline { fn helper() {} }\nmod cells;\n",
+                "src/grid/tests.rs": "fn helper() {}\n", "src/grid/cells.rs": "pub fn count() {}\n",
+                "src/grid/inline.rs": "fn stray() {}\n", "src/live.rs": "fn run_live() {}\n",
+                "src/fixtures/mod.rs": "mod sample;\n", "src/fixtures/sample.rs": "fn sample() {}\n",
+                "src/fixtures/sample/deep.rs": "fn deep() {}\n"}
+        self.assertEqual(rust_src.cfg_test_mods(rust_src.tokens(tree["src/lib.rs"])), ["fixtures"])
+        self.assertEqual(rust_src.cfg_test_files(tree, tree.get),
+                         {"src/grid/tests.rs", "src/fixtures/mod.rs", "src/fixtures/sample.rs",
+                          "src/fixtures/sample/deep.rs"})
+        self.assertEqual(rust_src.cfg_test_files(["src/grid/tests.rs"], tree.get), set())  # no parent read: unknown
+
+
 class RustPathsTest(unittest.TestCase):
     def test_anchors_and_property_file(self):
         self.assertEqual(anchors.property_file("F01", anchors.BUILTIN["cargo"]), "tests/property/test_f01.rs")

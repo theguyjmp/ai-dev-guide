@@ -320,6 +320,17 @@ class Repo(unittest.TestCase):
         changed = self.branch(name, files)
         return index_api.semantic_problem(self.repo, "main", name, changed, self.mods)
 
+    def moved(self, name, moves, renames=True):
+        """A branch that `git mv`s each (old, new) of moves; the changed list as the gate's callers read it: a plain
+        `git diff --name-only` names only a rename's new path (renames=False: both paths)."""
+        git(self.repo, "checkout", "-q", "-b", name, "main")
+        for old, new in moves:
+            (self.repo / new).parent.mkdir(parents=True, exist_ok=True)
+            git(self.repo, "mv", old, new)
+        git(self.repo, "commit", "-q", "-m", name)
+        git(self.repo, "checkout", "-q", "main")
+        return git(self.repo, "diff", "--name-only", "-M" if renames else "--no-renames", "main", name).split()
+
 
 class TestIndex(Repo):
     def test_index_lists_pub_and_private_items_of_rust_and_python(self):
@@ -438,6 +449,83 @@ class TestSemanticGate(Repo):
         msg = index_api.semantic_problem(self.repo, "main", "copy", changed, self.mods)
         self.assertIn("new `invalid` (crates/store/src/paged/read.rs:", msg)
         self.assertIn("(line 33)", msg)
+
+    def test_a_renamed_file_is_no_duplicate_of_its_old_path(self):
+        """The rename's old path reaches the gate in no changed list (git's rename detection names the new path
+        only), yet its functions are gone at head: never a reuse target."""
+        moves = [("crates/samples/src/generate.rs", "crates/samples/src/gen/whole.rs")]
+        changed = self.moved("rename", moves)
+        self.assertEqual(changed, ["crates/samples/src/gen/whole.rs"])
+        self.assertEqual(index_api.semantic_problem(self.repo, "main", "rename", changed, self.mods), "")
+
+    def test_a_changed_list_naming_a_path_deleted_at_head_is_read(self):
+        moves = [("crates/samples/src/generate.rs", "crates/samples/src/gen/whole.rs")]
+        changed = self.moved("rename-both", moves, renames=False)
+        self.assertEqual(sorted(changed), ["crates/samples/src/gen/whole.rs", "crates/samples/src/generate.rs"])
+        self.assertEqual(index_api.semantic_problem(self.repo, "main", "rename-both", changed, self.mods), "")
+
+    def test_a_copy_that_keeps_the_old_file_is_a_duplicate(self):
+        msg = self.problem("copy-kept", {"crates/samples/src/gen/whole.rs": GENERATE})
+        self.assertIn("reuse crates/samples/src/generate.rs::whole", msg)
+
+
+GRID = '''/// Cells in a `rows` by `cols` grid.
+pub fn cell_count(rows: u32, cols: u32) -> u32 {
+    rows * cols
+}
+
+#[cfg(test)]
+mod tests;
+'''
+SHEET = GRID.replace("cell_count", "sheet_cells")
+# a test-only helper: the file module the parent declares under #[cfg(test)]
+MM_HELPER = '''
+/// The millimetres of a length literal such as `12mm`.
+fn millimetres(text: &str) -> f64 {
+    text.trim().trim_end_matches("mm").trim().parse::<f64>().unwrap_or(0.0) * 1.0
+}
+'''
+GRID_TESTS = "use super::*;\n" + MM_HELPER + '''
+#[test]
+fn counts_cells() {
+    assert_eq!(cell_count(2, 3), millimetres("6mm") as u32);
+}
+'''
+SHEET_TESTS = '''use super::*;
+
+#[test]
+fn counts_sheet_cells() {
+    assert_eq!(sheet_cells(2, 3), 6);
+}
+'''
+
+
+class TestTestOnlyModules(Repo):
+    """A file module its parent declares `#[cfg(test)] mod tests;` compiles only in tests: production code never
+    reuses it, so its items are never a production function's reuse target; test code against test code is judged
+    as before."""
+
+    def setUp(self):
+        super().setUp()
+        for p, text in {"crates/samples/src/grid.rs": GRID, "crates/samples/src/grid/tests.rs": GRID_TESTS,
+                        "crates/doc/src/sheet.rs": SHEET, "crates/doc/src/sheet/tests.rs": SHEET_TESTS}.items():
+            put(self.repo / p, text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "test modules")
+        index_api._AT.clear()
+
+    def test_production_code_is_no_duplicate_of_a_test_module_helper(self):
+        prod = "/// Reads a length.\npub fn read_length(text: &str) -> f64 {\n    millimetres(text)\n}\n" + MM_HELPER
+        self.assertEqual(self.problem("prod", {"crates/store/src/units.rs": prod}), "")
+
+    def test_a_test_helper_copying_a_test_helper_is_still_named(self):
+        msg = self.problem("test-copy", {"crates/doc/src/sheet/tests.rs": SHEET_TESTS + MM_HELPER})
+        self.assertIn("reuse crates/samples/src/grid/tests.rs::millimetres", msg)
+
+    def test_a_new_test_module_copying_a_test_helper_is_still_named(self):
+        msg = self.problem("test-new", {"crates/doc/src/page.rs": GRID.replace("cell_count", "page_cells"),
+                                        "crates/doc/src/page/tests.rs": SHEET_TESTS + MM_HELPER})
+        self.assertIn("reuse crates/samples/src/grid/tests.rs::millimetres", msg)
 
 
 class TestRanking(unittest.TestCase):
