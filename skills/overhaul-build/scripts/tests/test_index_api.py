@@ -286,6 +286,22 @@ pub fn run(params: &Value) -> Result<Value, Refusal> {
 '''
 
 
+# An edited move: base has two alike `apply`s; the change moves the first and edits a path inside its body
+POST = ("crates/store/src/post.rs", "crates/store/src/invoice/post.rs")
+POST_RS = '''use app_core::Refusal;
+
+/// Posts `amount` to the invoice `id` in the ledger and returns its new total.
+pub fn apply(ledger: &mut Ledger, id: u64, amount: u64) -> Result<u64, Refusal> {
+    let entry = ledger.entry(id).ok_or_else(|| app_core::invalid("unknown invoice", "id"))?;
+    entry.total += amount;
+    crate::journal::record(ledger, id)?;
+    Ok(entry.total)
+}
+'''
+REVISE_RS = POST_RS.replace("Posts `amount` to the invoice", "Adds `amount` to the revision").replace(
+    "unknown invoice", "unknown revision")
+
+
 def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
 
@@ -469,7 +485,7 @@ class TestSemanticGate(Repo):
 
     def test_a_moved_function_is_not_new_code(self):
         """A function the change only moves (its content that of one it removes) is not judged again: a near copy base
-        already had elsewhere is no new duplicate."""
+        already had elsewhere is no new duplicate. An edited move is judged, but a comment edit adds no likeness."""
         put(self.repo / PAIRS[2][0], PAIRS[2][1])
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "a near copy base already has")
@@ -479,7 +495,48 @@ class TestSemanticGate(Repo):
                          "")
         head = "fn whole(params: &Value, field: &str, message: &str) -> Result<u64, Refusal> {"
         edited = self.moved("moved-edited", moves, files={moves[0][1]: GENERATE.replace(head, head + "\n    // edited")})
-        self.assertIn("reuse", index_api.semantic_problem(self.repo, "main", "moved-edited", edited, self.mods))
+        self.assertEqual(index_api.semantic_problem(self.repo, "main", "moved-edited", edited, self.mods), "")
+
+    def test_an_edited_move_is_charged_only_for_the_duplication_it_adds(self):
+        """An edited move is scored against its base self (its rename source, else the one function of its label the
+        change removes): likeness to a neighbour the function already had at base is not the change's. One the edit
+        makes more alike, and a new near copy beside the move, are still duplicates."""
+        put(self.repo / POST[0], POST_RS)
+        put(self.repo / "crates/doc/src/revise.rs", REVISE_RS)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "two alike functions at base")
+        index_api._AT.clear()
+        moves = [POST]
+        path_edit = {POST[1]: POST_RS.replace("crate::journal::record", "crate::books::record")}
+        self.assertEqual(self.gate("path-edit", self.moved("path-edit", moves, files=path_edit)), "")
+        closer = {POST[1]: REVISE_RS.replace("unknown revision", "unknown invoice")}
+        self.assertIn("reuse crates/doc/src/revise.rs::apply", self.gate("closer", self.moved("closer", moves, files=closer)))
+        copy = dict(path_edit, **{"crates/store/src/credit.rs": POST_RS.replace("unknown invoice", "unknown credit")})
+        msg = self.gate("copy-beside", self.moved("copy-beside", moves, files=copy))
+        self.assertIn("new `apply` (crates/store/src/credit.rs:", msg)
+        self.assertNotIn(POST[1], msg)
+        self.assertIn("new `apply` (crates/store/src/credit.rs:", self.problem("copy", copy))
+
+    def test_a_function_moved_into_another_file_is_paired_by_its_label(self):
+        """No rename names the source when the function joins a file that stays; the one function of its label the
+        change removes is its base self."""
+        put(self.repo / POST[0], POST_RS)
+        put(self.repo / "crates/doc/src/revise.rs", REVISE_RS)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "two alike functions at base")
+        index_api._AT.clear()
+        git(self.repo, "checkout", "-q", "-b", "joined", "main")
+        git(self.repo, "rm", "-q", POST[0])
+        body = POST_RS.split("\n", 2)[2].replace("crate::journal::record", "crate::books::record")
+        put(self.repo / "crates/store/src/memory.rs", MEMORY + "\n" + body)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "joined")
+        git(self.repo, "checkout", "-q", "main")
+        changed = git(self.repo, "diff", "--name-only", "-M", "main", "joined").split()
+        self.assertEqual(self.gate("joined", changed), "")
+
+    def gate(self, name, changed):
+        return index_api.semantic_problem(self.repo, "main", name, changed, self.mods)
 
     def test_a_copy_that_keeps_the_old_file_is_a_duplicate(self):
         msg = self.problem("copy-kept", {"crates/samples/src/gen/whole.rs": GENERATE})
