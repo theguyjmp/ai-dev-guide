@@ -22,6 +22,7 @@ Every beat reads it first and moves the top open item one step, recorded there w
 | TRAIN-* alarms | deleted with the train (PB18d); a beat count reads only the landing cycle's events |
 | state/health.json alarms | show only while `ts` is under 20 min old |
 | 3 h with nothing reaching `verified` while pushes wait | RED |
+| Run stalled: nothing advanced the pipeline for 30+ min (owner question pending included) | take the recommended option as a ruling (never a loosened check), launch fix + watcher, tell the owner after; give it a beat check |
 
 - Blocked supply is split by class across manager agents (CYCLE.md "Hourly batches").
 - The owner's card (devping) is one message edited in place with owner-important events only.
