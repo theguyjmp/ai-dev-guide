@@ -124,4 +124,15 @@ State changes go only through drive.py's own commands, never by editing `.overha
 Rust acceptance runs one test per command through `{stem}` (the root `[[test]]` target named by the file stem: `cargo test -q --test {stem} -- --exact {test}`); Rust unit tests are in-crate `#[cfg(test)]` mods, which the probe hands mutate.py with the module's `<path>/tests` dirs and `tests/property/test_<id>.rs`; every `tests/**.rs` file is an anchor.
 
 ## Scaling
+Shared steps when many builders code at once: a builder that finds a step it needs private or type-specific in another
+function's file copies it unless it has somewhere to put it. So the contracts give every step two or more functions
+will share (a verb skeleton, a typed-member read or write, a shared preamble) one owner function and a public stub, in
+a file no other function owns. A builder that still meets such a step never copies it: it pushes its work and hands
+back blocked with a lift (`<file>::<fn>`); the driver gives it that file, stacked on the owner's handed-back tip, and
+relaunches it to lift the step there as a public one. A done hand-back is judged once, when first read: a near copy at
+its tip, inside its own files or across to another function's, refuses it, and the relaunch brief lists the copies and
+the index's top `index_api --find` hits for each new function's doc line (called as a function, so no search event is
+written for the builder). A tip that brings in another builder's own agent files (its status or launch stamp, row or
+token not its own) is refused too; a merge the driver makes into a builder's branch keeps that builder's agent files.
+
 Big projects keep every contract and scale two ways. More parallel builders: give each function its own files (FUNCTIONS.md `files`, so one module's functions build at once) and raise `[harness] max_parallel` (default 6) while the VERDICT rate (proven per hour) rises with it; land.py lands one branch at a time, so builders past its landing rate only queue. More machines: each project's own commands in overhaul.toml may run anywhere (an ssh host, a build farm, CI) as long as each runs from the repo root and exits 0 for pass; drive.py, land.py, FUNCTIONS.md and the proof rule do not change.
