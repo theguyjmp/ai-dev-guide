@@ -881,6 +881,52 @@ pub enum Kind {
 """
 
 
+FNS_RS = """pub(crate) const unsafe extern "C" fn raw<T: Copy>(x: T) -> T where T: Default {
+    x
+}
+pub async fn go(mut ctx: &Ctx, (a, b): (u8, u8), Pt { x: a, y }: Pt) {}
+pub struct S;
+impl S {
+    pub fn by(mut self, other: &S) -> u8 {
+        0
+    }
+    pub fn boxed(self: Box<Self>) {}
+}
+"""
+
+
+class TestFnContractParts(unittest.TestCase):
+    """A fn's caller-visible parts beside its `sig`: `quals` (visibility and qualifiers as written), `generics` (with
+    their bounds) and `where`; `params` holds each type apart from its pattern (contracts_frozen hashes these)."""
+
+    def item(self, text, lab):
+        return by_label("crates/core/src/fns.rs", text)[lab]
+
+    def test_quals_generics_and_where_read_as_written(self):
+        raw = self.item(FNS_RS, "raw")
+        self.assertEqual((raw["quals"], raw["generics"], raw["where"]),
+                         ("pub(crate)const unsafe extern C", "<T: Copy>", "where T: Default"))  # join's spacing
+        self.assertEqual(raw["sig"], "(x: T)")  # the INDEX line keeps its form
+        go = self.item(FNS_RS, "go")
+        self.assertEqual((go["quals"], go["generics"], go["where"]), ("pub async", "", ""))
+        self.assertEqual(self.item(FNS_RS, "S")["quals"], "pub")
+
+    def test_each_parameter_type_stands_apart_from_its_pattern(self):
+        self.assertEqual([t for _, t in self.item(FNS_RS, "go")["params"]], ["&Ctx", "(u8, u8)", "Pt"])
+        self.assertEqual(self.item(FNS_RS, "S::by")["params"], [("self", "mut self"), ("other", "&S")])
+        self.assertEqual(self.item(FNS_RS, "S::boxed")["params"], [("self", "Box<Self>")])
+
+    def test_each_caller_visible_edit_moves_its_part(self):
+        for old, new, key in (("pub(crate) const", "pub const", "quals"), ("const unsafe", "const", "quals"),
+                              ("pub async fn go", "pub fn go", "quals"), ("<T: Copy>", "<T: Clone>", "generics"),
+                              ("where T: Default", "where T: Default + Send", "where")):
+            lab = "go" if "go" in old else "raw"
+            self.assertNotEqual(self.item(FNS_RS.replace(old, new), lab)[key], self.item(FNS_RS, lab)[key], new)
+        for lab in ("raw", "S::by"):
+            self.assertEqual(self.item(FNS_RS.replace("    0\n", "    1\n").replace("    x\n", "    x.clone()\n"),
+                                       lab)["quals"], self.item(FNS_RS, lab)["quals"])
+
+
 class TestShapes(unittest.TestCase):
     """A struct's fields and an enum's variants as the item's `shape` (contracts_frozen hashes it); docs, comments,
     attributes and a trailing comma stay out."""

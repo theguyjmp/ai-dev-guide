@@ -173,22 +173,34 @@ class Local(frozenset):
 
 
 # ---- Rust ----
-def _vis(toks, i):
-    """'pub' when the item whose keyword sits at toks[i] is pub (pub(crate) included), else ''."""
-    j = i - 1
+def _quals(toks, i):
+    """The visibility and qualifier tokens before the item keyword at toks[i], in source order: `pub`, `pub(crate)`,
+    `pub(in a::b)`, `const`, `async`, `unsafe`, `extern "C"`, `default`.
+
+    tags: qualifiers, visibility, pub crate, async, unsafe, const, extern, abi, item head, contract, rust
+    """
+    j, out = i - 1, []
     while j >= 0:
         k, t, _ = toks[j]
-        if k == "ident" and t in QUALS - {"pub"}:
+        if k == "ident" and t in QUALS - {"pub"} or k == "str":  # extern "C"
+            out.insert(0, t)
             j -= 1
-        elif k == "str":  # extern "C"
-            j -= 1
-        elif t == ")" and j >= 3 and toks[j - 2][1] == "(" and toks[j - 3][1] == "pub":
-            return "pub"
-        elif t == ")" and j >= 4 and toks[j - 3][1] == "(" and toks[j - 4][1] == "pub":  # pub(in path)
-            return "pub"
-        else:
-            return "pub" if t == "pub" else ""
-    return ""
+            continue
+        if t == ")":
+            o = j - 1
+            while o >= 0 and toks[o][1] != "(":
+                o -= 1
+            if o >= 1 and toks[o - 1][1] == "pub":
+                out[:0] = [x[1] for x in toks[o - 1:j + 1]]
+        elif t == "pub":
+            out.insert(0, t)
+        break
+    return out
+
+
+def _vis(toks, i):
+    """'pub' when the item whose keyword sits at toks[i] is pub (pub(crate) included), else ''."""
+    return "pub" if "pub" in _quals(toks, i) else ""
 
 
 def _angle_close(toks, i, stop):
@@ -207,13 +219,26 @@ def _angle_close(toks, i, stop):
     return stop - 1
 
 
+def _top_colon(toks):
+    """Index of the `:` ending a parameter's pattern (the first outside its brackets and braces), or None.
+
+    tags: parameter, pattern, colon, type, split, struct pattern, tuple pattern, depth, rust, signature
+    """
+    depth = 0
+    for k, t in enumerate(toks):
+        depth += (t in ("(", "[", "<", "{")) - (t in (")", "]", ">", "}"))
+        if t == ":" and not depth:
+            return k
+    return None
+
+
 def _split_params(toks):
     """[(name, type tokens)] of a fn's parameter list (the tokens inside its parens)."""
     parts, cur, depth = [], [], 0
     for t in toks:
-        if t in ("(", "[", "<"):
+        if t in ("(", "[", "<", "{"):  # `{`: a struct pattern's fields
             depth += 1
-        elif t in (")", "]", ">"):
+        elif t in (")", "]", ">", "}"):
             depth -= 1
         if t == "," and depth == 0:
             parts.append(cur)
@@ -224,8 +249,8 @@ def _split_params(toks):
         parts.append(cur)
     out = []
     for p in parts:
-        if ":" in p:
-            k = p.index(":")
+        k = _top_colon(p)
+        if k is not None:
             name = [x for x in p[:k] if x not in ("mut", "&")]
             out.append((name[-1] if name else "_", p[k + 1:]))
         elif p and p[-1] == "self":
@@ -445,6 +470,7 @@ def rust_items(text, path):
                 "holes": _body_holes(toks, [f["body"] for f in fns if f["body"] and i < f["start"] < last])
                 if t == "trait" else (),
                 "vis": _vis(toks, i) or ("pub" if trait or (box and box[2] == "trait") else ""),
+                "quals": join(_quals(toks, i)), "generics": "", "where": "",
                 "params": [], "ret": "", "sig": "", "shape": "", "body": set(), "self": False}
         if is_macro:
             item.update(kind="macro", sig="!")
@@ -455,6 +481,7 @@ def rust_items(text, path):
             j = i + 2
             if j < stop and toks[j][1] == "<":
                 j = _angle_close(toks, j, stop) + 1
+                item["generics"] = join([x[1] for x in toks[i + 2:j]])
             if j < stop and toks[j][1] == "(":
                 close = rust_src.match_close(toks, j)
                 params = _split_params([x[1] for x in toks[j + 1:close]])
@@ -462,7 +489,7 @@ def rust_items(text, path):
             else:
                 params, rest = [], []
             if "where" in rest:
-                rest = rest[:rest.index("where")]
+                rest, item["where"] = rest[:rest.index("where")], join(rest[rest.index("where"):])
             ret = join(rest[1:]) if rest[:1] == ["->"] else ""
             item.update(kind="fn" if not owner else ("trait fn" if box[2] == "trait" else "method"),
                         params=[(n, join(ty)) for n, ty in params], ret=ret,
