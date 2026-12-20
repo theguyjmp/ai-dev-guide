@@ -300,6 +300,16 @@ pub fn apply(ledger: &mut Ledger, id: u64, amount: u64) -> Result<u64, Refusal> 
 '''
 REVISE_RS = POST_RS.replace("Posts `amount` to the invoice", "Adds `amount` to the revision").replace(
     "unknown invoice", "unknown revision")
+CREDIT_RS = '''use app_core::Refusal;
+
+/// Credits `amount` to the account `id` in the ledger and returns its new balance.
+pub fn apply(ledger: &mut Ledger, id: u64, amount: u64) -> Result<u64, Refusal> {
+    let account = ledger.account(id).ok_or_else(|| app_core::invalid("unknown account", "id"))?;
+    account.balance -= amount;
+    crate::audit::note(ledger, id)?;
+    Ok(account.balance)
+}
+'''
 
 
 def git(cwd, *args):
@@ -510,12 +520,27 @@ class TestSemanticGate(Repo):
         path_edit = {POST[1]: POST_RS.replace("crate::journal::record", "crate::books::record")}
         self.assertEqual(self.gate("path-edit", self.moved("path-edit", moves, files=path_edit)), "")
         closer = {POST[1]: REVISE_RS.replace("unknown revision", "unknown invoice")}
-        self.assertIn("reuse crates/doc/src/revise.rs::apply", self.gate("closer", self.moved("closer", moves, files=closer)))
+        self.assertIn("reuse crates/doc/src/revise.rs::apply",
+                      self.gate("closer", self.moved("closer", moves, files=closer)))
         copy = dict(path_edit, **{"crates/store/src/credit.rs": POST_RS.replace("unknown invoice", "unknown credit")})
         msg = self.gate("copy-beside", self.moved("copy-beside", moves, files=copy))
         self.assertIn("new `apply` (crates/store/src/credit.rs:", msg)
         self.assertNotIn(POST[1], msg)
         self.assertIn("new `apply` (crates/store/src/credit.rs:", self.problem("copy", copy))
+
+    def test_an_old_likeness_does_not_hide_a_new_one(self):
+        """The edit takes the moved function away from its old twin (still its best match, now less alike) and toward a
+        neighbour it was unlike at base: the likeness the edit adds is still a duplicate."""
+        put(self.repo / POST[0], POST_RS)
+        put(self.repo / "crates/doc/src/bill.rs", POST_RS.replace("invoice", "bill"))
+        put(self.repo / "crates/samples/src/credit.rs", CREDIT_RS)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "a twin and an unlike neighbour at base")
+        index_api._AT.clear()
+        toward = POST_RS.replace("crate::journal::record(ledger, id)?;", "crate::audit::note(ledger, id)?;\n"
+                                 "    let account = ledger.account(id);\n    account.balance -= amount;")
+        msg = self.gate("toward", self.moved("toward", [POST], files={POST[1]: toward}))
+        self.assertIn("reuse crates/samples/src/credit.rs::apply", msg)
 
     def test_a_function_moved_into_another_file_is_paired_by_its_label(self):
         """No rename names the source when the function joins a file that stays; the one function of its label the

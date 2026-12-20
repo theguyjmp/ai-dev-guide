@@ -1269,10 +1269,12 @@ def base_selves(fresh, gone, renamed):
     return out
 
 
-def added_dups(hits, selves, base_items):
+def added_dups(hits, selves, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
     """The hits (new item, base item, score) of dups the change adds: one whose new item has a base self (selves, from
-    base_selves) stays only when its score beats the self's score with the same base item, scored at base, by more than
-    DUP_MOVE_EPS. Likeness a function already had before its edited move is not the change's; new code keeps every hit.
+    base_selves) stands only when its score beats the self's score with the same base item, scored at base, by more
+    than DUP_MOVE_EPS. Likeness a function already had before its edited move is not the change's; a hit that falls is
+    matched again without its base item (dups, gone the change's), so an old likeness never hides one the edit adds.
+    New code keeps every hit.
 
     tags: edited move, base self, duplicate, added, score, base, compare, epsilon, hits, semantic gate, filter, moved
     """
@@ -1281,13 +1283,18 @@ def added_dups(hits, selves, base_items):
     local, own = _locals(base_items), _own_types(base_items)
     profs = [Profile(it, local, own) for it in base_items if comparable(it)]
     idf, names, sigs = idf_of(profs), Counter(p.name for p in profs), Counter(p.sig for p in profs)
-    out = []
-    for a, b, s in hits:
-        was = selves.get((a["path"], label(a)))
-        if was is None or not comparable(was) or \
-                s > score(Profile(was, local, own), Profile(b, local, own), idf, names, sigs) + DUP_MOVE_EPS:
-            out.append((a, b, s))
-    return out
+
+    def added(a, b, s):
+        was, skip = selves.get((a["path"], label(a))), set(gone)
+        while was is not None and comparable(was) and \
+                s <= score(Profile(was, local, own), Profile(b, local, own), idf, names, sigs) + DUP_MOVE_EPS:
+            skip.add((b["path"], label(b)))
+            again = dups([a], base_items, threshold, skip)
+            if not again:
+                return None
+            _, b, s = again[0]
+        return a, b, s
+    return [hit for hit in (added(*h) for h in hits) if hit]
 
 
 def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMANTIC_MIN):
@@ -1316,10 +1323,11 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
     moved = {content_hash(it, base_text[it["path"]]) for it in gone if it["path"] in base_text}
     new = [it for it in head
            if (it["path"], label(it)) not in had and content_hash(it, head_text[it["path"]]) not in moved]
-    hits = dups(new, base, threshold, {(it["path"], label(it)) for it in gone})
+    gone_keys = {(it["path"], label(it)) for it in gone}
+    hits = dups(new, base, threshold, gone_keys)
     if hits:
         fresh = [it for it in head if (it["path"], label(it)) not in had]
-        hits = added_dups(hits, base_selves(fresh, gone, _renamed(repo, base_rev, head_rev)), base)
+        hits = added_dups(hits, base_selves(fresh, gone, _renamed(repo, base_rev, head_rev)), base, threshold, gone_keys)
     if not hits:
         return ""
     names = "; ".join(f"new `{label(a)}` ({a['path']}:{a['line']}) does what `{b['path']}::{label(b)}` "
