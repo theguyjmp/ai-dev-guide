@@ -1149,12 +1149,12 @@ def score(a, b, idf, names, sigs=None):
     return round(max(content, name), 3)
 
 
-def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
-    """[(new item, base item, score)] for each new function whose best match in base scores >= threshold.
-    gone: (path, label) pairs the change removes, never a reuse target. A test-only item (`test`) is never a
-    production function's reuse target: production code cannot call test code.
+def matches(new_items, base_items, gone=()):
+    """[(new item, [(base item, score)] best first)] for each comparable new function: every base function the gate
+    compares it with, ties in base order. gone: (path, label) pairs the change removes, never a reuse target. A
+    test-only item (`test`) is never a production function's reuse target: production code cannot call test code.
 
-    tags: duplicates, detect, new functions, base, similarity, threshold, reuse, match, score, semantic, gone, best match
+    tags: matches, candidates, ranked, new functions, base, similarity, score, reuse, gone, semantic, duplicate, compare
     """
     gone = set(gone)
     allitems = list(base_items) + list(new_items)
@@ -1167,7 +1167,7 @@ def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
     conv = conventions(base + news)
     out = []
     for a in news:
-        best = None
+        ranked = []
         for b in base:
             if b.item["path"] == a.item["path"] and b.name == a.name or sibling_convention(a, b, conv):
                 continue
@@ -1175,12 +1175,19 @@ def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
                 continue
             if not (a.purpose & b.purpose) and a.name != b.name:
                 continue
-            s = score(a, b, idf, names, sigs)
-            if best is None or s > best[2]:
-                best = (a.item, b.item, s)
-        if best and best[2] >= threshold:
-            out.append(best)
+            ranked.append((b.item, score(a, b, idf, names, sigs)))
+        ranked.sort(key=lambda m: -m[1])  # stable: the first of equal scores stays first
+        out.append((a.item, ranked))
     return out
+
+
+def dups(new_items, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
+    """[(new item, base item, score)] for each new function whose best match in base (matches) scores >= threshold.
+
+    tags: duplicates, detect, new functions, base, similarity, threshold, reuse, match, score, semantic, gone, best match
+    """
+    return [(a, *ranked[0]) for a, ranked in matches(new_items, base_items, gone)
+            if ranked and ranked[0][1] >= threshold]
 
 
 def pairs(items, top=40):
@@ -1269,32 +1276,31 @@ def base_selves(fresh, gone, renamed):
     return out
 
 
-def added_dups(hits, selves, base_items, threshold=DUP_SEMANTIC_MIN, gone=()):
-    """The hits (new item, base item, score) of dups the change adds: one whose new item has a base self (selves, from
-    base_selves) stands only when its score beats the self's score with the same base item, scored at base, by more
-    than DUP_MOVE_EPS. Likeness a function already had before its edited move is not the change's; a hit that falls is
-    matched again without its base item (dups, gone the change's), so an old likeness never hides one the edit adds.
-    New code keeps every hit.
+def added_dups(ranked, selves, base_items, threshold=DUP_SEMANTIC_MIN):
+    """[(new item, base item, score)]: for each item of ranked (matches), its best match at or over threshold that the
+    change adds. An item with a base self (selves, from base_selves) adds a match only when its score beats the self's
+    score with the same base item, scored at base, by more than DUP_MOVE_EPS: likeness a function already had before
+    its edited move is not the change's, and it never hides a likeness the edit adds. New code keeps its best match.
 
     tags: edited move, base self, duplicate, added, score, base, compare, epsilon, hits, semantic gate, filter, moved
     """
-    if not any((a["path"], label(a)) in selves for a, _, _ in hits):
-        return hits
-    local, own = _locals(base_items), _own_types(base_items)
-    profs = [Profile(it, local, own) for it in base_items if comparable(it)]
-    idf, names, sigs = idf_of(profs), Counter(p.name for p in profs), Counter(p.sig for p in profs)
-
-    def added(a, b, s):
-        was, skip = selves.get((a["path"], label(a))), set(gone)
-        while was is not None and comparable(was) and \
-                s <= score(Profile(was, local, own), Profile(b, local, own), idf, names, sigs) + DUP_MOVE_EPS:
-            skip.add((b["path"], label(b)))
-            again = dups([a], base_items, threshold, skip)
-            if not again:
-                return None
-            _, b, s = again[0]
-        return a, b, s
-    return [hit for hit in (added(*h) for h in hits) if hit]
+    ctx = None
+    out = []
+    for a, matched in ranked:
+        over = [(b, s) for b, s in matched if s >= threshold]
+        was = selves.get((a["path"], label(a)))
+        if over and was is not None and comparable(was):
+            if ctx is None:
+                local, own = _locals(base_items), _own_types(base_items)
+                profs = [Profile(it, local, own) for it in base_items if comparable(it)]
+                ctx = local, own, idf_of(profs), Counter(p.name for p in profs), Counter(p.sig for p in profs)
+            local, own, idf, names, sigs = ctx
+            self_p = Profile(was, local, own)
+            over = [(b, s) for b, s in over
+                    if s > score(self_p, Profile(b, local, own), idf, names, sigs) + DUP_MOVE_EPS]
+        if over:
+            out.append((a, *over[0]))
+    return out
 
 
 def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMANTIC_MIN):
@@ -1305,7 +1311,7 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
     moves and edits is charged only for the likeness it adds over its base self (base_selves, added_dups). A
     function of a file module that compiles only in tests is never named to production code.
 
-    tags: duplicate, semantic, check, new functions, base, head, changed files, reuse, moved, edited move, gate, threshold
+    tags: duplicate, semantic, check, new functions, base, head, changed files, reuse, moved, edited move, gate
     """
     changed = [p for p in changed if os.path.splitext(p)[1] in EXTS]
     if not changed or not mods:
@@ -1323,11 +1329,11 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
     moved = {content_hash(it, base_text[it["path"]]) for it in gone if it["path"] in base_text}
     new = [it for it in head
            if (it["path"], label(it)) not in had and content_hash(it, head_text[it["path"]]) not in moved]
-    gone_keys = {(it["path"], label(it)) for it in gone}
-    hits = dups(new, base, threshold, gone_keys)
-    if hits:
+    ranked = matches(new, base, {(it["path"], label(it)) for it in gone})
+    hits = []
+    if any(m and m[0][1] >= threshold for _, m in ranked):
         fresh = [it for it in head if (it["path"], label(it)) not in had]
-        hits = added_dups(hits, base_selves(fresh, gone, _renamed(repo, base_rev, head_rev)), base, threshold, gone_keys)
+        hits = added_dups(ranked, base_selves(fresh, gone, _renamed(repo, base_rev, head_rev)), base, threshold)
     if not hits:
         return ""
     names = "; ".join(f"new `{label(a)}` ({a['path']}:{a['line']}) does what `{b['path']}::{label(b)}` "

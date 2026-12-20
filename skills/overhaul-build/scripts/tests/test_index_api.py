@@ -542,6 +542,30 @@ class TestSemanticGate(Repo):
         msg = self.gate("toward", self.moved("toward", [POST], files={POST[1]: toward}))
         self.assertIn("reuse crates/samples/src/credit.rs::apply", msg)
 
+    def test_a_compound_name_shared_three_ways_stays_judged_as_at_base(self):
+        """Three crates share a compound name; the change moves one with a path edit. Its old twin is no reuse target
+        (an old likeness), and setting the twin aside never makes the third a name only these two share."""
+        third = '''use app_core::Refusal;
+
+/// Posts the running total of the report `id` and returns it in cents.
+pub fn post_total(ledger: &mut Ledger, id: u64, amount: u64) -> Result<u64, Refusal> {
+    let cents = amount * 100;
+    ledger.report(id).push(cents);
+    Ok(cents)
+}
+'''
+        moved = POST_RS.replace("fn apply", "fn post_total")
+        put(self.repo / POST[0], moved)
+        put(self.repo / "crates/doc/src/total.rs", moved.replace("invoice", "bill"))
+        put(self.repo / "crates/samples/src/total.rs", third)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "one compound name in three crates")
+        index_api._AT.clear()
+        path_edit = {POST[1]: moved.replace("crate::journal::record", "crate::books::record")}
+        self.assertEqual(self.gate("compound", self.moved("compound", [POST], files=path_edit)), "")
+        copy = {"crates/store/src/credit.rs": moved.replace("unknown invoice", "unknown credit")}
+        self.assertIn("new `post_total` (crates/store/src/credit.rs:", self.problem("compound-copy", copy))
+
     def test_a_function_moved_into_another_file_is_paired_by_its_label(self):
         """No rename names the source when the function joins a file that stays; the one function of its label the
         change removes is its base self."""
