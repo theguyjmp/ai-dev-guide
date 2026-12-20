@@ -850,6 +850,28 @@ TAGGED = {
 }
 
 
+class TestFileReuse(Repo):
+    """Trees that share a file share its parse: a second tree parses only the files it changed, and every index and
+    gate verdict is byte-identical to one built with nothing reused."""
+
+    def fresh(self, rev):
+        index_api._AT.clear(), getattr(index_api, "_ITEMS", {}).clear()
+        return index_api.index_at(self.repo, rev, self.mods)
+
+    def test_a_second_tree_parses_only_its_changed_files_and_reads_the_same(self):
+        changed = self.branch("next", {PAIRS[0][0]: PAIRS[0][1], "crates/core/src/lib.rs": CORE + "\n// more\n"})
+        cold = {rev: index_api.render(self.fresh(rev), self.mods) for rev in ("main", "next")}
+        verdict = index_api.semantic_problem(self.repo, "main", "next", changed, self.mods)
+        self.fresh("main")
+        with mock.patch.object(index_api, "items_of", wraps=index_api.items_of) as parse:
+            warm = index_api.render(index_api.index_at(self.repo, "next", self.mods), self.mods)
+        self.assertEqual(sorted(c.args[0] for c in parse.call_args_list), sorted(changed))
+        self.assertEqual(warm, cold["next"])
+        self.assertEqual(index_api.render(index_api.index_at(self.repo, "main", self.mods), self.mods), cold["main"])
+        self.assertEqual(index_api.semantic_problem(self.repo, "main", "next", changed, self.mods), verdict)
+        self.assertTrue(verdict)
+
+
 class TestTagsFind(Repo):
     """`--find` reads each public item's `tags:` doc line and reaches it through vocabulary synonyms; a tag weighs
     above a word of the item's name or doc."""
