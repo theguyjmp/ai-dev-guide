@@ -884,6 +884,24 @@ def source_files(files, mods, tests=False):
     return out
 
 
+_ITEMS = {}  # (path, content digest, test) -> its items: one parse per file content, shared by every tree holding it
+ITEMS_MAX = 200_000  # parsed files kept, then the cache starts over
+
+
+def file_items(path, text, test=False):
+    """items_of, kept per (path, content, test): trees that share a file share its parse. Items are read-only, as
+    index_at's cached ones already are.
+
+    tags: file items, parse cache, content digest, blob, shared parse, items, index, tree, reuse, memoize
+    """
+    key = (path, hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest(), test)
+    if key not in _ITEMS:
+        if len(_ITEMS) >= ITEMS_MAX:
+            _ITEMS.clear()
+        _ITEMS[key] = items_of(path, text, test)
+    return _ITEMS[key]
+
+
 def build(read, files, mods, tests=False):
     """{module: [items]} for every module of mods ({module: [path patterns]}); read(path) returns the text.
     tests: also TESTS_MODULE (source_files).
@@ -894,7 +912,7 @@ def build(read, files, mods, tests=False):
     for m, paths in source_files(files, mods, tests).items():
         items = []
         for p in paths:
-            items += items_of(p, read(p), p in test)
+            items += file_items(p, read(p), p in test)
         items.sort(key=lambda it: (it["path"], it["line"], it["name"]))
         out[m] = items
     return out
