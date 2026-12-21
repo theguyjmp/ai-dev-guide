@@ -2,7 +2,8 @@
 
 Fails when the same string literal of --min characters or more (default 20) appears in two or more places in product
 code, compared without surrounding spaces and punctuation: Python (ast, exact, f-string text included, docstrings
-left out), and Rust, JS and TS string literals (regex, best effort). Test files and dirs (tests/, test/, test_*.py, *_test.py, *.test.*, *.spec.*) are left out. Fix by
+left out), Rust (rust_src.py's lexer: string, raw string and byte string literals; comments, chars and lifetimes
+left out) and JS and TS string literals (regex, best effort). Test files and dirs (tests/, test/, test_*.py, *_test.py, *.test.*, *.spec.*) are left out. Fix by
 defining the literal once, as a named constant or a helper in the module that owns it, and importing that.
     py -3 dup_literals.py [--repo R] [--min 20] [path ...]     repo-relative files or dirs; default src
 Prints `file:line: message` per repeated literal. Exit 0 clean, 1 repeats.
@@ -12,6 +13,9 @@ import ast
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rust_src  # noqa: E402  beside this script: the one Rust lexer
 
 PY = (".py",)
 OTHER = (".rs", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
@@ -61,9 +65,9 @@ def py_literals(text):
 
 
 def other_literals(text):
-    """[(line, literal)] for quoted strings in Rust, JS or TS, comments not stripped (best effort).
+    """[(line, literal)] for quoted strings in JS or TS, comments not stripped (best effort).
 
-    tags: rust, javascript, typescript, string, literal, regex, quoted, extract, line number, best effort, comments, scan
+    tags: javascript, typescript, string, literal, regex, quoted, extract, line number, best effort, comments, scan
     """
     out = []
     for m in STR_RE.finditer(text):
@@ -82,7 +86,8 @@ def check(repo, paths, minimum):
     for rel in files:
         with open(os.path.join(repo, rel), encoding="utf-8-sig", errors="replace") as fh:
             text = fh.read()
-        found = py_literals(text) if rel.endswith(PY) else other_literals(text)
+        found = py_literals(text) if rel.endswith(PY) else rust_src.string_literals(text) if rel.endswith(".rs") \
+            else other_literals(text)
         for line, lit in found:
             key = lit.strip(STRIP)
             if len(key) >= minimum:

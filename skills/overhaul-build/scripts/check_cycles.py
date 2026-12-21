@@ -15,7 +15,8 @@ Fails, printing `file:line: message` per violation, on a malformed module sectio
 a real import between modules that the declared deps do not allow, a cycle in the real module graph, an import
 cycle between Python files, and a Python import into another module past its public API (Public, else its face).
 Real imports: Python (ast, exact; `if TYPE_CHECKING:` imports are left out of file cycles), Rust
-(`use crate::|super::|self::`, `mod x;`, workspace crate paths, Cargo path and workspace deps) and JS/TS
+(`use crate::|super::|self::`, `mod x;`, workspace crate paths, Cargo path and workspace deps; paths in code only,
+never in a comment or a string, raw string or char literal) and JS/TS
 (import, export from, require, import()); Rust and JS are best effort.
     py -3 check_cycles.py [--repo R] [--arch spec/ARCHITECTURE.md] [path ...]
 Paths (overhaul.toml runs `check_cycles.py src`) limit the scan to files under them, and a source file there that
@@ -33,6 +34,7 @@ import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archmap  # noqa: E402  beside this script: the one ARCHITECTURE reader
+import rust_src  # noqa: E402  beside this script: the one Rust lexer
 
 JS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
 SRC = (".py", ".rs") + JS
@@ -434,9 +436,9 @@ def public_problems(repo, mods, idx, arch, py_edges_out):
 
 
 def strip_comments(text, quotes):
-    """Blank // and /* */ comments, keeping strings and line numbers.
+    """Blank // and /* */ comments, keeping strings and line numbers (JS and TS: their import paths are strings).
 
-    tags: comments, strip, blank, source, line numbers, strings, quotes, c style, block comment, line comment, lexer, rust, javascript, preprocess
+    tags: comments, strip, blank, source, line numbers, strings, quotes, c style, block comment, line comment, lexer, javascript, typescript, preprocess
     """
     out, i, n, q = [], 0, len(text), None
     while i < n:
@@ -482,7 +484,7 @@ def rs_edges(rel, text, fset, crates):
 
     tags: rust, imports, edges, dependency, use, mod, crate, super, self, external crate, graph, scan, parse, workspace
     """
-    code, edges = strip_comments(text, '"'), []
+    code, edges = rust_src.code_only(text), []
     cdir = posixpath.dirname(rel)
     while cdir and join(cdir, "Cargo.toml") not in fset:
         cdir = posixpath.dirname(cdir)

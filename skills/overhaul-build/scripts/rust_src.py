@@ -18,6 +18,7 @@ TOKEN = re.compile(r"""
   | (?P<punct>::|->|=>|\.\.=?|.)
 """, re.X | re.S)
 CFG_TEST = re.compile(r"cfg\s*\(\s*test\s*\)")  # the cheap pre-check of a file before its lexing
+TOKEN_KIND = {"life": "punct", "char": "str"}  # tokens(): a lifetime is punctuation, a char a one-char string
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
 
 
@@ -37,10 +38,11 @@ def _esc(e):
     return "" if e.startswith("\n") else ESCAPES.get(e, e)
 
 
-def tokens(text):
-    """[(kind, text, line)]; a string token's text is its value.
+def spans(text):
+    """[(kind, text, line, start, end)]: the lexer's tokens with each one's [start, end) in `text`, comments none; kind
+    ident, num, punct, life (a lifetime), str (string, raw string, byte string) or char (char, byte char).
 
-    tags: tokenize, lexer, rust, source, comments, strings, line numbers, tokens, punctuation, identifiers, nested comments, scan @@
+    tags: tokenize, lexer, rust, offsets, spans, positions, comments, strings, raw strings, char literals, lifetimes, line numbers
     """
     out, pos, line, n = [], 0, 1, len(text)
     while pos < n:
@@ -65,18 +67,48 @@ def tokens(text):
             close = '"' + m.group("hashes")
             stop = text.find(close, end)
             stop = n if stop < 0 else stop
-            out.append(("str", text[end:stop], line))
-            end = min(n, stop + len(close))
+            body, end = text[end:stop], min(n, stop + len(close))
+            out.append(("str", body, line, pos, end))
         elif kind == "str":
             body = m.group(kind)
-            out.append(("str", unescape(body[body.index('"') + 1:-1]), line))
+            out.append(("str", unescape(body[body.index('"') + 1:-1]), line, pos, end))
         elif kind == "char":
-            out.append(("str", unescape(m.group(kind).split("'", 1)[1][:-1]), line))
+            out.append(("char", unescape(m.group(kind).split("'", 1)[1][:-1]), line, pos, end))
         elif kind in ("ident", "num", "punct", "life"):
-            out.append((kind if kind != "life" else "punct", m.group(kind), line))
+            out.append((kind, m.group(kind), line, pos, end))
         line += text.count("\n", pos, end)
         pos = end
     return out
+
+
+def tokens(text):
+    """[(kind, text, line)]; a string token's text is its value.
+
+    tags: tokenize, lexer, rust, source, comments, strings, line numbers, tokens, punctuation, identifiers, nested comments, scan @@
+    """
+    return [(TOKEN_KIND.get(k, k), t, ln) for k, t, ln, _, _ in spans(text)]
+
+
+def string_literals(text):
+    """[(line, value)] of the string, raw string and byte string literals: never a char literal or a lifetime
+    (`<'s>` and `'s` are code), never a comment.
+
+    tags: string literals, rust, lexer, raw strings, byte strings, char literals skipped, lifetimes skipped, line numbers, values, extract
+    """
+    return [(ln, v) for k, v, ln, _, _ in spans(text) if k == "str"]
+
+
+def code_only(text):
+    """`text` with its comments and its string, raw string, byte string and char literals blanked to spaces (newlines
+    kept, so offsets and line numbers hold): a scan for paths in code never reads a path written in text.
+
+    tags: blank, strip strings, strip comments, code only, rust, lexer, raw strings, char literals, lifetimes kept, offsets, line numbers, imports
+    """
+    out = [c if c == "\n" else " " for c in text]
+    for kind, _, _, a, b in spans(text):
+        if kind not in ("str", "char"):
+            out[a:b] = text[a:b]
+    return "".join(out)
 
 
 def match_close(toks, i):

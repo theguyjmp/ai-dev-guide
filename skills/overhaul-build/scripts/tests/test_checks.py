@@ -199,6 +199,25 @@ class CyclesTest(ToyCase):
         out = self.assert_fails(CYCLES)
         self.assertIn("spec/ARCHITECTURE.md:1: missing", out)
 
+    def rust_crates(self, kit_lib):
+        """Crates shop-core and shop-kit (no dependencies), modules core and kit; kit's lib.rs is `kit_lib`."""
+        for name in ("core", "kit"):
+            self.write(f"crates/{name}/Cargo.toml", f'[package]\nname = "shop-{name}"\nversion = "0.1.0"\n')
+        self.write("crates/core/src/lib.rs", "pub fn cents(x: i64) -> i64 {\n    x\n}\n")
+        self.write("crates/kit/src/lib.rs", kit_lib)
+        self.write("spec/ARCHITECTURE.md", arch(("core", "crates/core/", "-"), ("kit", "crates/kit/", "-")))
+
+    def test_rust_crate_path_in_text_is_no_import(self):  # a test's text naming a crate is no dependency on it
+        self.rust_crates('//! shop_core::cents is the rule.\npub fn quote() -> char {\n    \'"\'\n}\n'
+                         'pub const RULE: &str = "shop_core::cents must stay put";\n'
+                         'pub const RAW: &str = r#"see "shop_core::cents" for the rule"#;\n'
+                         "pub fn keep<'s>(x: &'s str) -> &'s str {\n    x // shop_core::cents\n}\n/* shop_core::cents */\n")
+        self.assertIn("CYCLES OK 2 modules", self.assert_clean(CYCLES))
+
+    def test_rust_crate_path_in_code_is_an_import(self):
+        self.rust_crates('pub const RULE: &str = "text";\npub fn price(x: i64) -> i64 {\n    shop_core::cents(x)\n}\n')
+        self.assertIn("crates/kit/src/lib.rs:3: module kit imports core", self.assert_fails(CYCLES))
+
 
 class EntryLintTest(ToyCase):
     def test_help_prints_rules(self):
@@ -297,6 +316,23 @@ class DupLiteralsTest(ToyCase):
         self.write("tests/unit/test_b.py", f'M = "{MSG}"\n')
         self.write("src/toy/c.py", f'M = "{MSG}"\n')
         self.assertIn("LITERALS OK 3 files", self.assert_clean(LITERALS))
+
+    def test_rust_lifetimes_and_chars_are_no_literals(self):  # `'s>` .. `'s` was read as one 20+ char string
+        rs = ("pub struct Reader<'s> { source_text_buffer: &'s str }\n"
+              "pub fn pick<'s>(a: &'s str, b: char) -> (&'static str, char, char, u8, char) {\n"
+              "    (if b == 'x' { a } else { \"\" }, '\\n', '\"', b'x', '\\'')\n}\n"
+              "pub fn span<'long_lifetime_name>(text: &'long_lifetime_name str) {\n"
+              "    let _ = (text, 'q');\n}\n")
+        self.write("src/kit/a.rs", rs)
+        self.write("src/kit/b.rs", rs)
+        self.assertIn("LITERALS OK 2 files", self.assert_clean(LITERALS))
+
+    def test_rust_repeat_fails(self):  # a string and a raw string of one text, past lifetimes and chars
+        self.write("src/kit/a.rs", "pub const NONE: &str = \"no such item in stock\";\n")
+        self.write("src/kit/b.rs", "pub fn none<'s>(_: &'s str) -> &'static str {\n    let _ = '\"';\n"
+                                   "    r#\"no such item in stock\"#\n}\n")
+        out = self.assert_fails(LITERALS)
+        self.assertIn("src/kit/a.rs:1: literal 'no such item in stock' is repeated at src/kit/b.rs:3", out)
 
     def test_js_and_min_flag(self):
         self.write("src/web/a.ts", "export const a = 'no such item in stock';\n")

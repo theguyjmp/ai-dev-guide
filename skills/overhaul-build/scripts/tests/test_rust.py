@@ -193,6 +193,17 @@ class RustSrcTest(unittest.TestCase):
         self.assertEqual({f["name"]: f["test"] for f in rust_src.functions(toks)},
                          {"helper": False, "real": True, "later": True})
 
+    def test_lifetimes_and_chars_are_code_not_strings(self):  # dup_literals and check_cycles read Rust through these
+        src = ("fn f<'s>(x: &'s str) -> &'static str { let _ = ('x', '\\n', b'x', '\"', '\\''); \"a 's b\" }\n"
+               "let r = br#\"raw \"q\" core::x\"#; // core::y\n/* core::z /* nested */ */ ok::w\n")
+        self.assertEqual(rust_src.string_literals(src), [(1, "a 's b"), (2, 'raw "q" core::x')])
+        code = rust_src.code_only(src)
+        self.assertEqual((len(code), code.count("\n")), (len(src), src.count("\n")))
+        self.assertNotIn("core::", code)
+        self.assertIn("fn f<'s>(x: &'s str) -> &'static str", code)
+        self.assertIn("ok::w", code)
+        self.assertEqual([k for k, _, _ in rust_src.tokens("'s 'x' b'y'")], ["punct", "str", "str"])
+
     def test_stub_and_proptest_counts_read_tokens(self):
         d = Path(tempfile.mkdtemp(prefix="rs_src_"))
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
