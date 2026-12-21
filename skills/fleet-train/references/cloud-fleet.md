@@ -1,5 +1,8 @@
 # fleet-train: Cloud fleet
 
+The cloud kit and routines below serve every fleet. An all-at-once run's cloud leads (batches of 6 briefs, READY
+lines, one trigger per batch) are in all-at-once references/manager.md "Cloud leads".
+
 - Never run local builders on a gate machine; cloud routines run the writers (prompt: "read and do tools/cloud/BUILDER.md").
 
 Scale with routines on staggered minutes, never by firing runs by hand.

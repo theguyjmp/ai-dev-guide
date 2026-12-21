@@ -17,9 +17,24 @@ What happens when you run the setup command and build a project with these skill
 ![The skills in order for a new project and for an existing one, and who does each](img/project-path.svg)
 
 A new project starts with `dev-setup` (one line in PowerShell, see the README). An existing codebase starts with
-`overhaul-check`. Both end in `fleet-train`, the phase where many agents build at once.
+`overhaul-check`. Both end in `all-at-once`, the build: many agents code every task at once.
 
-## The build phase: who does what
+## The build: all at once
+
+| Step | Who | What happens |
+|---|---|---|
+| 1. Contracts | A contracts lead and its writers, then a blind checker | Every module's public shape is written as typed stubs and frozen. A fresh agent checks it blind; it is fixed until it passes. |
+| 2. Code everything | One agent per task, local or cloud | Each codes only its own files on its own branch, against the frozen shapes. A step it needs in another task's file is asked for (a lift), never copied. |
+| 3. Combine and build | Automatic scripts | Every branch is merged into one (a tag first), then built and tested module by module. |
+| 4. Blind review | A fresh reviewer | Looks for copies, wrong ownership and weak foundations. Foundation findings are fixed first. |
+| 5. Fix rounds | One agent per failure | Every failure is fixed at once; a shared cause once. Repeat until clean. |
+
+The manager chat launches agents, makes rulings and keeps the card current; the card counts tasks done (all checks
+green) against tasks still waiting. Details: `skills/all-at-once/SKILL.md`.
+
+## After the build: the landing cycle (fleet-train)
+
+Once main is built, fixes and new rows land one by one through fleet-train's merge-first cycle.
 
 ![The build cycle in lanes: you, AI agents, automatic scripts, manager chat](img/pipeline.svg)
 
@@ -55,7 +70,8 @@ next by themselves. The dashboard shows each account's usage and when it resets.
 
 ## Where the details are
 
-- `skills/fleet-train/CYCLE.md`: the build phase in full (trunk, verifier, writer checks).
+- `skills/all-at-once/SKILL.md` and its references: the build in full (contracts, the owners-stack, briefs, the manager).
+- `skills/fleet-train/CYCLE.md`: the landing cycle in full (trunk, verifier, writer checks).
 - `skills/fleet-train/CHANGELOG.md`: each change and the incident behind it, and the lessons learned the hard way.
 - Each skill's `SKILL.md`: what it asks you and what it produces.
 

@@ -1,6 +1,6 @@
 ---
 name: fleet-train
-description: Run many short-lived builder agents (local or cloud) on a planned rebuild's spec/FUNCTIONS.md rows and land their work through the merge-first landing cycle (writers push to the trunk and main after their affected checks; a sharded verifier runs the full suite behind and moves `verified`, from which releases come). Use when the owner says "fleet-train", "start the train", "run the builders", or wants rows built fast.
+description: The merge-first landing cycle on a live main (writers push after their affected checks; a sharded verifier runs the full suite behind and moves `verified`, from which releases come), the fleet harness scripts (claims, rules gate, cloud kit, merge drivers, quarantine) and the manager heartbeat. Use when the owner says "fleet-train" or "start the train", for fix lanes and audit packets landing after a build, or for the heartbeat and cloud kit any fleet uses. Building planned rows is the all-at-once skill.
 ---
 > **RULE ZERO:** one owner per capability: never a second engine, store, authority or copy of anything.
 
@@ -8,8 +8,10 @@ description: Run many short-lived builder agents (local or cloud) on a planned r
 
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`); details: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
 
-Replaces drive.py/supervise.py for the build phase. The builder OWNS its row (implements missing deps): no needs-plan
-exit.
+Building a planned project's rows is the all-at-once skill (`~/.claude/skills/all-at-once/SKILL.md`), the default path.
+This skill owns what lands after it (fixes and new rows on a live main, one by one) and the fleet machinery both use:
+the harness scripts, the heartbeat and alarms, and the cloud kit. A builder here OWNS its row (implements missing
+deps): no needs-plan exit.
 
 **Landing is the cycle in CYCLE.md, its one owner** (merge first, verify behind, release only from `verified`). The
 batch land train is deleted.

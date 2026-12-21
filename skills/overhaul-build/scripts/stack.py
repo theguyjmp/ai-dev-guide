@@ -236,6 +236,102 @@ def chain_depth(deps: Mapping[str, Iterable[str]]) -> int:
     return max((depth(fid, frozenset()) for fid in deps), default=0)
 
 
+class LayerLoop(ValueError):
+    """A loop in the run rows' spec deps: the layers refuse it, naming it; the plan cuts it, never the driver.
+
+    tags: loop, cycle, layers, refused, spec deps, plan error, all at once, error
+    """
+
+
+@dataclass(frozen=True)
+class Preds:
+    """A run row's predecessors in the all-at-once layers, from its spec deps only (never git history or a ledger):
+    `rows` the laid rows it stacks on, `met` deps a merge-only pass finishes (already met: they count as layer 0),
+    `last` move rows it names but never waits on (move rows run last, stacked on every owner of what they move).
+
+    tags: predecessors, layers, spec deps, stack on, met rows, move rows last, all at once, row, typed
+    """
+    rows: tuple[str, ...] = ()
+    met: tuple[str, ...] = ()
+    last: tuple[str, ...] = ()
+
+    @property
+    def stacked(self) -> bool:
+        """Does the row start on predecessors' tips (else it is a root and starts on the contracts head).
+
+        tags: stacked, root, start, predecessors, layers, contracts head, all at once, dependency
+        """
+        return bool(self.rows or self.met)
+
+
+def layer_preds(deps: Mapping[str, Sequence[str]], run: Iterable[str], met: Iterable[str] = (),
+                last: Iterable[str] = ()) -> dict[str, Preds]:
+    """Each laid row's Preds: the run's rows less the met and move rows, a dep outside the run (proven, or not a row)
+    no predecessor. Pure; `deps` is {row: its deps cell read by parse_deps}.
+
+    tags: predecessors, layers, spec deps, run rows, met rows, move rows, laid, pure, all at once, dependency
+    """
+    met, last = frozenset(met), frozenset(last)
+    laid = frozenset(run) - met - last
+    out = {}
+    for r in sorted(laid):
+        own = [d for d in deps.get(r, ()) if d != r]
+        out[r] = Preds(*(tuple(d for d in own if d in s) for s in (laid, met, last)))
+    return out
+
+
+def layers(preds: Mapping[str, Preds]) -> dict[str, int]:
+    """Each laid row's layer: 0 for a root (no laid or met predecessor), else 1 + its deepest laid predecessor's (a row
+    on met rows only is 1). Iterative, so a long chain needs no recursion; a loop raises LayerLoop naming it.
+
+    tags: layers, depth, topological, root, stack, predecessors, loop refused, iterative, all at once, waves
+    """
+    out: dict[str, int] = {}
+    for root in sorted(preds):
+        path, todo, on = [root], [iter(preds[root].rows)], {root}
+        while path:
+            nxt = next((d for d in todo[-1] if d not in out), None)
+            if nxt is None:
+                r = path.pop()
+                todo.pop()
+                on.discard(r)
+                p = preds[r]
+                out[r] = 1 + max([out[d] for d in p.rows] + [0 if p.met else -1])
+            elif nxt in on:
+                raise LayerLoop("spec deps loop: " + " -> ".join((*path[path.index(nxt):], nxt)))
+            else:
+                path.append(nxt)
+                todo.append(iter(preds[nxt].rows))
+                on.add(nxt)
+    return out
+
+
+@dataclass(frozen=True)
+class Layer:
+    """A laid row's layer and its predecessors.
+
+    tags: layer, predecessors, row, typed, all at once, stack, root, dependency
+    """
+    n: int
+    preds: Preds
+
+
+def table_layers(rows: Iterable[fntable.FnRow], run: Iterable[str] | None = None, met: Iterable[str] = (),
+                 last: Iterable[str] = ()) -> dict[str, Layer]:
+    """The layers of a FUNCTIONS table's run rows (None: every planned row), from their deps cells only.
+
+    tags: layers, functions table, run rows, planned, deps cells, spec deps, all at once, root, stacked
+    """
+    rows = list(rows)
+    deps = {r.id: parse_deps(r.cell("deps"), r.id) for r in rows}
+    run = list(run) if run is not None else [r.id for r in rows if open_row(r.status)]
+    missing = sorted(set(run) - set(deps))
+    if missing:
+        raise ValueError("not rows of the spec: " + ", ".join(missing))
+    preds = layer_preds(deps, run, met, last)
+    return {r: Layer(n, preds[r]) for r, n in layers(preds).items()}
+
+
 def dep_state(status: str | None, reviewed: bool) -> DepState:
     """The one map from a row's status cell to a dep state; `reviewed` is the caller's own "passed review, waits to
     land" (drive: status `landing`; fleet-train: in the queue). Proven, then held, win over reviewed.
