@@ -21,7 +21,7 @@ an all-at-once run needs on top.
 ## Cloud leads
 - A dispatcher (a cheap model) briefs up to N rows with `--host cloud` and writes them in batches of 6, each batch
   file finished with a `READY b<n>` line as soon as it is full, never all at the end (the driver's lock serializes
-  briefs, so waiting for the whole list idles the cloud for an hour).
+  briefs, so waiting for the whole list idles the cloud).
 - A firer loop watches for READY lines and fires one cloud trigger per batch: "start one subagent per brief,
   verbatim; fetch the row's branch; push it; print brief|branch|sha per brief". One trigger per batch, never a
   trigger per row and never a push webhook.
@@ -53,8 +53,8 @@ Main's own proven percent stays as is and the run's figure is marked "not on mai
 can drop (tips lack the new contracts head): tell the owner why in one line.
 
 ## Rulings
-The run keeps one rulings file (`scripts/rulings.py`): each ruling numbered (K1, K2 ...; a planned-run decision D1
-...), appended with its clock time, never edited (amend with K3a), quoted by number in the briefs it changes. A
+The run keeps one rulings file (`scripts/rulings.py`): each ruling numbered (K1, K2 ...; D<n> stays spec/DECISIONS.md's),
+appended with its clock time, never edited (amend with K3a), quoted by number in the briefs it changes. A
 ruling a lane needs goes into the row brief's manager lines the same beat. Repeated failures get a root-cause agent
 and a check in the same beat; the ruling names the check.
 

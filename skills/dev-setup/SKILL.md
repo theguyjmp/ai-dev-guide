@@ -119,7 +119,8 @@ Say: "Paste this once in PowerShell; it prints `permissions set`."
 3. When they say yes, tell them the build runs from a chat opened on the project folder:
    - Open a new terminal window (PowerShell on Windows), run `cd "<Documents>/AppDevelopment/<name>"`, then `claude`, then type `/all-at-once`.
 4. Tip for later, in one line: `/remote-control` lets them watch the build from their phone.
-5. all-at-once freezes the contracts, codes every task at once with one agent per task, then combines, builds and fixes.
+5. all-at-once freezes the contracts, codes every task at once with one agent per task, then combines, builds and fixes
+   (its "Which engine" line falls back to drive.py while the project has no all-at-once driver).
 
 dev-prep asks its own questions, then asks whether to keep brainstorming or start planning.
 Builders can then work in parallel and the chat stays small.

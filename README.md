@@ -8,7 +8,7 @@ Claude Code skills for rebuilding a project, or building a new one, with a fleet
 - `skills/overhaul-build`: the shared engine every build uses (quality scripts, FUNCTIONS and ARCHITECTURE readers, the index, the final proof-check) and the older one-function-at-a-time drive.py loop.
 - `skills/fleet-train`: the merge-first landing cycle for work after the build (a push reaches main after its affected checks; a sharded verifier runs the full suite behind, bisects and auto-reverts, and releases come from the `verified` ref), plus the fleet harness, heartbeat and cloud kit every fleet uses.
 - `skills/overhaul-difference`: compares the rebuilt project with the original, from measurements only, and publishes the difference as a dashboard.
-- `skills/dev-setup`: installs Git and the GitHub CLI, signs you in, installs these skills, their two hooks and the agent rules, creates your project folder, then walks you through dev-prep, dev-plan and dev-build.
+- `skills/dev-setup`: installs Git and the GitHub CLI, signs you in, installs these skills, their two hooks and the agent rules, creates your project folder, then walks you through dev-prep, dev-plan and all-at-once.
 - `skills/dev-prep`: brainstorms a new project with the owner in multiple-choice rounds plus research into similar apps, and writes a feature map of what to build now, later or maybe.
 - `skills/dev-plan`: turns that feature map into checked contracts (functions, architecture, failing acceptance tests) in a private repo, following overhaul-plan without the old-project steps; done when `fresh_check.py` reports 0 misses.
 - `skills/dev-build`: the old entry name for the build; it hands over to `all-at-once`.
