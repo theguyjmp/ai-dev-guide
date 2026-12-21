@@ -1,10 +1,14 @@
 ---
 name: overhaul-build
-description: Start, run or resume the overhaul build of a rebuild planned by overhaul-plan. Use when the owner says to start, run or resume the overhaul build. The drive.py harness builds, blind-reviews and lands one function at a time until each is proven through its public entry; you only supervise, fix needs-plan rows and run the final proof-check.
+description: The shared build engine (the quality scripts, the FUNCTIONS and ARCHITECTURE readers, the index, the proof-check) and its one-function-at-a-time drive.py loop. The default way to build a planned project is the all-at-once skill; use drive.py only when the owner asks for a one-function-at-a-time build or says "drive.py". Also read for the final proof-check (Exit 0).
 ---
 > **RULE ZERO:** one owner per capability: never a second engine, store, authority or copy of anything.
 
 # overhaul-build
+
+**Default build path: the all-at-once skill** (`~/.claude/skills/all-at-once/SKILL.md`): contracts first, every task
+coded at once, then combine, build and fix rounds. This skill stays the owner of the shared engine scripts and of the
+final proof-check; its drive.py loop below builds one function at a time, only when the owner asks for that.
 
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`).
 Its line is explained in `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".

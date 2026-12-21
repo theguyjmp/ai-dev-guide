@@ -1,0 +1,60 @@
+# all-at-once: one owner per file and the owners-stack
+
+## One owner per file, at every moment
+- Every task lists its files (FUNCTIONS files cell plus files given to it). No two agents edit one file at once:
+  every claim goes through one claim ledger at claim time, and the exit check reads diffs, not only claims (each
+  coder's changed files from its own base, both paths of a rename): a file outside its list is refused, and two
+  coders changing one file pass only when one's tip holds the other's.
+- A file several rows list (a crate root, a module index): keep every side's lines, add nothing of theirs.
+- In a file's owners chain, the earliest row by spec dependency owns it; later rows stack on it. A re-porting
+  earlier owner reclaims its file without a give.
+- The row that removes a symbol owns its last caller: one owner of the removal, no shim.
+- A one-line wiring stray in another row's file is given to the row that needs it (`give --why`), never edited in
+  place.
+
+## The owners-stack
+An owner holds its files until its hand-back (done or blocked-on) is read at its tip; then it pushes nothing more. A
+task needing a handed-back owner's file is briefed stacked on that owner's tip: its claim takes the files over in the
+one ledger (owners, tips, start), its branch starts there, and every reader of the task's base (coders, the empty
+branch and copy checks) reads that start. The combine then merges each file's edits as one line, owner before
+successor.
+
+- **Several owners.** A task taking files of several handed-back owners whose tips are not one line starts on the
+  driver's merge of their tips: made with merge-tree, agent files dropped, a fixed identity, date and message naming
+  the rows and tips, so the same tips give the same sha. A conflict launches nothing: the task waits, named with the
+  paths.
+- **Auto contracts merge into stale tips.** Before stacking, each owner tip that lacks the frozen contracts head gets
+  the contracts merged in first: a conflicting hunk takes its file owner's side (from the claim ledger), and every
+  hunk from the other side is listed for the agent as a typed hunk (file, lines, owner, why). A hunk that belongs to
+  a file neither side owns, or code that moved, refuses (NEEDS-LIFT or a conflict line), never guessed.
+- **Lagging successors.** A commit landing on an owner after its successors stacked (a push fix, a tags commit)
+  leaves them off its line: the driver restacks them before the long checks, pass after pass; a pair it cannot merge
+  is one RESTACK line and the step refuses there.
+- **Recorded hand-merges.** Tips a task merged by hand are recorded with `restack --task T --onto A,B` (a dry run
+  until `--apply`). It refuses a tip not in the task's tip, one its start already holds, and a start hiding other
+  tasks' work (a take-back). The push gate judges each tip against its recorded base as is.
+
+## Lifts, never copies
+A coder that needs a step that is private or type-specific in another row's file neither copies nor edits it. It
+pushes its own work with status `blocked-on` plus `needs-lift <file>::<fn>`, and a red near-copy line is allowed only
+then (never a copy in its own files). The driver gives it that file (`give`) and relaunches it stacked on the owner,
+to lift the step there as a shared public one; the owner's behaviour and tests stay unchanged. A near copy between a
+row's new code and an earlier owner's code becomes ONE shared step in the earlier owner's file, given to the row
+doing the extraction.
+
+## Layers and roots
+- Predecessors come from the spec deps only (`scripts/layers.py`). The pilot first took them from git history and a
+  ledger; rows were laid as roots, ran on stubs and handed back blocked-on. Order on shared files is the owners-stack,
+  not the layers.
+- A root (layer 0) merges the contracts head itself (one merge commit, contracts content only; conflicts resolved to
+  the frozen shapes) and is marked with `root T`, its start at its own tip. A row with predecessors is never rooted:
+  `brief` stacks it. A wrong mark is cleared with `root --clear T`.
+- A branch carrying other rows' commits on top of its own is reset to its own tip (`root T --at <sha>`) only after
+  every dropped commit is shown to exist on its owner's branch (`git rev-list <own>..<tip> --not <owner branch>` is
+  empty); otherwise stop and report. A row's branch keeps only its own commits plus merges of owners' pushed tips.
+- A deps loop is cut in the plan at the row lowest in spec order, never by the driver.
+
+## Move rows last
+A move row (a planned move or removal of frozen items) is never a predecessor and never an owner others stack on
+(`layers.py --last`). It runs after everything it moves is handed back, stacked on every owner and caller of those
+files, and keeps its own work when relaunched.

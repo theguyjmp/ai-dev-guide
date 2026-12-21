@@ -1,5 +1,8 @@
 # fleet-train: Manager loop
 
+The heartbeat and alarms below serve every fleet. An all-at-once run adds its own beat items (the driver's lock, the
+judge, the backup manager, cloud batches, the card): all-at-once references/manager.md.
+
 - A 15-minute heartbeat (CronCreate, set on every manager start) runs `py -3 scripts/fleet_beat.py` and prints `FIRE n`.
 
 Only the manager chat can start cloud sessions.

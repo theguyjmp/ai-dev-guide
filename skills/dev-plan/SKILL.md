@@ -58,7 +58,7 @@ On a desktop app whose acceptance drives the real keyboard, mouse or windows, sa
 ### Step 8 (commit, report and handoff)
 1. Commit and push, then report in four lines as overhaul-plan says, with the repo URL.
 2. Then ask one AskUserQuestion: "Start the build now?" Options: "Yes, start the build", "Not yet".
-3. On yes, invoke the dev-build skill in this same main chat. On not yet, write FLEET/PLAN-STATE.md and stop.
+3. On yes, invoke the all-at-once skill in this same main chat. On not yet, write FLEET/PLAN-STATE.md and stop.
 
 ## Never (in addition to overhaul-plan's)
 - Put a later or maybe function into FUNCTIONS.md, or plan its build.

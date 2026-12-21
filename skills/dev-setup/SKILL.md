@@ -1,6 +1,6 @@
 ---
 name: dev-setup
-description: Set up a computer and a new project for agent development from zero (Git and the GitHub CLI, sign-in, the ai-dev-guide skills, global agent rules, the project folder), then dev-prep, dev-plan and dev-build. Use when the owner says "dev-setup", "set me up", "set up a new project", "get started", or is new to this workflow.
+description: Set up a computer and a new project for agent development from zero (Git and the GitHub CLI, sign-in, the ai-dev-guide skills, global agent rules, the project folder), then dev-prep, dev-plan and the all-at-once build. Use when the owner says "dev-setup", "set me up", "set up a new project", "get started", or is new to this workflow.
 ---
 
 # dev-setup
@@ -12,7 +12,7 @@ On Windows the installer `install.ps1` (repo root, see the README) does steps 1 
 It starts this chat in `<Documents>/AppDevelopment`.
 Check each step, say it is done, and go on.
 
-You get a new person and a new project ready, then hand them to dev-prep, dev-plan and dev-build. Talk in plain, friendly English: the owner may never have used Git or a terminal. One step at a time. Before each step that changes the computer, say in one line what it does. If a step is already done, say so and skip it. Never repeat a finished step on a rerun.
+You get a new person and a new project ready, then hand them to dev-prep, dev-plan and the all-at-once build. Talk in plain, friendly English: the owner may never have used Git or a terminal. One step at a time. Before each step that changes the computer, say in one line what it does. If a step is already done, say so and skip it. Never repeat a finished step on a rerun.
 
 ## Step 1. Git
 1. Run `git --version`. If it works, skip to step 2.
@@ -50,7 +50,7 @@ Use the GitHub login and the private no-reply address: `gh api user --jq '.id, .
 Never put their real email anywhere.
 
 ## Step 3. The skills
-Check that ~/.claude/skills holds dev-prep, dev-plan, dev-build, overhaul-check, overhaul-plan, overhaul-build, overhaul-difference, fleet-train and devping.
+Check that ~/.claude/skills holds dev-prep, dev-plan, all-at-once, dev-build, overhaul-check, overhaul-plan, overhaul-build, overhaul-difference, fleet-train and devping.
 Install any that are missing, and update old ones, from https://github.com/theguyjmp/ai-dev-guide.
 Clone it to a temp folder and copy each folder in skills/ into ~/.claude/skills/.
 Keep any skill folder the owner has that is not in the repo.
@@ -117,13 +117,12 @@ Say: "Paste this once in PowerShell; it prints `permissions set`."
 1. Say: "Next we'll work out everything your app should do." Then invoke dev-prep with the project folder as PROJECT.
 2. When they choose planning, dev-prep invokes dev-plan. dev-plan runs alone and ends by asking whether to start the build.
 3. When they say yes, tell them the build runs from a chat opened on the project folder:
-   - Open a new terminal window (PowerShell on Windows), run `cd "<Documents>/AppDevelopment/<name>"`, then `claude`, then type `/dev-build`.
+   - Open a new terminal window (PowerShell on Windows), run `cd "<Documents>/AppDevelopment/<name>"`, then `claude`, then type `/all-at-once`.
 4. Tip for later, in one line: `/remote-control` lets them watch the build from their phone.
-5. dev-build runs the whole build through drive.py, which runs builders in parallel itself.
+5. all-at-once freezes the contracts, codes every task at once with one agent per task, then combines, builds and fixes.
 
 dev-prep asks its own questions, then asks whether to keep brainstorming or start planning.
 Builders can then work in parallel and the chat stays small.
-fleet-train means merge first, verified behind, fixes by problem class.
 `/devping` puts the project on their Discord as one card.
 
 ## Finish
@@ -134,4 +133,4 @@ Report in 4 lines: what was installed or already there, the project folder, and 
 - Install anything except Git, the GitHub CLI, Python and the ai-dev-guide skills.
 - Overwrite the owner's existing CLAUDE.md or AGENTS.md text outside the marked block.
 - Delete or overwrite an existing project folder.
-- Start dev-build from this chat when it is not opened on the project folder.
+- Start the build (all-at-once) from this chat when it is not opened on the project folder.

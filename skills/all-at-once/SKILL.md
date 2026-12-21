@@ -1,0 +1,88 @@
+---
+name: all-at-once
+description: The default fast way to build a planned project with many agents (a new app from dev-plan, or a rebuild from overhaul-plan) - freeze the contracts, code every task at once (one agent per task, its own branch), combine, build, one blind review, then fix rounds until clean. Use when the owner says "start the build", "resume the build", "build the new app", "build it all at once", "all-at-once", "run the builders", or wants planned rows built fast.
+---
+> **RULE ZERO:** one owner per capability: never a second engine, store, authority or copy of anything.
+
+# all-at-once
+
+**First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`).
+
+Code every remaining task at once, then combine and build once, then fix everything in one batch, and repeat until
+clean. Nothing builds the product until every task is coded; main does not move before the combine. Git is the
+safety net: a tag before every combine.
+
+This is the default build path. It replaces, for building planned rows: overhaul-build's drive.py loop (one function
+at a time) and fleet-train's merge-first train (rows landing one by one). Those skills stay the owners of the shared
+engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
+
+## Inputs
+- A planned repo: spec/FUNCTIONS.md, an acyclic spec/ARCHITECTURE.md, failing acceptance tests through the public
+  entry. From dev-plan: `py -3 ~/.claude/skills/dev-plan/scripts/fresh_check.py <repo>` reports 0 misses. From
+  overhaul-plan: PLAN OK. Either missing: stop, the plan skill finishes first.
+- LATER rows are not in FUNCTIONS.md and are never briefed; one becomes a task only after the owner says now.
+- Acceptance that drives the real keyboard, mouse or windows runs only on a machine nobody is using.
+
+## The five steps (details: references/steps.md)
+1. **Contracts.** Every module's public shape (types, signatures, typed `not_built` stubs) is written from
+   ARCHITECTURE and FUNCTIONS, frozen into a snapshot, and passed by a blind check. Past this step a changed public
+   shape is refused until a reopen.
+2. **Code every task at once.** One agent per task, each on its own branch from its start, briefed for the host it
+   really runs on. Capacity caps bound how many run at once; layers only order starts and merges.
+3. **Combine and build.** Merge every branch into one (tag first); build and test per module, so one broken module
+   never hides the others.
+4. **One blind review.** A fresh reviewer checks the combined code for copies, wrong ownership and weak foundations;
+   P0 findings are fixed first.
+5. **Fix rounds.** One report lists every failure matched to its task; one agent per failure, all at once; a shared
+   cause is fixed once. Rounds are capped; a failure that survives two rounds gets a root-cause agent.
+
+## Roles
+| Role | Does | Never |
+|---|---|---|
+| Driver (a script) | run state, briefs, launch stamps, the push gate, merges, layers, step exits | judge inside its lock |
+| Manager (the main chat) | launches, rulings, reopens, the beat, the card | write product code; run a step exit while lanes hold the lock |
+| Coder (one per task) | its task's files only, red-first tests, hand-back | edit another task's file; copy another task's logic |
+| Cloud lead | starts one subagent per brief in its batch, prints `brief|branch|sha` | change a brief |
+| Blind checker | reads only its brief and the code refs; writes a verdict, P0 first | see the manager's conclusion |
+
+## Rules
+- One owner per file at every moment; a successor stacks on a handed-back owner's tip [by the driver's one-owner check on diffs; references/owners-stack.md].
+- Layers come from the spec deps only, never git history or a ledger [by `scripts/layers.py`, `stack.table_layers`].
+- A missing shared step is a lift (`<file>::<fn>`) handed back, never a copy, not even a stand-in [by the push gate's near-copy check].
+- Contract gaps found while coding go to one list and are reopened in one batch, never one at a time [by references/steps.md "Reopen"].
+- The push gate checks contracts first: a tip missing the frozen head is refused fast, before any long check [by the driver's push gate].
+- A done is judged once per tip, in parallel, outside the driver's lock; reads never judge [by the driver's judge door].
+- Move rows (a planned move or removal of frozen items) run last, stacked on every owner and caller of what they move [by `layers.py --last`].
+- Rulings are numbered, appended, never edited, and quoted by number in briefs [by `scripts/rulings.py check`].
+- Done means every gate green at the pushed tip; blocked-on is waiting, never done [by `scripts/card.py`].
+- Never loosen a check to get green; a check that is wrong is fixed at its cause with a test [by review].
+
+## Scripts
+| Script | Does |
+|---|---|
+| `scripts/layers.py <FUNCTIONS.md> [--rows] [--met] [--last]` | each run row's layer, root or stacked, the rows it stacks on (JSON); exit 2 names a deps loop |
+| `scripts/rulings.py add/quote/check` | the run's rulings file: next number, quote for a brief, append-only check against a git base |
+| `scripts/card.py <run-state.json>` | the devping stats adapter: done vs blocked-on vs coding vs not launched, the hand-back rate, a stall alert |
+
+Requires: the overhaul-build skill installed beside this one; scripts/ import its `fntable.py` (the one FUNCTIONS reader) and `stack.py` (the one dep-state owner: `table_layers`).
+
+The driver itself is the project's, on the fleet-train harness, built to the doors in references/steps.md "Driver
+doors"; a generic driver is not shipped here yet.
+
+## References
+| File | Read it when |
+|---|---|
+| references/steps.md | before each step: contracts, freeze, blind check, stubs and markers, reopen, code step, combine, review, fix rounds, driver doors |
+| references/owners-stack.md | a task needs a file another task owns, a tip conflicts, a lift, a move row, a root mark |
+| references/row-brief.md | writing a coder's brief (the template and its manager lines) |
+| references/manager.md | running the run: the beat, the backup manager, cloud batches, the judge, the card, machine limits, environment gaps |
+| CHANGELOG.md | what the pilot run measured, and what is specified but not yet measured |
+
+## Run
+1. Inputs pass (above). Write the capacity file (references/manager.md "Machine limits").
+2. Contracts: a contracts lead writes the shapes in batches; freeze; blind check; fix until PASS.
+3. `py -3 scripts/layers.py spec/FUNCTIONS.md` -> state; brief layer 0 first, then each row as its predecessors hand
+   back; cloud leads take batches of 6.
+4. Every beat: references/manager.md. Every new ruling: `rulings.py add`, then quote it in the briefs it changes.
+5. Every task handed back: combine (tag first), build, blind review, fix rounds until clean.
+6. Finish: the owner's proof-check as overhaul-build's Exit 0 says (dev-plan projects: no difference report).

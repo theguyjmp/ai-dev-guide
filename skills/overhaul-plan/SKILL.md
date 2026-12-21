@@ -139,7 +139,7 @@ Install what is missing now (`py -3 -m pip install ruff pylint pytest`); every c
 Run `py -3 <overhaul-build>/scripts/plan_validate.py --repo <rebuild> --run`, fix the first reported line, repeat. Usual fixes: move a function to its dep's phase. Move what two modules need into the lower one or the foundation.
 Drive through `_entry.py`. A test that passes now asserts nothing. Never loosen a check, skip or xfail a test to reach PLAN OK. Same failure three times: split or merge the function, with a DECISIONS line.
 ## Step 8. Commit and report
-Run `git add -A` and `git commit -m "plan: N functions, M modules, PLAN OK"` on main. Report three lines: the `<rebuild>` path, `PLAN OK, N functions, M modules`, and next: run overhaul-build.
+Run `git add -A` and `git commit -m "plan: N functions, M modules, PLAN OK"` on main. Report three lines: the `<rebuild>` path, `PLAN OK, N functions, M modules`, and next: run the all-at-once skill (the build).
 ## spec/DECISIONS.md
 One numbered line per decision, no ceremony (for example `D3: drop export-xml; nothing reaches it.`). Write one for every dropped old entry and every deliberate behaviour change.
 Write one for every dependency added after the plan and every acceptance test changed after it.
