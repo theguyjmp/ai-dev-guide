@@ -22,6 +22,9 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
   overhaul-plan: PLAN OK. Either missing: stop, the plan skill finishes first.
 - LATER rows are not in FUNCTIONS.md and are never briefed; one becomes a task only after the owner says now.
 - Acceptance that drives the real keyboard, mouse or windows runs only on a machine nobody is using.
+- **Which engine.** This skill decides it. The project has a driver with the doors in references/steps.md "Driver
+  doors": run this skill. No such driver yet, or a build already running on drive.py state (`.overhaul/`): run
+  overhaul-build's drive.py loop with these same inputs, and port a driver before the next build.
 
 ## The five steps (details: references/steps.md)
 1. **Contracts.** Every module's public shape (types, signatures, typed `not_built` stubs) is written from

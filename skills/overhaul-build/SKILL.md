@@ -8,7 +8,8 @@ description: The shared build engine (the quality scripts, the FUNCTIONS and ARC
 
 **Default build path: the all-at-once skill** (`~/.claude/skills/all-at-once/SKILL.md`): contracts first, every task
 coded at once, then combine, build and fix rounds. This skill stays the owner of the shared engine scripts and of the
-final proof-check; its drive.py loop below builds one function at a time, only when the owner asks for that.
+final proof-check; its drive.py loop below builds one function at a time when all-at-once's "Which engine" sends a
+build here (no all-at-once driver yet, or a build already on drive.py) or the owner asks for it.
 
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`).
 Its line is explained in `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".

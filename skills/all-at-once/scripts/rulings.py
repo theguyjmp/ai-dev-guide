@@ -90,10 +90,10 @@ def at_base(path: Path, ref: str) -> list[Ruling]:
     return parse(r.stdout) if r.returncode == 0 else []
 
 
-def main(argv: list[str] | None = None) -> int:
-    """The command line: add, quote or check the rulings file.
+def parser() -> argparse.ArgumentParser:
+    """The command line's three subcommands.
 
-    tags: main, cli, command line, rulings, add, quote, check, append only, all at once
+    tags: parser, argparse, cli, subcommands, add, quote, check, rulings, all at once
     """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -108,20 +108,36 @@ def main(argv: list[str] | None = None) -> int:
     a_check = sub.add_parser("check")
     a_check.add_argument("file", type=Path)
     a_check.add_argument("--base")
-    a = ap.parse_args(argv)
+    return ap
+
+
+def quote(have: list[Ruling], ids: list[str]) -> int:
+    """Print the named rulings whole; exit 1 naming any missing id.
+
+    tags: quote, print, brief, rulings, ids, missing, exit code, all at once
+    """
+    by_id = {r.id: r for r in have}
+    missing = [i for i in ids if i not in by_id]
+    for i in ids:
+        if i in by_id:
+            print(f"- {by_id[i].text}")
+    if missing:
+        print("no such ruling: " + ", ".join(missing), file=sys.stderr)
+    return 1 if missing else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """The command line: add, quote or check the rulings file.
+
+    tags: main, cli, command line, rulings, add, quote, check, append only, all at once
+    """
+    a = parser().parse_args(argv)
     if a.cmd == "add":
         print(add(a.file, a.prefix, a.text, a.when).id)
         return 0
     have = parse(a.file.read_text(encoding="utf-8"))
     if a.cmd == "quote":
-        by_id = {r.id: r for r in have}
-        missing = [i for i in a.ids if i not in by_id]
-        for i in a.ids:
-            if i in by_id:
-                print(f"- {by_id[i].text}")
-        if missing:
-            print("no such ruling: " + ", ".join(missing), file=sys.stderr)
-        return 1 if missing else 0
+        return quote(have, a.ids)
     found = problems(have, at_base(a.file, a.base) if a.base else None)
     print("\n".join(found) or f"RULINGS OK ({len(have)})")
     return 1 if found else 0

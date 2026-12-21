@@ -30,7 +30,7 @@ Every module's public shape is fixed before any coding, so parallel agents code 
   branch; the step passes only while it is current.
 - **Blind check.** A fresh agent gets a brief of the check prompt plus code refs only (the driver records its digest)
   and writes a verdict naming that digest, findings P0 first. Any P0 or P1: fix, refreeze, and a new blind checker on
-  the new head (never the same one). The pilot needed ten rounds; each round's class of finding became a script check
+  the new head (never the same one). The pilot needed more than ten rounds; each round's class of finding became a script check
   so it never came back.
 
 ### Reopen (contract gaps)
