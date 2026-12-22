@@ -68,10 +68,10 @@ Past step 1 a changed public shape is refused, naming the item, until the manage
 A coder that finds a missing or wrong shape never works around it: the stub stays `not_built`, the gap goes into the
 run's contract-gaps list (one line: the shape, who needs it, why) and the row hands back `BLOCKED-ON contracts`.
 The manager reopens once for many gaps (at a quiet point, or when several have piled up), on a prepared next-contracts
-branch: fix every gap, freeze, blind check, then one re-port list of the rows whose tips lack the new head. Every
-reopen costs a full re-judge of every tip, so one gap at a time is the slow path. Lanes never wait for the reopen's
-re-check: briefs keep coming from the last pushed head that passes the script checks, and `refresh` merges the new
-head into every tip.
+branch: fix every gap, gate tests, pre-check, freeze, blind check, then one re-port list of the rows whose tips
+lack the new head. Every reopen costs a full re-judge of every tip, so one gap at a time is the slow path. Lanes
+never wait for the reopen's re-check: briefs keep coming from the last pushed head that passes the script checks,
+and `refresh` merges the new head into every tip.
 
 ## 2. Code every task at once
 - One agent per task, own branch, own worktree, own build target. The brief (references/row-brief.md) is bound to
@@ -81,7 +81,8 @@ head into every tip.
 - Capacity is per host, summed (references/manager.md "Machine limits"); a launch past the cap is queued, never
   relabelled to a host with room.
 - **All at once.** Every remaining task is briefed in this one step and launched together, up to capacity (queued
-  past it). Spec deps never hold a launch; they order the combine and fix rounds. Waves are not launch gates.
+  past it). Spec deps never hold a launch; they order the combine and fix rounds. Waves are not launch gates;
+  the one exception is a move row, which waits for what it moves (references/owners-stack.md).
 - **Start.** A root starts on the contracts head; a row stacks only on owners' tips already handed back
   (references/owners-stack.md), else it starts on the contracts head and `refresh` merges those tips in later.
 - **Early start.** Coding never waits for a contracts re-check: at contracts, tasks are briefed from the last pushed
