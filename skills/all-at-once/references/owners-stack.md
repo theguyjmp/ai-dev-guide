@@ -30,6 +30,10 @@ successor.
   block in a file neither side owns, or code that moved, refuses (NEEDS-LIFT or a conflict line), never guessed. Every
   harness merge, a clean one too, passes the push gate's own whole-workspace compile check before it is published (one
   cached verdict for both): a check of the touched packages alone misses their callers.
+- **Reads never compile.** A read (status, card, stall check, dry run) and a command holding the state lock only look
+  the cached verdict up; a start with none is typed unchecked, which counts as launchable. The launch command compiles
+  before it takes the lock, then launches in a second pass. The heartbeat runs one at a time with a hard time limit
+  and names what it did not check: one beat waiting for a build slot otherwise stacks up behind every later one.
 - **`refresh --redo`.** A tip whose last commit is a harness contracts merge that does not compile is rewound to that
   merge's row-side parent (the row's own work, nothing lost) and merged again by the fixed path, one event per tip.
   A red parent or a red re-merge becomes a typed re-port task for its row; nobody hand-edits another row's branch.
