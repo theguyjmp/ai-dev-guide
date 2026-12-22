@@ -59,8 +59,8 @@ Problems (each is one line):
   - a Python plan (acceptance in .py files) without tests/property/test_<id>.py per function holding 1 to 3 Hypothesis
     tests (`def test_*` under `@given`); a Rust plan without tests/property/test_<id>.rs holding 1 to 3 `#[test]` fns
     inside `proptest!`; [probe] property_tests = false turns this off. A Python plan's tests/conftest.py loads one
-    Hypothesis profile with deadline=None and max_examples at most 20 (each example starts a process through the
-    entry: the default deadline flakes and 100 examples take minutes). With --run and a [commands].property template
+    Hypothesis profile with deadline=None, max_examples at most 20 and phases without shrink (each example starts a
+    process through the entry: the default deadline flakes, 100 examples or shrinking a red test take minutes). With --run and a [commands].property template
     ({file} = the property file, {stem} its stem), a non-proven function's property file must FAIL and a proven one
     must PASS. Planned tests are anchors: land.py rejects a branch that modifies one (anchors.py).
   - row size and work packet (owner 2026-11-10): a row's files cell names more than 3 files, or its ARCHITECTURE API
@@ -1500,8 +1500,8 @@ PROFILE_MAX_EXAMPLES = 20  # each example starts a process through the entry
 
 
 def hypothesis_profile(path):
-    """"" when the file registers a Hypothesis profile with deadline=None and max_examples <= PROFILE_MAX_EXAMPLES
-    and loads a profile, else what is missing: the one owner of every property test's settings.
+    """"" when the file registers a Hypothesis profile with deadline=None, max_examples <= PROFILE_MAX_EXAMPLES
+    and phases without shrink, and loads a profile, else what is missing: the one owner of every property test's settings.
 
     tags: hypothesis, profile, settings, deadline, max examples, conftest, property test, speed, flaky, check
     """
@@ -1514,11 +1514,12 @@ def hypothesis_profile(path):
     name = lambda c: c.func.attr if isinstance(c.func, ast.Attribute) else c.func.id
     def fast(c):
         kw = {k.arg: k.value for k in c.keywords}
-        n, d = kw.get("max_examples"), kw.get("deadline")
-        return (isinstance(d, ast.Constant) and d.value is None and isinstance(n, ast.Constant)
+        n, d, ph = kw.get("max_examples"), kw.get("deadline"), kw.get("phases")
+        shrinks = ph is None or any(getattr(e, "attr", getattr(e, "id", "")) == "shrink" for e in ast.walk(ph))
+        return (not shrinks and isinstance(d, ast.Constant) and d.value is None and isinstance(n, ast.Constant)
                 and isinstance(n.value, int) and n.value <= PROFILE_MAX_EXAMPLES)
     if not any(name(c) == "register_profile" and fast(c) for c in calls):
-        return f"no register_profile(..., max_examples=<= {PROFILE_MAX_EXAMPLES}, deadline=None)"
+        return f"no register_profile(..., max_examples=<= {PROFILE_MAX_EXAMPLES}, deadline=None, phases=<without shrink>)"
     if not any(name(c) == "load_profile" for c in calls):
         return "no load_profile call"
     return ""
@@ -1553,7 +1554,8 @@ def check_property(rows, cfg, repo, problems, flabel):
     conftest = repo / "tests" / "conftest.py"
     if conftest.is_file() and (why := hypothesis_profile(conftest)):
         problems.append(f"tests/conftest.py: {why}: the property tests' one Hypothesis profile, e.g. "
-                        "`settings.register_profile(\"entry\", max_examples=10, deadline=None)` and "
+                        "`settings.register_profile(\"entry\", max_examples=10, deadline=None, phases=(Phase.explicit, "
+                        "Phase.reuse, Phase.generate))` and "
                         "`settings.load_profile(\"entry\")`")
 
 

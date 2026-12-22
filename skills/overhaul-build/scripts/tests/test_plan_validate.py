@@ -31,7 +31,8 @@ BAD = f'{PY} -c "import sys; sys.exit(1)"'
 FAST = "exit 0"  # the same fake without a Python start-up, for the many tests that do not look at cycles or entry_lint
 ACCEPT = f"{PY} -m pytest -q -p no:cacheprovider tests/acceptance -k {{test}}"
 
-PROFILE = ('from hypothesis import settings\n\nsettings.register_profile("entry", max_examples=10, deadline=None)\n'
+PROFILE = ('from hypothesis import Phase, settings\n\nsettings.register_profile("entry", max_examples=10, deadline=None, '
+           'phases=(Phase.explicit, Phase.reuse, Phase.generate))\n'
            'settings.load_profile("entry")\n')
 PROP = """from hypothesis import given, strategies as st
 
@@ -527,7 +528,9 @@ class QualityPolicies(Base):
         root = self.make()
         conftest = root / "tests" / "conftest.py"
         for text in ("", PROFILE.replace("max_examples=10", "max_examples=100"),
-                     PROFILE.replace("deadline=None", "deadline=500")):
+                     PROFILE.replace("deadline=None", "deadline=500"),
+                     PROFILE.replace("Phase.generate)", "Phase.generate, Phase.shrink)"),
+                     PROFILE.replace(", phases=(Phase.explicit, Phase.reuse, Phase.generate)", "")):
             conftest.write_text(text, encoding="utf-8")
             self.only(self.problems(root), "tests/conftest.py: no register_profile")
         conftest.write_text(PROFILE.split("settings.load_profile")[0], encoding="utf-8")
