@@ -23,10 +23,15 @@ successor.
   driver's merge of their tips: made with merge-tree, agent files dropped, a fixed identity, date and message naming
   the rows and tips, so the same tips give the same sha. A conflict launches nothing: the task waits, named with the
   paths.
-- **Auto contracts merge into stale tips.** Before stacking, each owner tip that lacks the frozen contracts head gets
-  the contracts merged in first: a conflicting hunk takes its file owner's side (from the claim ledger), and every
-  hunk from the other side is listed for the agent as a typed hunk (file, lines, owner, why). A hunk that belongs to
-  a file neither side owns, or code that moved, refuses (NEEDS-LIFT or a conflict line), never guessed.
+- **Auto contracts merge into stale tips (`refresh`).** Each handed-back tip that lacks the current contracts head
+  gets it merged in, one conflict block at a time: a block of use or import lines takes the union of both sides; a
+  frozen shape or its doc keeps the contracts side; any other block takes its file owner's side (from the claim
+  ledger), and every hunk from the other side is listed for the agent as a typed hunk (file, lines, owner, why). A
+  block in a file neither side owns, or code that moved, refuses (NEEDS-LIFT or a conflict line), never guessed. A
+  settled merge is compile-checked before it is published; one that does not compile is never published.
+- **`refresh --redo`.** A tip whose last commit is a harness contracts merge that does not compile is rewound to that
+  merge's row-side parent (the row's own work, nothing lost) and merged again by the fixed path, one event per tip.
+  A red parent or a red re-merge becomes a typed re-port task for its row; nobody hand-edits another row's branch.
 - **Lagging successors.** A commit landing on an owner after its successors stacked (a push fix, a tags commit)
   leaves them off its line: the driver restacks them before the long checks, pass after pass; a pair it cannot merge
   is one RESTACK line and the step refuses there.
@@ -45,7 +50,8 @@ doing the extraction.
 ## Layers and roots
 - Predecessors come from the spec deps only (`scripts/layers.py`). The pilot first took them from git history and a
   ledger; rows were laid as roots, ran on stubs and handed back blocked-on. Order on shared files is the owners-stack,
-  not the layers.
+  not the layers. Layers never hold a launch: every remaining task launches at once, and a row stacks only on
+  predecessors already handed back (the rest come in through `refresh`).
 - A root (layer 0) merges the contracts head itself (one merge commit, contracts content only; conflicts resolved to
   the frozen shapes) and is marked with `root T`, its start at its own tip. A row with predecessors is never rooted:
   `brief` stacks it. A wrong mark is cleared with `root --clear T`.

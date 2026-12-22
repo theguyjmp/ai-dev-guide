@@ -14,7 +14,35 @@ Every module's public shape is fixed before any coding, so parallel agents code 
   and its marker is an ignored plan test `todo!("<row>")` in a file it lists. A run row with neither fails the check.
 - **Stub rules (mechanical).** A stub holds only its refusal behind a guard for the empty case: no loop, `mut` or
   `?` outside the refusal's arguments (real work at contracts is work done twice). One file never holds two rows'
-  stubs unless one calls the other through a named seam. A stub whose refusal names no row fails closed.
+  stubs unless one calls the other through a named seam. A stub whose refusal names no row fails closed. A stub is a
+  typed `not_built` refusal, never a panic (`todo!`, `unimplemented!`): a frozen fn that cannot refuse gets a
+  `Result` in its frozen signature, or an owner pointer (below) if it must stay live.
+- **Body rule (no new logic at contracts).** The driver classes every new or changed fn body in the contracts diff:
+  - `stub`: a `not_built` refusal (a moved stub stays a stub);
+  - `ripple`: an edit the new shapes force (a type, a signature, a path rewrite naming the same resolved item);
+  - `wiring`: a base body whose changed lines only add calls to stubs this diff declares, or a dispatch whose every
+    arm only calls a stub or an existing item;
+  - `owned`: logic that must stay live (finished rows or the main path need it), cleared only by an owner pointer
+    beside it, `// plan-test: <row>::<test fn>`; the driver checks that the row is a run row holding the file and
+    that the test exists and is the row's;
+  - `moved`: a body equal to a base fn's at another path once paths are compared by resolved item (module, crate
+    and import prefixes, layout ignored), never by name luck;
+  - `test`: test-only code (`#[cfg(test)]`, or a test-fixture feature only tests use); product fns never hide there;
+  - anything else is a `finding`. A new fn is a stub or trivial (a field getter or setter, a match mapper of
+    literal arms with no calls, a dispatch as in `wiring`); a computation, loop, data condition or I/O is a finding.
+    The spec never excuses a body diff: the logic moves behind its owning row's stub, or reverts to base.
+- **Gate tests.** Before any pre-check or blind check, the driver runs the product's own gate tests (rule tests and
+  shrink-only ratchets: size caps, name tables, lists that may only shrink) on the candidate head. A red one fails
+  the contracts check with its names and is fixed in code, never by growing a list or raising a cap. Run outside
+  the driver's lock (taken only to record), cached per (head sha, gate code version), recorded only if the head did
+  not move meanwhile; a run where none of the gate tests ran fails closed.
+- **Splits.** A size cap (file, folder, module) is never raised. A module over its cap splits now, before code lands,
+  along a seam that follows row ownership: a file only one side's rows list moves to that side, so every planned row
+  stays in one module; a row whose files truly span both becomes one sub-row per module with a dep edge (`add-row`),
+  a last resort. One mover script applies one mapping file to the code, the spec, the claims and the gives (a module
+  root maps to the new root); callers reach a moved item by its new module's own path, never through a re-export in
+  the old one. Done rows keep every file they list: they never build again (plan_validate holds only unproven rows to
+  one module's Paths).
 - **Shared steps get one owner now.** Each step two or more rows' code will share (a verb skeleton, a typed-member
   read or write, a shared preamble) gets one owner row and a public stub here, in a file no other row owns. This is
   what stops copies later: a coder that meets the step calls it instead of writing it.
@@ -28,6 +56,8 @@ Every module's public shape is fixed before any coding, so parallel agents code 
   removals, nothing else differs. No re-export shims.
 - **Freeze.** The snapshot (every public item and its signature hash, schema-versioned) is committed on the contracts
   branch; the step passes only while it is current.
+- **Pre-check.** Before the official blind check, a fresh blind pre-reviewer (the same prompt, refs only) reads the
+  candidate head; its findings are fixed first, so a failed official check costs one fix, not a round.
 - **Blind check.** A fresh agent gets a brief of the check prompt plus code refs only (the driver records its digest)
   and writes a verdict naming that digest, findings P0 first. Any P0 or P1: fix, refreeze, and a new blind checker on
   the new head (never the same one). The pilot needed more than ten rounds; each round's class of finding became a script check
@@ -39,7 +69,9 @@ A coder that finds a missing or wrong shape never works around it: the stub stay
 run's contract-gaps list (one line: the shape, who needs it, why) and the row hands back `BLOCKED-ON contracts`.
 The manager reopens once for many gaps (at a quiet point, or when several have piled up), on a prepared next-contracts
 branch: fix every gap, freeze, blind check, then one re-port list of the rows whose tips lack the new head. Every
-reopen costs a full re-judge of every tip, so one gap at a time is the slow path.
+reopen costs a full re-judge of every tip, so one gap at a time is the slow path. Lanes never wait for the reopen's
+re-check: briefs keep coming from the last pushed head that passes the script checks, and `refresh` merges the new
+head into every tip.
 
 ## 2. Code every task at once
 - One agent per task, own branch, own worktree, own build target. The brief (references/row-brief.md) is bound to
@@ -48,12 +80,21 @@ reopen costs a full re-judge of every tip, so one gap at a time is the slow path
   refused at the next fetch.
 - Capacity is per host, summed (references/manager.md "Machine limits"); a launch past the cap is queued, never
   relabelled to a host with room.
-- Start: a layer-0 row (a root) starts on the contracts head; a stacked row on its predecessors' tips
-  (references/owners-stack.md). Layers only order starts and merges; every task is briefed in this one step.
+- **All at once.** Every remaining task is briefed in this one step and launched together, up to capacity (queued
+  past it). Spec deps never hold a launch; they order the combine and fix rounds. Waves are not launch gates.
+- **Start.** A root starts on the contracts head; a row stacks only on owners' tips already handed back
+  (references/owners-stack.md), else it starts on the contracts head and `refresh` merges those tips in later.
+- **Early start.** Coding never waits for a contracts re-check: at contracts, tasks are briefed from the last pushed
+  contracts head that passes the script checks (the sha recorded in the brief and the launch event). Gates are
+  unchanged; `refresh` brings in the final contracts.
 - A task whose acceptance fails only inside another open row's stub pushes its own code and tests and hands back
-  `BLOCKED-ON <row>`; that is no failure before the combine.
+  `BLOCKED-ON <row>`; that is no failure before the combine. It relaunches the moment that row's tip lands.
 - Hand-back states: done (every gate green at the pushed tip), blocked-on (a row, `contracts`, or a lift
-  `<file>::<fn>`), waiting-on (a predecessor not yet on the contracts head), and refusals (busy, dirty, push refused).
+  `<file>::<fn>`), and refusals (busy, dirty, push refused).
+- **One test runner.** Every test run (push gate, judge, gate tests, combine build) goes through the driver's one
+  runner: a run with no CPU over its whole process tree and no output for the stall limit (default 300 s), or past
+  its wall cap, is killed by PID and is red `Hung` with its test names (those with no result line, and those that
+  hang again alone in one-thread reruns). A parent idle while a child works is no hang; a hung run is never cached.
 - **Push gate (the driver's, per tip, once per tip+base+gate code).** Contracts first: a tip that lacks the frozen
   head is refused at once with one line, before any long check. Then the frozen-shape check, rules, tags (8-20 search
   tags per public item), leaks, near copies, and one compile of every tip in a shared target, in parallel gates
@@ -77,12 +118,13 @@ open, a fix round lists only P0 findings and holds the rest.
 ## 5. Fix rounds
 One report lists every failure matched to its task. One agent per failure, all at once, one owner per file as in
 step 2; failures that share a cause are fixed once at that cause. Build again. Rounds are capped; a failure that
-survives two rounds gets a root-cause agent. Steps 3-5 are specified here but not yet measured (CHANGELOG.md).
+survives two rounds gets a root-cause agent. A round's new rows join through `add-row`, as any other row. Steps 3-5
+are specified here but not yet measured (CHANGELOG.md).
 
 ## Checks: two layers
 | Item | First layer (refused when it happens) | Second layer (the step exit, script + blind agent) |
 |---|---|---|
-| contracts | frozen-shape check at each push | stubs/markers, row cycles, freeze current; after step 1 |
+| contracts | frozen-shape check at each push | gate tests, body rule, stubs/markers, row cycles, freeze current; after step 1 |
 | one owner per file | file claims at each claim | changed files from each base: outside its files, or two coders off one line |
 | search before writing | - | near copies; a SEARCH trace event before each new public item |
 | tags | at each push | every public item tagged |
@@ -95,9 +137,11 @@ survives two rounds gets a root-cause agent. Steps 3-5 are specified here but no
 | Door | Does |
 |---|---|
 | start | a run: one task per open row, its base, its trace dir |
-| brief --task T --host H / --next N | claims the task's files, writes its brief and token; queued past the cap |
+| brief --task T --host H / --next N | claims the task's files, writes its brief and token (at contracts: from the last pushed head that passes the script checks); queued past the cap |
 | run-local --next N | briefs and starts headless agents on the driver's host, detached, below-normal priority |
-| next | fetch, then the step's exit checks; writes agent-check briefs; moves the step on a PASS |
+| next | fetch, then the step's exit checks (gate tests first, cached per sha, outside the lock); writes agent-check briefs; moves the step on a PASS |
+| refresh [--redo] | merges the current contracts head into every handed-back tip lacking it, compile-checked; `--redo` rewinds a broken harness merge to the row's own work |
+| add-row --patch P | adds rows to a running run from a spec patch: plan-checked, then its tasks, branches, claims and test stubs registered in one atomic step |
 | judge | judges every done tip with no verdict, outside the lock |
 | give T F --why / give --remove | the one door that adds a file to a task (or removes one at contracts) |
 | restack --task T --onto A,B / --auto | records owners' tips a task merged; a dry run until `--apply` |

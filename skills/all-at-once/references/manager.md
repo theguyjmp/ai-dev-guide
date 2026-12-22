@@ -6,8 +6,8 @@ an all-at-once run needs on top.
 
 ## The beat
 - Every beat (under 20 minutes apart, also while waiting): read the card, fetch, list hand-backs, relaunch or rule
-  on each, refill free slots from the layers, and write one line to the run log with the clock time read in that
-  turn (never estimated).
+  on each (a blocked-on row the moment its blocker's tip lands), refill free slots from the launch queue (never held
+  for deps or waves), and write one line to the run log with the clock time read in that turn (never estimated).
 - One manager runs the driver's step doors. A backup manager (a headless tick on another machine, for when the main
   chat's account runs out) runs only when the main beat is older than its threshold. Each main beat also touches the
   backup's beat file, so the two never run `next` side by side.
@@ -45,6 +45,7 @@ combine. Never mark such a test passed or skipped.
   1 s to 12 s) and the cloud collector went silent. Measure the rows a host can build at once (the pilot's desktop
   build host was CPU-bound at about 9) and cap there, not at RAM.
 - A build that idles at zero CPU for 10+ minutes is a lock or a hung compiler: find the holder; kill by PID only.
+  Tests never hang silently: the driver's one test runner turns no progress into a red `Hung` with its names.
 
 ## The card
 `scripts/card.py` is the devping stats adapter. The driver writes the run-state file (one writer); the card counts
@@ -60,5 +61,6 @@ and a check in the same beat; the ruling names the check.
 
 ## Contract gaps
 One list in the run's state folder. The manager decides gaps in one batch: a next-contracts agent prepares every gap
-on a local branch while lanes keep coding; reopen, freeze, blind check and the re-port list happen together at a
-quiet point.
+on a local branch while lanes keep coding; reopen, gate tests, pre-check, freeze, blind check and the re-port list
+happen together at a quiet point. Lanes never wait on the re-check: briefs use the last pushed contracts head that
+passes the script checks. Rows a ruling adds or splits join by `add-row`, never by hand-edited run state.
