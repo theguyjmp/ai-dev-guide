@@ -18,8 +18,9 @@ PID only. Call cap ~100.
    your build target.
 2. `<driver> ledger --task <row>`: findings and the hand-back to fix (read there, never old briefs).
 3. The row's branch checked out in another worktree: hand back BUSY <row>.
-4. start = stack: every row in stack_on must hold the contracts head (`git merge-base --is-ancestor
-   origin/<run>/contracts origin/<run>/t/<pred>`). Any one fails: hand back WAITING-ON <pred> and stop.
+4. start = stack: merge only the stack_on rows already handed back on the contracts head (`git merge-base
+   --is-ancestor origin/<run>/contracts origin/<run>/t/<pred>`). The rest: start without them, never wait; meeting
+   one's open stub, hand back BLOCKED-ON <pred> (the manager relaunches you stacked on its tip when it lands).
 
 ## 1. Worktree and target
 Own worktree on the row's branch; its own build target. A local branch ahead of origin holds unpushed work: add the
@@ -56,7 +57,7 @@ push the row's branch fast-forward only. Never force, never --no-verify, never p
 the frozen check after a contracts merge is a driver defect: commit locally, hand back PUSH-REFUSED with the line.
 
 ## Hand back, 3 lines
-<row> pushed sha (or WAITING-ON / BLOCKED-ON / BUSY / DIRTY / PUSH-REFUSED <why>) | gates and tests pass/fail with
+<row> pushed sha (or BLOCKED-ON / BUSY / DIRTY / PUSH-REFUSED <why>) | gates and tests pass/fail with
 the first red | anything for the manager (a shape, a ruling, a row stacked wrong).
 ```
 
@@ -65,6 +66,8 @@ the first red | anything for the manager (a shape, a ruling, a row stacked wrong
 - Self-serve a carried tip: if the row's origin tip carries other rows' commits and every one is on another origin
   branch, run `root <row> --at <last own sha> --why "<ruling>"` and go on; otherwise stop and report.
 - Root or stack: look up layers.json first; `root` only for layer 0.
+- Early start: the brief's contracts sha is the last pushed head that passed the script checks; code against it and
+  let `refresh` bring later heads in. Tests run through the driver's test runner; a `Hung` is red, with its names.
 - No copy, not even for now: a missing shape goes to contract-gaps.txt, the stub stays, hand back BLOCKED-ON contracts.
 - An environment gap (a native library missing on the cloud image): prove those tests on a local host and say so in
   the hand-back; never skip them.

@@ -1,5 +1,25 @@
 # all-at-once changelog
 
+## 2026-12-22: contracts that pass their own gates, and launches that never wait
+From the pilot run's contracts step and its first day of code:
+- A blind check failed on product gate tests (shrink-only ratchets) the contracts check never ran: the contracts step
+  runs the product's gate tests first, cached per head sha, outside the lock.
+- New logic slipped into contracts as edits to base bodies: the body rule classes every changed body (stub, ripple,
+  wiring, owned by an owner pointer to a real test, moved by resolved item, test), else a finding; stubs refuse
+  `not_built`, never panic.
+- Modules went over their size caps at contracts: caps are never raised; the module splits at
+  contracts along row ownership, by one mover script over code, spec, claims and gives; done rows keep their files.
+- Lanes waited for each contracts re-check and for dependency waves: every remaining task launches at once, briefed
+  from the last pushed contracts head that passes the script checks; `refresh` merges later heads in.
+- A harness contracts merge published code that did not compile: per-block resolution, a use-block union, a compile
+  check before publishing, and `refresh --redo` rewinding a broken merge to the row's own work.
+- A hung test held a gate silently: one test runner, no progress over the whole process tree = red `Hung` with names.
+- Row splits needed new tasks in a running run: `add-row`, plan-checked and atomic, also for fix-round rows.
+- Each failed blind check cost a round: a fresh blind pre-check reads the candidate head first.
+
+Specified here, not shipped as scripts: the gate-tests door, the body classifier, the mover, `refresh --redo`,
+`add-row` and the test runner are the project driver's (references/steps.md "Driver doors").
+
 ## 2026-12-21: the skill (from the pilot project's run)
 The pilot project moved from one-function-at-a-time landing (overhaul-build's drive.py, then fleet-train's train)
 to coding every remaining task at once against frozen contracts. This skill writes that path down generically and

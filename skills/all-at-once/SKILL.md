@@ -28,10 +28,12 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 
 ## The five steps (details: references/steps.md)
 1. **Contracts.** Every module's public shape (types, signatures, typed `not_built` stubs) is written from
-   ARCHITECTURE and FUNCTIONS, frozen into a snapshot, and passed by a blind check. Past this step a changed public
-   shape is refused until a reopen.
-2. **Code every task at once.** One agent per task, each on its own branch from its start, briefed for the host it
-   really runs on. Capacity caps bound how many run at once; layers only order starts and merges.
+   ARCHITECTURE and FUNCTIONS with no new logic, passes the product's own gate tests and the script checks, then a
+   fresh pre-check, is frozen into a snapshot, and passed by a blind check. Past this step a changed public shape is
+   refused until a reopen.
+2. **Code every task at once.** Every remaining task launches together: one agent per task, each on its own branch
+   from its start, briefed for the host it really runs on, from the last pushed contracts head that passes the script
+   checks (never waiting for a re-check). Capacity caps bound how many run at once; spec deps never hold a launch.
 3. **Combine and build.** Merge every branch into one (tag first); build and test per module, so one broken module
    never hides the others.
 4. **One blind review.** A fresh reviewer checks the combined code for copies, wrong ownership and weak foundations;
@@ -50,7 +52,14 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 
 ## Rules
 - One owner per file at every moment; a successor stacks on a handed-back owner's tip [by the driver's one-owner check on diffs; references/owners-stack.md].
-- Layers come from the spec deps only, never git history or a ledger [by `scripts/layers.py`, `stack.table_layers`].
+- Layers come from the spec deps only, never git history or a ledger; they never hold a launch [by `scripts/layers.py`, `stack.table_layers`].
+- Every remaining task launches at once, from the last pushed contracts head that passes the script checks [by the driver's brief door; `refresh`].
+- Contracts pass the product's own gate tests before any blind check, cached per sha, outside the lock [by the driver's contracts check].
+- Contracts add no logic; a stub refuses `not_built`, never panics [by the driver's body check; references/steps.md "Body rule"].
+- A size cap is never raised: an oversized module splits at contracts along row ownership [by the gate tests; references/steps.md "Splits"].
+- A harness merge settles each conflict block and publishes only what compiles [by the driver's merge door; `refresh --redo`].
+- A test run with no progress over its process tree is red `Hung` with its test names [by the driver's one test runner].
+- A task joins a running run only by `add-row`, plan-checked and atomic, fix-round rows included [by the driver's add-row door].
 - A missing shared step is a lift (`<file>::<fn>`) handed back, never a copy, not even a stand-in [by the push gate's near-copy check].
 - Contract gaps found while coding go to one list and are reopened in one batch, never one at a time [by references/steps.md "Reopen"].
 - The push gate checks contracts first: a tip missing the frozen head is refused fast, before any long check [by the driver's push gate].
@@ -75,7 +84,7 @@ doors"; a generic driver is not shipped here yet.
 ## References
 | File | Read it when |
 |---|---|
-| references/steps.md | before each step: contracts, freeze, blind check, stubs and markers, reopen, code step, combine, review, fix rounds, driver doors |
+| references/steps.md | before each step: contracts, gate tests, body rule, splits, pre-check, freeze, blind check, reopen, code step, test runner, combine, review, fix rounds, driver doors |
 | references/owners-stack.md | a task needs a file another task owns, a tip conflicts, a lift, a move row, a root mark |
 | references/row-brief.md | writing a coder's brief (the template and its manager lines) |
 | references/manager.md | running the run: the beat, the backup manager, cloud batches, the judge, the card, machine limits, environment gaps |
@@ -83,9 +92,10 @@ doors"; a generic driver is not shipped here yet.
 
 ## Run
 1. Inputs pass (above). Write the capacity file (references/manager.md "Machine limits").
-2. Contracts: a contracts lead writes the shapes in batches; freeze; blind check; fix until PASS.
-3. `py -3 scripts/layers.py spec/FUNCTIONS.md` -> state; brief layer 0 first, then each row as its predecessors hand
-   back; cloud leads take batches of 6.
+2. Contracts: a contracts lead writes the shapes in batches; gate tests and script checks; pre-check; freeze; blind
+   check; fix until PASS.
+3. `py -3 scripts/layers.py spec/FUNCTIONS.md` -> state (each row's start); brief every remaining task at once, from
+   the last pushed contracts head that passes the script checks; cloud leads take batches of 6.
 4. Every beat: references/manager.md. Every new ruling: `rulings.py add`, then quote it in the briefs it changes.
 5. Every task handed back: combine (tag first), build, blind review, fix rounds until clean.
 6. Finish: the owner's proof-check as overhaul-build's Exit 0 says (dev-plan projects: no difference report).
