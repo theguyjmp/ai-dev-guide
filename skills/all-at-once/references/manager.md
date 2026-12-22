@@ -6,7 +6,7 @@ an all-at-once run needs on top.
 
 ## The beat
 - Every beat (under 20 minutes apart, also while waiting): read the card, fetch, list hand-backs, relaunch or rule
-  on each (a blocked-on row the moment its blocker's tip lands), refill free slots from the launch queue (never held
+  on each (a coded row red only in another row's stub is done with typed waits, never relaunched), refill free slots from the launch queue (never held
   for deps or waves), and write one line to the run log with the clock time read in that turn (never estimated).
 - One manager runs the driver's step doors. A backup manager (a headless tick on another machine, for when the main
   chat's account runs out) runs only when the main beat is older than its threshold. Each main beat also touches the

@@ -40,6 +40,14 @@ class Card(unittest.TestCase):
         idle = {k: v for k, v in TASKS.items() if v not in ("coding", "pushed")}
         self.assertEqual(card.fields(state(tasks=idle, backs=[]), NOW)["health"], "green")
 
+    def test_launchable_tasks_with_free_slots_and_no_launch_alert_with_the_cause(self):
+        idle = {"capacity": 6, "launches": [NOW - 700]}
+        out = card.fields(state(hold="contracts are reopened", **idle), NOW)
+        self.assertEqual((out["health"], out["alerts"][0]["key"]), ("amber", "aao-launch-stall"))
+        self.assertIn("contracts are reopened", out["alerts"][0]["text"])
+        for calm in ({"launches": [NOW - 500]}, {"capacity": 2}, {"touched": ["F6", "F7", "F8"]}, {"step": "combine"}):
+            self.assertEqual(card.fields(state(**(idle | calm)), NOW)["alerts"], [], calm)
+
     def test_an_unknown_state_is_refused(self):
         with self.assertRaises(ValueError):
             card.split({"F1": "almost"})

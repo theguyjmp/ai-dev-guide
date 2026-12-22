@@ -32,12 +32,13 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 1. **Contracts.** Every module's public shape (types, signatures, typed `not_built` stubs) is written from
    ARCHITECTURE and FUNCTIONS with no new logic, passes the product's own gate tests and the script checks, then a
    fresh pre-check, is frozen into a snapshot, and passed by a blind check. Past this step a changed public shape is
-   refused until a reopen.
+   refused until a reopen, which freezes only the tasks it touches.
 2. **Code every task at once.** Every remaining task launches together: one agent per task, each on its own branch
    from its start, briefed for the host it really runs on, from the last pushed contracts head that passes the script
    checks (never waiting for a re-check). Capacity caps bound how many run at once; spec deps never hold a launch.
+   A task is coded in full against the other tasks' stubs and handed back done with its typed waits.
 3. **Combine and build.** Merge every branch into one (tag first); build and test per module, so one broken module
-   never hides the others.
+   never hides the others. Each owner's body replaces its stub, so the waits' tests run for real; a stub left fails.
 4. **One blind review.** A fresh reviewer checks the combined code for copies, wrong ownership and weak foundations;
    P0 findings are fixed first.
 5. **Fix rounds.** One report lists every failure matched to its task; one agent per failure, all at once; a shared
@@ -63,12 +64,16 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 - A test run with no progress over its process tree is red `Hung` with its test names [by the driver's one test runner; `scripts/testrun.py`].
 - A task joins a running run only by `add-row`, plan-checked and atomic, fix-round rows included [by the driver's add-row door].
 - A missing shared step is a lift (`<file>::<fn>`) handed back, never a copy, not even a stand-in [by the push gate's near-copy check].
+- The contract stub is the only placeholder: a task red only inside another row's stub is done with typed waits (row, file, symbol, tests), never blocked, relaunched or mocked [by `scripts/body_check.py --row`; references/steps.md "Placeholders"].
+- No stub and no open wait survives the combine; the owner's body resolves a wait with no caller edit, and only a test still red becomes a fix item [by `scripts/body_check.py --left`].
+- A reopen never stops the run: only tasks whose files, tests, spec row or used shapes the change touches wait; `refresh` is per task, never a barrier [by the driver's brief door; references/steps.md "Reopen"].
+- Launchable tasks and free slots with no launch for 10 minutes is an alarm naming the cause [by `scripts/card.py`].
 - Contract gaps found while coding go to one list and are reopened in one batch, never one at a time [by references/steps.md "Reopen"].
 - The push gate checks contracts first: a tip missing the frozen head is refused fast, before any long check [by the driver's push gate].
 - A done is judged once per tip, in parallel, outside the driver's lock; reads never judge [by the driver's judge door].
 - Move rows (a planned move or removal of frozen items) run last, stacked on every owner and caller of what they move [by `layers.py --last`].
 - Rulings are numbered, appended, never edited, and quoted by number in briefs [by `scripts/rulings.py check`].
-- Done means every gate green at the pushed tip; blocked-on is waiting, never done [by `scripts/card.py`].
+- Done means every gate green at the pushed tip, a red inside a typed wait's stub aside; blocked-on is only for a wrong or missing shape or a lift, and is never done [by `scripts/card.py`].
 - Never loosen a check to get green; a check that is wrong is fixed at its cause with a test [by review].
 
 ## Scripts
@@ -77,9 +82,9 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 | `scripts/layers.py <FUNCTIONS.md> [--rows] [--met] [--last]` | each run row's layer, root or stacked, the rows it stacks on (JSON); exit 2 names a deps loop |
 | `scripts/rulings.py add/quote/check` | the run's rulings file: next number, quote for a brief, append-only check against a git base |
 | `scripts/gates.py --repo R` | the product's own gate tests (every whole-tree overhaul.toml command) on a clean head, through testrun, cached per sha, fail closed when none ran |
-| `scripts/body_check.py --repo R --base B` | the body rule on the contracts diff (Python): stubs, trivial, wiring, owned, moved pass; logic is a finding; another language exits 2 |
+| `scripts/body_check.py --repo R --base B` | the body rule on the contracts diff (Python): stubs, trivial, wiring, owned, moved pass; logic is a finding; another language exits 2. `--row F01`: a hand-back's own stubs and typed waits. `--left`: the combined tree's stubs left, waits open or resolved, tests to rerun |
 | `scripts/testrun.py -- <cmd>` | the one test runner: no output and no CPU over the process tree for the stall limit, or past the wall cap, kills the tree by PID and prints `HUNG` |
-| `scripts/card.py <run-state.json>` | the devping stats adapter: done vs blocked-on vs coding vs not launched, the hand-back rate, a stall alert |
+| `scripts/card.py <run-state.json>` | the devping stats adapter: done vs blocked-on vs coding vs not launched, the hand-back rate, a hand-back stall and a launch stall alert |
 
 Requires: the overhaul-build skill installed beside this one; scripts/ import its `fntable.py` (the one FUNCTIONS reader) and `stack.py` (the one dep-state owner: `table_layers`).
 

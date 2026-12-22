@@ -19,8 +19,8 @@ PID only. Call cap ~100.
 2. `<driver> ledger --task <row>`: findings and the hand-back to fix (read there, never old briefs).
 3. The row's branch checked out in another worktree: hand back BUSY <row>.
 4. start = stack: merge only the stack_on rows already handed back on the contracts head (`git merge-base
-   --is-ancestor origin/<run>/contracts origin/<run>/t/<pred>`). The rest: start without them, never wait; meeting
-   one's open stub, hand back BLOCKED-ON <pred> (the manager relaunches you stacked on its tip when it lands).
+   --is-ancestor origin/<run>/contracts origin/<run>/t/<pred>`). The rest: start without them, never wait: code
+   against their stubs.
 
 ## 1. Worktree and target
 Own worktree on the row's branch; its own build target. A local branch ahead of origin holds unpushed work: add the
@@ -41,13 +41,15 @@ Before any door that takes the driver's lock: check the lock's PID is alive; ali
 - Write ONLY this row's code into its files. Never move, write or fix another row's code; keep every frozen shape
   exactly; fix the ledger findings.
 - Search before writing (the index's find door) before each new public item; tag every public item.
-- Another row's stub as the only red: hand back BLOCKED-ON <that row>. A frozen shape that must change: add the gap
+- Another row's stub as the only red: you are done. Code all of your row against it (no fake data, copy or mock) and
+  list a typed wait per stub in the status file: its row, file, symbol, and your acceptance tests red in it. A frozen shape that must change: add the gap
   to <state>/contract-gaps.txt and hand back BLOCKED-ON contracts with the shape named. A step you need in another
   row's file: hand back blocked-on with needs-lift <file>::<fn>. NEVER push a copy of another row's logic, even as a
   stand-in.
 
 ## 4. Gates, all green
-Format check, compile of every target, strict lint, each of the row's acceptance tests, the driver's push checks
+Format check, compile of every target, strict lint, each of the row's acceptance tests (red only inside a
+listed wait's stub), the driver's push checks
 against <base> (the base the ledger prints). Run every build at below-normal priority, detached to a log, polled in
 ONE until-loop.
 
@@ -83,15 +85,16 @@ RULE ZERO (owner): "<quote it in full>"
 You code ONE row, <row>, of <project>, in your own worktree <wt> on branch row/<row>. Call cap ~40.
 Read only: spec/FUNCTIONS.md (your row), spec/ARCHITECTURE.md (your module's section and Policies), your row's files,
 its acceptance and property tests, and the Public stubs your row calls.
-- Edit only your row's `files` cell, plus new unit tests under tests/unit/ named for your row. Never edit spec/,
+- Edit only your row's `files` cell, `.waits/<row>.json`, and new unit tests under tests/unit/ named for your row. Never edit spec/,
   tests/acceptance/, tests/property/, overhaul.toml, a conftest or another row's file; other rows' stubs stay stubs.
 - A step another row owns is called, never copied. Errors are the project's typed ones (ARCHITECTURE Policies).
 - Unit tests test your own code; never patch another row's stub in them (each row's copy of that patch fails the
   shape check at the combine, where the real step runs).
 - Done = these overhaul.toml commands pass: `acceptance` with {test} = your row's acceptance test name, `property`
   on your row's property files, `test`, `lint`.
-- Acceptance red only inside another row's stub (the traceback ends in its not-built raise): your code and unit
-  tests still go in; hand back BLOCKED-ON <that row>. Every row is red this way while the entry row is a stub.
+- Acceptance red only inside another row's stub (the traceback ends in its not-built raise): you are done. Commit
+  `.waits/<row>.json`: {"waits": [{"row": "<its row>", "file": "<path>", "symbol": "<fn>", "tests": ["<your red
+  acceptance test>"]}]}. Its body replaces the stub at the combine; never fake, copy or mock it.
 - A wrong or missing public shape: never work around it; hand back BLOCKED-ON contracts: <shape, why>.
 - Commit on your branch (`git add -A`, `git commit -m "<row>: <what>"`); never push, merge, stash or touch another
   worktree.

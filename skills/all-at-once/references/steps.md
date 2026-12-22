@@ -63,15 +63,29 @@ Every module's public shape is fixed before any coding, so parallel agents code 
   the new head (never the same one). The pilot needed more than ten rounds; each round's class of finding became a script check
   so it never came back.
 
+### Placeholders (typed waits)
+The contract stub is the only placeholder: the real signature and a typed `not_built` refusal naming its owner. A task
+codes all of its work against it: no fake data, no local copy, no mock in product code, no own stub left.
+- **Hand-back.** A task whose only reds stop inside other rows' stubs hands back done with one typed wait per stub:
+  `{"row": owner, "file": path, "symbol": fn, "tests": [its own acceptance tests red until then]}`. The claim is
+  checked, never trusted: the stub is on the frozen contracts and is that owner's, the tests are the task's, and they
+  stop there. It is never relaunched for it.
+- **Update.** The owner's body replaces the stub at the combine; no caller changes. The build then reads the stubs
+  left: a wait whose stub is gone is resolved and exactly its tests are rerun, a red one becoming a fix item; a stub
+  left is its owner's failure, and a test behind it is held under that failure, no fix item of its own.
+- **End.** The final check fails on any stub or open wait left, and on a build that never looked.
+
 ### Reopen (contract gaps)
 Past step 1 a changed public shape is refused, naming the item, until the manager reopens contracts with a reason.
 A coder that finds a missing or wrong shape never works around it: the stub stays `not_built`, the gap goes into the
 run's contract-gaps list (one line: the shape, who needs it, why) and the row hands back `BLOCKED-ON contracts`.
 The manager reopens once for many gaps (at a quiet point, or when several have piled up), on a prepared next-contracts
 branch: fix every gap, gate tests, pre-check, freeze, blind check, then one re-port list of the rows whose tips
-lack the new head. Every reopen costs a full re-judge of every tip, so one gap at a time is the slow path. Lanes
-never wait for the reopen's re-check: briefs keep coming from the last pushed head that passes the script checks,
-and `refresh` merges the new head into every tip.
+lack the new head. Every reopen costs a full re-judge of every tip, so one gap at a time is the slow path.
+A reopen never stops the run. The driver keeps the last frozen head and briefs, merges and judges against it while the
+new one is checked. Only a task the change touches waits: a file or test it lists, its spec row, or a changed or
+removed item its files name; each is named with the cause. The new head is frozen once green and pushed, and each tip
+takes it at its own next brief, its judge or the combine (`refresh` of that tip), never by a sweep others wait for.
 
 ## 2. Code every task at once
 - One agent per task, own branch, own worktree, own build target. The brief (references/row-brief.md) is bound to
@@ -84,15 +98,14 @@ and `refresh` merges the new head into every tip.
   past it). Spec deps never hold a launch; they order the combine and fix rounds. Waves are not launch gates;
   the one exception is a move row, which waits for what it moves (references/owners-stack.md).
 - **Start.** A root starts on the contracts head; a row stacks only on owners' tips already handed back
-  (references/owners-stack.md), else it starts on the frozen contracts; a row that then meets an open row's stub hands
-  back `BLOCKED-ON <row>` and relaunches stacked on that row's tip when it lands.
+  (references/owners-stack.md), else it starts on the frozen contracts and codes against the open rows' stubs ("Placeholders").
 - **Early start.** Coding never waits for a contracts re-check: at contracts, tasks are briefed from the last pushed
   contracts head that passes the script checks (the sha recorded in the brief and the launch event). Gates are
   unchanged; `refresh` brings in the final contracts.
-- A task whose acceptance fails only inside another open row's stub pushes its own code and tests and hands back
-  `BLOCKED-ON <row>`; that is no failure before the combine. It relaunches the moment that row's tip lands.
-- Hand-back states: done (every gate green at the pushed tip), blocked-on (a row, `contracts`, or a lift
-  `<file>::<fn>`), and refusals (busy, dirty, push refused).
+- Hand-back states: done (every gate green at the pushed tip, its typed waits aside), blocked-on (`contracts` or a
+  lift `<file>::<fn>`), and refusals (busy, dirty, push refused).
+- **Launch stall.** Launchable tasks and free slots with no launch for 10 minutes is an alarm with the cause (the last
+  refusal's own words); the run state's `capacity`, `launches` and `hold` feed it (`scripts/card.py`).
 - **One test runner.** Every test run (push gate, judge, gate tests, combine build) goes through the driver's one
   runner: a run with no CPU over its whole process tree and no output for the stall limit (default 300 s), or past
   its wall cap, is killed by PID and is red `Hung` with its test names (those with no result line, and those that
@@ -109,7 +122,7 @@ and `refresh` merges the new head into every tip.
 
 ## 3. Combine and build
 Tag, then merge every branch into one. Each file's edits come in as one line (owner before successor), so the
-owners-stack leaves no conflict to resolve. Build and test per module. The plan check runs once on the combined tree;
+owners-stack leaves no conflict to resolve. Build and test per module, then judge the stubs left and the waits ("Placeholders"). The plan check runs once on the combined tree;
 each new problem becomes a failure of the rows whose files or ids it names. Cross-task near copies found on the
 combined tree become failures holding both sides' owners. A bad combine rolls back to the tag.
 
@@ -132,7 +145,7 @@ are specified here but not yet measured (CHANGELOG.md).
 | tags | at each push | every public item tagged |
 | push checks | the push gate at each fetch | leaks |
 | capacity | at each launch | after the code step opens |
-| combine and build | - | merged, built per module, tag present |
+| combine and build | - | merged, built per module, tag present, no stub or open wait left |
 | spec tests, fix rounds, root cause | - | after each fix round |
 
 ## Driver doors
@@ -148,7 +161,8 @@ are specified here but not yet measured (CHANGELOG.md).
 | give T F --why / give --remove | the one door that adds a file to a task (or removes one at contracts) |
 | restack --task T --onto A,B / --auto | records owners' tips a task merged; a dry run until `--apply` |
 | root T [--at SHA] / root --clear T | marks a root's start at its own tip (or a named sha); clears a wrong mark |
-| reopen --why | back to the contracts step |
+| waits [--prove] [--apply] | lists blocked-on hand-backs that are really typed waits (its tests run, each red stopping in a named stub) and records them done; real problems are their own list |
+| reopen --why | back to the contracts step; untouched tasks keep launching from the last frozen head |
 | combine, build, round | steps 3-5 |
 | status | the task split, queued launches, unjudged tips (read only) |
 
@@ -164,12 +178,14 @@ dispatcher or cloud lead. Measured on a 7-row CLI: plan commit to clean combine 
 2. **Blind check and code, at once.** One `git worktree add -b row/<id> <R>-wt/<id> contracts` per row (one bash
    loop), then ONE message: one Agent per row (references/row-brief.md "Small run briefs", filled in, never rewritten)
    plus the blind contracts checker (same file). A row whose acceptance fails only in
-   another row's stub hands back `BLOCKED-ON <row>` with its code committed: on a small run that is done for now.
+   another row's stub is done: it commits `.waits/<row>.json` and passes `body_check.py --repo R --base contracts
+   --row <row> --head row/<row>` (WAITS OK).
 3. **Reopen once.** The checker's findings and every `BLOCKED-ON contracts` go into one contracts commit; re-run
    gates.py and body_check.py, retag `contracts`, `git merge contracts` into every row branch, and relaunch only the
-   rows the new shapes change (a merge conflict goes to its row's agent).
+   rows the new shapes change (a merge conflict goes to its row's agent). The other rows keep coding meanwhile.
 4. **Combine.** `git tag pre-combine`, then `git merge row/<id>` in `layers.py` order; `gates.py`, then the full
-   tests through `testrun.py -- <test command over tests/>`; tag `combined`. A bad combine resets to the tag.
+   tests through `testrun.py -- <test command over tests/>`, then `body_check.py --repo R --left` (LEFT OK: no stub
+   left; a `RERUN` test still red is a failure, a `STUB` is its owner's); delete `.waits/`; tag `combined`. A bad combine resets to the tag.
 5. **Review and fix rounds, at once.** One blind reviewer reads tag `combined` while round 1 fixes the combine's
    failures: one agent per failure, one per shared cause, one agent for failures that touch the same file. Review
    findings form the next round (P0 first). Every round ends with gates.py and the full tests green.

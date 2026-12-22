@@ -1,5 +1,13 @@
 # all-at-once changelog
 
+## 2026-12-22: nothing waits for another task
+The pilot's coding stood still for about 16 hours: a contracts reopen refused every brief, dozens of coded tasks
+sat blocked-on another row's stub waiting to be relaunched, and tips were refreshed in one sweep before launches.
+- The contract stub is the only placeholder. A task coded against one is done with typed waits (row, file, symbol,
+  tests), checked at hand-back (`body_check.py --row`) and after the combine (`body_check.py --left`).
+- A reopen holds only the tasks its change touches; the rest launch from the last frozen head. Refresh is per task.
+- `card.py` alarms on a launch stall: tasks to launch, free slots, no launch for 10 minutes, with the cause.
+
 ## 2026-12-22: contracts that pass their own gates, and launches that never wait
 From the pilot run's contracts step and its first day of code:
 - A blind check failed on product gate tests (shrink-only ratchets) the contracts check never ran: the contracts step

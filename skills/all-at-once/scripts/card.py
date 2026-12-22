@@ -2,11 +2,14 @@
 
 Main does not move before the combine, so the card counts the run itself: every task once, in one state. Only DONE
 (every gate green at its pushed tip) fills the bar; a blocked-on hand-back is waiting, never done. A run with agents
-out and no hand-back for STALL_S is amber with one alert.
+out and no hand-back for STALL_S is amber with one alert; so is one with tasks to launch, free slots and no launch for
+LAUNCH_STALL_S, its cause named.
 
   py -3 card.py <run-state.json> [--now EPOCH]
 The run-state file is the driver's (one writer): {"run": name, "step": one of STEPS, "started": epoch,
-"tasks": {task: state}, "backs": [epoch of each hand-back]}; a state is a TaskState value.
+"tasks": {task: state}, "backs": [epoch of each hand-back]}; a state is a TaskState value. For the launch
+stall: "capacity": agents allowed at once, "launches": [epoch of each launch], "hold": why the last launch was refused,
+"touched": [tasks a contracts reopen holds].
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from pathlib import Path
 STEPS = ("contracts", "code", "combine", "review", "fix")
 RATE_H = 3  # the hand-back rate's window, hours
 STALL_S = 2 * 3600  # agents out and no hand-back this long: amber, one alert
+LAUNCH_STALL_S = 600  # a task to launch, a free slot and no launch this long: amber, one alert
 
 
 class TaskState(StrEnum):
@@ -93,6 +97,18 @@ def stalled(s: Split, step: str, backs: list, started: float, now: float) -> flo
     return quiet if quiet > STALL_S else 0.0
 
 
+def launch_stall(state: dict, s: Split, now: float) -> float:
+    """Seconds with a launchable task, a free slot and no launch in the code step, once past LAUNCH_STALL_S; else 0.
+
+    tags: launch stall, launchable, free slot, capacity, no launch, reopen, touched tasks, alert, card
+    """
+    ready = s.not_launched - len(state.get("touched", ()))
+    if state["step"] != "code" or ready <= 0 or s.out >= state.get("capacity", 0):
+        return 0.0
+    idle = now - max([state.get("started") or now, *state.get("launches", ())])
+    return idle if idle > LAUNCH_STALL_S else 0.0
+
+
 def hours(sec: float) -> str:
     """tags: duration, text, hours, minutes, card, all at once, progress, run state"""
     return "%dh%02dm" % (sec // 3600, sec % 3600 // 60)
@@ -105,13 +121,17 @@ def fields(state: dict, now: float) -> dict:
     """
     s, step = split(state["tasks"]), state["step"]
     backs, started = sorted(state.get("backs", ())), state.get("started", 0.0)
-    quiet = stalled(s, step, backs, started, now)
+    quiet, idle = stalled(s, step, backs, started, now), launch_stall(state, s, now)
     head = "%s: step %d/%d %s · %d done, %d blocked-on, %d coding, %d not launched of %d" % (
-        "Slow: no hand-back for %s" % hours(quiet) if quiet else "Working", STEPS.index(step) + 1, len(STEPS), step,
+        "Slow: no hand-back for %s" % hours(quiet) if quiet else "Slow: no launch for %s" % hours(idle) if idle else "Working", STEPS.index(step) + 1, len(STEPS), step,
         s[TaskState.DONE], s[TaskState.BLOCKED], s.out, s.not_launched, s.total)
     alerts = [{"key": "aao-stalled", "cooldown_min": 120, "text": "no task handed back for %s while %d agents code "
                "(run %s, step %s)." % (hours(quiet), s.out, state.get("run", "?"), step)}] if quiet else []
-    return {"health": "amber" if quiet else "green", "headline": head, "alerts": alerts, "quiet_ok": not quiet,
+    if idle:
+        alerts.append({"key": "aao-launch-stall", "cooldown_min": 60, "text": "no launch for %s with %d tasks waiting and "
+                       "%d of %d agents out: %s." % (hours(idle), s.not_launched, s.out, state["capacity"],
+                                                     state.get("hold") or "nobody launched them")})
+    return {"health": "amber" if alerts else "green", "headline": head, "alerts": alerts, "quiet_ok": not alerts,
             "progress": [s[TaskState.DONE], s.total] if s.total else None,
             "tiles": [["Done", "%d of %d · %d blocked-on · not on main" % (s[TaskState.DONE], s.total,
                                                                           s[TaskState.BLOCKED])],
