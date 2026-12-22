@@ -173,5 +173,6 @@ dispatcher or cloud lead. Measured on a 7-row CLI: plan commit to clean combine 
 5. **Review and fix rounds, at once.** One blind reviewer reads tag `combined` while round 1 fixes the combine's
    failures: one agent per failure, one per shared cause, one agent for failures that touch the same file. Review
    findings form the next round (P0 first). Every round ends with gates.py and the full tests green.
-6. **Proof-check.** overhaul-build's Exit 0 (references/proof-check.md) by one background Agent; every function REAL
-   ends the build.
+6. **Proof-check.** overhaul-build's Exit 0 (references/proof-check.md) by one background Agent whose prompt ends
+   `, only F01, F02, ...` with every row id (a small run has no land.py, so FUNCTIONS still says planned); every
+   function REAL ends the build.
