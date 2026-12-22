@@ -9,8 +9,8 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[2] / "src"
 def run_cli(data, *args):
     env = {**os.environ, "PYTHONPATH": str(SRC), "SHOP_DATA": str(data)}
-    return subprocess.run([sys.executable, "-m", "shop", *args], cwd=data, env=env,
-                          capture_output=True, text=True, timeout=60, check=False)
+    return subprocess.run([sys.executable, "-m", "shop", *args], cwd=data, env=env, capture_output=True,
+                          text=True, encoding="utf-8", timeout=60, check=False)  # the entry writes UTF-8
 # tests/acceptance/test_cart.py
 from _entry import run_cli
 def test_f04_cart_add(tmp_path) -> None:  # the strict lint (ANN201) covers tests too
