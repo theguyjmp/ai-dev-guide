@@ -162,8 +162,8 @@ dispatcher or cloud lead. Measured on a 7-row CLI: plan commit to clean combine 
    `py -3 <all-at-once>/scripts/gates.py --repo R` (GATES PASS), `py -3 <all-at-once>/scripts/body_check.py --repo R
    --base <plan commit>~1` (BODY OK), and tag `contracts`.
 2. **Blind check and code, at once.** One `git worktree add -b row/<id> <R>-wt/<id> contracts` per row (one bash
-   loop), then ONE message: one Agent per row (references/row-brief.md; the brief says commit on its branch, never
-   push or merge) plus the blind contracts checker (refs only, P0 first). A row whose acceptance fails only in
+   loop), then ONE message: one Agent per row (references/row-brief.md "Small run briefs", filled in, never rewritten)
+   plus the blind contracts checker (same file). A row whose acceptance fails only in
    another row's stub hands back `BLOCKED-ON <row>` with its code committed: on a small run that is done for now.
 3. **Reopen once.** The checker's findings and every `BLOCKED-ON contracts` go into one contracts commit; re-run
    gates.py and body_check.py, retag `contracts`, `git merge contracts` into every row branch, and relaunch only the

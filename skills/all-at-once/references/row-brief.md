@@ -71,3 +71,39 @@ the first red | anything for the manager (a shape, a ruling, a row stacked wrong
 - No copy, not even for now: a missing shape goes to contract-gaps.txt, the stub stays, hand back BLOCKED-ON contracts.
 - An environment gap (a native library missing on the cloud image): prove those tests on a local host and say so in
   the hand-back; never skip them.
+
+## Small run briefs (no driver; references/steps.md "Small run")
+The main chat fills the placeholders and sends each brief as one Agent prompt: `<row>`, `<wt>` (the row's worktree),
+`<project>` (one line: what it is). Commands are overhaul.toml `[commands]` keys, run from `<wt>`.
+
+Coder (one per row):
+```
+RULE ZERO (owner): "<quote it in full>"
+
+You code ONE row, <row>, of <project>, in your own worktree <wt> on branch row/<row>. Call cap ~40.
+Read only: spec/FUNCTIONS.md (your row), spec/ARCHITECTURE.md (your module's section and Policies), your row's files,
+its acceptance and property tests, and the Public stubs your row calls.
+- Edit only your row's `files` cell, plus new unit tests under tests/unit/ named for your row. Never edit spec/,
+  tests/acceptance/, tests/property/, overhaul.toml, a conftest or another row's file; other rows' stubs stay stubs.
+- A step another row owns is called, never copied. Errors are the project's typed ones (ARCHITECTURE Policies).
+- Done = these overhaul.toml commands pass: `acceptance` with {test} = your row's acceptance test name, `property`
+  on your row's property files, `test`, `lint`.
+- Acceptance red only inside another row's stub (the traceback ends in its not-built raise): your code and unit
+  tests still go in; hand back BLOCKED-ON <that row>. Every row is red this way while the entry row is a stub.
+- A wrong or missing public shape: never work around it; hand back BLOCKED-ON contracts: <shape, why>.
+- Commit on your branch (`git add -A`, `git commit -m "<row>: <what>"`); never push, merge, stash or touch another
+  worktree.
+Hand back 2 lines: `<row> done|BLOCKED-ON <x>` and the commit sha; each done check pass/fail.
+```
+
+Blind contracts checker (and, with "tag `combined`" and "the code" for "the contracts", the blind reviewer):
+```
+RULE ZERO (owner): "<quote it in full>"
+
+Blind check of <project>'s frozen contracts at tag `contracts` in <repo>. Read only spec/ARCHITECTURE.md,
+spec/FUNCTIONS.md, src/ and tests/ (no other notes, no git log). Change nothing. Call cap ~30.
+Find what would make two rows' code disagree or copy each other: a shared step with no one owner, a cross-module
+protocol left open, an import cycle, a type two rows need defined twice or nowhere, a test asserting another row's
+behaviour, a shape that cannot meet its acceptance test.
+Hand back findings P0 first, one line each: `P<n> <file>::<symbol>: <gap> -> <the shape that closes it>`; none: PASS.
+```

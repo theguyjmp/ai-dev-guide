@@ -58,7 +58,9 @@ Problems (each is one line):
     (a proven failure reruns once alone first; one that passes then is only a "flaky under load" note on stderr).
   - a Python plan (acceptance in .py files) without tests/property/test_<id>.py per function holding 1 to 3 Hypothesis
     tests (`def test_*` under `@given`); a Rust plan without tests/property/test_<id>.rs holding 1 to 3 `#[test]` fns
-    inside `proptest!`; [probe] property_tests = false turns this off. With --run and a [commands].property template
+    inside `proptest!`; [probe] property_tests = false turns this off. A Python plan's tests/conftest.py loads one
+    Hypothesis profile with deadline=None and max_examples at most 20 (each example starts a process through the
+    entry: the default deadline flakes and 100 examples take minutes). With --run and a [commands].property template
     ({file} = the property file, {stem} its stem), a non-proven function's property file must FAIL and a proven one
     must PASS. Planned tests are anchors: land.py rejects a branch that modifies one (anchors.py).
   - row size and work packet (owner 2026-11-10): a row's files cell names more than 3 files, or its ARCHITECTURE API
@@ -1494,6 +1496,34 @@ def given_tests(path):
                and n.name.startswith("test_") and any(is_given(d) for d in n.decorator_list))
 
 
+PROFILE_MAX_EXAMPLES = 20  # each example starts a process through the entry
+
+
+def hypothesis_profile(path):
+    """"" when the file registers a Hypothesis profile with deadline=None and max_examples <= PROFILE_MAX_EXAMPLES
+    and loads a profile, else what is missing: the one owner of every property test's settings.
+
+    tags: hypothesis, profile, settings, deadline, max examples, conftest, property test, speed, flaky, check
+    """
+    import ast
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError):
+        return "does not parse"
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, (ast.Attribute, ast.Name))]
+    name = lambda c: c.func.attr if isinstance(c.func, ast.Attribute) else c.func.id
+    def fast(c):
+        kw = {k.arg: k.value for k in c.keywords}
+        n, d = kw.get("max_examples"), kw.get("deadline")
+        return (isinstance(d, ast.Constant) and d.value is None and isinstance(n, ast.Constant)
+                and isinstance(n.value, int) and n.value <= PROFILE_MAX_EXAMPLES)
+    if not any(name(c) == "register_profile" and fast(c) for c in calls):
+        return f"no register_profile(..., max_examples=<= {PROFILE_MAX_EXAMPLES}, deadline=None)"
+    if not any(name(c) == "load_profile" for c in calls):
+        return "no load_profile call"
+    return ""
+
+
 def check_property(rows, cfg, repo, problems, flabel):
     """Python plans: 1 to 3 Hypothesis property tests per function in tests/property/test_<id>.py, written now.
     Rust plans: 1 to 3 `#[test]` fns inside `proptest!` in tests/property/test_<id>.rs, a root Cargo.toml [[test]].
@@ -1520,6 +1550,11 @@ def check_property(rows, cfg, repo, problems, flabel):
             problems.append(f"{where}: {rel} has {n} @given tests, want 1 to 3")
         else:
             r["property"] = rel
+    conftest = repo / "tests" / "conftest.py"
+    if conftest.is_file() and (why := hypothesis_profile(conftest)):
+        problems.append(f"tests/conftest.py: {why}: the property tests' one Hypothesis profile, e.g. "
+                        "`settings.register_profile(\"entry\", max_examples=10, deadline=None)` and "
+                        "`settings.load_profile(\"entry\")`")
 
 
 def check_property_rust(rows, repo, problems, flabel):

@@ -7,7 +7,10 @@ the old project, other modules' files or other rows. Your rows of spec/FUNCTIONS
 Write, for each row:
 1. Stub: every file in its `files` cell, inside the module's Paths: the signatures, types and docstrings of what the
    row's entry needs, every body `raise NotImplementedError`. It must import (`py -3 -c "import {package}"`), so no
-   import of a module that does not exist yet; a dep's API comes from ARCHITECTURE's Public line.
+   import of a module that does not exist yet; a dep's API comes from ARCHITECTURE's Public line. A function the
+   entry discovers or registers (a command's `register`, a route table) is wiring, written in full now: it adds its
+   parser, arguments or route and points at the row's handler; only the handler raises. A raising `register` breaks
+   the entry for every row, so no row could pass alone.
 2. Acceptance: its `acceptance` test(s) in tests/acceptance/, named exactly as in the row, through `_entry.py` only:
    no product imports, mocks, fakes or monkeypatching. Own `tmp_path` data dir; assert what the user sees (output,
    exit code, HTTP body) plus at least one error case; read results back only through this entry or a dep's entry.
@@ -17,9 +20,8 @@ Write, for each row:
    argument per placeholder (`run_cli(d, "convert", value, src, dst)`): never `*args` and never through a helper,
    or entry_match cannot see the entry. A test asserts only its own row's output, never another row's command.
    A stub file that holds data (a table) exposes it through a function whose stub raises NotImplementedError.
-3. Property: tests/property/test_<id>.py with 1 to 3 Hypothesis `@given` tests through `_entry.py`, red now, each
-   under `@settings(max_examples=10, deadline=None)`: every example starts a process, and the default 100 made the
-   plan check run for minutes.
+3. Property: tests/property/test_<id>.py with 1 to 3 Hypothesis `@given` tests through `_entry.py`, red now, with
+   no `@settings`: tests/conftest.py's one profile sets the examples and the deadline.
 Rust plan: stub bodies are `todo!()`, the files compile (`cargo check --workspace --all-targets`); acceptance tests are
 `#[test] fn`s in tests/acceptance/<f>.rs through `mod entry;` (tests/acceptance/entry/mod.rs), each file a root
 Cargo.toml `[[test]]` named after its stem; property tests are 1 to 3 `#[test] fn`s inside `proptest!` in

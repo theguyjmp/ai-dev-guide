@@ -31,6 +31,8 @@ BAD = f'{PY} -c "import sys; sys.exit(1)"'
 FAST = "exit 0"  # the same fake without a Python start-up, for the many tests that do not look at cycles or entry_lint
 ACCEPT = f"{PY} -m pytest -q -p no:cacheprovider tests/acceptance -k {{test}}"
 
+PROFILE = ('from hypothesis import settings\n\nsettings.register_profile("entry", max_examples=10, deadline=None)\n'
+           'settings.load_profile("entry")\n')
 PROP = """from hypothesis import given, strategies as st
 
 
@@ -155,7 +157,7 @@ class Base(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix="pv_toy_"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         files = {"src/tiny.py": CLI, "src/report.py": REPORT_STUB, "tests/acceptance/test_calc.py": CALC, "tests/acceptance/test_report.py": REPORT,
-                 "tests/conftest.py": "",
+                 "tests/conftest.py": PROFILE if props else "",
                  "spec/FUNCTIONS.md": functions if functions is not None else table(R1, R2, r3()),
                  "overhaul.toml": toml_text if toml_text is not None else toml(**cmds)}
         if arch is not None:
@@ -520,6 +522,16 @@ class QualityPolicies(Base):
         root = self.make()
         (root / "tests" / "conftest.py").unlink()
         self.only(self.problems(root), "tests/conftest.py: missing")
+
+    def test_property_settings_have_one_fast_profile_in_conftest(self):
+        root = self.make()
+        conftest = root / "tests" / "conftest.py"
+        for text in ("", PROFILE.replace("max_examples=10", "max_examples=100"),
+                     PROFILE.replace("deadline=None", "deadline=500")):
+            conftest.write_text(text, encoding="utf-8")
+            self.only(self.problems(root), "tests/conftest.py: no register_profile")
+        conftest.write_text(PROFILE.split("settings.load_profile")[0], encoding="utf-8")
+        self.only(self.problems(root), "tests/conftest.py: no load_profile call")
 
     def test_boundary_needs_negative_test(self):
         arch = ARCH.replace("Boundaries: -", "Boundaries: F001")

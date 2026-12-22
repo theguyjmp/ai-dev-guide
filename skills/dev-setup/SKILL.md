@@ -90,7 +90,7 @@ Write the block below into the owner's global agent file: ~/.claude/CLAUDE.md, a
 - Close programs only by process ID, never by name. Never open a visible window on my screen: start background jobs hidden, in your own shell.
 - Never use `git stash` (all worktrees share one stash list); commit the work instead.
 - Every failure gets the fix that stops its whole class in the same change, not only the instance. Manual lands and reverts go through the project's one push script.
-- Ask for every permission a project will need in one paste at its start (dev-setup permissions.py), never one at a time mid-build.
+- Set every permission a project will need once at its start (dev-setup permissions.py --apply), never one at a time mid-build.
 <!-- ai-dev-guide rules: end -->
 ```
 
@@ -105,13 +105,11 @@ Add a short CLAUDE.md with this text, then commit it:
 Project <name>. Follow the global agent rules. Paper goes in prep/ and the fleet folder the plan names.
 ```
 
-5. Set permissions once, now, with `py -3 ~/.claude/skills/dev-setup/scripts/permissions.py` `--repo <folder>`.
-
-Add `--dir`, `--host` and `--cli` for any other folder, ssh machine or project tool already known.
-It prints one line. Give the owner the folder path and that line in the same message.
-You cannot write your own permission settings (the classifier refuses it as self-modification), so never try.
-Never discover permissions one at a time later.
-Say: "Paste this once in PowerShell; it prints `permissions set`."
+5. Set permissions once, now: run `py -3 ~/.claude/skills/dev-setup/scripts/permissions.py --repo <folder> --apply`
+yourself; it prints `permissions set` (exit 0). Add `--dir`, `--host` and `--cli` for any other folder, ssh machine
+or project tool already known. Never discover permissions one at a time later.
+Only if that run is refused (auto mode refuses self-modification): run it without `--apply` and give the owner the
+line it prints, to paste once in PowerShell.
 
 6. Tell the owner the folder path in one line.
 

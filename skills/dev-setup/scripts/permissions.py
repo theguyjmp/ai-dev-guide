@@ -1,7 +1,8 @@
 """Every permission (and a non-auto default mode) a project's agents will need, granted once by one owner paste.
 
-An agent cannot write its own permission settings (the auto-mode classifier refuses it), and a fleet missing a
-permission mid-build stalls for hours; so at the start the agent prints ONE line for the owner to paste.
+A fleet missing a permission mid-build stalls for hours, so dev-setup runs `--apply` itself when it makes the project
+(the harness asks the owner once, as for any command). Only when that run is refused (auto mode's classifier refuses
+self-modification) does the owner paste the line the check prints.
 
   py -3 permissions.py --repo <repo> [--dir <folder>]... [--host <ssh host>]... [--cli <tool>]... [--guard <script>]
                        [--stop-guard <script>]
@@ -9,7 +10,8 @@ permission mid-build stalls for hours; so at the start the agent prints ONE line
       --stop-guard adds <script> as a Stop hook (overhaul-build's master-stop-guard.py)
       prints the line to paste (the same command with --apply) and exits 1 when rules are missing, 0 when all are set
   ... --apply
-      merges the rules into <repo>/.claude/settings.local.json (existing rules and hooks kept), prints "permissions set: ..."
+      merges the rules into <repo>/.claude/settings.local.json (existing rules and hooks kept), checks them again and
+      prints "permissions set: ..." (exit 0), or the rules still missing (exit 1)
 """
 import argparse, copy, json, os, sys
 
@@ -114,13 +116,16 @@ def main():
             json.dump(s, f, indent=2)
         perm = s["permissions"]
         nh = sum(len(e.get("hooks", [])) for v in s.get("hooks", {}).values() for e in v)
+        if gone := missing(a):
+            print(f"permissions: written but still missing: {', '.join(gone)}")
+            return 1
         print(f"permissions set: {len(perm['allow'])} allow rules, {len(perm['additionalDirectories'])} folders, {nh} hooks in {path}")
         return 0
     gone = missing(a)
     if not gone:
         print("permissions: all set")
         return 0
-    print(f"permissions: {len(gone)} missing. Owner, paste this once in PowerShell or cmd:")
+    print(f"permissions: {len(gone)} missing. Run this once (the owner pastes it in PowerShell or cmd only if the run is refused):")
     print(paste_line(a))
     return 1
 
