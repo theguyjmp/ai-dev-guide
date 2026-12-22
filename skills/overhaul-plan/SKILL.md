@@ -99,7 +99,7 @@ It names the helpers it reuses as `spec/index/<module>.md` lists them: `calls`, 
 
 `Public:` lists each domain rule home and each API bullet naming a dependent module [by plan_validate.py]. Policies opens with `Standard: overhaul-build/references/quality-standard.md`, the one bar every step checks by rule number.
 Unit tests for module m go in `tests/unit/m/`. Each data store has one owning module; the others use its API. Every module owns a function. The graph is acyclic: code two modules need lives in the lower one or the foundation.
-Entry wiring is discovered, never edited. The entry module (F01) finds each module's `register(sub)` or HTTP router by scanning the package. So builders stay in their Paths. Its section gives the start command and env vars.
+Entry wiring is discovered, never edited. The entry module (F01) finds each module's `register(sub)` or HTTP router by scanning the package. So builders stay in their Paths. Its section gives the start command and env vars, and the handler contract every command follows (how `register` attaches its handler, what the handler returns, how a typed error becomes the exit code and message). Each step two rows share (input parsing, output formatting, a shared type alias) is an API bullet of one owner, on its Public line, never left to the rows. A type a table file and its reader both import lives in its own file (no import cycle).
 
 ## Step 5. Scaffold, then stubs and tests in parallel (failing now)
 Write the shared scaffold yourself, after Steps 3, 4 and 6. It is the package skeleton (`__init__.py`, `__main__.py`, entry dispatch) and `tests/conftest.py` holding every shared fixture once (copies fail shape_check.py).

@@ -33,7 +33,7 @@ On Windows a new terminal may be needed.
 
 ## Step 2. GitHub sign-in
 1. Run `gh --version`. If missing, install it: Windows `winget install --id GitHub.cli -e`, macOS `brew install gh`, Linux https://cli.github.com.
-2. Run `gh auth status`. If they are signed in, skip to step 3.
+2. Run `gh auth status`. If they are signed in, skip to item 5.
 3. If they have no GitHub account, send them to https://github.com/signup and wait.
 4. Sign-in needs a browser and a real terminal. Ask the owner to open a second PowerShell (or Terminal) window.
 
@@ -51,10 +51,12 @@ Never put their real email anywhere.
 
 ## Step 3. The skills
 Check that ~/.claude/skills holds dev-prep, dev-plan, all-at-once, dev-build, overhaul-check, overhaul-plan, overhaul-build, overhaul-difference, fleet-train and devping.
-Install any that are missing, and update old ones, from https://github.com/theguyjmp/ai-dev-guide.
-Clone it to a temp folder and copy each folder in skills/ into ~/.claude/skills/.
-Keep any skill folder the owner has that is not in the repo.
-Then run `check_skills.py --force` (path as above) so it records the installed version.
+If dev-setup's own scripts are there, run `check_skills.py --force` (path as above): it shallow-clones
+https://github.com/theguyjmp/ai-dev-guide, installs every skill folder, keeps the owner's other folders and records
+the version. Otherwise (the very first install) shallow-clone it yourself
+(`git clone --depth 1 https://github.com/theguyjmp/ai-dev-guide <temp>`; a full clone is many times slower), copy
+each folder in skills/ into ~/.claude/skills/, keep any skill folder the owner has that is not in the repo, then run
+`check_skills.py --force`.
 From then on every skill's first step keeps them current.
 
 ## Step 3b. The two hooks
@@ -120,7 +122,8 @@ Say: "Paste this once in PowerShell; it prints `permissions set`."
    - Open a new terminal window (PowerShell on Windows), run `cd "<Documents>/AppDevelopment/<name>"`, then `claude`, then type `/all-at-once`.
 4. Tip for later, in one line: `/remote-control` lets them watch the build from their phone.
 5. all-at-once freezes the contracts, codes every task at once with one agent per task, then combines, builds and fixes
-   (its "Which engine" line falls back to drive.py while the project has no all-at-once driver).
+   (with no driver, a small project runs its "Small run": the main chat drives it with git tags and the skill's
+   scripts).
 
 dev-prep asks its own questions, then asks whether to keep brainstorming or start planning.
 Builders can then work in parallel and the chat stays small.

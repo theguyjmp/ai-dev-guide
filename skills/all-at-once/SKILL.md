@@ -23,8 +23,10 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 - LATER rows are not in FUNCTIONS.md and are never briefed; one becomes a task only after the owner says now.
 - Acceptance that drives the real keyboard, mouse or windows runs only on a machine nobody is using.
 - **Which engine.** This skill decides it. The project has a driver with the doors in references/steps.md "Driver
-  doors": run this skill. No such driver yet, or a build already running on drive.py state (`.overhaul/`): run
-  overhaul-build's drive.py loop with these same inputs, and port a driver before the next build.
+  doors": run this skill. No driver and a small run (about 20 rows or fewer, one machine, every new project from
+  dev-plan of that size): run these same five steps from the main chat with the scripts below, as references/steps.md
+  "Small run" says. A bigger run with no driver ports one first. Only a build already running on drive.py state
+  (`.overhaul/state.json`) finishes on overhaul-build's drive.py loop.
 
 ## The five steps (details: references/steps.md)
 1. **Contracts.** Every module's public shape (types, signatures, typed `not_built` stubs) is written from
@@ -54,11 +56,11 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 - One owner per file at every moment; a successor stacks on a handed-back owner's tip [by the driver's one-owner check on diffs; references/owners-stack.md].
 - Layers come from the spec deps only, never git history or a ledger; they never hold a launch [by `scripts/layers.py`, `stack.table_layers`].
 - Every remaining task launches at once, from the last pushed contracts head that passes the script checks [by the driver's brief door; `refresh`].
-- Contracts pass the product's own gate tests before any blind check, cached per sha, outside the lock [by the driver's contracts check].
-- Contracts add no logic; a stub refuses `not_built`, never panics [by the driver's body check; references/steps.md "Body rule"].
+- Contracts pass the product's own gate tests before any blind check, cached per sha, outside the lock [by the driver's contracts check; `scripts/gates.py`].
+- Contracts add no logic; a stub refuses `not_built`, never panics [by the driver's body check; `scripts/body_check.py` (Python); references/steps.md "Body rule"].
 - A size cap is never raised: an oversized module splits at contracts along row ownership [by the gate tests; references/steps.md "Splits"].
 - A harness merge settles each conflict block and publishes only what compiles [by the driver's merge door; `refresh --redo`].
-- A test run with no progress over its process tree is red `Hung` with its test names [by the driver's one test runner].
+- A test run with no progress over its process tree is red `Hung` with its test names [by the driver's one test runner; `scripts/testrun.py`].
 - A task joins a running run only by `add-row`, plan-checked and atomic, fix-round rows included [by the driver's add-row door].
 - A missing shared step is a lift (`<file>::<fn>`) handed back, never a copy, not even a stand-in [by the push gate's near-copy check].
 - Contract gaps found while coding go to one list and are reopened in one batch, never one at a time [by references/steps.md "Reopen"].
@@ -74,6 +76,9 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 |---|---|
 | `scripts/layers.py <FUNCTIONS.md> [--rows] [--met] [--last]` | each run row's layer, root or stacked, the rows it stacks on (JSON); exit 2 names a deps loop |
 | `scripts/rulings.py add/quote/check` | the run's rulings file: next number, quote for a brief, append-only check against a git base |
+| `scripts/gates.py --repo R` | the product's own gate tests (every whole-tree overhaul.toml command) on a clean head, through testrun, cached per sha, fail closed when none ran |
+| `scripts/body_check.py --repo R --base B` | the body rule on the contracts diff (Python): stubs, trivial, wiring, owned, moved pass; logic is a finding; another language exits 2 |
+| `scripts/testrun.py -- <cmd>` | the one test runner: no output and no CPU over the process tree for the stall limit, or past the wall cap, kills the tree by PID and prints `HUNG` |
 | `scripts/card.py <run-state.json>` | the devping stats adapter: done vs blocked-on vs coding vs not launched, the hand-back rate, a stall alert |
 
 Requires: the overhaul-build skill installed beside this one; scripts/ import its `fntable.py` (the one FUNCTIONS reader) and `stack.py` (the one dep-state owner: `table_layers`).

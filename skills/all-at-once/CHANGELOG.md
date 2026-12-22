@@ -52,3 +52,10 @@ What each failure taught (now rules in SKILL.md and the references):
 Shipped: `scripts/layers.py`, `scripts/rulings.py`, `scripts/card.py`, and `stack.layer_preds`/`layers`/
 `table_layers` in overhaul-build's stack.py. The driver doors (references/steps.md) are the project's, on the
 fleet-train harness, until a generic driver is ported.
+
+## Small run, measured (2026-12-22 trial: a 7-row Python CLI, one laptop, no driver)
+Plan commit to combine in 11 min: the blind contracts check (run beside the coders) found 2 P0 contract gaps (no
+handler contract for the entry dispatch, no owner for value parsing) that the plan's stubs left open; one reopen
+batch fixed every gap, 3 rows relaunched, all 7 rows combined in one pass; the combine found 2 failures (one shared
+literal, one argparse bug), fixed in one round. Shipped from it: `scripts/gates.py`, `scripts/body_check.py`
+(Python), `scripts/testrun.py`, and references/steps.md "Small run".

@@ -151,3 +151,27 @@ are specified here but not yet measured (CHANGELOG.md).
 | reopen --why | back to the contracts step |
 | combine, build, round | steps 3-5 |
 | status | the task split, queued launches, unjudged tips (read only) |
+
+## Small run (no driver: about 20 rows or fewer, one machine)
+The main chat is the driver; git tags are the run state; the scripts are the checks. No capacity file, beat, card,
+dispatcher or cloud lead. Measured on a 7-row CLI: plan commit to clean combine in about 15 minutes.
+1. **Contracts.** From dev-plan the plan commit already holds every stub: start there. Add what the stubs leave open,
+   in one commit: the entry dispatch's handler contract (how a command registers its handler and returns its exit
+   code), every step two rows share (input parsing, formatting, a shared type alias) as one owner's public stub, and
+   any type both a table and its reader import (its own file, so no import cycle). Then
+   `py -3 <all-at-once>/scripts/gates.py --repo R` (GATES PASS), `py -3 <all-at-once>/scripts/body_check.py --repo R
+   --base <plan commit>~1` (BODY OK), and tag `contracts`.
+2. **Blind check and code, at once.** One `git worktree add -b row/<id> <R>-wt/<id> contracts` per row (one bash
+   loop), then ONE message: one Agent per row (references/row-brief.md; the brief says commit on its branch, never
+   push or merge) plus the blind contracts checker (refs only, P0 first). A row whose acceptance fails only in
+   another row's stub hands back `BLOCKED-ON <row>` with its code committed: on a small run that is done for now.
+3. **Reopen once.** The checker's findings and every `BLOCKED-ON contracts` go into one contracts commit; re-run
+   gates.py and body_check.py, retag `contracts`, `git merge contracts` into every row branch, and relaunch only the
+   rows the new shapes change (a merge conflict goes to its row's agent).
+4. **Combine.** `git tag pre-combine`, then `git merge row/<id>` in `layers.py` order; `gates.py`, then the full
+   tests through `testrun.py -- <test command over tests/>`; tag `combined`. A bad combine resets to the tag.
+5. **Review and fix rounds, at once.** One blind reviewer reads tag `combined` while round 1 fixes the combine's
+   failures: one agent per failure, one per shared cause, one agent for failures that touch the same file. Review
+   findings form the next round (P0 first). Every round ends with gates.py and the full tests green.
+6. **Proof-check.** overhaul-build's Exit 0 (references/proof-check.md) by one background Agent; every function REAL
+   ends the build.

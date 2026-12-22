@@ -31,8 +31,10 @@ prep/DECISIONS.md, and per system decide only: write it, or integrate a proven l
 
 ### Step 2 (repo)
 In NEW: `git init -b main` if needed, `.gitattributes` (`* text=auto eol=lf`), commit `prep/`.
-Create the repo on the account from "Before Step 1" with `gh repo create --private`, and push.
-NEW gets its own CLAUDE.md as overhaul-plan says; it points to prep/DECISIONS.md for product decisions.
+Create the repo on the account from "Before Step 1" with `gh repo create --private`, and push; when DECISIONS
+says the repo stays local, skip both and commit only. NEW gets a short CLAUDE.md (one line each: the project and its
+command, "follow the global agent rules", product decisions in prep/DECISIONS.md, the spec in spec/, the checks in
+overhaul.toml).
 
 ### Step 3 (FUNCTIONS, feature map, LATER)
 - spec/FUNCTIONS.md rows come from the "now" rows of prep/FEATURES.md only, one or more rows per feature.
