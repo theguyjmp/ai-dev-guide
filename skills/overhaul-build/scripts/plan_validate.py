@@ -43,6 +43,7 @@ Problems (each is one line):
     cell, or whose stub files are missing, raise no NotImplementedError or do not import (every function lands an
     importable stub in the plan commit); the critical path counts only `behaviour` deps;
   - a module is unknown, ARCHITECTURE is missing, or its module graph is broken (no Paths/Depends on, unknown module, cycle);
+  - an unproven row's file is outside its module's Paths (a proven row is done and never builds again: not checked);
   - a function has no entry;
   - an overhaul.toml command is missing, or a ruff lint misses the line-length rule or the strict set;
   - a policy line is missing, names an unknown owner module, or a concurrent writer has no acceptance test whose name
@@ -93,6 +94,7 @@ import drivelock  # beside this script: kill_pid, the one process-tree killer
 import fntable  # beside this script: the one FUNCTIONS reader and table-row splitter
 import drive  # beside this script: parse_needs, the one reading of the needs cell
 import stack  # beside this script: the one dep-state owner (the deps cell reader, the plan's dep faults)
+import land  # beside this script: PROVEN, the status of a done row
 import rust_tests  # beside this script: the one map of Rust test files to cargo test targets
 import entry_match  # beside this script
 os.environ.setdefault("PROPTEST_DISABLE_FAILURE_PERSISTENCE", "1")  # no .proptest-regressions files (vc1)
@@ -358,7 +360,8 @@ def check_rows(rows, mods, repo, problems, flabel):
             problems.append(f"{where}: malformed module (empty)")
         elif mods is not None and module not in mods:
             problems.append(f"{where}: module {module!r} is not in ARCHITECTURE (has: {', '.join(sorted(mods)) or 'none'})")
-        elif mods is not None and mods[module].declared and "files" in r and status != DEFERRED:
+        elif mods is not None and mods[module].declared and "files" in r and status not in (DEFERRED, land.PROVEN):
+            # a proven row is done and never builds again: its files are not held to its module's Paths
             for f in (bare(x) for x in re.split(r"[,;]", r["files"])):
                 if f not in ("", "-") and not any(f == p or (p.endswith("/") and f.startswith(p))
                                                   for p in mods[module].paths):

@@ -271,6 +271,15 @@ class StaticChecks(Base):
         self.only(self.problems(self.make(arch=None)), "spec/ARCHITECTURE.md: missing")
         self.assertTrue(self.has(self.problems(self.make(arch="# Architecture\n\njust prose\n")), "no `## Module"))
 
+    def test_only_an_unproven_row_is_held_to_its_module_paths(self):
+        both = "src/tiny.py, src/report.py"  # the calc and report modules' Paths
+        done = table(row(files=both), R2, r3())  # proven: done, it never builds again
+        self.assertEqual(self.problems(self.make(done, cycles=OK, entry_lint=OK)), [])
+        planned = table(R1, row("F002", deps="F001", entry="`tiny sub A B`", acc=f"{CALC_T}::test_sub", status="planned",
+                                files=both), r3())
+        self.only(self.problems(self.make(planned, cycles=OK, entry_lint=OK)), "F002",
+                  "file 'src/report.py' is outside module 'calc' Paths")
+
     def test_architecture_structure(self):
         no_paths = ARCH.replace("Paths: src/tiny.py\n", "")
         self.only(self.problems(self.make(arch=no_paths)), "module calc", "no Paths:")
