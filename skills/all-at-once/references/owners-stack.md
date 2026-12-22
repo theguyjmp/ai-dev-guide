@@ -24,11 +24,12 @@ successor.
   the rows and tips, so the same tips give the same sha. A conflict launches nothing: the task waits, named with the
   paths.
 - **Auto contracts merge into stale tips (`refresh`).** Each handed-back tip that lacks the current contracts head
-  gets it merged in, one conflict block at a time: a block of use or import lines takes the union of both sides; a
-  frozen shape or its doc keeps the contracts side; any other block takes its file owner's side (from the claim
+  gets it merged in, one conflict block at a time: a block of use, import or
+  module declaration lines takes the union of both sides, and a frozen declaration is never lost; a frozen shape or its doc keeps the contracts side; any other block takes its file owner's side (from the claim
   ledger), and every hunk from the other side is listed for the agent as a typed hunk (file, lines, owner, why). A
-  block in a file neither side owns, or code that moved, refuses (NEEDS-LIFT or a conflict line), never guessed. A
-  settled merge is compile-checked before it is published; one that does not compile is never published.
+  block in a file neither side owns, or code that moved, refuses (NEEDS-LIFT or a conflict line), never guessed. Every
+  harness merge, a clean one too, passes the push gate's own whole-workspace compile check before it is published (one
+  cached verdict for both): a check of the touched packages alone misses their callers.
 - **`refresh --redo`.** A tip whose last commit is a harness contracts merge that does not compile is rewound to that
   merge's row-side parent (the row's own work, nothing lost) and merged again by the fixed path, one event per tip.
   A red parent or a red re-merge becomes a typed re-port task for its row; nobody hand-edits another row's branch.

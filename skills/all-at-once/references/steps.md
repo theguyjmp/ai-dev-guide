@@ -110,6 +110,9 @@ takes it at its own next brief, its judge or the combine (`refresh` of that tip)
   runner: a run with no CPU over its whole process tree and no output for the stall limit (default 300 s), or past
   its wall cap, is killed by PID and is red `Hung` with its test names (those with no result line, and those that
   hang again alone in one-thread reruns). A parent idle while a child works is no hang; a hung run is never cached.
+- **Test commands.** Every door that runs a test by id builds the command through one owner, which knows how the
+  project groups test files into targets. A run that matched no test, or did not compile, is its own outcome with its
+  output kept, never a red and never a pass.
 - **Push gate (the driver's, per tip, once per tip+base+gate code).** Contracts first: a tip that lacks the frozen
   head is refused at once with one line, before any long check. Then the frozen-shape check, rules, tags (8-20 search
   tags per public item), leaks, near copies, and one compile of every tip in a shared target, in parallel gates
