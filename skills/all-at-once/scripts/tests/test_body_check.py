@@ -89,6 +89,15 @@ class BodyCheck(unittest.TestCase):
         self.assertEqual((findings, unsupported), ([], []))
         self.assertEqual(counts, {"stub": 2, "trivial": 1, "wiring": 1, "moved": 1, "owned": 1})
 
+    def test_a_registration_built_of_plain_records_is_wiring(self):
+        self.write("src/cmd.py", "def register(sub):\n    command.register_command(sub, command.Command(\"week\", "
+                                 "\"the ISO week\", (command.Arg(\"date\", \"ISO date\", str),), run))\n\n\n"
+                                 "def bad(sub):\n    command.register_command(sub, command.Command(\"w\" + x))\n")
+        self.commit("registration")
+        findings, counts, _ = body_check.check(self.repo, "HEAD~1")
+        self.assertEqual(counts, {"wiring": 1})
+        self.assertEqual([n for _, _, n, _ in findings], ["bad"])
+
     def test_logic_is_a_finding(self):
         self.write("src/new.py", "def f(x):\n    if x:\n        return 1\n    return 2\n\n\nfor i in range(3):\n"
                                  "    pass\n")

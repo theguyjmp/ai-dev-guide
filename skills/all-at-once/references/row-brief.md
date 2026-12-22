@@ -86,6 +86,8 @@ its acceptance and property tests, and the Public stubs your row calls.
 - Edit only your row's `files` cell, plus new unit tests under tests/unit/ named for your row. Never edit spec/,
   tests/acceptance/, tests/property/, overhaul.toml, a conftest or another row's file; other rows' stubs stay stubs.
 - A step another row owns is called, never copied. Errors are the project's typed ones (ARCHITECTURE Policies).
+- Unit tests test your own code; never patch another row's stub in them (each row's copy of that patch fails the
+  shape check at the combine, where the real step runs).
 - Done = these overhaul.toml commands pass: `acceptance` with {test} = your row's acceptance test name, `property`
   on your row's property files, `test`, `lint`.
 - Acceptance red only inside another row's stub (the traceback ends in its not-built raise): your code and unit

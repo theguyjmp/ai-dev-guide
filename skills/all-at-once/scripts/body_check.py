@@ -6,7 +6,8 @@
 Classes every new or changed function body in the BASE..HEAD diff of the source files under --src:
 - stub: after a docstring, only a refusal (`raise NotImplementedError(...)`, or a raise or call of `not_built(...)`);
 - trivial: `pass`, `...`, `return <name, attribute or constant>`, or `self.<field> = <name or constant>`;
-- wiring: only calls whose arguments are names, attributes or constants (no loop, branch or computation);
+- wiring: only calls whose arguments are names, attributes, constants, or tuples, lists and calls built only of
+  those (a command record handed to its registrar; no loop, branch or computation);
 - owned: a `# plan-test: <row>::<test fn>` comment on the line above the def, the test fn existing under tests/;
 - moved: a body equal to a base function's body at another path;
 - anything else is a finding (a loop, a branch, a computation, an I/O call with computed arguments).
@@ -77,9 +78,18 @@ def _refusal(stmt):
     return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and _named(stmt.value, "not_built")
 
 
+def _plain(node):
+    """A name, attribute or constant, or a tuple, list or call built only of those: data, no logic."""
+    if isinstance(node, SIMPLE):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return all(_plain(e) for e in node.elts)
+    return _simple_call(node)
+
+
 def _simple_call(node):
-    return isinstance(node, ast.Call) and all(isinstance(a, SIMPLE) for a in node.args) and \
-        all(isinstance(k.value, SIMPLE) for k in node.keywords)
+    return isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)) and \
+        all(_plain(a) for a in node.args) and all(_plain(k.value) for k in node.keywords)
 
 
 def _trivial(stmt):
