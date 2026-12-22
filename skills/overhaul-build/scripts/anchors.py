@@ -1406,7 +1406,7 @@ def pytest_read(output: str) -> dict[str, IdFact]:
     for word, node in PYTEST_LINE.findall(output):
         fact = PYTEST_FACT[word]
         fold_fact(facts, node, fact)
-        if node.endswith("]") and "[" in node:
+        if "[" in node:  # an id with a space prints cut at it (`test_x[a b]` -> `test_x[a`): fold on the `[`
             fold_fact(facts, node[:node.index("[")], fact)
     return facts
 

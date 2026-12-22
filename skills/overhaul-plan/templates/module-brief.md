@@ -12,6 +12,7 @@ Write, for each row:
    no product imports, mocks, fakes or monkeypatching. Own `tmp_path` data dir; assert what the user sees (output,
    exit code, HTTP body) plus at least one error case; read results back only through this entry or a dep's entry.
    More cases are `@pytest.mark.parametrize` cases of the one test. Fixtures come from tests/conftest.py; add none.
+   Every test function is annotated `-> None` (the strict lint's ANN201 covers tests) and lines stay within 88.
    Each test calls `run_cli` itself, inside the test function, with the entry's words as string literals and one
    argument per placeholder (`run_cli(d, "convert", value, src, dst)`): never `*args` and never through a helper,
    or entry_match cannot see the entry. A test asserts only its own row's output, never another row's command.

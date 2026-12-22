@@ -13,7 +13,7 @@ def run_cli(data, *args):
                           capture_output=True, text=True, timeout=60, check=False)
 # tests/acceptance/test_cart.py
 from _entry import run_cli
-def test_f04_cart_add(tmp_path):
+def test_f04_cart_add(tmp_path) -> None:  # the strict lint (ANN201) covers tests too
     assert run_cli(tmp_path, "product", "add", "MUG1", "Mug", "4.50").returncode == 0
     added = run_cli(tmp_path, "cart", "add", "MUG1", "2")
     assert added.returncode == 0, added.stderr
