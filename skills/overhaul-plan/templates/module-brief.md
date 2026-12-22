@@ -23,7 +23,8 @@ Write, for each row:
    `from _entry import run_cli` (entry_lint refuses `tests.acceptance._entry`). A test asserts only its own row's output, never another row's command.
    A stub file that holds data (a table) exposes it through a function whose stub raises NotImplementedError.
 3. Property: tests/property/test_<id>.py with 1 to 3 Hypothesis `@given` tests through `_entry.py`, red now, with
-   no `@settings`: tests/conftest.py's one profile sets the examples and the deadline.
+   no `@settings`: tests/conftest.py's one profile sets the examples and the deadline. An input strategy another row
+   also draws from comes from tests/property/_strategies.py, never a copy.
 Rust plan: stub bodies are `todo!()`, the files compile (`cargo check --workspace --all-targets`); acceptance tests are
 `#[test] fn`s in tests/acceptance/<f>.rs through `mod entry;` (tests/acceptance/entry/mod.rs), each file a root
 Cargo.toml `[[test]]` named after its stem; property tests are 1 to 3 `#[test] fn`s inside `proptest!` in
