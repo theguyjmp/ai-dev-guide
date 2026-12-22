@@ -84,7 +84,8 @@ and `refresh` merges the new head into every tip.
   past it). Spec deps never hold a launch; they order the combine and fix rounds. Waves are not launch gates;
   the one exception is a move row, which waits for what it moves (references/owners-stack.md).
 - **Start.** A root starts on the contracts head; a row stacks only on owners' tips already handed back
-  (references/owners-stack.md), else it starts on the contracts head and `refresh` merges those tips in later.
+  (references/owners-stack.md), else it starts on the frozen contracts; a row that then meets an open row's stub hands
+  back `BLOCKED-ON <row>` and relaunches stacked on that row's tip when it lands.
 - **Early start.** Coding never waits for a contracts re-check: at contracts, tasks are briefed from the last pushed
   contracts head that passes the script checks (the sha recorded in the brief and the launch event). Gates are
   unchanged; `refresh` brings in the final contracts.

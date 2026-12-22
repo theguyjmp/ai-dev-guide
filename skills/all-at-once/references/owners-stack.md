@@ -51,7 +51,8 @@ doing the extraction.
 - Predecessors come from the spec deps only (`scripts/layers.py`). The pilot first took them from git history and a
   ledger; rows were laid as roots, ran on stubs and handed back blocked-on. Order on shared files is the owners-stack,
   not the layers. Layers never hold a launch: every remaining task launches at once, and a row stacks only on
-  predecessors already handed back (the rest come in through `refresh`).
+  predecessors already handed back; one that meets an open row's stub hands back blocked-on and relaunches stacked
+  on that row's tip when it lands.
 - A root (layer 0) merges the contracts head itself (one merge commit, contracts content only; conflicts resolved to
   the frozen shapes) and is marked with `root T`, its start at its own tip. A row with predecessors is never rooted:
   `brief` stacks it. A wrong mark is cleared with `root --clear T`.

@@ -19,8 +19,8 @@ PID only. Call cap ~100.
 2. `<driver> ledger --task <row>`: findings and the hand-back to fix (read there, never old briefs).
 3. The row's branch checked out in another worktree: hand back BUSY <row>.
 4. start = stack: merge only the stack_on rows already handed back on the contracts head (`git merge-base
-   --is-ancestor origin/<run>/contracts origin/<run>/t/<pred>`). The rest: start without them, never wait; the
-   driver's `refresh` merges their tips in once they land.
+   --is-ancestor origin/<run>/contracts origin/<run>/t/<pred>`). The rest: start without them, never wait; meeting
+   one's open stub, hand back BLOCKED-ON <pred> (the manager relaunches you stacked on its tip when it lands).
 
 ## 1. Worktree and target
 Own worktree on the row's branch; its own build target. A local branch ahead of origin holds unpushed work: add the

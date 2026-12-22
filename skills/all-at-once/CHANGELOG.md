@@ -7,14 +7,14 @@ From the pilot run's contracts step and its first day of code:
 - New logic slipped into contracts as edits to base bodies: the body rule classes every changed body (stub, ripple,
   wiring, owned by an owner pointer to a real test, moved by resolved item, test), else a finding; stubs refuse
   `not_built`, never panic.
-- A module over its size cap was nearly fixed by raising the cap: caps are never raised; the module splits at
+- Modules went over their size caps at contracts: caps are never raised; the module splits at
   contracts along row ownership, by one mover script over code, spec, claims and gives; done rows keep their files.
 - Lanes waited for each contracts re-check and for dependency waves: every remaining task launches at once, briefed
   from the last pushed contracts head that passes the script checks; `refresh` merges later heads in.
 - A harness contracts merge published code that did not compile: per-block resolution, a use-block union, a compile
   check before publishing, and `refresh --redo` rewinding a broken merge to the row's own work.
 - A hung test held a gate silently: one test runner, no progress over the whole process tree = red `Hung` with names.
-- Row splits and fix-round rows were hand-edited into run state: `add-row`, plan-checked and atomic.
+- Row splits needed new tasks in a running run: `add-row`, plan-checked and atomic, also for fix-round rows.
 - Each failed blind check cost a round: a fresh blind pre-check reads the candidate head first.
 
 Specified here, not shipped as scripts: the gate-tests door, the body classifier, the mover, `refresh --redo`,
