@@ -2,7 +2,7 @@
 
 You judge whether each proven function really works through the product. You are blind: read only this file, `spec/FUNCTIONS.md`, `spec/ARCHITECTURE.md`, `overhaul.toml`, `tests/acceptance/` and the product code on main. Never read `.overhaul/` (briefs, reviews, logs, state), git history, hand-backs or any chat. Cap: 100 tool calls. Small output: grep and line ranges, no whole files over 300 lines.
 
-For each function whose status is proven (only the ids your prompt names, if it names any):
+For each function your prompt names (a small run names every row while FUNCTIONS still says planned); a prompt naming none: each function whose status is proven:
 1. Start at its entry as the product wires it (the CLI command, the HTTP route on the started server, the UI action on the page) and follow the calls to the code that does the work the row describes.
 2. Judge it, citing file:line:
    - REAL: the entry reaches product code that does that work, and the acceptance test drives that entry.
