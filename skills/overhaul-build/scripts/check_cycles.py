@@ -329,6 +329,21 @@ def py_public(idx, entry):
     return None
 
 
+def whole_module_names(repo, entries):
+    """{entry: names bound at its top level} for each dotted Public entry that names a whole module in the repo
+    (a whole module listed allows every name in it); entries naming one name, or nothing in the tree, are left out.
+
+    tags: python, public, entry, whole module, names, top level, resolve, covers, exported, architecture, reuse
+    """
+    idx = py_index([f for f in walk(repo) if f.endswith(".py")])
+    out = {}
+    for entry in entries:
+        hit = py_public(idx, entry)
+        if hit and hit[0] and hit[1] is None:
+            out[entry] = top_names(read(os.path.join(repo, hit[0])))
+    return out
+
+
 def top_names(text):
     """Names bound at module level: defs, classes, assignments and imports.
 

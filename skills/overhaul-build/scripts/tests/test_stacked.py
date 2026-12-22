@@ -3,6 +3,7 @@ branch changes, and its review sees only its own diff (pilot rate proof 2026-11-
 import dataclasses
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -233,3 +234,7 @@ class TestStackedLand(StackedToy):
         self.assertEqual((wt / "src" / "alpha" / "f1.py").read_text(encoding="utf-8"), "two\n")
         self.assertNotIn("F2", {f.id for f in drv.ready()})
         self.assertIn("stack_conflict", [e["event"] for e in self.events(self.repo)])
+
+
+if __name__ == "__main__":
+    unittest.main()

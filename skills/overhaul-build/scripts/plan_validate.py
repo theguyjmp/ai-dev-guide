@@ -90,6 +90,7 @@ from pathlib import Path
 
 import anchors  # beside this script
 import archmap  # beside this script: the one ARCHITECTURE reader
+import check_cycles  # beside this script: the one Public-entry resolver
 import drivelock  # beside this script: kill_pid, the one process-tree killer
 import fntable  # beside this script: the one FUNCTIONS reader and table-row splitter
 import drive  # beside this script: parse_needs, the one reading of the needs cell
@@ -916,20 +917,23 @@ def check_rules(rules, mods, problems, alabel):
         seen.add(rule)
 
 
-def exported(public, target):
-    """Whether a Public line covers the dotted `target` (`whole`, `stock.whole`): its name, or its submodule whole.
+def exported(public, target, whole=None):
+    """Whether a Public line covers the dotted `target` (`whole`, `stock.whole`): its name, its submodule whole, or
+    a whole module listed on it that defines the name (`whole`: check_cycles.whole_module_names of the line).
 
-    tags: public, export, line, dotted name, submodule, covers, target, whole, match, architecture
+    tags: public, export, line, dotted name, submodule, covers, target, whole, match, architecture, whole module
     """
     parts = target.split(".")
     for p in public:
         q = p.split(".")
         if q[-1] == parts[-1] or (len(parts) > 1 and q[-len(parts) + 1:] == parts[:-1]):
             return True
+        if parts[-1] in (whole or {}).get(p, ()) and (len(parts) == 1 or q[-len(parts) + 1:] == parts[:-1]):
+            return True
     return False
 
 
-def check_reuse(mods, rules, problems, alabel):
+def check_reuse(mods, rules, problems, alabel, repo=None):
     """A helper other modules are told to call is on its owner's Public line: each domain rule home, and each API
     bullet that names a module depending on its owner. Otherwise the caller may not import it, may not edit the
     owner, and the reviewer fails the copy it writes instead: a pass lost per attempt.
@@ -939,10 +943,12 @@ def check_reuse(mods, rules, problems, alabel):
     if not mods:
         return
     users = {m: [u for u, v in mods.items() if u != m and m in (v.depends_on or ())] for m in mods}
+    lines = [e for m in mods.values() for e in (m.public or ())]
+    whole = check_cycles.whole_module_names(str(repo), lines) if repo is not None and lines else {}
     for entry in (rules[1] if rules else []):
         m = RULE_HOME.match(entry)
         home = m and m.group(2) in mods and mods[m.group(2)]
-        if home and home.public is not None and users[m.group(2)] and not exported(home.public, m.group(3)):
+        if home and home.public is not None and users[m.group(2)] and not exported(home.public, m.group(3), whole):
             problems.append(f"{alabel}:{rules[0]} domain rule {m.group(1)!r}: {m.group(2)}.{m.group(3)} is not on "
                             f"module {m.group(2)}'s Public line, so {', '.join(users[m.group(2)])} cannot call it")
     for name, mod in mods.items():
@@ -952,7 +958,7 @@ def check_reuse(mods, rules, problems, alabel):
             call = re.match(r"^[-*]\s+`([A-Za-z_][\w.]*)", bullet)
             rest = bullet[call.end():] if call else ""
             named = [u for u in users[name] if re.search(rf"(?<![\w.`]){re.escape(u)}(?![\w`(])", rest)]
-            if named and not exported(mod.public, call.group(1)):
+            if named and not exported(mod.public, call.group(1), whole):
                 problems.append(f"{alabel}:{n} module {name}: {call.group(1)} is for {', '.join(named)} to call but "
                                 f"is not on the Public line; add it there")
 
@@ -1243,7 +1249,7 @@ def check_policies(text, mods, rows, problems, alabel, deferred=frozenset(), cfg
                         "(write - for none)")
     else:
         check_rules(rules, mods, problems, alabel)
-    check_reuse(mods, rules, problems, alabel)
+    check_reuse(mods, rules, problems, alabel, repo)
 
 
 def plan_checks(cfg, problems):

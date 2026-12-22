@@ -323,6 +323,17 @@ class StaticChecks(Base):
                 self.assertEqual(self.problems(self.make(table(R1, R2, r3(entry=entry)))), [])
         self.only(self.problems(self.make(table(R1, R2, r3(entry="`tiny report --all <x>`")))), "never invokes")
 
+    def test_entry_miss_names_why_the_call_is_unread(self):
+        # skill trial 1: stubs called `tiny(*args)` or a helper; the MISS line gave no cause
+        only_b = r3(acc=f"{REPORT_T}::test_report_b")
+        root = self.make(table(R1, R2, only_b))
+        (root / REPORT_T).write_text(REPORT.replace('tiny("report", "--all")', 'tiny(*("report", "--all"))'),
+                                     encoding="utf-8")
+        self.only(self.problems(root), "F003", "never invokes its entry", "passes `*args`")
+        root = self.make(table(R1, R2, only_b))
+        (root / REPORT_T).write_text(REPORT.replace('tiny("report", "--all")', 'report_all()'), encoding="utf-8")
+        self.only(self.problems(root), "F003", "never invokes its entry", "a helper call hides them")
+
     def test_http_entry_must_be_requested(self):
         web = HEAD + ('def test_report_a():\n    http(base, "POST", f"/orders/{oid}/pay?x=1")\n\n\n'
                       'def test_report_b():\n    http(base, "GET", "/stock")\n')
@@ -541,6 +552,13 @@ class QualityPolicies(Base):
                   "domain rule 'difference is a - b': calc.sub is not on module calc's Public line, so report cannot")
         self.assertEqual(self.problems(self.make(arch=arch.replace("Public: tiny.add", "Public: tiny.add, tiny.sub"))),
                          [])
+
+    def test_a_whole_module_on_the_public_line_covers_the_names_it_defines(self):
+        # skill trial 1: `Public: uconv.convert.engine` did not cover the rule home convert.convert defined there
+        whole = ARCH.replace("Depends on: -\n", "Depends on: -\nPublic: tiny.add, tiny\n", 1)
+        self.assertEqual(self.problems(self.make(arch=whole)), [])
+        other = ARCH.replace("Depends on: -\n", "Depends on: -\nPublic: tiny.add, report\n", 1)
+        self.only(self.problems(self.make(arch=other)), "calc.sub is not on module calc's Public line")
 
     def test_reuse_bullet_naming_a_dependent_module_must_be_public(self):
         bullet = "- `stock.whole(text) -> int` raises `qty must be a whole number`; report parses with it [F001]\n"

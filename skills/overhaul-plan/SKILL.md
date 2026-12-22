@@ -116,6 +116,7 @@ The commands are the gates land.py runs on the whole tree. Python, with `<overha
 [commands]
 test       = "py -3 -m pytest -q tests/unit"
 acceptance = "py -3 -m pytest -q tests/acceptance -k {test}"
+property   = "py -3 -m pytest -q {file}"
 lint       = "py -3 -m ruff check --line-length 88 --select E,W,F,I,B,UP,SIM,C4,RET,PIE,RUF,C90,ARG,A,ANN201,PLR0915 ."
 dup        = "py -3 -m pylint --disable=all --enable=duplicate-code --min-similarity-lines=6 --recursive=y src"
 literals   = "py -3 <overhaul-build>/scripts/dup_literals.py src"
@@ -133,7 +134,7 @@ mutation_floor = 0.9
 max_mutants = 40
 ```
 Optional keys and the Rust and JS commands: `templates/overhaul-toml.md`.
-Install what is missing now (`py -3 -m pip install ruff pylint pytest`); every command but acceptance exits 0 on the skeleton.
+Install what is missing now (`py -3 -m pip install ruff pylint pytest hypothesis`); every command but acceptance exits 0 on the skeleton.
 
 ## Step 7. Validate until PLAN OK
 Run `py -3 <overhaul-build>/scripts/plan_validate.py --repo <rebuild> --run`, fix the first reported line, repeat. Usual fixes: move a function to its dep's phase. Move what two modules need into the lower one or the foundation.

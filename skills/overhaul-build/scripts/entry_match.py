@@ -160,15 +160,24 @@ def test_calls(tree, names):
             yield from (n for n in ast.walk(fn) if isinstance(n, ast.Call))
 
 
-def cli_ok(calls, parts):
-    """Check that some test call runs the CLI entry and hint at near misses
+STARRED_HINT = ("; a call passes `*args`, which the check cannot read: write the entry words as literal arguments "
+                "in the test function")
+NO_WORDS_HINT = "; no call in the test function passes the entry's words as literal arguments"
+HELPER_HINT = (" (a helper call hides them): call the CLI door with the entry words as literals in the test function "
+               "itself")
 
-    tags: cli, entry, match, calls, grammar, regex, verify, acceptance test, arguments, invoke, hint, subcommand, check, full match
+
+def cli_ok(calls, parts):
+    """Check that some test call runs the CLI entry; on a miss, say why: the nearest call it runs, else a `*args`
+    call (unreadable), else no call passing the entry's words (hidden in a helper when no call has a literal).
+
+    tags: cli, entry, match, calls, grammar, regex, verify, acceptance test, arguments, invoke, hint, subcommand, check, full match, starred, helper, why
     """
     full, short = grammar_regex(parts), grammar_regex(parts[1:]) if len(parts) > 1 else None
-    seen = []
+    seen, starred = [], False
     for call in calls:
         args = call_args(call)
+        starred = starred or args is None
         if not args:
             continue
         s = stream(args)
@@ -177,7 +186,11 @@ def cli_ok(calls, parts):
         heads = {parts[0]} | ({parts[1]} if len(parts) > 1 else set())
         if args[0] in heads and not seen:
             seen.append(" ".join("<expr>" if a is ANY else a for a in args))
-    return False, (f"; it runs `{seen[0]}`" if seen else "")
+    if seen:
+        return False, f"; it runs `{seen[0]}`"
+    if starred:
+        return False, STARRED_HINT
+    return False, NO_WORDS_HINT + ("" if any(call_args(c) for c in calls) else HELPER_HINT)
 
 
 def route_regex(route):
