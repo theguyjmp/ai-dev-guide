@@ -44,11 +44,27 @@ successor.
   until `--apply`). It refuses a tip not in the task's tip, one its start already holds, and a start hiding other
   tasks' work (a take-back). The push gate judges each tip against its recorded base as is.
 
+## The combine keeps the final owner's file
+Git merges a stacked tip's older copy, or a contracts stub a hand merge put back, over finished code with no conflict.
+So one rule, read by the combine and by every harness merge:
+- A file has one final owner: the last row in its owners chain. The combined tree holds that owner's tip of the file,
+  never another tip's copy. Files no row owns merge as git does. The history stays plain merges on a tag.
+- Before the combine, a final owner whose tip lacks a predecessor's work refuses, both rows named; so does a shared
+  file whose listing tips are on no one line. The repair is a merge into the owner's branch, never a pick at the combine.
+- After it, the check reads the real tree, whatever made it: each file at its owner's copy, each built body in it.
+- Every merge brief says: in files the row does not own, keep the OWNER's newest tip, never the contracts stub.
+- The gates judge a file on its final owner's tip, for all of it; another row's tip answers only for a copy the owner
+  never had. The combined tree is judged whole.
+- A pure file move is a step after the combine, not a parallel task: it is redone on the combined tree (move, module
+  and path lines, bodies byte-identical), in its own round before any other fix. A parallel move leaves two copies.
+`scripts/owners.py` is this check for a run on plain git.
+
 ## Lifts, never copies
 A coder that needs a step that is private or type-specific in another row's file neither copies nor edits it. It
 pushes its own work with status `blocked-on` plus `needs-lift <file>::<fn>`, and a red near-copy line is allowed only
 then (never a copy in its own files). The driver gives it that file (`give`) and relaunches it stacked on the owner,
-to lift the step there as a shared public one; the owner's behaviour and tests stay unchanged. A near copy between a
+to lift the step there as a shared public one (a relaunch the owners-stack refuses is held as the failure
+`lift:<file>::<fn>` for the first fix round, never waited for); the owner's behaviour and tests stay unchanged. A near copy between a
 row's new code and an earlier owner's code becomes ONE shared step in the earlier owner's file, given to the row
 doing the extraction.
 

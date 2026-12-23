@@ -36,6 +36,7 @@ Before any door that takes the driver's lock: check the lock's PID is alive; ali
 
 ## 3. Contracts merge and port
 - Root: merge the contracts branch (one merge commit, contracts content only).
+- Any merge: in files your row does not own, keep the OWNER's newest tip, never the contracts stub.
 - Conflict rule: your own files -> the frozen shape, then your code. A file another row owns -> that owner's tip. A
   file several rows list -> keep every side's lines, add nothing of theirs.
 - Write ONLY this row's code into its files. Never move, write or fix another row's code; keep every frozen shape

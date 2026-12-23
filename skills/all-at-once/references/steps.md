@@ -124,8 +124,9 @@ takes it at its own next brief, its judge or the combine (`refresh` of that tip)
   the blind agent checks. Nothing is merged before they pass.
 
 ## 3. Combine and build
-Tag, then merge every branch into one. Each file's edits come in as one line (owner before successor), so the
-owners-stack leaves no conflict to resolve. Build and test per module, then judge the stubs left and the waits ("Placeholders"). The plan check runs once on the combined tree;
+Tag, then merge every branch into one. Each file's edits come in as one line (owner before successor), and
+each file is its final owner's copy (references/owners-stack.md "The combine keeps the final owner's file"). Pure file
+moves come after it, in their own round. Build and test per module, then judge the stubs left and the waits ("Placeholders"). The plan check runs once on the combined tree;
 each new problem becomes a failure of the rows whose files or ids it names. Cross-task near copies found on the
 combined tree become failures holding both sides' owners. A bad combine rolls back to the tag.
 
@@ -186,7 +187,8 @@ dispatcher or cloud lead. Measured on a 7-row CLI: plan commit to clean combine 
 3. **Reopen once.** The checker's findings and every `BLOCKED-ON contracts` go into one contracts commit; re-run
    gates.py and body_check.py, retag `contracts`, `git merge contracts` into every row branch, and relaunch only the
    rows the new shapes change (a merge conflict goes to its row's agent). The other rows keep coding meanwhile.
-4. **Combine.** `git tag pre-combine`, then `git merge row/<id>` in `layers.py` order; `gates.py`, then the full
+4. **Combine.** `git tag pre-combine`, `owners.py --repo R --base contracts` (OK: one final owner per file), then
+   `git merge row/<id>` in `layers.py` order, then `owners.py ... --combined HEAD` (OK: no file reverted); `gates.py`, then the full
    tests through `testrun.py -- <test command over tests/>`, then `body_check.py --repo R --left` (LEFT OK: no stub
    left; a `RERUN` test still red is a failure, a `STUB` is its owner's); delete `.waits/`; tag `combined`. A bad combine resets to the tag.
 5. **Review and fix rounds, at once.** One blind reviewer reads tag `combined` while round 1 fixes the combine's

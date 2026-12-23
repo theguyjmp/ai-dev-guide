@@ -1,5 +1,10 @@
 # all-at-once changelog
 
+## 2026-12-22: the combine keeps the final owner's file
+Hand merges put contracts stubs back over finished code in dozens of tips, and git merged that with no conflict.
+- A file is its final owner's copy; an owner lacking a predecessor's work refuses, both named; `scripts/owners.py`
+  checks the real combined tree. A pure file move is a step after the combine.
+
 ## 2026-12-22: nothing waits for another task
 The pilot's coding stood still for about 16 hours: a contracts reopen refused every brief, dozens of coded tasks
 sat blocked-on another row's stub waiting to be relaunched, and tips were refreshed in one sweep before launches.

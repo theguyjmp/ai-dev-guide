@@ -952,6 +952,29 @@ class TestShapes(unittest.TestCase):
         for lab in ("Named", "Pair", "Unit", "Kind"):
             self.assertEqual(self.shape(quiet, lab), self.shape(SHAPES_RS, lab), lab)
 
+    def visible(self, text, lab):
+        return index_api.visible_shape(by_label("crates/core/src/shapes.rs", text)[lab])
+
+    def test_a_private_field_is_the_owners_choice_and_a_visible_one_is_not(self):
+        named, pair = self.visible(SHAPES_RS, "Named"), self.visible(SHAPES_RS, "Pair")
+        self.assertEqual(named, ("where T: Copy {pub key: HashMap<T, Vec<u8>>, pub(crate)count: u32}", True))
+        self.assertEqual(pair, ("(pub u32, _)", True))
+        for old, new, lab in (("    secret: fn(u8) -> u8,\n", "    hidden: Option<Map<u8, u8>>,\n    more: u8,\n", "Named"),
+                              ("u32, String)", "u32, u8)", "Pair")):
+            self.assertIn(old, SHAPES_RS)
+            self.assertEqual(self.visible(SHAPES_RS.replace(old, new), lab), self.visible(SHAPES_RS, lab), new)
+        for old, new, lab in (("count: u32", "count: u64", "Named"), ("    pub(crate) count: u32,\n", "", "Named"),
+                              ("pub(crate) count: u32", "count: u32", "Named"), ("where T: Copy", "where T: Clone", "Named"),
+                              ("    secret: fn", "    pub(super) secret: fn", "Named"),
+                              ("u32, String)", "u32, String, u8)", "Pair")):
+            self.assertIn(old, SHAPES_RS)
+            self.assertNotEqual(self.visible(SHAPES_RS.replace(old, new), lab), self.visible(SHAPES_RS, lab), new)
+        bare = SHAPES_RS.replace("    secret: fn(u8) -> u8,\n", "")
+        self.assertEqual(self.visible(bare, "Named"), (named[0], False))
+        for lab in ("Unit", "Kind"):
+            shape = by_label("crates/core/src/shapes.rs", SHAPES_RS)[lab]["shape"]
+            self.assertEqual(self.visible(SHAPES_RS, lab), (shape, False), lab)
+
     def test_every_rust_item_has_a_shape_and_the_index_line_keeps_its_form(self):
         items = index_api.items_of("crates/core/src/bindings.rs", SER_RS)
         self.assertTrue(items and all(isinstance(it["shape"], str) for it in items))

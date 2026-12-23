@@ -416,6 +416,25 @@ def _shape(toks, i, last):
     return f"{where} {inner}".strip()
 
 
+def visible_shape(item):
+    """(shape, hidden) of a struct item as other modules see it: its where clause and its fields with a visibility word;
+    a private named field is left out, a private tuple field is `_` (positions count); hidden: it has a private field,
+    so other modules cannot build it with a literal. Any other item: its whole shape, False.
+
+    tags: visible shape, struct, fields, visibility, private field, contract, owner's choice, tuple struct, compare
+    """
+    toks = rust_src.tokens(item["shape"]) if item["kind"] == "struct" else []
+    last = len(toks) - 1
+    at = next((k for k, t in enumerate(toks) if t[1] in ("{", "(") and rust_src.match_close(toks, k) == last), None)
+    if at is None:
+        return item["shape"], False
+    fields = _members(toks, at + 1, last)
+    seen = [f for f in fields if re.match(r"pub\b", f)]
+    shown = seen if toks[at][1] == "{" else [f if f in seen else "_" for f in fields]
+    head = join([t[1] for t in toks[:at]])
+    return f"{head} {toks[at][1]}{', '.join(shown)}{toks[last][1]}".strip(), len(seen) < len(fields)
+
+
 def _body_holes(toks, bodies):
     """Line ranges (first, last) strictly inside each member body ((open, close) token indices) of a container: the
     member bodies its span leaves out. A body opened and closed one line apart or less has no inner line to drop."""
