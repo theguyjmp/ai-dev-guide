@@ -1,5 +1,10 @@
 # all-at-once changelog
 
+## 2026-12-22: every writer searches first, fix rounds included
+- One text says how to search: overhaul-build references/search.md; every writer's brief points to it.
+- The driver's `searched` check judges fixers, movers and fix branches nobody briefed before a fix round's combine;
+  an earlier round's search on the same failure no longer counts.
+
 ## 2026-12-22: the combine keeps the final owner's file
 Hand merges put contracts stubs back over finished code in dozens of tips, and git merged that with no conflict.
 - A file is its final owner's copy; an owner lacking a predecessor's work refuses, both named; `scripts/owners.py`

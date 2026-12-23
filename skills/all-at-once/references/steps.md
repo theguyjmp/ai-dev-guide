@@ -4,7 +4,8 @@
 Every module's public shape is fixed before any coding, so parallel agents code against interfaces that do not move.
 
 - **Who writes them.** A contracts lead (cloud or local) splits the modules into groups and starts one writer per
-  group; each writes types, signatures and stubs from ARCHITECTURE and FUNCTIONS, runs the compile check and pushes
+  group; each first searches for an existing owner (overhaul-build references/search.md), then writes types,
+  signatures and stubs from ARCHITECTURE and FUNCTIONS, runs the compile check and pushes
   to the run's contracts branch. The lead merges the groups.
 - **Stub or marker (one of the two per run row).** A stub fixes a public shape: the signature and a typed body that
   refuses with `not_built("<row>")`. A row whose spec text names a public fn, type, field, variant or module absent at
