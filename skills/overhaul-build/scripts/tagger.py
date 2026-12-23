@@ -86,7 +86,10 @@ class UsageLimit(Exception):
 
 
 class Stop(Exception):
-    """Ends the run early; the message is the reason."""
+    """Ends the run early; the message is the reason.
+
+    tags: stop, abort, end early, exception, run, reason, halt, cancel, interrupt
+    """
 
 
 @dataclass(frozen=True)
