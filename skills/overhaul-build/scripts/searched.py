@@ -99,12 +99,11 @@ def first_searches(events: Iterable[tracelog.TraceEvent], run: str) -> dict[str,
 
 def problems(who: str, where: str, item: NewItem | None, searched: float | None, command: str) -> list[str]:
     """The refusal of `who` when `item`, its first new public item on `where`, has no search before it: the item, the
-    commit and the search command to run. [] when it searched first or adds none. Commit times are whole seconds, so a
-    search in the commit's own second counts as before it.
+    commit and the search command to run. [] when it searched first or adds none.
 
     tags: problems, refusal, search check, searched first, new public item, commit, command, message, before, agent, verdict
     """
-    if item is None or searched is not None and searched < item.at + 1:
+    if item is None or searched is not None and searched < item.at:
         return []
     return [f"{who}: no SEARCH event before its first new public item ({item.sha[:10]} on {where}): {item.id}. "
             f"Run the search, reuse what it finds, then commit the work again: {command}"]
