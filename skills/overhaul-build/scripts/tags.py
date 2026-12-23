@@ -133,6 +133,8 @@ def read_records(repo) -> dict[str, TagRecord]:
     out = {}
     for path in sorted((Path(repo) / RECORD_DIR).glob("*.jsonl")):
         for n, line in enumerate(path.read_text(encoding="utf-8").removesuffix("\n").split("\n"), 1):
+            if not line:  # an empty file, or a blank last line
+                continue
             try:
                 rec = _record(line)
                 if rec.id in out:
@@ -193,12 +195,21 @@ def _test_path(path):
     return any(p in index_api.TEST_DIRS for p in parts[:-1]) or parts[-1].startswith("test_")
 
 
+def taggable(path, item):
+    """May this item of the file at path carry tags: a kind whose name is not its whole purpose, outside tests.
+    Public and private alike; the push check judges the public ones (judged), the tagger both.
+
+    tags: taggable, item test, kind, const, static, test files, scope, predicate, private, public
+    """
+    return item.get("kind") not in UNTAGGED_KINDS and not item.get("test") and not _test_path(path)
+
+
 def judged(path, item):
-    """Does the tags check judge this item of the file at path: public, a taggable kind, outside test files.
+    """Does the tags check judge this item of the file at path: public and taggable.
 
     tags: tags, judged, item test, public, visibility, kind, test files, scope, gate, predicate
     """
-    return bool(item["vis"]) and item.get("kind") not in UNTAGGED_KINDS and not _test_path(path)
+    return bool(item["vis"]) and taggable(path, item)
 
 
 def tag_lines(path, text):
