@@ -193,7 +193,7 @@ dispatcher or cloud lead. Measured on a 7-row CLI: plan commit to clean combine 
 3. **Reopen once.** The checker's findings and every `BLOCKED-ON contracts` go into one contracts commit; re-run
    gates.py and body_check.py, retag `contracts`, `git merge contracts` into every row branch, and relaunch only the
    rows the new shapes change (a merge conflict goes to its row's agent). The other rows keep coding meanwhile.
-4. **Combine.** `git tag pre-combine`, `owners.py --repo R --base contracts` (OK: one final owner per file), then
+4. **Combine.** `git tag pre-combine`, `owners.py --repo R --base contracts` (OK: one final owner per file, no other tip's code left behind), then
    `git merge row/<id>` in `layers.py` order, then `owners.py ... --combined HEAD` (OK: no file reverted); `gates.py`, then the full
    tests through `testrun.py -- <test command over tests/>`, then `body_check.py --repo R --left` (LEFT OK: no stub
    left; a `RERUN` test still red is a failure, a `STUB` is its owner's); delete `.waits/`; tag `combined`. A bad combine resets to the tag.

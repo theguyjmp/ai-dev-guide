@@ -65,7 +65,7 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 - A task joins a running run only by `add-row`, plan-checked and atomic, fix-round rows included [by the driver's add-row door].
 - A missing shared step is a lift (`<file>::<fn>`) handed back, never a copy, not even a stand-in [by the push gate's near-copy check].
 - The contract stub is the only placeholder: a task red only inside another row's stub is done with typed waits (row, file, symbol, tests), never blocked, relaunched or mocked [by `scripts/body_check.py --row`; references/steps.md "Placeholders"].
-- The combined tree holds each file at its final owner's tip, never an older copy or stub; a pure file move is a step after the combine [by `scripts/owners.py`; references/owners-stack.md].
+- The combined tree holds each file at its final owner's tip, never an older copy or stub, and no other tip holds code there that its owner never had; a pure file move is a step after the combine [by `scripts/owners.py`; references/owners-stack.md].
 - The combine waits for no tip's compile: one never compiled is counted as answered by the combined build, a red one refuses; that build keeps going past a red package, and the run ends with no error open [by the driver's build report; references/steps.md "Combine and build"].
 - No stub and no open wait survives the combine; the owner's body resolves a wait with no caller edit, and only a test still red becomes a fix item [by `scripts/body_check.py --left`].
 - A reopen never stops the run: only tasks whose files, tests, spec row or used shapes the change touches wait; `refresh` is per task, never a barrier [by the driver's brief door; references/steps.md "Reopen"].
@@ -82,7 +82,7 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 | Script | Does |
 |---|---|
 | `scripts/layers.py <FUNCTIONS.md> [--rows] [--met] [--last]` | each run row's layer, root or stacked, the rows it stacks on (JSON); exit 2 names a deps loop |
-| `scripts/owners.py --repo R --base B [--combined C]` | each listed file has one final owner; with `--combined`, the tree holds that owner's copy: names each file and rows, exit 1 |
+| `scripts/owners.py --repo R --base B [--combined C]` | each listed file has one final owner, no other tip's code is missing from it; with `--combined`, the tree holds that owner's copy: names each file and rows, exit 1 |
 | `scripts/rulings.py add/quote/check` | the run's rulings file: next number, quote for a brief, append-only check against a git base |
 | `scripts/gates.py --repo R` | the product's own gate tests (every whole-tree overhaul.toml command) on a clean head, through testrun, cached per sha, fail closed when none ran |
 | `scripts/body_check.py --repo R --base B` | the body rule on the contracts diff (Python): stubs, trivial, wiring, owned, moved pass; logic is a finding; another language exits 2. `--row F01`: a hand-back's own stubs and typed waits. `--left`: the combined tree's stubs left, waits open or resolved, tests to rerun |

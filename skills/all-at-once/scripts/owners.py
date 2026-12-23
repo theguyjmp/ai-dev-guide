@@ -1,7 +1,8 @@
 """Each shared file's final owner on the combined tree (references/owners-stack.md "The combine keeps the final owner's file").
 Git merges a tip's older copy or stub over finished code with no conflict; this names it. A file's final owner is the
 only row listing it (FUNCTIONS files cell), else the last on the line: the listing row whose tip holds every other
-changed listing tip.
+changed listing tip. A line another tip holds in that file and the owner's history never held is named too: the combine
+would drop it with no conflict and no red test.
 
   py -3 owners.py --repo R --base CONTRACTS [--combined REF] [--branch "row/{row}"] [--moves R1,R2]
   --combined  judge this tree; without it, only whether every listed file has one final owner to combine from
@@ -56,19 +57,46 @@ def final(repo, base, path, tips):
     return (last or [""])[0], ""
 
 
+def code(text):
+    """tags: code lines, comments out, blanks out, set, compare, lost line, any language, owners"""
+    return {x for x in map(str.strip, text.splitlines()) if re.search(r"\w", x) and not x.startswith(("#", "//", "*", "/*"))}
+
+
+def left_behind(repo, base, path, row, tips):
+    """The problem lines of a file's other tips ({row: tip}), one per copy: code its final owner's copy never held.
+
+    tags: left behind, wiring, not a lister, silent loss, owner history, older copy, same copy, rows together
+    """
+    blob = lambda rev: git(repo, "rev-parse", "-q", "--verify", f"{rev}:{path}", check=False)
+    copies, out = {}, []
+    for r, tip in sorted(tips.items()):
+        copies.setdefault(blob(tip), []).append(r)
+    for own in {blob(base), blob(tips[row]), ""}:
+        copies.pop(own, None)
+    if copies:
+        log = git(repo, "log", "--format=", "--raw", "--no-abbrev", "--no-renames", "--full-history", "-m", tips[row], "--", path)
+        held = {b for ln in log.splitlines() for b in ln.split()[2:4] if b.strip("0")}
+        known = set().union(*(code(git(repo, "cat-file", "blob", b)) for b in held))
+        for b, rows in sorted(copies.items()):
+            if gone := sorted(code(git(repo, "cat-file", "blob", b)) - known):
+                out.append(f"{path}: {', '.join(rows)} hold {len(gone)} code lines its final owner {row} never held, first `{gone[0][:80]}`")
+    return out
+
+
 def check(repo, base, combined="", branch="row/{row}", moves=()):
     """The problem lines: files with no one final owner, and those the combined tree does not hold at the owner's copy.
 
     tags: check, final owner, combined tree, lost work, silent revert, stub over body, older copy, exit check
     """
-    out, tips = [], {}
-    for path, rows in sorted(listed(repo, base, moves).items()):
-        for r in rows:
-            tips.setdefault(r, git(repo, "rev-parse", "-q", "--verify", branch.format(row=r), check=False))
+    files, out = listed(repo, base, moves), []
+    tips = {r: git(repo, "rev-parse", "-q", "--verify", branch.format(row=r), check=False) for rows in files.values() for r in rows}
+    for path, rows in sorted(files.items()):
         row, why = final(repo, base, path, {r: tips[r] for r in rows if tips[r]})
         if why:
             out.append(why)
-        elif row and combined and git(repo, "diff", "--name-only", tips[row], combined, "--", path):
+        elif row:
+            out += left_behind(repo, base, path, row, {r: t for r, t in tips.items() if t})
+        if row and combined and git(repo, "diff", "--name-only", tips[row], combined, "--", path):
             by = git(repo, "log", "-1", "--format=%h %s", f"{base}..{combined}", "--", path)
             out.append(f"{path}: not its final owner {row}'s copy at {tips[row][:12]} (last changed by {by or 'a merge'})")
     return out

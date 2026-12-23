@@ -76,6 +76,17 @@ class Owners(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("src/a.py: not its final owner F2's copy", out)
 
+    def test_wiring_in_a_file_only_another_row_lists_is_named_once_with_its_rows(self):
+        wired = "def f():\n    fresh()\n    return 4\n"
+        self.commit("row/F1", {"src/c.py": wired})
+        self.start("F2", "row/F1")
+        self.commit("row/F2", {"src/b.py": "def f():\n    return 3\n"})
+        code, out = self.check()
+        self.assertEqual((code, out), (1, "src/c.py: F1, F2 hold 1 code lines its final owner F3 never held, first `fresh()`"))
+        self.commit("row/F3", {"src/c.py": wired})
+        self.commit("row/F3", {"src/c.py": "def f():\n    return 5\n"})  # taken and replaced: the others' copy is an older one
+        self.assertEqual(self.check(), (0, "OK"))
+
     def test_two_tips_on_no_one_line_have_no_final_owner(self):
         self.start("F2", "contracts")
         self.commit("row/F2", {"src/a.py": "def g():\n    return 2\n"})

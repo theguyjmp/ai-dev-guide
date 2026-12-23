@@ -51,6 +51,9 @@ So one rule, read by the combine and by every harness merge:
   never another tip's copy. Files no row owns merge as git does. The history stays plain merges on a tag.
 - Before the combine, a final owner whose tip lacks a predecessor's work refuses, both rows named; so does a shared
   file whose listing tips are on no one line. The repair is a merge into the owner's branch, never a pick at the combine.
+- Every tip is read, not only the listing ones: code a task wired into a file another row owns, which the owner's copy
+  never held, refuses by name; the owner takes it. Lines the owner held and only a merge took out are printed for a
+  reader with the merge commit, never a refusal: a right join of two edits replaces both lines.
 - After it, the check reads the real tree, whatever made it: each file at its owner's copy, each built body in it.
 - Every merge brief says: in files the row does not own, keep the OWNER's newest tip, never the contracts stub.
 - The gates judge a file on its final owner's tip, for all of it; another row's tip answers only for a copy the owner
@@ -64,7 +67,8 @@ A coder that needs a step that is private or type-specific in another row's file
 pushes its own work with status `blocked-on` plus `needs-lift <file>::<fn>`, and a red near-copy line is allowed only
 then (never a copy in its own files). The driver gives it that file (`give`) and relaunches it stacked on the owner,
 to lift the step there as a shared public one (a relaunch the owners-stack refuses is held as the failure
-`lift:<file>::<fn>` for the first fix round, never waited for); the owner's behaviour and tests stay unchanged. A near copy between a
+`lift:<file>::<fn>` for the first fix round, never waited for; once every other row is accepted all given lifts are held so, the combined tree
+having every caller); the owner's behaviour and tests stay unchanged. A near copy between a
 row's new code and an earlier owner's code becomes ONE shared step in the earlier owner's file, given to the row
 doing the extraction.
 
