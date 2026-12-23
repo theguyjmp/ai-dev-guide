@@ -190,7 +190,18 @@ class TestFill(Tree):
         fake = Fake(cache_read=50)
         run = self.fill(fake, jobs=1)
         self.assertIn("cache", run.stopped)
-        self.assertLess(len(fake.batches), 10)
+        self.assertEqual(len(fake.batches), 4)
+
+    def test_a_few_cold_calls_late_in_a_long_run_stop_it_too(self):
+        self.put("src/geo/a.rs", source(names("g", 500)))
+
+        class Cooling(Fake):
+            def send(self, batch):
+                self.cache_read = 10_000 if len(self.batches) < 14 else 0
+                return super().send(batch)
+        run = self.fill(Cooling(), jobs=1)
+        self.assertIn("cache", run.stopped)
+        self.assertEqual(run.tagged, 17 * 25)
 
     def test_a_run_on_one_module_leaves_the_other_modules_file_alone(self):
         self.put("src/geo/a.rs", source(["span"]))

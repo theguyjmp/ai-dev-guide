@@ -48,7 +48,7 @@ MODEL = "claude-sonnet-5-6"  # a 100-item trial per model: Haiku 5.5 mostly repe
 SOURCE_CHARS = 1500  # of an item's span: its doc, its signature and the start of its body
 COMMON_MIN = 8  # in a batch this big, a tag on more than half the items says nothing about any one of them
 LOST_MAX = 3  # calls in a row with no answer: the transport is down
-MISS_MAX = 3  # calls that did not read the cached prefix, when they are also over a quarter of all calls
+MISS_MAX = 3  # calls that did not read the cached prefix: uncached is a defect, so the run stops
 CALL_TIMEOUT_S = 300
 RULES = Path(__file__).resolve().parents[1] / "references" / "tags.md"
 RULES_HEAD = "## Choosing tags"
@@ -454,7 +454,7 @@ class Filler:
         got = judge(batch, answer)
         with self._lock:
             self._keep(batch, got, reply)
-            if self.run.misses >= MISS_MAX and self.run.misses * 4 > len(self.run.calls):
+            if self.run.misses >= MISS_MAX:
                 raise Stop(f"{self.run.misses} of {len(self.run.calls)} calls did not read the cached prompt")
         return dict(got.refused)
 
