@@ -22,7 +22,7 @@ A check enforces their currency in the verifier's bookkeeping push.
 The owners index (overhaul-build `index_api.py`) is generated at land only: the landing step regenerates it on the
 rebased tree as the push's last commit. Writers never commit it (a writer commit touching it refuses), so it can neither
 go stale nor conflict; old regen commits on a branch are dropped before its rebase (specified in the shipped scripts).
-Before adding ANY public item a writer finds its owner with `index_api.py --find "<purpose words>"`, never a raw grep.
+Before adding ANY public item a writer finds its owner with `index_api.py --find "<purpose words>"`, as overhaul-build's references/search.md says.
 The index lists test helpers; the gate fails a helper another test file or kit already has (name and signature, body or call sequence; a name alone is a hint): call it, or move it to the kit.
 A writer names in its commit each owner reused.
 `rules_gate.py` (`dup_problems`; writer floor, pre-push, quality stage) fails a public item named like another module's.

@@ -4,7 +4,8 @@
 Every module's public shape is fixed before any coding, so parallel agents code against interfaces that do not move.
 
 - **Who writes them.** A contracts lead (cloud or local) splits the modules into groups and starts one writer per
-  group; each writes types, signatures and stubs from ARCHITECTURE and FUNCTIONS, runs the compile check and pushes
+  group; each first searches for an existing owner (overhaul-build references/search.md), then writes types,
+  signatures and stubs from ARCHITECTURE and FUNCTIONS, runs the compile check and pushes
   to the run's contracts branch. The lead merges the groups.
 - **Stub or marker (one of the two per run row).** A stub fixes a public shape: the signature and a typed body that
   refuses with `not_built("<row>")`. A row whose spec text names a public fn, type, field, variant or module absent at
@@ -151,7 +152,7 @@ are specified here but not yet measured (CHANGELOG.md).
 |---|---|---|
 | contracts | frozen-shape check at each push | gate tests, body rule, stubs/markers, row cycles, freeze current; after step 1 |
 | one owner per file | file claims at each claim | changed files from each base: outside its files, or two coders off one line |
-| search before writing | - | near copies; a SEARCH trace event before each new public item |
+| search before writing | - | near copies; each coder's, fixer's and mover's own SEARCH event before its first new public item (overhaul-build references/search.md) |
 | tags | at each push | every public item tagged |
 | push checks | the push gate at each fetch | leaks |
 | capacity | at each launch | after the code step opens |

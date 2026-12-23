@@ -63,6 +63,7 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 - A harness merge settles each conflict block and publishes only what compiles [by the driver's merge door; `refresh --redo`].
 - A test run with no progress over its process tree is red `Hung` with its test names [by the driver's one test runner; `scripts/testrun.py`].
 - A task joins a running run only by `add-row`, plan-checked and atomic, fix-round rows included [by the driver's add-row door].
+- Every coder, fixer and mover searches the index before its first new public item, or is refused by name [by the driver's `searched` check; overhaul-build references/search.md].
 - A missing shared step is a lift (`<file>::<fn>`) handed back, never a copy, not even a stand-in [by the push gate's near-copy check].
 - The contract stub is the only placeholder: a task red only inside another row's stub is done with typed waits (row, file, symbol, tests), never blocked, relaunched or mocked [by `scripts/body_check.py --row`; references/steps.md "Placeholders"].
 - The combined tree holds each file at its final owner's tip, never an older copy or stub, and no other tip holds code there that its owner never had; a pure file move is a step after the combine [by `scripts/owners.py`; references/owners-stack.md].

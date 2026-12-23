@@ -68,9 +68,9 @@ every module it may depend on, public and private, the closest first:
 
 {{helpers}}
 
-Before you write any function, search the INDEX by purpose, not only by name:
-`git grep -n -i -E "<word>|<synonym>" -- {{index_dir}}/` (for example `param|field|refusal` before writing a param
-reader). Reuse the listed owner, or extend it (a parameter, `pub`), never write a second copy under another name. A
+Before you write any function, search the INDEX by purpose with `index_api.py --find`, as
+`~/.claude/skills/overhaul-build/references/search.md` says (read it first). Only after that, a raw grep:
+`git grep -n -i -E "<word>|<synonym>" -- {{index_dir}}/`. Reuse the listed owner, or extend it (a parameter, `pub`), never write a second copy under another name. A
 new function whose purpose matches an indexed one is a review FAIL (C05), and drive.py's semantic duplicate gate
 sends the build back before review naming the helper to reuse. The INDEX files are generated on every land; never
 edit them.
@@ -97,7 +97,7 @@ your files by importing the existing copy:
    write), and errors are raised, reported and logged the way the Errors policy says. If you write shared state
    that two requests or processes can reach at once, add a unit test that writes it from several threads and
    checks no write was lost.
-5. No duplication. Before you write a helper, constant or message, search for one (`git grep -n "<words>"`) and
+5. No duplication. Before you write a helper, constant or message, search for one (references/search.md) and
    import it through the owning module's public API (its `Public:` line or `__init__` exports). Never import a
    name from inside another module's package. A message or format string is written once, as a named constant.
 6. Before DONE, all of these pass, in this order: (a) your own acceptance test and the Commands above, lint

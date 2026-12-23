@@ -1160,7 +1160,7 @@ QUALITY_BRIEF = ("The plan forbids second copies (spec/STANDARDS.md S1, S5, S6, 
                  + ("Before committing, from your worktree run each of: " + CHECKS_BRIEF
                     + ". Fix every problem they report in files you changed (extract repeated blocks into one named fn, "
                     "name repeated literals as consts, split functions over 30 lines into named steps). " if CHECKS_BRIEF else "")
-                 + "Before writing a helper, find its owner with index_api.py --find and reuse it. "
+                 + "How to search: the overhaul-build skill's references/search.md. "
                  "The land train rejects branches that add any of these.")
 
 

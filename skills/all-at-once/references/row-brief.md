@@ -41,7 +41,8 @@ Before any door that takes the driver's lock: check the lock's PID is alive; ali
   file several rows list -> keep every side's lines, add nothing of theirs.
 - Write ONLY this row's code into its files. Never move, write or fix another row's code; keep every frozen shape
   exactly; fix the ledger findings.
-- Search before writing (the index's find door) before each new public item; tag every public item.
+- Search before you write any function, with the search command the printed brief gives, as
+  ~/.claude/skills/overhaul-build/references/search.md says; tag every public item. No search = refused by name.
 - Another row's stub as the only red: you are done. Code all of your row against it (no fake data, copy or mock) and
   list a typed wait per stub in the status file: its row, file, symbol, and your acceptance tests red in it. A frozen shape that must change: add the gap
   to <state>/contract-gaps.txt and hand back BLOCKED-ON contracts with the shape named. A step you need in another

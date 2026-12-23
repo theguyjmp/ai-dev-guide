@@ -27,7 +27,7 @@ and reverts what fails (fleet-train CYCLE.md).
    documents still load" where a stored shape changes. Never edit or weaken another row's test. A new test file is
    only added, never declared in a shared list (the build discovers it).
 5. Fix in the owner. Before adding ANY public item (function, type, enum, trait, const, static) or renaming one, find
-   the owner: `index_api.py --find "<purpose words>"` (the project's owners index), then grep for the same rule or
+   the owner: `index_api.py --find "<purpose words>"` (how: the overhaul-build skill's references/search.md), then grep for the same rule or
    body. A public name another module already declares is refused at land (rules_gate `dup_problems`): reuse that
    owner, or pick a name that says what differs. Before growing a function, check it does not now repeat a sibling's
    body (one function with a flag or a shared step instead). Fold every copy into the owner and delete it. Fix every
