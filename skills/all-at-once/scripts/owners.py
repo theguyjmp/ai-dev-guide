@@ -15,6 +15,7 @@ import argparse
 import re
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # the one bootstrap: skills' shared code
@@ -31,6 +32,16 @@ def git(repo, *args, check=True):
     return r.stdout.strip() if not r.returncode else ""
 
 
+@lru_cache(maxsize=None)
+def tree(repo, sha):
+    """{path: blob} at a commit sha (never a branch name: the answer is kept), one git call however many files ask.
+
+    tags: tree, blobs, ls-tree, cached, one git call, sha, paths, speed, owners
+    """
+    rows = (ln.partition("\t") for ln in git(repo, "ls-tree", "-r", "-z", sha).split("\0") if ln)
+    return {path: head.split()[2] for head, _, path in rows}
+
+
 def listed(repo, base, moves=()):
     """{file: rows listing it} of the FUNCTIONS table at base, move rows left out.
 
@@ -44,11 +55,11 @@ def listed(repo, base, moves=()):
 
 
 def final(repo, base, path, tips):
-    """(the final owner or "", problem or "") of a file from {listing row: tip}.
+    """(the final owner or "", problem or "") of a file from {listing row: tip}; base and tips are shas.
 
     tags: final owner, last on the line, ancestor, shared file, unsettled, chain, tips, combine
     """
-    blob = lambda rev: git(repo, "rev-parse", "-q", "--verify", f"{rev}:{path}", check=False)
+    blob = lambda sha: tree(repo, sha).get(path, "")
     worked = {r: t for r, t in tips.items() if blob(t) != blob(base)}
     holds = lambda new, old: git(repo, "merge-base", new, old, check=False) == old
     last = [r for r, t in worked.items() if all(holds(t, o) for o in worked.values())]
@@ -67,7 +78,7 @@ def left_behind(repo, base, path, row, tips):
 
     tags: left behind, wiring, not a lister, silent loss, owner history, older copy, same copy, rows together
     """
-    blob = lambda rev: git(repo, "rev-parse", "-q", "--verify", f"{rev}:{path}", check=False)
+    blob = lambda sha: tree(repo, sha).get(path, "")
     copies, out = {}, []
     for r, tip in sorted(tips.items()):
         copies.setdefault(blob(tip), []).append(r)
@@ -88,6 +99,7 @@ def check(repo, base, combined="", branch="row/{row}", moves=()):
 
     tags: check, final owner, combined tree, lost work, silent revert, stub over body, older copy, exit check
     """
+    base = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
     files, out = listed(repo, base, moves), []
     tips = {r: git(repo, "rev-parse", "-q", "--verify", branch.format(row=r), check=False) for rows in files.values() for r in rows}
     for path, rows in sorted(files.items()):

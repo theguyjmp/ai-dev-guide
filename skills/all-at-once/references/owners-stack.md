@@ -38,8 +38,12 @@ successor.
   merge's row-side parent (the row's own work, nothing lost) and merged again by the fixed path, one event per tip.
   A red parent or a red re-merge becomes a typed re-port task for its row; nobody hand-edits another row's branch.
 - **Lagging successors.** A commit landing on an owner after its successors stacked (a push fix, a tags commit)
-  leaves them off its line: the driver restacks them before the long checks, pass after pass; a pair it cannot merge
-  is one RESTACK line and the step refuses there.
+  leaves them off its line. Nobody restacks them for the combine: it takes each file from its final owner, so a
+  successor's older copy is only read for lines the owner never held. The driver prints how many it left alone.
+- **Two rows on one file, before the combine.** The one-owner check asks the combine's own plan, never git's line alone:
+  a pair passes where the final owner's copy holds both rows' work. Refused, with the reason: a file with no settled
+  final owner, a copy lacking the other row's lines, a file the plan cannot place. A file a row lists nowhere (hand
+  merges bring other rows' files into a tip) is asked the same way; one that no row lists goes to the row that wrote it.
 - **Recorded hand-merges.** Tips a task merged by hand are recorded with `restack --task T --onto A,B` (a dry run
   until `--apply`). It refuses a tip not in the task's tip, one its start already holds, and a start hiding other
   tasks' work (a take-back). The push gate judges each tip against its recorded base as is.

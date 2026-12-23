@@ -47,7 +47,7 @@ import rust_tests  # beside this script: the one rule of which include! a test f
 # acceptance_items; index_api inside stub_index, with the modules its CLI reads, tracelog its --find SEARCH event):
 # its code identity
 LISTER_MODULES = ("anchors", "rust_src", "rust_tests", "entry_match", "fntable", "index_api", "archmap", "vocab",
-                  "tracelog", "drivelock")
+                  "tracelog", "drivelock", "tags")
 
 
 def git(repo, *args):

@@ -136,14 +136,29 @@ lint warning (dead code shows only once the code is joined), is a failure of its
 Warnings never fail a package there, or they would hide every package behind it; a package behind a compile error is
 reached by the next build, so the failure names what was not built. A run that fails and names no file is a failure too.
 A removal the spec plans and nobody did is one more. The run cannot end while one is open, or on a report with no compile.
+- **Compile first.** On a tree that does not compile no test and no lint runs: every one would be red for the same few
+  lines. The report is the compile errors alone and says how many tests were not run.
+- **Few test calls.** Build every test binary first, one after another (runs that wait on the build tool's lock look
+  hung), then run one binary's tests in one call, calls side by side in a set share of the CPUs. A shared call proves a
+  test only when its count says each one ran; a red, a crash or a hang is judged alone, by the test's own command.
+- **One checkout, one build target**, the target named after the checkout by the code that makes the build's
+  environment. Build tools go by file times: in a target two checkouts share, the second links the first's older code,
+  and red and green are both worthless. A red binary build prints its first error and whose fault it is: the code's, or
+  the machine's (memory, disk), which is tried once more and then gives no verdict.
+- **A near copy no tip can cure in its own files** is held by name: both functions, a reason, only a pair the row's own
+  verdict names. It is an open failure from the first build and is counted in status; a pair nobody named still refuses.
 
 ## 4. One blind review
 A fresh reviewer checks the combined code for copies, wrong ownership and weak foundations. While a P0 finding is
 open, a fix round lists only P0 findings and holds the rest.
+A combined tree that does not compile goes on to the fix rounds with the review owed: typed in the run state, printed by
+status and next, asked on the first head that compiles. The fix step cannot end without its verdict.
 
 ## 5. Fix rounds
 One report lists every failure matched to its task. One agent per failure, all at once, one owner per file as in
-step 2; failures that share a cause are fixed once at that cause. Build again. Rounds are capped; a failure that
+step 2; failures that share a cause are fixed once at that cause. No file is in two briefs of a round: failures whose
+rows finally own one file (moves and compile errors: that list one) share a brief, or the second would never start. On a
+tree that does not compile the round is the compile errors alone, a brief a file. Build again. Rounds are capped; a failure that
 survives two rounds gets a root-cause agent. A round's new rows join through `add-row`, as any other row. Steps 3-5
 are specified here but not yet measured (CHANGELOG.md).
 

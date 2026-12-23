@@ -1,5 +1,14 @@
 # all-at-once changelog
 
+## 2026-12-23: the way from coded to built
+- No restack before the combine, and the one-owner check asks the combine's plan, so tips that lag an owner's last
+  commit hold nothing. On the pilot it was 26,116 refused lines, all but 18 files' worth already settled.
+- Compile first: no test runs on a tree that does not compile, the review is owed until one does, and such a round is
+  the compile errors alone. No file is in two briefs of a round.
+- Tests run in few calls, a doubt alone: 393 commands became 39 on the pilot. `owners.py` reads each tip's tree once.
+- A build target belongs to one checkout: a rehearsal in a shared one was red on code its tree did not have.
+- A near copy a tip cannot cure alone is held by name for the first fix round, printed and counted, never waved through.
+
 ## 2026-12-22: every writer searches first, fix rounds included
 - One text says how to search: overhaul-build references/search.md; every writer's brief points to it.
 - The driver's `searched` check judges fixers, movers and fix branches nobody briefed before a fix round's combine;
