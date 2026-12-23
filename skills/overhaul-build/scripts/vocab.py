@@ -19,8 +19,8 @@ not reachable from a category. The extension may add concepts, synonyms, narrowe
 removes anything, and a label different from the base's is refused as a rename of a base id.
 
 expand(words, vocabulary) maps each query word (index_api.words output) to every word it reaches: the word itself
-at 1.0 (typed), each concept's label and synonyms that hold it at 1.0 (synonym), its narrower concepts' terms at
-0.7 (narrower), its parents' terms at 0.4 (broader). A word that is no term comes back in `gaps`. Tags store
+at 1.0 (typed), each concept's label and synonyms that hold it at 1.0 (synonym), its own other forms at 0.9 (form:
+hang, hanging, hanged), its narrower concepts' terms at 0.7 (narrower), its parents' terms at 0.4 (broader). A word that is no term comes back in `gaps`. Tags store
 concept ids, never their terms, so a vocabulary edit needs no re-tag; `vocab_hash` versions the merged tables.
 
     py -3 vocab.py [repo]    validate the merged vocabulary; exit 1 with every problem
@@ -59,15 +59,16 @@ class VocabError(ValueError):
 class Via(StrEnum):
     """How a query word reached a vocabulary concept.
 
-    tags: enum, match kind, typed, synonym, narrower, broader, query expansion, vocabulary, hit source, string enum
+    tags: enum, match kind, typed, synonym, word form, narrower, broader, query expansion, vocabulary, hit source, string enum
     """
     TYPED = "typed"
     SYNONYM = "synonym"
+    FORM = "form"
     NARROWER = "narrower"
     BROADER = "broader"
 
 
-WEIGHT = {Via.TYPED: 1.0, Via.SYNONYM: 1.0, Via.NARROWER: 0.7, Via.BROADER: 0.4}
+WEIGHT = {Via.TYPED: 1.0, Via.SYNONYM: 1.0, Via.FORM: 0.9, Via.NARROWER: 0.7, Via.BROADER: 0.4}
 PRECEDENCE = tuple(Via)  # at equal weight the earlier way wins
 
 
@@ -133,7 +134,7 @@ class Hit:
     """
     weight: float
     via: Via
-    concept: str | None  # the concept whose term this word is; None for a typed gap word
+    concept: str | None  # the concept whose term this word is; None for a typed gap word and for a form
 
 
 @dataclass(frozen=True)
@@ -325,6 +326,28 @@ def vocab_hash(repo: str | Path | None = None) -> str:
     return load(repo).hash
 
 
+FORM_ENDS = ("ing", "ed")
+MIN_BASE = 3  # letters a word keeps without its ending: "hanging" is a form of "hang", "ring" of nothing
+
+
+def word_forms(word: str) -> tuple[str, ...]:
+    """The other forms of a search word, sorted: its base and the base with each of FORM_ENDS, a final e or a doubled
+    last letter allowed for (trim: trimming; bake: baking). By spelling alone, so some are no real words: they match
+    nothing.
+
+    tags: word forms, inflection, stemming, verb endings, hang hanging, spelling, base word, search words, query expansion, variants
+    """
+    base = next((word[:-len(end)] for end in FORM_ENDS if word.endswith(end)), word)
+    if len(base) < MIN_BASE or not re.search("[aeiouy]", base):
+        base = word
+    if base == word:
+        base = word[:-1] if word.endswith("e") and len(word) > MIN_BASE else word
+    elif base[-1] == base[-2] and len(base) > MIN_BASE and base[-1] not in "lsz":  # trimming, not filling
+        base = base[:-1]
+    ends = [base + end for end in ("", "e", *FORM_ENDS)] + [base + base[-1] + end for end in FORM_ENDS]
+    return tuple(sorted(w for end in set(ends) for w in index_api.words(end) if w != word))
+
+
 def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
     """Every word the query words reach in `v` (load(repo): the base plus that repo's extension), each at its best
     weight; words that are no term come back in gaps. No default vocabulary: a caller never drops an extension.
@@ -344,6 +367,8 @@ def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
         put(w, Via.TYPED, ids[0] if ids else None)
         if not ids:
             gaps.append(w)
+        for form in word_forms(w):
+            put(form, Via.FORM, None)
         for cid in ids:
             for t in v.concepts[cid].words:
                 put(t, Via.SYNONYM, cid)

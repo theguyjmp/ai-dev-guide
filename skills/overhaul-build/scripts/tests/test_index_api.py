@@ -669,9 +669,10 @@ class TestScoring(unittest.TestCase):
     above one matching a part of it often."""
     FILLER = tuple(("open", "read") if k % 3 == 0 else ("read", "file") for k in range(60))
 
-    def entry(self, line, text="", name="", tag=(), path=""):
+    def entry(self, line, text="", name="", tag=(), path="", file="", private=False):
         w = index_api.words
-        return index_api.Entry(line, frozenset(w(text)), frozenset(w(name)), tuple(tag), frozenset(w(path)))
+        return index_api.Entry(line, frozenset(w(text)), frozenset(w(name)), tuple(tag), frozenset(w(path)), file,
+                               private)
 
     def rank(self, text, *entries, vocabulary=True):
         filler = [self.entry(f"filler {k}", " ".join(ws)) for k, ws in enumerate(self.FILLER)]
@@ -713,6 +714,44 @@ class TestScoring(unittest.TestCase):
         got = self.rank(text, self.entry("area", text="area left of the wall with its opening cut", name="net_area"),
                         self.entry("host", text="host", name="host"))
         self.assertEqual(got[0], "area")
+
+    def test_a_tag_saying_the_phrase_beats_its_words_in_two_tags(self):
+        self.assertEqual(self.rank("wall gusset", self.entry("apart", tag=("wall panel", "gusset plate")),
+                                   self.entry("phrase", tag=("wall gusset", "steel plate")))[:2], ["phrase", "apart"])
+
+    def test_a_name_agreeing_with_the_tags_beats_the_tags_alone(self):
+        self.assertEqual(self.rank("gusset", self.entry("tag", tag=("gusset",)),
+                                   self.entry("both", name="gusset", tag=("gusset",)))[:2], ["both", "tag"])
+
+    def test_another_form_of_the_word_ranks_below_the_typed_one_and_above_a_guess(self):
+        got = self.rank("revolve", self.entry("guess", text="spin"), self.entry("form", text="revolving"),
+                        self.entry("typed", text="revolve"))
+        self.assertEqual(got, ["typed", "form", "guess"])
+
+    def test_what_the_rest_of_the_file_is_about_counts(self):
+        about = [self.entry(f"gusset {k}", tag=("gusset",), file="b.rs", private=True) for k in range(3)]
+        got = self.rank("gusset plate", self.entry("stray", text="plate", file="a.rs"), *about,
+                        self.entry("owner", text="plate", file="b.rs"))
+        self.assertIn("owner", got)
+        self.assertNotIn("stray", got[:got.index("owner")])
+
+    def test_a_file_of_one_item_is_no_evidence_for_it(self):
+        alone, bare = (self.entry("x", text="gusset", file=f) for f in ("a.rs", ""))
+        self.assertEqual(*index_api.scores([alone, bare], "gusset", vocab.load()))
+
+    def test_a_public_owner_ranks_above_its_private_helper(self):
+        got = self.rank("gusset", self.entry("helper", tag=("gusset",), file="a.rs", private=True),
+                        self.entry("owner", tag=("gusset",), file="a.rs"))
+        self.assertEqual(got[:2], ["owner", "helper"])
+
+    def test_a_private_item_with_no_matching_owner_keeps_its_score(self):
+        pair = [self.entry("other", text="plate", file="a.rs"), self.entry("x", tag=("gusset",), file="a.rs")]
+        hidden = [pair[0], pair[1]._replace(private=True)]
+        self.assertEqual(*(index_api.scores(es, "gusset", vocab.load()) for es in (pair, hidden)))
+
+    def test_equal_scores_put_the_public_entry_first_then_entry_order(self):
+        es = [self.entry(n, text="gusset", file=f"{n}.rs", private=n == "hidden") for n in ("hidden", "b", "a")]
+        self.assertEqual(index_api.rank(es, "gusset", 5, vocab.load()), ["b", "a", "hidden"])
 
     def test_without_a_vocabulary_only_typed_words_count(self):
         self.assertEqual(self.rank("rotate", self.entry("spun", text="spin"), self.entry("typed", text="rotate"),
@@ -1187,6 +1226,18 @@ class TestSearch(Tagged):
         self.assertEqual(row, {"id": "toy:tools/shapes.py:fit_round", "path": "tools/shapes.py", "line": 4, "kind": "fn",
                                "signature": "fit_round(points)", "doc": "Best fit through the sample points.",
                                "tags": ["geometry.arc"]})
+
+    def test_redirected_output_is_utf8_whatever_the_system_code_page(self):
+        put(self.repo / "tools/area.py", 'def plate_area(w):\n    """Gusset area in m\u00b2 \u2264 the plate."""\n')
+        index_api.write(self.repo, self.mods)
+        env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252", **dict.fromkeys(
+            tracelog.SEARCH_ENV.values(), "")}
+        for flags in ((), ("--json",)):
+            with self.subTest(flags=flags):
+                run = subprocess.run([sys.executable, index_api.__file__, str(self.repo), "--find", "gusset", *flags],
+                                     capture_output=True, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("m\u00b2 \u2264 the plate", run.stdout.decode("utf-8"))
 
     def tags_of(self, name):
         return next(f.tags for f in index_api.candidates(str(self.repo)) if f.name == name)

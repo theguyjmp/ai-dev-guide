@@ -70,6 +70,17 @@ class BaseExpansion(unittest.TestCase):
         self.assertEqual((got.hits["zqxvw"].weight, got.hits["zqxvw"].via, got.hits["zqxvw"].concept),
                          (1.0, Via.TYPED, None))
 
+    def test_a_word_reaches_its_own_forms_below_the_typed_word(self):
+        for word, form in (("hanging", "hang"), ("hang", "hanging"), ("trim", "trimming"), ("trimming", "trim"),
+                           ("bake", "baking"), ("baked", "bake"), ("filling", "fill"), ("folded", "folding")):
+            with self.subTest(word=word):
+                self.assertIn(form, vocab.word_forms(word))
+                self.assertNotIn(word, vocab.word_forms(word))
+        hit = vocab.expand(["hanging"], self.v).hits["hang"]
+        self.assertEqual((hit.weight, hit.via, hit.concept), (0.9, Via.FORM, None))
+        self.assertNotIn("r", vocab.word_forms("ring"))  # the ending is the word
+        self.assertNotIn("str", vocab.word_forms("string"))
+
     def test_plan_examples_hold(self):
         for cid, terms in {"math.transform.rotate": {"rotate", "spin", "turn", "revolve"},
                            "io.file.save": {"save", "write", "persist", "store", "export"},

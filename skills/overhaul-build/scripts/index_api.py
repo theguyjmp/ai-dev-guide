@@ -1410,117 +1410,210 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
 
 
 # ---- ranking for the briefs and for --find ----
-# What a query word counts by where the item holds it; an item counts it once, by the best place.
+# What a query word counts by where the item holds it: the best place in full, every further one by AGREE.
 TAG_WEIGHT = 3  # a tag is written to be searched
 NAME_WEIGHT = 2
 TEXT_WEIGHT = 1  # its signature or doc
 PATH_WEIGHT = 1  # its file's path: `apply` in `trim.py`
+FILE_WEIGHT = 2  # the share of its file's other items that hold the word: what the file is about
+AGREE = 0.5  # a name and a tag that agree are two pieces of evidence, the second worth less than the first
 GUESS = 0.5  # a word only the vocabulary reaches keeps this share: "opening" reaches "read" by its file sense
+PHRASE = 0.5  # what one tag saying the whole query, and nothing else, adds to the score
+HELPER = 0.8  # what a private helper keeps when a public item of its file matches at least OWNER_MATCH as much of the
+OWNER_MATCH = 0.5  # query: the owner is what a caller can use
 
 
 class Entry(NamedTuple):
-    """One rankable line: its words (signature and doc), its name words, its tags as written, and its path words.
+    """One rankable line: its words (signature and doc), its name words, its tags as written, its path words, the
+    file it stands in ("": unknown, so it has no neighbours) and whether it is private to that file.
 
-    tags: entry, rankable, line, words, name, tags, path, named tuple, search, index, record
+    tags: entry, rankable, line, words, name, tags, path, file, private, named tuple, search, index, record
     """
     line: str
     words: frozenset
     name: frozenset
     tags: tuple = ()
     path: frozenset = frozenset()
+    file: str = ""
+    private: bool = False
 
 
-class Place(NamedTuple):
-    """Where an entry holds a word: the place's weight, and the share a word reached by the vocabulary keeps there.
+WORD_PLACES = {"path": PATH_WEIGHT, "words": TEXT_WEIGHT, "name": NAME_WEIGHT}  # Entry's word fields
+TAG = "tags"  # the place of a word held in a tag
+PLACES = {**WORD_PLACES, TAG: TAG_WEIGHT}
 
-    tags: place, field, weight, share, tag, name, doc, path, named tuple, score, search
+
+class Reach(NamedTuple):
+    """One way an indexed word answers a query word: `strength` as expanded; `meant` when it is the typed word or a
+    form of it, not another word the vocabulary offers.
+
+    tags: reach, query word, expansion, strength, typed, guess, synonym, named tuple, search, match
     """
-    weight: float
-    share: float
+    asked: str
+    strength: float
+    meant: bool
 
 
-# Entry's word fields, weakest first: a word held in several counts as the last one.
-WORD_PLACES = (("path", Place(PATH_WEIGHT, GUESS)), ("words", Place(TEXT_WEIGHT, GUESS)),
-               ("name", Place(NAME_WEIGHT, GUESS)))
-TAG_PLACE = Place(TAG_WEIGHT, GUESS)
-CONCEPT_PLACE = Place(TAG_WEIGHT, 1.0)  # a concept id names the sense, so each of its terms is as good as typed
+@dataclass(frozen=True)
+class Asked:
+    """A query against one set of entries: how each indexed word answers it, and each query word's rarity (IDF) there.
+
+    tags: query, expanded words, rarity, idf, worth, search, ranking, dataclass, entries, evidence
+    """
+    reached: Mapping[str, tuple[Reach, ...]]  # indexed word -> the query words it answers
+    idf: Mapping[str, float]  # of each word of `reached` and of the query
+    whole: float  # the rarity of the whole query
+
+    def worth(self, held, sense=False):
+        """{query word: what the best of the `held` words that answer it is worth}. sense: the words come from a
+        concept id, which names the sense, so each of its terms is as good as typed.
+
+        tags: worth, best word, query word, rarity, guess, concept, synonym, evidence, score, idf
+        """
+        out = {}
+        for w in held:
+            for r in self.reached[w]:
+                share = 1.0 if r.meant or sense else GUESS
+                out[r.asked] = max(out.get(r.asked, 0.0), r.strength * share * min(self.idf[r.asked], self.idf[w]))
+        return out
 
 
-def _reached_tags(entries, asked, vocabulary):
-    """{tag: {asked word: Place}} of the entries' tags that hold an asked word."""
+def _reached(text, vocabulary):
+    """{indexed word: its Reach tuple} of a query; without a vocabulary each word reaches only itself."""
+    if not vocabulary:
+        return {q: (Reach(q, 1.0, True),) for q in words(text)}
     import vocab
 
     out = {}
-    for t in set().union(*(e.tags for e in entries)):
-        if got := asked.intersection(vocab.tag_words(t, vocabulary)):
-            out[t] = dict.fromkeys(got, CONCEPT_PLACE if t in vocabulary.concepts else TAG_PLACE)
+    for q in dict.fromkeys(words(text)):
+        for w, hit in vocab.expand([q], vocabulary).hits.items():
+            out[w] = (*out.get(w, ()), Reach(q, hit.weight, hit.via in (vocab.Via.TYPED, vocab.Via.FORM)))
     return out
 
 
-def _held(entries, asked, vocabulary):
-    """Per entry, {asked word: Place it is held at}. Tags count only with a vocabulary."""
-    in_tag, out = _reached_tags(entries, asked, vocabulary) if vocabulary else {}, []
-    reached = frozenset(in_tag)
-    for e in entries:
-        got = {}
-        for name, place in WORD_PLACES:
-            for w in getattr(e, name) & asked:
-                got[w] = place
-        for t in reached.intersection(e.tags):
-            for w, place in in_tag[t].items():
-                got[w] = max(place, got.get(w, place))
-        out.append(got)
+def _tag_words(entries, reached, vocabulary):
+    """{tag: (its words, those the query reaches)} of the entries' tags the query reaches. Tags count only with a
+    vocabulary."""
+    if not vocabulary:
+        return {}
+    import vocab
+
+    held = ((t, vocab.tag_words(t, vocabulary)) for t in set().union(*(e.tags for e in entries)))
+    return {t: (ws, got) for t, ws in held if (got := reached.keys() & ws)}
+
+
+def _asked(reached, held, count):
+    """The Asked of a query; held: per entry reached, the reached words it holds anywhere; count: of all entries."""
+    df = Counter(w for ws in held for w in ws)
+    asked = {r.asked for rs in reached.values() for r in rs}
+    idf = {w: math.log(1 + max(1, count) / (1 + df[w])) for w in {*reached, *asked}}
+    return Asked(reached, idf, sum(idf[q] for q in asked) or 1.0)
+
+
+class Evidence(NamedTuple):
+    """What speaks for one entry: per place ("name", "tags", ...) what each query word is worth there, and how nearly
+    one of its tags says the query as a phrase (0 to 1).
+
+    tags: evidence, places, query word, worth, phrase, tag, entry, named tuple, score, search
+    """
+    places: Mapping[str, Mapping[str, float]]
+    phrase: float
+
+    def best(self):
+        """{query word: its worth in the best place, the places' weights aside}: how much of the query is matched.
+
+        tags: best, query word, coverage, worth, places, evidence, match, share, maximum
+        """
+        return _most(self.places.values())
+
+
+def _most(worths):
+    """{query word: the most any of the {query word: worth} mappings gives it}."""
+    out = {}
+    for worth in worths:
+        for q, x in worth.items():
+            out[q] = max(out.get(q, 0.0), x)
     return out
+
+
+def _evidence(entries, text, vocabulary):
+    """({index of an entry text reaches: Evidence}, the Asked they were judged by)."""
+    reached = _reached(text, vocabulary)
+    in_tag = _tag_words(entries, reached, vocabulary)
+    tagged, found = in_tag.keys(), {}
+    for k, e in enumerate(entries):
+        at = {place: got for place in WORD_PLACES if (got := reached.keys() & getattr(e, place))}
+        of = tagged & e.tags
+        if at or of:
+            found[k] = at, of
+    asked = _asked(reached, (set().union(*at.values(), *(in_tag[t][1] for t in of)) for at, of in found.values()),
+                   len(entries))
+    said = {}  # tag -> (what it is worth, how nearly it is the query as a phrase)
+    for t, (ws, got) in in_tag.items():
+        concept = t in vocabulary.concepts
+        worth = asked.worth(got, concept)
+        own = 1.0 if concept else len(got) / len(ws)
+        said[t] = worth, own * sum(worth.values()) / asked.whole if len(worth) > 1 else 0.0
+    return {k: Evidence({place: asked.worth(got) for place, got in at.items()} | (
+                        {TAG: _most(said[t][0] for t in of)} if of else {}), max((said[t][1] for t in of), default=0.0))
+            for k, (at, of) in found.items()}, asked
+
+
+def _file_worth(entries, evidence, asked):
+    """{file: {query word: what it is worth as the subject of the file}}: its rarity times the share of the file's
+    other items that hold the word itself. A file of one item says nothing more about it."""
+    size, holds = Counter(e.file for e in entries), {}
+    for k, found in evidence.items():
+        if entries[k].file:
+            meant = (q for q, x in found.best().items() if x > GUESS * asked.idf[q])
+            holds.setdefault(entries[k].file, Counter()).update(meant)
+    return {f: {q: asked.idf[q] * (n - 1) / size[f] for q, n in qs.items()} for f, qs in holds.items()}
 
 
 def scores(entries, text, vocabulary=None):
     """How related each of entries (Entry) is to text, in entry order; 0.0 for one the text does not reach.
-    Each query word counts once per entry, by the best of the words that reach it (itself and, with a vocabulary, its
-    synonyms, narrower and broader terms): the word's rarity among all entries (IDF; a synonym is never worth more
-    than the typed word) times its place's weight. The sum is scaled by the share of the query the entry matches, so
-    an item matching both words beats one matching a single word in several places.
+    Each query word counts by what the best word that reaches it is worth (itself, a form of it and, with a
+    vocabulary, its synonyms, narrower and broader terms; rarer is worth more) in each place that holds it: the best
+    place in full, the others by AGREE, and what the rest of the file says of it. The sum is scaled by the share of
+    the query matched, so an item matching both words beats one matching a single word in several places, and raised
+    by a tag that says the query as a phrase. A private helper ranks below a public owner beside it that matches too.
 
     tags: score, relevance, search, entries, query, idf, tags, name weight, synonym, coverage, ranking, vocabulary
     """
-    if vocabulary:
-        import vocab
-        reached = {q: {w: h.weight for w, h in vocab.expand([q], vocabulary).hits.items()} for q in words(text)}
-    else:
-        reached = {q: {q: 1.0} for q in words(text)}
-    held = _held(entries, frozenset(w for ws in reached.values() for w in ws), vocabulary)
-    df, n = Counter(w for h in held for w in h), max(1, len(entries))
-    idf = {w: math.log(1 + n / (1 + df[w])) for ws in reached.values() for w in ws}
-    worth = {}  # word -> [(query word it reaches, what it is worth there)]
-    for q, ws in reached.items():
-        for w, strength in ws.items():
-            worth.setdefault(w, []).append((q, strength * min(idf[q], idf[w])))
-    whole, out = sum(idf[q] for q in reached) or 1.0, []
-    for h in held:
-        value, cover = {}, {}
-        for w, place in h.items():
-            for q, x in worth[w]:
-                x *= 1.0 if w == q else place.share
-                value[q] = max(value.get(q, 0.0), x * place.weight)
-                cover[q] = max(cover.get(q, 0.0), x)
-        out.append(sum(value.values()) * sum(cover.values()) / whole)
+    evidence, asked = _evidence(entries, text, vocabulary)
+    about, out, match, owner = _file_worth(entries, evidence, asked), [0.0] * len(entries), {}, {}
+    for k, found in evidence.items():
+        file, best, value = entries[k].file, found.best(), 0.0
+        around = about.get(file, {})
+        for q in {*best, *around}:
+            by_place = sorted((ws.get(q, 0.0) * PLACES[p] for p, ws in found.places.items()), reverse=True)
+            value += by_place[0] + AGREE * sum(by_place[1:]) + FILE_WEIGHT * around.get(q, 0.0)
+        match[k] = sum(_most((best, around)).values()) / asked.whole
+        out[k] = value * match[k] * (1 + PHRASE * found.phrase)
+        if file and not entries[k].private:
+            owner[file] = max(owner.get(file, 0.0), match[k])
+    for k, share in match.items():
+        if entries[k].private and owner.get(entries[k].file, 0.0) >= OWNER_MATCH * share:
+            out[k] *= HELPER
     return out
 
 
-def best(scored, top):
-    """The indexes of the `top` highest scores above 0, best first, ties in entry order.
+def best(scored, top, entries):
+    """The indexes of the `top` highest scores above 0, best first: at equal scores a public entry before a private
+    one, then entry order.
 
     tags: top, best, sort, scores, indexes, order, ties, limit, ranking, select
     """
-    return sorted((k for k, s in enumerate(scored) if s > 0), key=lambda k: (-scored[k], k))[:top]
+    return sorted((k for k, s in enumerate(scored) if s > 0), key=lambda k: (-scored[k], entries[k].private, k))[:top]
 
 
 def rank(entries, text, top=40, vocabulary=None):
-    """The lines of entries (Entry) most related to text (scores), ties in entry order; only entries text reaches are
-    listed.
+    """The lines of entries (Entry) most related to text (scores), ties as best orders them; only entries text
+    reaches are listed.
 
     tags: rank, search, entries, query, idf, tags, name weight, score, top, relevance, synonym, vocabulary
     """
-    return [entries[k].line for k in best(scores(entries, text, vocabulary), top)]
+    return [entries[k].line for k in best(scores(entries, text, vocabulary), top, entries)]
 
 
 def ranked(items, text, top=40):
@@ -1655,8 +1748,8 @@ def _equals(attr):
 
 
 def _tagged(pool, value):
-    """Items with a tag that `value` reaches: itself, a synonym or a narrower concept, never a broader one. Each word
-    of a value of several words must be reached in the same tag."""
+    """Items with a tag that `value` reaches: itself, a form of it, a synonym or a narrower concept, never a broader
+    one. Each word of a value of several words must be reached in the same tag."""
     import vocab
 
     floor = vocab.WEIGHT[vocab.Via.NARROWER]
@@ -1738,10 +1831,10 @@ def _ranked(pool, text, top, tests=()):
     filter never changes an item's score."""
     in_path = {p: frozenset(words(os.path.splitext(p)[0])) for p in {f.path for f in pool.items}}
     entries = [Entry(f.text, frozenset(words(f"{f.signature} {f.doc}")), frozenset(words(f.name)), f.tags,
-                     in_path[f.path]) for f in pool.items]
+                     in_path[f.path], f.path, not f.public) for f in pool.items]
     got = scores(entries, text, pool.vocabulary)
     kept = [s if s > 0 and all(t(f) for t in tests) else 0.0 for s, f in zip(got, pool.items, strict=True)]
-    return [pool.items[k]._replace(score=round(kept[k], 3)) for k in best(kept, top)]
+    return [pool.items[k]._replace(score=round(kept[k], 3)) for k in best(kept, top, entries)]
 
 
 def load_pool(repo):
@@ -1931,6 +2024,8 @@ def main(argv=None):
 
     tags: main, entry point, cli, arguments, find, check, index, write, command line, repo, top, exit code
     """
+    if hasattr(sys.stdout, "reconfigure"):  # a redirected file takes the system code page on Windows
+        sys.stdout.reconfigure(encoding="utf-8")
     argv = list(sys.argv[1:] if argv is None else argv)
     repo = argv.pop(0) if argv and not argv[0].startswith("--") else "."
     if {"--find", "--recall"} & {a.split("=", 1)[0] for a in argv}:
