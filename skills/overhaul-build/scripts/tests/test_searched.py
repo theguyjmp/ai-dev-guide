@@ -115,6 +115,12 @@ class TestSearched(unittest.TestCase):
         self.assertEqual([(m, i.id, i.at) for m, i in got][0], ("m", "m/x.py:one", 1.7e9))
         self.assertIn(("n", "n/y.py:two", 1.8e9), [(m, i.id, i.at) for m, i in got])
 
+    def test_commits_of_a_known_ref_are_not_the_lanes(self):
+        self.commit({"b.py": "def theirs():\n    return 1\n"})
+        self.git("branch", "trunk")
+        self.assertEqual(searched.check_lane(self.repo, "main", known=["trunk"]), [])
+        self.assertEqual(len(searched.check_lane(self.repo, "main")), 1)
+
     def test_a_search_event_of_another_run_is_not_counted(self):
         ev = tracelog.payload_event(tracelog.Search("q", 1), 5.0, row="r", run="old", step="find")
         self.assertEqual(searched.first_searches([ev], "new"), {})

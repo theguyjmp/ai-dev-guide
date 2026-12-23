@@ -66,14 +66,16 @@ def modules(repo: Path | str, rev: str) -> dict[str, list[str]]:
     return archmap.read(anchors.git_checked(repo, "show", f"{rev}:{arch}")).declared_paths()
 
 
-def new_items(repo: Path | str, base: str, head: str, mods: Mapping[str, list[str]]) -> Iterator[tuple[str, NewItem]]:
-    """(module, item) for each public item a commit of base..head adds that base lacks, oldest commit first.
+def new_items(repo: Path | str, base: str, head: str, mods: Mapping[str, list[str]],
+              known: Iterable[str] = ()) -> Iterator[tuple[str, NewItem]]:
+    """(module, item) for each public item a commit of base..head adds that base lacks, oldest commit first; commits
+    reachable from a `known` ref are someone else's.
 
     tags: new items, public items, added, commits, branch, base, module, rev list, index, oldest first, iterate, diff
     """
     label = index_api.label
     had = {(it["path"], label(it)) for v in index_api.index_at(str(repo), base, mods).values() for it in v}
-    for c in anchors.git_checked(repo, "rev-list", "--reverse", f"{base}..{head}").split():
+    for c in anchors.git_checked(repo, "rev-list", "--reverse", head, "--not", base, *known).split():
         names = anchors.git_checked(repo, "diff-tree", "--no-commit-id", "--name-only", "-z", "-r", c).split("\0")
         text = index_api.cat_files(str(repo), c, [n for n in names if n])
         found = [(m, f"{p}:{label(it)}") for m, paths in index_api.source_files(text, mods).items() for p in paths
@@ -97,11 +99,12 @@ def first_searches(events: Iterable[tracelog.TraceEvent], run: str) -> dict[str,
 
 def problems(who: str, where: str, item: NewItem | None, searched: float | None, command: str) -> list[str]:
     """The refusal of `who` when `item`, its first new public item on `where`, has no search before it: the item, the
-    commit and the search command to run. [] when it searched first or adds none.
+    commit and the search command to run. [] when it searched first or adds none. Commit times are whole seconds, so a
+    search in the commit's own second counts as before it.
 
     tags: problems, refusal, search check, searched first, new public item, commit, command, message, before, agent, verdict
     """
-    if item is None or searched is not None and searched < item.at:
+    if item is None or searched is not None and searched < item.at + 1:
         return []
     return [f"{who}: no SEARCH event before its first new public item ({item.sha[:10]} on {where}): {item.id}. "
             f"Run the search, reuse what it finds, then commit the work again: {command}"]
@@ -176,14 +179,14 @@ def current_branch(repo: Path | str) -> str:
     return anchors.git_checked(repo, "branch", "--show-current").strip()
 
 
-def check_lane(repo: Path | str, base: str, branch: str = "") -> list[str]:
+def check_lane(repo: Path | str, base: str, branch: str = "", known: Iterable[str] = ()) -> list[str]:
     """The problems of the lane on `branch` (default: the checked-out one) from its fork off base to HEAD, judged by
-    its launch record; new public items with no record are refused.
+    its launch record (`known`: new_items); new public items with no record are refused.
 
     tags: check lane, search check, land, push, branch, launch record, refuse, base, fork, trace, gate, problems
     """
     fork = anchors.git_checked(repo, "merge-base", base, "HEAD").strip()
-    item = next((i for _, i in new_items(repo, fork, "HEAD", modules(repo, fork))), None)
+    item = next((i for _, i in new_items(repo, fork, "HEAD", modules(repo, fork), known)), None)
     if item is None:
         return []
     branch = branch or current_branch(repo)
