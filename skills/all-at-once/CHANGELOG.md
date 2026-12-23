@@ -4,6 +4,7 @@
 Hand merges put contracts stubs back over finished code in dozens of tips, and git merged that with no conflict.
 - A file is its final owner's copy; an owner lacking a predecessor's work refuses, both named; `scripts/owners.py`
   checks the real combined tree. A pure file move is a step after the combine.
+- The combine waits for no tip's compile; the combined build compiles all code together and lists every error at once.
 
 ## 2026-12-22: nothing waits for another task
 The pilot's coding stood still for about 16 hours: a contracts reopen refused every brief, dozens of coded tasks

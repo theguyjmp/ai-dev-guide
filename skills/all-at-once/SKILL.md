@@ -66,6 +66,7 @@ engine scripts (quality checks, index, rules gate, cloud kit) this path uses.
 - A missing shared step is a lift (`<file>::<fn>`) handed back, never a copy, not even a stand-in [by the push gate's near-copy check].
 - The contract stub is the only placeholder: a task red only inside another row's stub is done with typed waits (row, file, symbol, tests), never blocked, relaunched or mocked [by `scripts/body_check.py --row`; references/steps.md "Placeholders"].
 - The combined tree holds each file at its final owner's tip, never an older copy or stub; a pure file move is a step after the combine [by `scripts/owners.py`; references/owners-stack.md].
+- The combine waits for no tip's compile: one never compiled is counted as answered by the combined build, a red one refuses; that build keeps going past a red package, and the run ends with no error open [by the driver's build report; references/steps.md "Combine and build"].
 - No stub and no open wait survives the combine; the owner's body resolves a wait with no caller edit, and only a test still red becomes a fix item [by `scripts/body_check.py --left`].
 - A reopen never stops the run: only tasks whose files, tests, spec row or used shapes the change touches wait; `refresh` is per task, never a barrier [by the driver's brief door; references/steps.md "Reopen"].
 - Launchable tasks and free slots with no launch for 10 minutes is an alarm naming the cause [by `scripts/card.py`].

@@ -115,8 +115,9 @@ takes it at its own next brief, its judge or the combine (`refresh` of that tip)
   output kept, never a red and never a pass.
 - **Push gate (the driver's, per tip, once per tip+base+gate code).** Contracts first: a tip that lacks the frozen
   head is refused at once with one line, before any long check. Then the frozen-shape check, rules, tags (8-20 search
-  tags per public item), leaks, near copies, and one compile of every tip in a shared target, in parallel gates
-  bounded by the host's CPUs and RAM. A compile timeout is no verdict and is never cached.
+  tags per public item), leaks, near copies, in parallel gates bounded by the host's CPUs and RAM. A coded tip is
+  not compiled for the combine: a red verdict it already has refuses, none is printed and counted as "answered by the
+  combined build". Fix branches are compiled. A compile timeout is no verdict and is never cached.
 - **Judge.** A done is judged once per tip, in parallel, outside the driver's lock, which it takes only to record each
   verdict. Status reads never judge. A near copy refuses the done and relaunches it with the copies and the index's
   find hits. A tip carrying another task's agent files is refused.
@@ -129,6 +130,11 @@ each file is its final owner's copy (references/owners-stack.md "The combine kee
 moves come after it, in their own round. Build and test per module, then judge the stubs left and the waits ("Placeholders"). The plan check runs once on the combined tree;
 each new problem becomes a failure of the rows whose files or ids it names. Cross-task near copies found on the
 combined tree become failures holding both sides' owners. A bad combine rolls back to the tag.
+The build compiles the whole combined tree, every target, with the compiler's keep-going option: each error, and each
+lint warning (dead code shows only once the code is joined), is a failure of its file's final owner, all from one pass.
+Warnings never fail a package there, or they would hide every package behind it; a package behind a compile error is
+reached by the next build, so the failure names what was not built. A run that fails and names no file is a failure too.
+A removal the spec plans and nobody did is one more. The run cannot end while one is open, or on a report with no compile.
 
 ## 4. One blind review
 A fresh reviewer checks the combined code for copies, wrong ownership and weak foundations. While a P0 finding is
