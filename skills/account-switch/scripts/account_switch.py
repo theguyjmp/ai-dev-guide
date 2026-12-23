@@ -519,7 +519,7 @@ def cmd_accounts(cfg: Config, a, run=subprocess.run, log=print) -> int:
             log("\n".join(lines) or "no accounts: add one (account_switch.py --config C add <label>)")
             return 0
         for lb in missing:
-            log(f"NOT SIGNED IN {lb}: {login_cmd(pool.get(lb))}")
+            log(f"NOT SIGNED IN {lb}: {f'login {lb}' if cfg.tabs else login_cmd(pool.get(lb))}")
         log("CHECK OK" if not missing else f"CHECK {len(missing)} not signed in")
         return 1 if missing else 0
     if a.cmd == "add":

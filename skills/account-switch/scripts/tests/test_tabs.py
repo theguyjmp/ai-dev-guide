@@ -5,7 +5,9 @@ Usage: py -3 tests/test_tabs.py"""
 from __future__ import annotations
 
 import json, os, shutil, subprocess, sys, tempfile, threading, time
+from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -183,6 +185,26 @@ with Home() as h:
     dead.save(h.cfg)
     check("a dead launcher's tab is dropped", [t.id for t in T.live_tabs(h.cfg)] == ["t1"] and not dead.folder(h.cfg).exists())
 
+# ---------------------------------------------------------------- use, login, check
+with Home() as h:
+    said, ran, signed = [], [], {"main"}
+
+    def run(argv, env=None, **_):
+        ran.append((argv[1:], env["ACCOUNT_SWITCH_LABEL"], env.get("CLAUDE_CONFIG_DIR", "")))
+        return SimpleNamespace(stdout=json.dumps({"loggedIn": env["ACCOUNT_SWITCH_LABEL"] in signed}), returncode=0)
+
+    cmd = lambda c, **k: A.cmd_accounts(h.cfg, Namespace(cmd=c, **k), run=run, log=said.append)  # noqa: E731
+    check("use refuses an account not signed in", cmd("use", label="b") == 1 and A.Pool.load(h.cfg.pool).current == "main")
+    check("check names the pool's own login command", cmd("check") == 1 and "NOT SIGNED IN b: login b" in said, said)
+    check("login runs in the account's own folder", cmd("login", label="b") == 0
+          and ran[-1] == (["auth", "login"], "b", str(h.b)), ran[-1])
+    signed.add("b")
+    check("use: the next sessions start on b", cmd("use", label="b") == 0 and A.Pool.load(h.cfg.pool).current == "b")
+    with A.Pool.edit(h.cfg.pool) as pool:
+        A.mark(pool, "main", time.time() + 99, "limit")
+    check("use refuses a limited account", cmd("use", label="main") == 1 and A.Pool.load(h.cfg.pool).current == "b")
+    check("use and login refuse an unknown label", cmd("use", label="x") == 1 and cmd("login", label="x") == 1)
+
 # ---------------------------------------------------------------- the launcher files
 with Home() as h:
     said = []
@@ -202,9 +224,9 @@ with Home() as h:
     fake = h.root / "bin" / ("claude.cmd" if os.name == "nt" else "claude")
     fake.write_text(f'@"{sys.executable}" "{FAKE}" %*\n' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
     fake.chmod(0o755)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")} | {
-        "PATH": str(fake.parent) + os.pathsep + os.path.dirname(shutil.which("py") or sys.executable) + os.pathsep
-        + os.environ["PATH"].replace("npm", "no-npm"),
+    system = [os.path.join(os.environ["SystemRoot"], "System32")] if os.name == "nt" else ["/usr/bin", "/bin"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")} | {  # no real claude on this PATH
+        "PATH": os.pathsep.join([str(fake.parent), os.path.dirname(shutil.which("py") or sys.executable), *system]),
         "FAKE_WORLD": str(h.root / "world"), "FAKE_LIMITED": "main", "FAKE_TOGETHER": "2"}
     launcher = [str(h.root / "bin" / ("zz-tab.cmd" if os.name == "nt" else "zz-tab"))]
     tabs = [subprocess.Popen([*launcher, "--model", m, "say hi"], cwd=h.root, env=env, stdin=subprocess.DEVNULL,
