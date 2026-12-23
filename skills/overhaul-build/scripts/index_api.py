@@ -124,10 +124,10 @@ CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 
 
-@functools.cache  # a tree's text repeats its tokens: a search over a large index tokenizes in half the time
-def _word(token):
-    w = token.lower()
-    return "" if len(w) < 2 or w in STOP else singular(w)
+@functools.cache  # a tree's text repeats its tokens: a search over a large index splits each one once
+def _token_words(token):
+    parts = (w.lower() for w in CAMEL.sub(" ", token).split())
+    return tuple(cut for w in parts if len(w) > 1 and w not in STOP and (cut := singular(w)))
 
 
 def words(text):
@@ -136,8 +136,7 @@ def words(text):
 
     tags: tokenize, words, split, camel case, snake case, stop words, lowercase, singular, text, identifier, normalize, search terms
     """
-    text = text or ""
-    return [w for token in TOKEN.findall(text if text.islower() else CAMEL.sub(" ", text)) if (w := _word(token))]
+    return [w for token in TOKEN.findall(text or "") for w in _token_words(token)]
 
 
 def join(toks):
