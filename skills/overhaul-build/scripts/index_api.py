@@ -6,7 +6,8 @@ private helpers alike, plus spec/index/tests.md for the test files no module cla
     path:line  kind name(signature) -> ret  // first doc line  [tags: a, b]
 
 the tags part only when a public item's doc comment holds a `tags: a, b` line (concept ids of vocabulary.toml, or
-free words); `--find` reaches a tag through vocab.py's synonym expansion and weighs it above a name or doc word.
+free words); `--find` reaches a tag through vocab.py's synonym expansion and weighs it above a name or doc word
+(scores). An item with no such line, private ones too, takes the tags of its record in spec/tags/ (tags.py).
 
 plus spec/INDEX.md, the module -> item count summary. Rust is read with rust_src's lexer, Python with ast, JS/TS with
 regexes; no other dependency. Output is deterministic (sorted by path, then line). The files are generated (S28):
@@ -40,6 +41,8 @@ import argparse
 import ast
 import difflib
 import fnmatch
+import functools
+import gc
 import hashlib
 import json
 import math
@@ -116,19 +119,24 @@ def singular(w):
     return w if cut in STOP else cut
 
 
+CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+
+
+@functools.cache  # a tree's text repeats its tokens: a search over a large index tokenizes in half the time
+def _word(token):
+    w = token.lower()
+    return "" if len(w) < 2 or w in STOP else singular(w)
+
+
 def words(text):
     """Lower-case purpose words of identifiers and prose: snake and camel case split, stop words and digits out,
     each word through singular().
 
     tags: tokenize, words, split, camel case, snake case, stop words, lowercase, singular, text, identifier, normalize, search terms
     """
-    out = []
-    for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text or "")):
-        w = w.lower()
-        if len(w) < 2 or w in STOP or w.isdigit():
-            continue
-        out.append(singular(w))
-    return out
+    text = text or ""
+    return [w for token in TOKEN.findall(text if text.islower() else CAMEL.sub(" ", text)) if (w := _word(token))]
 
 
 def join(toks):
@@ -276,9 +284,10 @@ def split_tags(text):
 
     tags: tags, parse, split, comma, list, search, keyword, index line, doc comment
     """
-    return [t.strip() for t in (text or "").split(",") if t.strip()]
+    return [t for part in (text or "").split(",") if (t := part.strip())]
 
 
+@functools.cache  # the same tags recur across a tree's records
 def tag_key(tag):
     """A tag as the tags check compares it: its words() joined (case and plurals do not matter).
 
@@ -743,6 +752,7 @@ def purpose(item):
 # ---- item ids, spans and content hashes ----
 NAME = r"[A-Za-z_$][\w$]*"
 LABEL = re.compile(rf"(?:{NAME}(?:<{NAME}>)?::)*{NAME}")  # `name`, `Owner::name`, `Owner<Trait>::name`
+ID_LABEL = re.compile(rf"({LABEL.pattern})(?:#([1-9]\d*))?")  # a label as an id ends with it, `#n` apart
 REPO_KEY = re.compile(r"[\w.-]+")  # `[index] repo` in overhaul.toml: the first part of every id
 
 
@@ -814,7 +824,7 @@ class ItemId:
         tags: parse, item id, repo, path, label, ordinal, text, error, read back, regex, format, identifier
         """
         parts = text.split(":", 2) if isinstance(text, str) else []
-        m = re.fullmatch(rf"({LABEL.pattern})(?:#([1-9]\d*))?", parts[2]) if len(parts) == 3 else None
+        m = ID_LABEL.fullmatch(parts[2]) if len(parts) == 3 else None
         if m is None or m.group(2) == "1":
             raise IdError(f"id {text!r} is not `repo:path:label` or `repo:path:label#n` (n >= 2)")
         return cls(parts[0], parts[1], m.group(1), int(m.group(2) or 1))
@@ -1399,39 +1409,99 @@ def semantic_problem(repo, base_rev, head_rev, changed, mods, threshold=DUP_SEMA
 
 
 # ---- ranking for the briefs and for --find ----
-NAME_WEIGHT = 2  # a query word in the item's own name; one in its signature or doc counts 1
-TAG_WEIGHT = 3  # a tag the query reaches outweighs a word of the name or doc (times the reach, vocab.WEIGHT)
+# What a query word counts by where the item holds it; an item counts it once, by the best place.
+TAG_WEIGHT = 3  # a tag is written to be searched
+NAME_WEIGHT = 2
+TEXT_WEIGHT = 1  # its signature or doc
+PATH_WEIGHT = 1  # its file's path: `apply` in `trim.py`
+GUESS = 0.5  # a word only the vocabulary reaches keeps this share: "opening" reaches "read" by its file sense
 
 
 class Entry(NamedTuple):
-    """One rankable line: its words (signature and doc), its name words, and its tags as written.
+    """One rankable line: its words (signature and doc), its name words, its tags as written, and its path words.
 
-    tags: entry, rankable, line, words, name, tags, named tuple, search, index, record
+    tags: entry, rankable, line, words, name, tags, path, named tuple, search, index, record
     """
     line: str
     words: frozenset
     name: frozenset
     tags: tuple = ()
+    path: frozenset = frozenset()
 
 
-def scores(entries, text, reach=None):
-    """How related each of entries (Entry) is to text, in entry order; 0.0 for one the text does not reach.
-    A typed query word scores its IDF in the line's words, NAME_WEIGHT times in its name. A tag scores TAG_WEIGHT
-    times its IDF among the entries' tags times reach(tag), the 0..1 strength the query reaches it with (find passes
-    the vocabulary's synonym expansion); without reach no tag is matched.
+class Place(NamedTuple):
+    """Where an entry holds a word: the place's weight, and the share a word reached by the vocabulary keeps there.
 
-    tags: score, relevance, search, entries, query, idf, tags, name weight, synonym, reach, ranking
+    tags: place, field, weight, share, tag, name, doc, path, named tuple, score, search
     """
-    want = set(words(text))
-    n = max(1, len(entries))
-    df = Counter(w for e in entries for w in e.words)
-    tdf = Counter(t for e in entries for t in e.tags)
-    out = []
+    weight: float
+    share: float
+
+
+# Entry's word fields, weakest first: a word held in several counts as the last one.
+WORD_PLACES = (("path", Place(PATH_WEIGHT, GUESS)), ("words", Place(TEXT_WEIGHT, GUESS)),
+               ("name", Place(NAME_WEIGHT, GUESS)))
+TAG_PLACE = Place(TAG_WEIGHT, GUESS)
+CONCEPT_PLACE = Place(TAG_WEIGHT, 1.0)  # a concept id names the sense, so each of its terms is as good as typed
+
+
+def _reached_tags(entries, asked, vocabulary):
+    """{tag: {asked word: Place}} of the entries' tags that hold an asked word."""
+    import vocab
+
+    out = {}
+    for t in set().union(*(e.tags for e in entries)):
+        if got := asked.intersection(vocab.tag_words(t, vocabulary)):
+            out[t] = dict.fromkeys(got, CONCEPT_PLACE if t in vocabulary.concepts else TAG_PLACE)
+    return out
+
+
+def _held(entries, asked, vocabulary):
+    """Per entry, {asked word: Place it is held at}. Tags count only with a vocabulary."""
+    in_tag, out = _reached_tags(entries, asked, vocabulary) if vocabulary else {}, []
+    reached = frozenset(in_tag)
     for e in entries:
-        s = sum(math.log(1 + n / (1 + df[w])) * (NAME_WEIGHT if w in e.name else 1) for w in e.words & want)
-        if reach:
-            s += sum(math.log(1 + n / (1 + tdf[t])) * TAG_WEIGHT * reach(t) for t in e.tags)
-        out.append(s)
+        got = {}
+        for name, place in WORD_PLACES:
+            for w in getattr(e, name) & asked:
+                got[w] = place
+        for t in reached.intersection(e.tags):
+            for w, place in in_tag[t].items():
+                got[w] = max(place, got.get(w, place))
+        out.append(got)
+    return out
+
+
+def scores(entries, text, vocabulary=None):
+    """How related each of entries (Entry) is to text, in entry order; 0.0 for one the text does not reach.
+    Each query word counts once per entry, by the best of the words that reach it (itself and, with a vocabulary, its
+    synonyms, narrower and broader terms): the word's rarity among all entries (IDF; a synonym is never worth more
+    than the typed word) times its place's weight. The sum is scaled by the share of the query the entry matches, so
+    an item matching both words beats one matching a single word in several places.
+
+    tags: score, relevance, search, entries, query, idf, tags, name weight, synonym, coverage, ranking, vocabulary
+    """
+    if vocabulary:
+        import vocab
+        reached = {q: {w: h.weight for w, h in vocab.expand([q], vocabulary).hits.items()} for q in words(text)}
+    else:
+        reached = {q: {q: 1.0} for q in words(text)}
+    held = _held(entries, frozenset(w for ws in reached.values() for w in ws), vocabulary)
+    df, n = Counter(w for h in held for w in h), max(1, len(entries))
+    idf = {w: math.log(1 + n / (1 + df[w])) for ws in reached.values() for w in ws}
+    worth = {}  # word -> [(query word it reaches, what it is worth there)]
+    for q, ws in reached.items():
+        for w, strength in ws.items():
+            worth.setdefault(w, []).append((q, strength * min(idf[q], idf[w])))
+    whole, out = sum(idf[q] for q in reached) or 1.0, []
+    for h in held:
+        value, cover = {}, {}
+        for w, place in h.items():
+            for q, x in worth[w]:
+                x *= 1.0 if w == q else place.share
+                value[q] = max(value.get(q, 0.0), x * place.weight)
+                cover[q] = max(cover.get(q, 0.0), x)
+        out.append(sum(value.values()) * sum(cover.values()) / whole)
     return out
 
 
@@ -1443,13 +1513,13 @@ def best(scored, top):
     return sorted((k for k, s in enumerate(scored) if s > 0), key=lambda k: (-scored[k], k))[:top]
 
 
-def rank(entries, text, top=40, reach=None):
+def rank(entries, text, top=40, vocabulary=None):
     """The lines of entries (Entry) most related to text (scores), ties in entry order; only entries text reaches are
     listed.
 
-    tags: rank, search, entries, query, idf, tags, name weight, score, top, relevance, synonym, reach
+    tags: rank, search, entries, query, idf, tags, name weight, score, top, relevance, synonym, vocabulary
     """
-    return [entries[k].line for k in best(scores(entries, text, reach), top)]
+    return [entries[k].line for k in best(scores(entries, text, vocabulary), top)]
 
 
 def ranked(items, text, top=40):
@@ -1662,13 +1732,10 @@ SORTS: Mapping[str, Callable[[Found], Any]] = {
 def _ranked(pool, text, top, tests=()):
     """The top items of pool related to text that pass every test, best first. Scored against the whole pool, so a
     filter never changes an item's score."""
-    import vocab
-
-    v = pool.vocabulary
-    exp = vocab.expand(words(text), v)
-    entries = [Entry(f.text, frozenset(words(f"{f.signature} {f.doc}")), frozenset(words(f.name)), f.tags)
-               for f in pool.items]
-    got = scores(entries, text, lambda t: vocab.reach(t, exp, v))
+    in_path = {p: frozenset(words(os.path.splitext(p)[0])) for p in {f.path for f in pool.items}}
+    entries = [Entry(f.text, frozenset(words(f"{f.signature} {f.doc}")), frozenset(words(f.name)), f.tags,
+                     in_path[f.path]) for f in pool.items]
+    got = scores(entries, text, pool.vocabulary)
     kept = [s if s > 0 and all(t(f) for t in tests) else 0.0 for s, f in zip(got, pool.items, strict=True)]
     return [pool.items[k]._replace(score=round(kept[k], 3)) for k in best(kept, top)]
 
@@ -1828,6 +1895,7 @@ def search_main(repo, argv):
     """
     import tracelog  # the CLI only: the search door's SEARCH event (index_api stays a leaf for its importers)
     args = _search_parser().parse_args(argv)
+    gc.disable()  # one search, then exit: collecting over a large index's records costs a fifth of its time
     try:
         if args.recall:
             print("\n".join(recall_report(recall(load_pool(repo), recall_queries(args.recall)))))
@@ -1842,6 +1910,8 @@ def search_main(repo, argv):
     except SearchError as e:
         print(f"SEARCH REFUSED: {e}")
         return 2
+    finally:
+        gc.enable()
     if lane:
         tracelog.emit_search(lane, "find", args.find, len(got))
     if args.json:

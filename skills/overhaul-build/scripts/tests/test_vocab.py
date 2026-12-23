@@ -54,6 +54,12 @@ class BaseExpansion(unittest.TestCase):
         hit = vocab.expand(["rotate"], self.v).hits["transform"]
         self.assertEqual((hit.weight, hit.via, hit.concept), (0.4, Via.BROADER, "math.transform"))
 
+    def test_a_tag_is_reached_by_any_of_its_words_at_the_best_weight(self):
+        e = vocab.expand(["rotate"], self.v)
+        for tag, want in (("math.transform.rotate", 1.0), ("math.transform", 0.4), ("spin axis", 1.0),
+                          ("transform chain", 0.4), ("wall opening", 0.0)):
+            self.assertEqual(vocab.reach(tag, e, self.v), want, tag)
+
     def test_typed_word_kept_at_full_weight(self):
         hit = vocab.expand(["rotate"], self.v).hits["rotate"]
         self.assertEqual((hit.weight, hit.via), (1.0, Via.TYPED))

@@ -354,16 +354,21 @@ def expand(words: Iterable[str], v: Vocabulary) -> Expansion:
     return Expansion(MappingProxyType(hits), tuple(gaps))
 
 
+def tag_words(tag: str, v: Vocabulary) -> tuple[str, ...]:
+    """The search words a tag stands for: a concept id's label and synonyms, any other tag's own words.
+
+    tags: tag, words, concept, label, synonyms, free word, phrase, tokenize, search words, vocabulary, index
+    """
+    return v.concepts[tag].words if tag in v.concepts else tuple(index_api.words(tag))
+
+
 def reach(tag: str, e: Expansion, v: Vocabulary) -> float:
-    """How strongly an expanded query reaches an item's tag, 0.0 to 1.0: a concept id by its best hit on that concept,
-    any other tag (a free word) by the hit on its search word; 0.0 when the query does not reach it.
+    """How strongly an expanded query reaches an item's tag, 0.0 to 1.0: the best hit on any of its tag_words; 0.0
+    when the query does not reach it.
 
     tags: relevance, score, tag, expanded query, weight, concept, search ranking, match strength, vocabulary, free word, hit @@
     """
-    if tag in v.concepts:
-        return max((h.weight for h in e.hits.values() if h.concept == tag), default=0.0)
-    got = index_api.words(tag)
-    return e.hits[got[0]].weight if len(got) == 1 and got[0] in e.hits else 0.0
+    return max((e.hits[w].weight for w in tag_words(tag, v) if w in e.hits), default=0.0)
 
 
 def main(argv: list[str]) -> int:

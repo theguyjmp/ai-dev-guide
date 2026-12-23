@@ -18,6 +18,7 @@ import index_api  # noqa: E402
 import land  # noqa: E402
 import tags  # noqa: E402
 import tracelog  # noqa: E402
+import vocab  # noqa: E402
 from test_drive import Toy, put  # noqa: E402
 
 ARCH = """# Architecture
@@ -663,6 +664,61 @@ class TestRanking(unittest.TestCase):
         self.assertFalse(any("[purpose: " in ln for ln in lines))
 
 
+class TestScoring(unittest.TestCase):
+    """How rank weighs an entry: each query word once, by its best evidence, and an entry matching more of the query
+    above one matching a part of it often."""
+    FILLER = tuple(("open", "read") if k % 3 == 0 else ("read", "file") for k in range(60))
+
+    def entry(self, line, text="", name="", tag=(), path=""):
+        w = index_api.words
+        return index_api.Entry(line, frozenset(w(text)), frozenset(w(name)), tuple(tag), frozenset(w(path)))
+
+    def rank(self, text, *entries, vocabulary=True):
+        filler = [self.entry(f"filler {k}", " ".join(ws)) for k, ws in enumerate(self.FILLER)]
+        return index_api.rank([*filler, *entries], text, 5, vocab.load() if vocabulary else None)
+
+    def test_an_untagged_item_matching_every_word_beats_tags_reaching_one(self):
+        got = self.rank("wall opening", self.entry("sheet", tag=("open", "read", "load", "document", "io.file.load")),
+                        self.entry("cut", text="cut an opening in the wall"))
+        self.assertEqual(got[0], "cut")  # "opening" reaches open, read and load: one query word, counted once
+
+    def test_a_rare_word_outweighs_a_common_one(self):
+        self.assertEqual(self.rank("read gusset", self.entry("rare", text="gusset"))[0], "rare")
+
+    def test_both_words_once_beat_one_word_in_name_and_doc(self):
+        got = self.rank("flow temperature", self.entry("one", text="flow", name="flow"),
+                        self.entry("both", text="flow temperature"), self.entry("other", text="temperature"))
+        self.assertEqual(got[0], "both")
+
+    def test_a_synonym_among_free_tags_is_a_guess(self):
+        tagged = self.entry("sheet", tag=("wall function", "read", "flow"))  # "opening" reaches "read"
+        got = self.rank("wall opening", tagged, self.entry("cut", name="wall_with_opening"))
+        self.assertEqual(got[0], "cut")
+
+    def test_a_tag_of_several_words_is_reached_by_each_of_them(self):
+        for text in ("opening", "wall"):
+            self.assertIn("hole", self.rank(text, self.entry("hole", tag=("wall opening",))))
+
+    def test_a_synonym_in_a_name_or_doc_is_found_below_the_typed_word(self):
+        got = self.rank("rotate", self.entry("spun", text="spin the wheel"), self.entry("typed", text="rotate it"))
+        self.assertEqual(got, ["typed", "spun"])
+
+    def test_a_word_of_the_file_name_counts(self):
+        self.assertEqual(self.rank("gusset plate", self.entry("apply", text="plate", path="gusset.py"),
+                                   self.entry("plate", text="plate"))[0], "apply")
+
+    def test_a_long_query_still_ranks_the_item_it_describes_first(self):
+        text = "Cuts an opening of a given width and height in the wall and returns the area of what is left " \
+               "wall, opening, void, area, cut, building, door, window, host, hole"
+        got = self.rank(text, self.entry("area", text="area left of the wall with its opening cut", name="net_area"),
+                        self.entry("host", text="host", name="host"))
+        self.assertEqual(got[0], "area")
+
+    def test_without_a_vocabulary_only_typed_words_count(self):
+        self.assertEqual(self.rank("rotate", self.entry("spun", text="spin"), self.entry("typed", text="rotate"),
+                                   vocabulary=False), ["typed"])
+
+
 # TG1: stable item ids, spans and content hashes (function-tags plan section 1).
 SER_RS = """//! Key bindings.
 
@@ -1136,25 +1192,36 @@ class TestSearch(Tagged):
         self.assertEqual(self.names("--find", "gadget"), ["_hidden"])  # private: only a record can tag it
         self.record("tools/shapes.py:label_part", self.RECORD)
         self.assertEqual(self.names("--find", "gadget"), [])
-        self.assertEqual(self.names("--find", "widget"), ["label_part"])
+        self.assertEqual(self.names("--find", "widget")[0], "label_part")
 
     def test_a_repo_with_no_key_still_reads_its_records_and_gives_null_ids(self):
         os.remove(self.repo / "overhaul.toml")
         got = index_api.search(str(self.repo), "gadget")
         self.assertEqual([(f.id, f.name) for f in got], [(None, "_hidden")])
 
-    def test_each_filter_narrows_and_they_combine(self):
-        for args, want in ((("--module", "core"), {"spin_wheel", "twist_part"}),
-                           (("--path", "tools/*.ts"), {"snapNode"}),
-                           (("--path", "tools"), {"fit_round", "_hidden", "label_part", "snapNode"}),
-                           (("--private",), {"_hidden"}),
-                           (("--path", "tools", "--public", "--kind", "fn"), {"fit_round", "label_part", "snapNode"}),
-                           (("--tag", "radius"), {"fit_round"}),  # a synonym of geometry.arc
-                           (("--tag", "geometry.arc"), {"fit_round"}),
-                           (("--tag", "geometry"), {"fit_round", "snapNode", "_hidden"}),  # narrower concepts
-                           (("--tag", "nearest", "--tag", "gadget"), {"_hidden"})):
-            with self.subTest(args=args):
-                self.assertEqual(set(self.names("--find", "fit sample part node grid wheel gadget", *args)), want)
+    def test_each_filter_keeps_exactly_its_items_and_they_combine(self):
+        pool = index_api.load_pool(str(self.repo))
+        for kw, want in (({"module": "core"}, lambda f: f.path.startswith("crates/core/")),
+                         ({"path": "tools/*.ts"}, lambda f: f.name == "snapNode"),
+                         ({"path": "tools"}, lambda f: f.path.startswith("tools/")),
+                         ({"visibility": "private"}, lambda f: not f.public),
+                         ({"path": "tools", "visibility": "public", "kind": "fn"},
+                          lambda f: f.path.startswith("tools/") and f.public and f.kind == "fn"),
+                         ({"tag": ("radius",)}, lambda f: f.name == "fit_round"),  # a synonym of geometry.arc
+                         ({"tag": ("geometry.arc",)}, lambda f: f.name == "fit_round"),
+                         ({"tag": ("geometry",)}, lambda f: f.name in ("fit_round", "snapNode", "_hidden")),  # narrower
+                         ({"tag": ("opening wall",)}, lambda f: f.name == "_hidden"),
+                         ({"tag": ("nearest", "gadget")}, lambda f: f.name == "_hidden")):
+            with self.subTest(kw=kw):
+                tests = index_api.Filters(**kw).tests(pool)
+                got = [f.id for f in pool.items if all(t(f) for t in tests)]
+                self.assertTrue(got)
+                self.assertEqual(got, [f.id for f in pool.items if want(f)])
+
+    def test_the_command_line_takes_every_filter(self):
+        self.assertEqual(self.names("--find", "gadget points", "--path", "tools", "--module", "tools", "--kind", "fn",
+                                    "--private", "--tag", "nearest", "--tag", "gadget"), ["_hidden"])
+        self.assertNotIn("_hidden", self.names("--find", "gadget points", "--public"))
 
     def test_a_filter_leaves_the_scores_alone(self):
         def scores(**kw):
