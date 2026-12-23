@@ -1,6 +1,6 @@
 ---
 name: account-switch
-description: Run one Claude Code manager (interactive in a terminal, or headless ticks on a schedule) that never stops on one account's usage limit - it marks the account limited until its reset, carries the conversation to the next signed-in account and resumes it there. Use when the owner says "account switch", "never stop on the usage limit", "run the manager on all my accounts", "add an account", "which accounts are signed in", or sets up a long-running manager on a project.
+description: Run Claude Code so it never stops on one account's usage limit, as ordinary terminal tabs (many at once) or as one manager (interactive, or headless ticks on a schedule) - it marks the account limited until its reset, carries the conversation to the next signed-in account and resumes it there. Use when the owner says "account switch", "never stop on the usage limit", "run the manager on all my accounts", "add an account", "which accounts are signed in", "switch this tab to my other account", or sets up a long-running manager on a project.
 ---
 > **RULE ZERO:** one owner per capability: never a second engine, store, authority or copy of anything.
 
@@ -8,8 +8,9 @@ description: Run one Claude Code manager (interactive in a terminal, or headless
 
 Requires: the overhaul-build skill installed beside this one; scripts import its `drivelock.py`, scripts/tests its `testcheck.py`.
 
-One script, `scripts/account_switch.py`, owns: the account pool record, usage-limit detection, the switch choice,
-session carry-over, the headed and headless modes, and the account commands. A project keeps only a config file
+One command, `scripts/account_switch.py`, owns: the account pool record, usage-limit detection, the switch choice,
+session carry-over, the headed and headless modes, and the account commands; its modules `tabs.py` (ordinary sessions)
+and `shared_home.py` (one home for many logins) are reached through it. A project keeps only a config file
 and, for headless mode, its tick prompt file. Never copy the script into a project: call the installed one.
 
 ## How it works
@@ -60,6 +61,28 @@ and, for headless mode, its tick prompt file. Never copy the script into a proje
    -UserId $env:USERNAME -LogonType S4U)"`. An "Interactive only" task runs in the signed-in desktop, where every
    program the tick starts can die at start (0xC0000142) and the log stays empty; cron elsewhere). Headless log lines
    start with the local time. A manager not started by the launcher (a chat) runs `S beat` each tick so headless skips it.
+
+## Tabs: ordinary sessions on every account
+For a person's own terminals. Any number of tabs share one pool; there is no manager lock.
+1. Config, e.g. `~/.account-switch/tabs.json`: `{"pool": "pool.json", "tabs": true}`. Then write the command:
+   `S tab launcher <name>` puts `<name>` (PowerShell, cmd, POSIX shell) in `~/.local/bin`; it refuses a name in use.
+2. Accounts: `<name> add main --config-dir ~/.claude --no-login`, then per login `<name> add <label> --no-login` and, by the
+   owner, `<name> login <label>` (check in the browser which account is signed in there).
+3. `<name> [claude arguments]` opens a session. At a usage limit the tab goes on by itself, same conversation, on the next
+   account that is signed in and not limited. With none free it stays open and looks again every minute.
+- By hand: `<name> use <label>` sets the account of the next sessions; `!<name> move <label>` typed inside a session moves
+  that tab (from another terminal: `<name> move <label> <tab>`, ids from `<name> tabs`). Also `list`, `check`, `remove`.
+- Claude Code's own subcommands (`<name> mcp ...`, `update`) run as plain `claude`, on `~/.claude`.
+- **Shared** with `~/.claude` by links (`shared_home.SHARED_DIRS`, `SHARED_FILES`): transcripts and memory, skills, agents,
+  commands, rules, plugins, settings, prompt history, plans, checkpoints; CLAUDE.md by an import line; the user's MCP
+  servers by `--mcp-config`; folder trust and the first-start answers are copied into the account's `.claude.json`.
+- **Not shared**: the login, claude.ai connectors, sign-ins to MCP servers, servers added at local scope, caches. A real
+  file or folder already in an account's folder is left alone and named (`NOT SHARED`).
+- `remove <label> --delete` removes links as links; nothing in `~/.claude` is touched.
+- A switch ends the old process, so its background shells and subagents end too. A session with `--bare` or `--safe-mode`
+  runs no hooks and does not switch.
+- Tabs turn off Claude Code's "This session belongs to another account" question: put only accounts in one pool that may
+  see each other's conversations.
 
 ## Limits of the design
 - The launcher ends only the process it started. A chat started without it does not switch.

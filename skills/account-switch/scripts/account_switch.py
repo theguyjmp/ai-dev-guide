@@ -9,7 +9,9 @@ is copied into the next account's folder and the same conversation goes on there
   started and relaunches on the next account.
 - headless: `account_switch.py --config C --headless [--once]` runs the config's tick prompt with `claude -p` every
   interval_min minutes, one tick at a time (a lock), a fresh session per tick, resumed only across a switch.
-Accounts: list, add <label>, remove <label> [--delete], check, beat, carry-test <from> <to>. SKILL.md: setup.
+- tabs: `account_switch.py --config C tab [claude arguments]` runs an ordinary session, many at once (tabs.py).
+Accounts: list, add <label>, login <label>, use <label>, remove <label> [--delete], check, beat, carry-test <from> <to>.
+SKILL.md: setup.
 The pool record is the one store of a project's account settings: a project tool reads it with Pool.load and changes it
 only inside Pool.edit (one lock), and keeps its own per-account cloud data (environment, routine ids) in Account.cloud
 and the account its cloud runs on in Pool.cloud.
@@ -24,6 +26,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # skills' shared code
 import drivelock  # noqa: E402  overhaul-build's one exclusive-file lock
+import shared_home  # noqa: E402  one home for many logins
 
 VERSION = 2
 READS = (1, 2)  # record versions this launcher reads; 1 had no cloud fields
@@ -182,6 +185,7 @@ class Config:
     interval_min: int = 20
     claude_args: tuple = ()
     skip_beat_min: int = 0  # headless skips while an outside manager beat (`beat`) is this fresh; 0: never skips
+    tabs: bool = False  # a pool of ordinary sessions (tabs.py): its accounts share the files of ~/.claude
 
     @staticmethod
     def read(p: Path) -> "Config":
@@ -189,7 +193,8 @@ class Config:
         d, at = json.loads(p.read_text(encoding="utf-8")), p.resolve().parent
         path = lambda k, dflt=None: (at / os.path.expanduser(d[k])).resolve() if d.get(k) else dflt  # noqa: E731
         return Config(path("pool"), path("cwd", at), path("tick_prompt"), int(d.get("interval_min", 20)),
-                      tuple(d.get("claude_args", ())), int(d.get("skip_beat_min", 0)))
+                      tuple(d.get("claude_args", ())), int(d.get("skip_beat_min", 0)),
+                      bool(d.get("tabs", False)))
 
     def state_dir(self) -> Path:
         """tags: state dir, pool folder, markers, logs, lock, directory, launcher state, mkdir"""
@@ -281,15 +286,16 @@ def mark(pool: Pool, label: str, until: float, why: str) -> list:
     return labels
 
 
-def choose(pool: Pool, now: float, prefer: str = "") -> Account | None:
-    """`prefer` while it is not limited, else the next account after it (in pool order, wrapping) that is not.
+def choose(pool: Pool, now: float, prefer: str = "", ready=lambda acc: True) -> Account | None:
+    """`prefer` while it is not limited, else the next account after it (in pool order, wrapping) that is not. An
+    account that is not `ready` is passed over.
     tags: choose, switch choice, next account, ring order, rotation, not limited, prefer current, failover, pool"""
     accs = pool.accounts
     if not accs:
         return None
     at = next((i for i, a in enumerate(accs) if a.label == prefer), -1)
     order = accs[at:] + accs[:at] if at >= 0 else accs
-    return next((a for a in order if not limited(pool, a.label, now)), None)
+    return next((a for a in order if not limited(pool, a.label, now) and ready(a)), None)
 
 
 def all_limited(pool: Pool, now: float) -> float | None:
@@ -309,11 +315,14 @@ def transcript(cfg_dir: Path, session: str) -> Path | None:
 def carry(session: str, src: Path, dst: Path) -> Path | None:
     """Copy the session's transcript (and its side folder) from one config folder to the same place in another, so
     `--resume <session>` there continues it. Call it only after the writer stopped. -> the copy, or None (none yet).
+    Folders that share their projects (shared_home) hold one transcript: nothing is copied.
     tags: carry, session transcript, copy, resume, config folder, side folder, jsonl, switch account, continue"""
     f = transcript(src, session)
     if f is None:
         return None
     to = dst / f.relative_to(src)
+    if shared_home.same(f, to):
+        return to
     to.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(f, to)
     if (side := f.with_suffix("")).is_dir():
@@ -499,7 +508,7 @@ def account_lines(pool: Pool, now: float, run=subprocess.run) -> tuple:
 
 
 def cmd_accounts(cfg: Config, a, run=subprocess.run, log=print) -> int:
-    """list, add, remove, check, beat: the pool's account commands.
+    """list, add, login, use, remove, check, beat: the pool's account commands.
     tags: accounts, add account, remove account, list, check, beat, login, config dir, pool record"""
     pool, now = Pool.load(cfg.pool), time.time()
     if a.cmd in ("list", "check"):
@@ -523,16 +532,27 @@ def cmd_accounts(cfg: Config, a, run=subprocess.run, log=print) -> int:
                 pool.accounts.append(acc)
         if known:
             return 1
+        for line in shared_home.share(acc.path()) if cfg.tabs else ():  # before the login writes files of its own
+            log(f"NOT SHARED {line}")
         if not a.no_login and not auth_status(acc, run).get("loggedIn"):
             run([claude_bin(), "auth", "login"], env=acc.env())
         log(f"ADDED {acc.label} ({acc.config_dir})")
         return 0
-    if a.cmd == "remove":
-        acc = pool.get(a.label)
-        if acc is None:
-            log(f"REFUSED no account {a.label}")
+    if a.cmd in ("remove", "use", "login") and (acc := pool.get(a.label)) is None:
+        log(f"REFUSED no account {a.label}")
+        return 1
+    if a.cmd == "login":
+        return run([claude_bin(), "auth", "login"], env=acc.env()).returncode
+    if a.cmd == "use":
+        if limited(pool, a.label, now) or not auth_status(acc, run).get("loggedIn"):
+            log(f"REFUSED {a.label} is limited or not signed in (`list` shows which)")
             return 1
-        if a.delete and acc.path() == Path.home() / ".claude":
+        with Pool.edit(cfg.pool) as pool:
+            pool.current = a.label
+        log(f"USE {a.label}: the next sessions start on it")
+        return 0
+    if a.cmd == "remove":
+        if a.delete and shared_home.same(acc.path(), shared_home.home()):
             log("REFUSED the default folder ~/.claude is never deleted")
             return 1
         with Pool.edit(cfg.pool) as pool:
@@ -540,7 +560,7 @@ def cmd_accounts(cfg: Config, a, run=subprocess.run, log=print) -> int:
             pool.limits.pop(a.label, None)
             pool.current = "" if pool.current == a.label else pool.current
         if a.delete:
-            shutil.rmtree(acc.path(), ignore_errors=True)
+            shared_home.delete(acc.path())
         log(f"REMOVED {a.label}" + (f" and deleted {acc.config_dir}" if a.delete else f" (kept {acc.config_dir})"))
         return 0
     with Pool.edit(cfg.pool) as pool:  # beat
@@ -588,6 +608,9 @@ def stamped(line: str) -> None:
 
 def main(argv: list) -> int:
     """tags: main, cli, argparse, headed, headless, once, accounts, hook, carry test, entry point"""
+    if argv[:1] == ["--config"] and argv[2:3] == ["tab"]:  # the rest are Claude Code's arguments, not this parser's
+        import tabs
+        return tabs.main(Path(argv[1]), argv[3:])
     ap = argparse.ArgumentParser(prog="account_switch.py", description=__doc__.splitlines()[0])
     ap.add_argument("--config", type=Path)
     ap.add_argument("--headless", action="store_true")
@@ -598,6 +621,8 @@ def main(argv: list) -> int:
         sp.add_parser(name)
     p = sp.add_parser("add")
     p.add_argument("label"), p.add_argument("--config-dir", default=""), p.add_argument("--no-login", action="store_true")
+    for name in ("login", "use"):
+        sp.add_parser(name).add_argument("label")
     p = sp.add_parser("remove")
     p.add_argument("label"), p.add_argument("--delete", action="store_true", help="also delete its config folder")
     p = sp.add_parser("carry-test")
