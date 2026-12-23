@@ -1,5 +1,6 @@
 """tags.py: the tags-at-write push check (references/tags.md). Each new or changed public item in a diff carries a
 `tags:` line in its doc comment with at least MIN_TAGS distinct tags; a missing or short one refuses, naming the item."""
+import json
 import subprocess
 import sys
 import tempfile
@@ -211,6 +212,84 @@ class TestHead(Repo):
         p = [str(f) for f in tags.faults(self.repo, self.base, head=self.head)]
         self.assertEqual(len(p), 1, p)
         self.assertNotIn("stray", p[0])
+
+
+def record(name="area", module_path="src/geo.rs", **over):
+    """One valid record; over replaces fields."""
+    fields = {"id": f"demo:{module_path}:{name}", "hash": "a" * 64, "source": tags.TagSource.TAGGER,
+              "tags": ("disc", "area", "circle", "surface", "geometry", "math", "radius", "round"),
+              "model": "m1", "prompt": "p1"}
+    return tags.TagRecord(**fields | over)
+
+
+class TestRecords(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def sidecar(self, module="geo"):
+        return self.repo / "spec" / "tags" / f"{module}.jsonl"
+
+    def test_written_records_read_back_by_id_from_every_module(self):
+        a, b, c = record("area"), record("Arc::radius"), record("bend", "src/sheet.rs")
+        tags.write_records(self.repo, "geo", [a, b])
+        tags.write_records(self.repo, "sheet", [c])
+        self.assertEqual(tags.read_records(self.repo), {r.id: r for r in (a, b, c)})
+
+    def test_the_file_is_sorted_by_id_utf8_lf_with_the_frozen_keys(self):
+        texts = ("disc", "area", "circle", "fl\u00e4che", "geometry", "math", "radius", "round")
+        tags.write_records(self.repo, "geo", [record("b"), record("a", tags=texts)])
+        raw = self.sidecar().read_bytes()
+        self.assertNotIn(b"\r", raw)
+        self.assertIn("fl\u00e4che".encode(), raw)
+        rows = [json.loads(ln) for ln in raw.decode("utf-8").splitlines()]
+        self.assertEqual([r["id"] for r in rows], ["demo:src/geo.rs:a", "demo:src/geo.rs:b"])
+        self.assertEqual(list(rows[0]), ["id", "hash", "tags", "source", "model", "prompt"])
+        self.assertEqual(rows[0]["source"], "tagger")
+
+    def test_a_write_replaces_its_module_and_leaves_no_temp_file(self):
+        tags.write_records(self.repo, "geo", [record("a"), record("b")])
+        tags.write_records(self.repo, "geo", [record("b")])
+        self.assertEqual(list(tags.read_records(self.repo)), ["demo:src/geo.rs:b"])
+        self.assertEqual([p.name for p in self.sidecar().parent.iterdir()], ["geo.jsonl"])
+
+    def test_no_sidecar_folder_is_no_records(self):
+        self.assertEqual(tags.read_records(self.repo), {})
+
+    def test_a_record_out_of_shape_is_refused(self):
+        eight = record().tags
+        for over in ({"id": "geo.rs"}, {"hash": ""}, {"tags": eight[:7]}, {"tags": (*eight[:7], "Discs")},
+                     {"tags": tuple(f"t{chr(97 + i)}x" for i in range(21))}, {"tags": (*eight, "a, b")},
+                     {"tags": (*eight, " ")}, {"source": "guess"}, {"model": 3}):
+            with self.subTest(over), self.assertRaises(tags.RecordError):
+                record(**over)
+
+    def test_two_records_of_one_id_or_a_bad_module_name_are_not_written(self):
+        with self.assertRaises(tags.RecordError):
+            tags.write_records(self.repo, "geo", [record("a"), record("a")])
+        with self.assertRaises(tags.RecordError):
+            tags.write_records(self.repo, "../geo", [record("a")])
+        self.assertFalse(self.sidecar().exists())
+
+    def test_a_broken_line_or_an_id_in_two_modules_names_its_file_and_line(self):
+        tags.write_records(self.repo, "geo", [record("a")])
+        with self.sidecar().open("a", encoding="utf-8") as fh:
+            fh.write('{"id": 1}\n')
+        with self.assertRaisesRegex(tags.RecordError, r"geo\.jsonl:2"):
+            tags.read_records(self.repo)
+        tags.write_records(self.repo, "geo", [record("a")])
+        tags.write_records(self.repo, "sheet", [record("a")])
+        with self.assertRaisesRegex(tags.RecordError, r"sheet\.jsonl:1.*demo:src/geo\.rs:a"):
+            tags.read_records(self.repo)
+
+    def test_repo_key_is_the_index_table_of_overhaul_toml(self):
+        self.assertIsNone(tags.repo_key(self.repo))
+        (self.repo / "overhaul.toml").write_text("[index]\nrepo = 'demo'\n", encoding="utf-8")
+        self.assertEqual(tags.repo_key(self.repo), "demo")
+        (self.repo / "overhaul.toml").write_text("[index]\nrepo = 'a:b'\n", encoding="utf-8")
+        with self.assertRaises(index_api.IdError):
+            tags.repo_key(self.repo)
 
 
 if __name__ == "__main__":

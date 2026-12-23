@@ -12,12 +12,22 @@ its neighbour changed. `new_terms` lists tag words outside the vocabulary (vocab
 vocabulary grows from them. Every push door calls this module; none holds a copy of the rule. A driver that judges branches lists them itself and
 calls `faults(repo, base, head=<branch sha>)` once per branch.
 
+Tags written after the fact (tagger.py) live beside the source, in spec/tags/<module>.jsonl: one TagRecord per line,
+sorted by id. `read_records` and `write_records` are the only reader and writer of those files. An item's own `tags:`
+line wins over its record; a record whose hash no longer matches its item still serves search until it is refreshed.
+
     py -3 tags.py --check-diff <base> [repo]   exit 1 naming each item out of range; last line TAGS OK or TAGS REFUSED <n>
 """
+import json
 import os
+import re
 import subprocess
 import sys
-from dataclasses import dataclass
+import tomllib
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, fields
+from enum import StrEnum
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import index_api  # noqa: E402
@@ -28,6 +38,129 @@ MAX_TAGS = 20  # ruling N79: the tags line is outside brevity's comment caps, so
 UNTAGGED_KINDS = frozenset({"const", "static"})  # their name is their purpose (the plan's taggable kinds)
 HEAD_PREFIXES = ("///", "//", "#", "@", "/*", "*")  # doc comments, attributes and decorators above an item
 DOC = "skills/overhaul-build/references/tags.md"
+RECORD_DIR = Path("spec") / "tags"
+MODULE = re.compile(r"[\w-]+")  # a module's name is its record file's stem
+
+
+class RecordError(ValueError):
+    """A tag record or record file out of shape; the message names the id or the file and line.
+
+    tags: error, exception, tag record, sidecar, invalid, malformed, refuse, validation, parse, jsonl
+    """
+
+
+class TagSource(StrEnum):
+    """Who wrote a record's tags.
+
+    tags: enum, source, origin, tagger, author, tag record, provenance, model, written by
+    """
+    TAGGER = "tagger"
+    AUTHOR = "author"
+
+
+def distinct(tags):
+    """The tags once each by index_api.tag_key, as first written, in order.
+
+    tags: distinct, dedupe, unique, tags, repeats, order, normalize, case, plural
+    """
+    first = {}
+    for t in tags:
+        first.setdefault(index_api.tag_key(t), t)
+    return tuple(first.values())
+
+
+@dataclass(frozen=True)
+class TagRecord:
+    """The search tags of one item, kept outside its source. id is str(index_api.ItemId), hash the item's
+    index_api.content_hash when it was tagged, prompt the version of the prompt that produced the tags. Refuses a shape
+    search could not use: a bad id, tags outside MIN_TAGS to MAX_TAGS, a repeat, a blank or a comma.
+
+    tags: tag record, dataclass, sidecar, item id, content hash, tags, source, model, prompt version, typed, search data
+    """
+    id: str
+    hash: str
+    tags: tuple[str, ...]
+    source: TagSource
+    model: str
+    prompt: str
+
+    def __post_init__(self):
+        try:
+            index_api.ItemId.parse(self.id)
+            object.__setattr__(self, "source", TagSource(self.source))
+        except ValueError as e:
+            raise RecordError(str(e)) from e
+        if not isinstance(self.hash, str) or not self.hash or not isinstance(self.model, str) or \
+                not isinstance(self.prompt, str):
+            raise RecordError(f"{self.id}: hash, model and prompt are text, hash never empty")
+        if not isinstance(self.tags, (tuple, list)) or not all(
+                isinstance(t, str) and index_api.split_tags(t) == [t] for t in self.tags):
+            raise RecordError(f"{self.id}: tags are a list of texts, none blank, padded or holding a comma")
+        object.__setattr__(self, "tags", tuple(self.tags))
+        if len(distinct(self.tags)) != len(self.tags) or not MIN_TAGS <= len(self.tags) <= MAX_TAGS:
+            raise RecordError(f"{self.id}: {len(distinct(self.tags))} distinct of {len(self.tags)} tags, need "
+                              f"{MIN_TAGS} to {MAX_TAGS}, none repeated")
+
+
+FIELDS = tuple(f.name for f in fields(TagRecord))
+
+
+def repo_key(repo):
+    """The repo part of every item id of `repo`: overhaul.toml's `[index] repo`, None when it names none.
+
+    tags: repo key, item id, overhaul.toml, config, index, prefix, read, toml, identifier
+    """
+    path = Path(repo) / "overhaul.toml"
+    key = tomllib.loads(path.read_text(encoding="utf-8")).get("index", {}).get("repo") if path.is_file() else None
+    if why := index_api.key_change(None, key):
+        raise index_api.IdError(why)
+    return key
+
+
+def _record(line):
+    row = json.loads(line)
+    if not isinstance(row, dict) or set(row) != set(FIELDS):
+        raise RecordError(f"a record has exactly the keys {', '.join(FIELDS)}")
+    return TagRecord(**row)
+
+
+def read_records(repo) -> dict[str, TagRecord]:
+    """{id: record} of every spec/tags/*.jsonl file, stale hashes included; {} when there are none. RecordError names
+    the file and line of a broken record or of an id already read.
+
+    tags: read, load, tag records, sidecar, jsonl, parse, spec tags, by id, search data, validation
+    """
+    out = {}
+    for path in sorted((Path(repo) / RECORD_DIR).glob("*.jsonl")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").removesuffix("\n").split("\n"), 1):
+            try:
+                rec = _record(line)
+                if rec.id in out:
+                    raise RecordError(f"{rec.id} has a second record")
+            except ValueError as e:
+                raise RecordError(f"{path.name}:{n}: {e}") from e
+            out[rec.id] = rec
+    return out
+
+
+def write_records(repo, module, records: Iterable[TagRecord]) -> Path:
+    """Replace the module's record file with `records`, sorted by id, and return its path. A reader sees the old file
+    or the new one, never half of it.
+
+    tags: write, save, tag records, sidecar, jsonl, module, sorted, atomic, replace, spec tags, persist
+    """
+    if not MODULE.fullmatch(module):
+        raise RecordError(f"module {module!r} cannot name a record file")
+    rows = sorted(records, key=lambda r: r.id)
+    if twice := {a.id for a, b in zip(rows, rows[1:], strict=False) if a.id == b.id}:
+        raise RecordError(f"module {module}: more than one record for {', '.join(sorted(twice))}")
+    path = Path(repo) / RECORD_DIR / f"{module}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text("".join(json.dumps(asdict(r), ensure_ascii=False) + "\n" for r in rows), encoding="utf-8",
+                   newline="\n")
+    os.replace(tmp, path)
+    return path
 
 
 @dataclass(frozen=True)
