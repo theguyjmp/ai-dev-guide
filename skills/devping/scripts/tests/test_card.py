@@ -103,14 +103,16 @@ class Hooked:
 
 
 sent, real = [], (devping.post, devping.buried, devping.DRY)
-devping.post, devping.buried = (lambda url, body, *a: sent.append(a) or {}), (lambda *a: False)
+devping.post = lambda url, body, *a: sent.append(a) or {}
 payload = devping.card(p, devping.CardState(), devping.Stats(), 0.0, 1000.0)
-for dry in (False, True):
-    devping.DRY = dry
-    same = devping.CardState(dash_id="1", dash_url="hook", dash_sig=devping.signature(payload["embeds"][0]))
+for dry, below in ((False, False), (True, False), (False, True), (True, True)):
+    sent.clear()
+    devping.DRY, devping.buried = dry, lambda *a, below=below: below
+    same = devping.CardState(dash_id="1", dash_url="hook", dash_sig=devping.signature(payload["embeds"][0]),
+                             dash_ts=990.0)
     devping.refresh(Hooked(), p, same, payload, 1000.0)
-    check("an unchanged card: %s" % ("a dry tick shows it" if dry else "a real tick sends nothing"),
-          sent == ([("PATCH", "/messages/1")] if dry else []), sent)
+    check("an unchanged card%s: %s" % (" just reposted, buried again" if below else "",
+                                       "a dry tick shows it" if dry else "a real tick sends nothing"), bool(sent) == dry, sent)
 devping.post, devping.buried, devping.DRY = real
 
 done()

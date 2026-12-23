@@ -548,9 +548,9 @@ def refresh(cfg: Config, p: Project, st: CardState, payload: dict, now: float) -
     """
     url = cfg.hook(p)
     sig = signature(payload["embeds"][0])
-    changed, same_hook = st.dash_sig != sig, url == st.dash_url
+    changed, same_hook = DRY or st.dash_sig != sig, url == st.dash_url  # --dry always shows the card it would send
     if st.dash_id and same_hook and not buried(cfg, url, st.dash_id):
-        if not changed and not DRY:  # --dry always shows the card as it would be sent
+        if not changed:
             return
         try:
             post(url, {"embeds": payload["embeds"], "allowed_mentions": {"parse": []}}, "PATCH",
