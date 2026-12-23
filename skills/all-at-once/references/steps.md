@@ -151,7 +151,7 @@ are specified here but not yet measured (CHANGELOG.md).
 |---|---|---|
 | contracts | frozen-shape check at each push | gate tests, body rule, stubs/markers, row cycles, freeze current; after step 1 |
 | one owner per file | file claims at each claim | changed files from each base: outside its files, or two coders off one line |
-| search before writing | - | near copies; a SEARCH trace event before each new public item |
+| search before writing | - | near copies; each coder's, fixer's and mover's own SEARCH event before its first new public item (overhaul-build references/search.md) |
 | tags | at each push | every public item tagged |
 | push checks | the push gate at each fetch | leaks |
 | capacity | at each launch | after the code step opens |

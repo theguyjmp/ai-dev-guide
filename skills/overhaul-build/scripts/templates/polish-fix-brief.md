@@ -25,5 +25,6 @@ Never edit tests/acceptance, spec/ or overhaul.toml.
 
 {{commands}}
 
+Before adding any function, search for its owner as `~/.claude/skills/overhaul-build/references/search.md` says.
 Fix every issue in the list at its cause in this one pass, run the commands until they pass, commit, and end with one line: DONE or
 STUCK <reason>.

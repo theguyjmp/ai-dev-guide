@@ -21,7 +21,7 @@ Every Bash call: `cd <repo root> && source /opt/harness/env.sh && ...` (the shel
    is in the way, the row is too big, or a file is not in the row's file list, implement what is needed yourself, in
    the module where it belongs. Keep it minimal and clean: before adding or renaming ANY public item (function,
    type, enum, trait, const, static) find an existing owner with
-   `python3 /tmp/harness-qa/index_api.py --find "<purpose words>"` (ranked index lines; never a raw grep). A public
+   `python3 /tmp/harness-qa/index_api.py --find "<purpose words>"` (how: the overhaul-build skill's references/search.md). A public
    name another module already declares, or a function grown into a copy of a sibling, is refused at land.
    Tag every public function you write with at least 8 search tags (what it does, domain, algorithm, inputs and outputs, synonyms) from the shared vocabulary; the format is the overhaul-build skill's references/tags.md (the one doc; the push check runs its tags.py).
 5. **Done** = the row's acceptance tests pass: `cargo test -q --test <stem> -- --exact <test_name>` for each test in
