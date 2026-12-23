@@ -2019,13 +2019,18 @@ def search_main(repo, argv):
     return 0
 
 
+def _print_utf8():
+    """Print UTF-8 wherever the output goes: a redirected file takes the system code page on Windows."""
+    if hasattr(sys.stdout, "reconfigure"):  # a caller's StringIO holds text as it is
+        sys.stdout.reconfigure(encoding="utf-8")
+
+
 def main(argv=None):
     """Command-line entry for finding, checking and regenerating the INDEX files.
 
     tags: main, entry point, cli, arguments, find, check, index, write, command line, repo, top, exit code
     """
-    if hasattr(sys.stdout, "reconfigure"):  # a redirected file takes the system code page on Windows
-        sys.stdout.reconfigure(encoding="utf-8")
+    _print_utf8()
     argv = list(sys.argv[1:] if argv is None else argv)
     repo = argv.pop(0) if argv and not argv[0].startswith("--") else "."
     if {"--find", "--recall"} & {a.split("=", 1)[0] for a in argv}:

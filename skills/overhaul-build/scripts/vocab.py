@@ -43,6 +43,8 @@ BASE = Path(__file__).resolve().parents[1] / "vocabulary.toml"
 EXTENSION = Path("spec") / "vocabulary.toml"
 FIELDS = ("label", "synonyms", "narrower", "shared")
 SEGMENT = re.compile(r"[a-z][a-z0-9_]*\Z")
+FORM_ENDS = ("ing", "ed")
+MIN_BASE = 3  # letters a word keeps without its ending: "hanging" is a form of "hang", "ring" of nothing
 
 
 class VocabError(ValueError):
@@ -324,10 +326,6 @@ def vocab_hash(repo: str | Path | None = None) -> str:
     tags: hash, sha256, vocabulary, version, merged tables, tag source, fingerprint, digest, repo, cache key @@
     """
     return load(repo).hash
-
-
-FORM_ENDS = ("ing", "ed")
-MIN_BASE = 3  # letters a word keeps without its ending: "hanging" is a form of "hang", "ring" of nothing
 
 
 def word_forms(word: str) -> tuple[str, ...]:
