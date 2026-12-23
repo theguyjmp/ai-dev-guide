@@ -1,6 +1,7 @@
 """index_api.py: the capability INDEX, the semantic duplicate gate and the ranked INDEX lines in the briefs (pass E)."""
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import archmap  # noqa: E402
 import drive  # noqa: E402
 import index_api  # noqa: E402
 import land  # noqa: E402
+import tags  # noqa: E402
 import tracelog  # noqa: E402
 from test_drive import Toy, put  # noqa: E402
 
@@ -1088,6 +1090,121 @@ class TestTagsFind(Repo):
     def test_a_free_word_tag_matches_its_typed_word(self):
         self.assertIn(" label_part(", self.find("widget")[0])
         self.assertFalse(any(" _hidden(" in ln for ln in self.find("widget")))
+
+
+class Tagged(Repo):
+    """The TAGGED tree with its INDEX and an `[index] repo` key, and one record: a private item's tags."""
+    RECORD = ("gadget", "helper", "points", "samples", "hidden", "internal", "wall opening", "geometry.distance")
+
+    def setUp(self):
+        super().setUp()
+        for p, text in TAGGED.items():
+            put(self.repo / p, text)
+        put(self.repo / "overhaul.toml", '[index]\nrepo = "toy"\n')
+        index_api.write(self.repo, self.mods)
+        self.record("tools/shapes.py:_hidden", self.RECORD)
+
+    def record(self, place, words):
+        tags.write_records(self.repo, "tools", [tags.TagRecord(f"toy:{place}", "h", words, "tagger", "m", "1")])
+
+    def cli(self, *args):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {k: "" for k in tracelog.SEARCH_ENV.values()}), \
+                contextlib.redirect_stdout(out):
+            code = index_api.main([str(self.repo), *args])
+        return code, out.getvalue()
+
+    def names(self, *args):
+        code, out = self.cli("--json", *args)
+        self.assertEqual(code, 0, out)
+        return [r["id"].split(":", 2)[2] for r in json.loads(out)]
+
+
+class TestSearch(Tagged):
+    """`--find`'s filters, order, JSON and its reading of tag records."""
+
+    def test_json_gives_each_item_its_id_place_signature_doc_tags_and_score(self):
+        code, out = self.cli("--find", "best fit through sample", "--json", "--top", "1")
+        row = json.loads(out)[0]
+        self.assertEqual(code, 0)
+        self.assertGreater(row.pop("score"), 0)
+        self.assertEqual(row, {"id": "toy:tools/shapes.py:fit_round", "path": "tools/shapes.py", "line": 4, "kind": "fn",
+                               "signature": "fit_round(points)", "doc": "Best fit through the sample points.",
+                               "tags": ["geometry.arc"]})
+
+    def test_a_record_tags_an_item_and_its_own_line_wins_over_a_record(self):
+        self.assertEqual(self.names("--find", "gadget"), ["_hidden"])  # private: only a record can tag it
+        self.record("tools/shapes.py:label_part", self.RECORD)
+        self.assertEqual(self.names("--find", "gadget"), [])
+        self.assertEqual(self.names("--find", "widget"), ["label_part"])
+
+    def test_a_repo_with_no_key_still_reads_its_records_and_gives_null_ids(self):
+        os.remove(self.repo / "overhaul.toml")
+        got = index_api.search(str(self.repo), "gadget")
+        self.assertEqual([(f.id, f.name) for f in got], [(None, "_hidden")])
+
+    def test_each_filter_narrows_and_they_combine(self):
+        for args, want in ((("--module", "core"), {"spin_wheel", "twist_part"}),
+                           (("--path", "tools/*.ts"), {"snapNode"}),
+                           (("--path", "tools"), {"fit_round", "_hidden", "label_part", "snapNode"}),
+                           (("--private",), {"_hidden"}),
+                           (("--path", "tools", "--public", "--kind", "fn"), {"fit_round", "label_part", "snapNode"}),
+                           (("--tag", "radius"), {"fit_round"}),  # a synonym of geometry.arc
+                           (("--tag", "geometry.arc"), {"fit_round"}),
+                           (("--tag", "geometry"), {"fit_round", "snapNode", "_hidden"}),  # narrower concepts
+                           (("--tag", "nearest", "--tag", "gadget"), {"_hidden"})):
+            with self.subTest(args=args):
+                self.assertEqual(set(self.names("--find", "fit sample part node grid wheel gadget", *args)), want)
+
+    def test_a_filter_leaves_the_scores_alone(self):
+        def scores(**kw):
+            got = index_api.search(str(self.repo), "part sample", 50, index_api.Filters(**kw))
+            return {f.id: f.score for f in got}
+        self.assertLessEqual(scores(module="tools").items(), scores().items())
+
+    def test_an_unknown_filter_value_is_refused_with_the_valid_ones(self):
+        for args, valid in ((("--module", "tool"), "core, samples, store, tools"), (("--kind", "func"), "fn"),
+                            (("--path", "nope/*"), "tools"), (("--tag", "zebra"), "geometry.arc")):
+            with self.subTest(args=args):
+                code, out = self.cli("--find", "part", *args)
+                self.assertEqual(code, 2)
+                self.assertIn(f"{args[0]} {args[1]!r} matches no item", out)
+                self.assertIn(valid, out)
+
+    def test_sort_orders_the_top_results(self):
+        rows = index_api.search(str(self.repo), "part sample points", 4)
+        for order, key in (("path", lambda f: (f.path, f.line)), ("name", lambda f: f.name.lower()),
+                           ("module", lambda f: f.module)):
+            got = index_api.search(str(self.repo), "part sample points", 4, sort=order)
+            self.assertEqual({f.id for f in got}, {f.id for f in rows})
+            self.assertEqual([key(f) for f in got], sorted(key(f) for f in rows))
+        with self.assertRaises(index_api.SearchError):
+            index_api.search(str(self.repo), "part", sort="size")
+
+
+class TestRecall(Tagged):
+    """`--recall`: recall@10 of a query file, each miss named."""
+
+    def recall(self, text):
+        put(self.repo / "recall.toml", text)
+        return self.cli("--recall", str(self.repo / "recall.toml"))
+
+    def test_it_prints_each_miss_and_the_rates(self):
+        code, out = self.recall('[[query]]\ntext = "best fit"\nexpect = ["toy:tools/shapes.py:fit_round"]\n'
+                                'synonym_only = false\n\n[[query]]\ntext = "zebra"\nsynonym_only = true\n'
+                                'expect = ["toy:tools/shapes.py:label_part"]\n')
+        self.assertEqual((code, out.splitlines()), (0, [
+            'MISS "zebra" (synonym only): toy:tools/shapes.py:label_part',
+            "recall@10: 1/2 = 50.0%; synonym only: 0/1 = 0.0% (2 queries)"]))
+
+    def test_an_id_the_index_lacks_or_a_broken_file_is_refused_not_counted(self):
+        for text, why in (('[[query]]\ntext = "fit"\nexpect = ["toy:tools/shapes.py:gone"]\n', "shapes.py:gone"),
+                          ('[[query]]\ntext = "fit"\nexpect = ["other:tools/shapes.py:fit_round"]\n', "other:"),
+                          ('[[query]]\ntext = "fit"\n', "expect"), ("", "[[query]]")):
+            with self.subTest(text=text):
+                code, out = self.recall(text)
+                self.assertEqual(code, 2)
+                self.assertIn(why, out)
 
 
 class TestBriefs(Toy):

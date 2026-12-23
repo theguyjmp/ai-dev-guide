@@ -28,20 +28,30 @@ tags (spec/tags/) attach by id and re-attach by hash after a rename.
                                          exit 1 when the committed files differ from a fresh generation, or when
                                          overhaul.toml's `[index] repo` key changed against commit REV
     py -3 index_api.py [repo] --pairs N  print the N strongest duplicate pairs of the tree (threshold tuning)
-    py -3 index_api.py [repo] --find "<purpose words>" [--top 25]
-                                         print the index lines most related to the words, best first; under a
-                                         run's lane env (tracelog.SEARCH_ENV) record one SEARCH event
+    py -3 index_api.py [repo] --find "<purpose words>" [--top 25] [--sort score|path|name|module] [--json]
+                              [--module M] [--kind K] [--path GLOB] [--tag T]... [--public | --private]
+                                         print the index lines most related to the words, best first, of the items
+                                         that pass every filter (Filters); under a run's lane env
+                                         (tracelog.SEARCH_ENV) record one SEARCH event
+    py -3 index_api.py [repo] --recall FILE
+                                         print recall@10 of the search over FILE's queries, and each miss
 """
+import argparse
 import ast
+import difflib
+import fnmatch
 import hashlib
+import json
 import math
 import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import Counter
-from dataclasses import dataclass
-from typing import NamedTuple
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, fields
+from typing import Any, NamedTuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_src  # noqa: E402
@@ -897,7 +907,6 @@ def _under(path, pats):
     for p in pats:
         p = p.strip().rstrip("/")
         if any(c in p for c in "*?["):
-            import fnmatch
             if fnmatch.fnmatchcase(path, p):
                 return True
         elif path == p or path.startswith(p + "/") or p in ("", "."):
@@ -1405,27 +1414,42 @@ class Entry(NamedTuple):
     tags: tuple = ()
 
 
-def rank(entries, text, top=40, reach=None):
-    """The lines of entries (Entry) most related to text, ties in entry order; only entries text reaches are listed.
+def scores(entries, text, reach=None):
+    """How related each of entries (Entry) is to text, in entry order; 0.0 for one the text does not reach.
     A typed query word scores its IDF in the line's words, NAME_WEIGHT times in its name. A tag scores TAG_WEIGHT
     times its IDF among the entries' tags times reach(tag), the 0..1 strength the query reaches it with (find passes
     the vocabulary's synonym expansion); without reach no tag is matched.
 
-    tags: rank, search, entries, query, idf, tags, name weight, score, top, relevance, synonym, reach
+    tags: score, relevance, search, entries, query, idf, tags, name weight, synonym, reach, ranking
     """
     want = set(words(text))
     n = max(1, len(entries))
     df = Counter(w for e in entries for w in e.words)
     tdf = Counter(t for e in entries for t in e.tags)
-    scored = []
-    for k, e in enumerate(entries):
+    out = []
+    for e in entries:
         s = sum(math.log(1 + n / (1 + df[w])) * (NAME_WEIGHT if w in e.name else 1) for w in e.words & want)
         if reach:
             s += sum(math.log(1 + n / (1 + tdf[t])) * TAG_WEIGHT * reach(t) for t in e.tags)
-        if s > 0:
-            scored.append((-s, k, e.line))
-    scored.sort(key=lambda x: (x[0], x[1]))
-    return [line for _, _, line in scored[:top]]
+        out.append(s)
+    return out
+
+
+def best(scored, top):
+    """The indexes of the `top` highest scores above 0, best first, ties in entry order.
+
+    tags: top, best, sort, scores, indexes, order, ties, limit, ranking, select
+    """
+    return sorted((k for k, s in enumerate(scored) if s > 0), key=lambda k: (-scored[k], k))[:top]
+
+
+def rank(entries, text, top=40, reach=None):
+    """The lines of entries (Entry) most related to text (scores), ties in entry order; only entries text reaches are
+    listed.
+
+    tags: rank, search, entries, query, idf, tags, name weight, score, top, relevance, synonym, reach
+    """
+    return [entries[k].line for k in best(scores(entries, text, reach), top)]
 
 
 def ranked(items, text, top=40):
@@ -1441,32 +1465,319 @@ INDEX_LINE = re.compile(r"^(?P<path>\S+):(?P<line>\d+)  (?P<vis>pub )?(?P<kind>t
                         r"(?P<rest>.*?)(?:  \[tags: (?P<tags>[^\]]*)\])?$")  # line_of; label: the id's label
 
 
+def index_rows(repo):
+    """Yields (module, line, match of INDEX_LINE) of the committed INDEX files: the one reader of them.
+
+    tags: index, read, lines, committed files, parse, regex, directory, module, reader, rows
+    """
+    d = os.path.join(repo, INDEX_DIR)
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        with open(os.path.join(d, name), encoding="utf-8") as fh:
+            for ln in fh.read().splitlines():
+                if m := INDEX_LINE.match(ln):
+                    yield os.path.splitext(name)[0], ln, m
+
+
 def index_lines(repo):
-    """[(line, match of INDEX_LINE)] of the committed INDEX files: the one reader of them (find, helper_copies).
+    """[(line, match of INDEX_LINE)] of the committed INDEX files (helper_copies reads the owners here).
 
     tags: index, read, lines, committed files, parse, regex, directory, find, reader, text
     """
-    d, out = os.path.join(repo, INDEX_DIR), []
-    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        with open(os.path.join(d, name), encoding="utf-8") as fh:
-            out += [(ln, m) for ln in fh.read().splitlines() if (m := INDEX_LINE.match(ln))]
+    return [(ln, m) for _, ln, m in index_rows(repo)]
+
+
+# ---- the search: candidates, filters, sorting ----
+class SearchError(ValueError):
+    """A search refused: an unknown filter value (the message lists the valid ones) or a broken recall file.
+
+    tags: error, exception, search, filter, unknown value, refuse, valid values, message, recall file
+    """
+
+
+class Found(NamedTuple):
+    """One item the search can return. `text` is its INDEX line; `id` is None while the repo names no `[index] repo`
+    key; `tags` are its own `tags:` line's, else its record's (tags.read_records).
+
+    tags: search result, hit, item, candidate, id, path, signature, doc, tags, score, module, named tuple
+    """
+    id: str | None
+    path: str
+    line: int
+    kind: str
+    signature: str
+    doc: str
+    tags: tuple[str, ...]
+    score: float
+    module: str
+    name: str
+    public: bool
+    text: str
+
+    @property
+    def place(self):
+        """The id without its repo key (`path:label`): what an item is told apart by inside one repo.
+
+        tags: place, id, path, label, no repo key, join key, lookup, item, inside repo, match
+        """
+        return f"{self.path}:{self.name}"
+
+
+JSON_FIELDS = ("id", "path", "line", "kind", "signature", "doc", "tags", "score")  # what --json prints of a Found
+
+
+def place_of(item_id):
+    """The place (Found.place) an item id names: the id without its repo key.
+
+    tags: place, item id, strip, repo key, path, label, join key, split, lookup
+    """
+    return item_id.split(":", 1)[-1]
+
+
+def candidates(repo):
+    """Every item of the committed INDEX as a Found with score 0. Reads the generated files, not the source: a full
+    parse takes about 30 s on a large tree.
+
+    tags: candidates, search pool, items, committed index, tags, records, sidecar, load, found, read
+    """
+    import tags  # here, not at the top: tags imports index_api
+
+    key = tags.repo_key(repo)
+    recorded = {place_of(i): r.tags for i, r in tags.read_records(repo).items()}
+    out = []
+    for module, text, m in index_rows(repo):
+        path, name = m["path"], m["label"]
+        place, (signature, _, doc) = f"{path}:{name}", m["rest"].partition("  // ")
+        out.append(Found(f"{key}:{place}" if key else None, path, int(m["line"]), m["kind"], name + signature, doc,
+                         tuple(split_tags(m["tags"])) or recorded.get(place, ()), 0.0, module, name, bool(m["vis"]),
+                         text))
     return out
 
 
-def find(repo, text, top=25):
-    """The committed INDEX lines most related to text. Reads the generated files, not the source (a full parse takes
-    about 30 s on a large tree), so a line's tokens are those of its name, signature and first doc line, and its
-    tags are matched through the repo's vocabulary (vocab.load: synonyms, narrower and broader concepts).
+class Pool(NamedTuple):
+    """What a filter judges against: every candidate and the repo's vocabulary.
 
-    tags: find, search, index lines, query, tags, vocabulary, synonyms, committed index, rank, lookup, related, top
+    tags: pool, candidates, vocabulary, filter input, search, items, context, named tuple
+    """
+    items: list
+    vocabulary: Any
+
+
+@dataclass(frozen=True)
+class Rule:
+    """How one filter works. keep(pool, value) gives the test an item passes; a value no item of the pool passes is
+    unknown, and values(pool) are the valid ones the error lists. `flags`: the values are flags of their own
+    (`--public`) instead of `--<field> <value>`.
+
+    tags: filter rule, predicate, valid values, option, flag, search, extension point, dataclass, keep, declare
+    """
+    help: str
+    keep: Callable[[Pool, str], Callable[[Found], bool]]
+    values: Callable[[Pool], Iterable[str]]
+    flags: tuple[str, ...] = ()
+
+
+def _equals(attr):
+    return lambda pool, value: lambda f: getattr(f, attr) == value
+
+
+def _tagged(pool, value):
+    """Items with a tag that `value` reaches: itself, a synonym or a narrower concept, never a broader one. Each word
+    of a value of several words must be reached in the same tag."""
+    import vocab
+
+    floor = vocab.WEIGHT[vocab.Via.NARROWER]
+    asked = [vocab.expand([w], pool.vocabulary) for w in words(value)]
+    known = {t for f in pool.items for t in f.tags}
+    reached = {t for t in known if t == value or
+               (asked and all(vocab.reach(t, e, pool.vocabulary) >= floor for e in asked))}
+    return lambda f: not reached.isdisjoint(f.tags)
+
+
+def _by(attr):
+    return lambda pool: {getattr(f, attr) for f in pool.items}
+
+
+VISIBILITY = {"public": True, "private": False}
+
+
+def _filter(rule, many=False):
+    return field(default=() if many else None, metadata={"rule": rule})
+
+
+@dataclass(frozen=True)
+class Filters:
+    """The filters of one search, all of which an item must pass; a field left at its default filters nothing. Each
+    field carries its Rule, which the command line, the check of a value and the search all read: a new filter is one
+    more field here.
+
+    tags: filters, search, module, kind, path, tag, public, private, narrow, combine, options, dataclass
+    """
+    module: str | None = _filter(Rule("items of this module", _equals("module"), _by("module")))
+    kind: str | None = _filter(Rule("items of this kind", _equals("kind"), _by("kind")))
+    path: str | None = _filter(Rule("items whose file matches this glob (or lies under this folder)",
+                                    lambda pool, value: lambda f: _under(f.path, [value]),
+                                    lambda pool: {os.path.dirname(f.path) or f.path for f in pool.items}))
+    visibility: str | None = _filter(Rule("only {} items",
+                                          lambda pool, value: lambda f: f.public is VISIBILITY.get(value),
+                                          lambda pool: VISIBILITY, flags=tuple(VISIBILITY)))
+    tag: tuple[str, ...] = _filter(Rule("items with this tag or a synonym of it (repeat it: all of them)", _tagged,
+                                        lambda pool: {t for f in pool.items for t in f.tags}), many=True)
+
+    def tests(self, pool):
+        """The predicates of the set filters over pool; SearchError for a value no item has.
+
+        tags: predicates, filter, validate, unknown value, pool, search, tests, compile, refuse
+        """
+        out = []
+        for f in fields(self):
+            value = getattr(self, f.name)
+            for v in value if isinstance(value, tuple) else () if value is None else (value,):
+                keep = f.metadata["rule"].keep(pool, v)
+                if not any(map(keep, pool.items)):
+                    raise SearchError(f"--{f.name} {v!r} matches no item. Valid: "
+                                      f"{_listed(v, f.metadata['rule'].values(pool))}")
+                out.append(keep)
+        return out
+
+
+VALID_SHOWN = 100  # a longer list of valid values (tags, folders) is cut to the ones nearest the refused value
+
+
+def _listed(value, valid):
+    valid = sorted(valid)
+    if len(valid) <= VALID_SHOWN:
+        return ", ".join(valid) or "none, no item has one"
+    near = difflib.get_close_matches(value, valid, VALID_SHOWN, 0.3)
+    return f"{', '.join(near or valid[:VALID_SHOWN])} (nearest of {len(valid)})"
+
+
+SORTS: Mapping[str, Callable[[Found], Any]] = {
+    "score": lambda f: -f.score,
+    "path": lambda f: (f.path, f.line),
+    "name": lambda f: (f.name.rsplit("::", 1)[-1].lower(), f.path, f.line),
+    "module": lambda f: (f.module, -f.score),
+}
+
+
+def _ranked(pool, text, top, tests=()):
+    """The top items of pool related to text that pass every test, best first. Scored against the whole pool, so a
+    filter never changes an item's score."""
+    import vocab
+
+    v = pool.vocabulary
+    exp = vocab.expand(words(text), v)
+    entries = [Entry(f.text, frozenset(words(f"{f.signature} {f.doc}")), frozenset(words(f.name)), f.tags)
+               for f in pool.items]
+    got = scores(entries, text, lambda t: vocab.reach(t, exp, v))
+    kept = [s if s > 0 and all(t(f) for t in tests) else 0.0 for s, f in zip(got, pool.items, strict=True)]
+    return [pool.items[k]._replace(score=round(kept[k], 3)) for k in best(kept, top)]
+
+
+def load_pool(repo):
+    """The Pool of a repo: its candidates and its vocabulary (vocab.load: the base plus the repo's extension).
+
+    tags: load, pool, repo, candidates, vocabulary, search, read index, setup
     """
     import vocab  # here, not at the top: vocab imports index_api
 
-    v = vocab.load(repo)
-    exp = vocab.expand(words(text), v)
-    entries = [Entry(ln, frozenset(words(m["rest"])), frozenset(words(m["label"])), tuple(split_tags(m["tags"])))
-               for ln, m in index_lines(repo)]
-    return rank(entries, text, top, lambda t: vocab.reach(t, exp, v))
+    return Pool(candidates(repo), vocab.load(repo))
+
+
+def search(repo, text, top=25, filters=Filters(), sort="score"):
+    """The `top` items (Found) of the repo most related to text that pass filters, in the order `sort` (SORTS) names.
+    The one search: find and the command line print it. SearchError for an unknown filter value or order.
+
+    tags: search, find, query, filters, sort, top, results, items, tags, vocabulary, synonyms, ranking
+    """
+    if sort not in SORTS:
+        raise SearchError(f"--sort {sort!r} is no order. Valid: {', '.join(SORTS)}")
+    pool = load_pool(repo)
+    return sorted(_ranked(pool, text, top, filters.tests(pool)), key=SORTS[sort])
+
+
+def find(repo, text, top=25):
+    """The committed INDEX lines most related to text (search), best first.
+
+    tags: find, search, index lines, query, tags, vocabulary, synonyms, committed index, rank, lookup, related, top
+    """
+    return [f.text for f in search(repo, text, top)]
+
+
+# ---- recall: how often the search finds what a query file expects ----
+RECALL_TOP = 10
+
+
+@dataclass(frozen=True)
+class RecallQuery:
+    """One [[query]] of a recall file: its text and the item ids a search for it must reach. synonym_only: no word of
+    it is in the items' names or docs, so only tags and synonyms can.
+
+    tags: recall, query, expected ids, synonym only, test set, search quality, dataclass, toml
+    """
+    text: str
+    expect: tuple[str, ...]
+    synonym_only: bool = False
+
+
+class Recalled(NamedTuple):
+    """A RecallQuery's outcome: each expected id with its rank in the results (from 1), None past the top.
+
+    tags: recall, outcome, ranks, expected, missed, query, result, search quality, named tuple
+    """
+    query: RecallQuery
+    ranks: dict
+
+
+def recall_queries(path):
+    """The queries of a recall file; SearchError when it is not one.
+
+    tags: recall, read, toml, queries, parse, validate, expected ids, file, load
+    """
+    try:
+        with open(path, "rb") as fh:
+            rows = tomllib.load(fh).get("query", [])
+        out = [RecallQuery(r["text"], tuple(r["expect"]), bool(r.get("synonym_only", False))) for r in rows]
+        for i in (i for q in out for i in q.expect):
+            ItemId.parse(i)
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError, IdError) as e:
+        raise SearchError(f"{path} is no recall file: {e!r}") from e
+    if not out or not all(q.expect for q in out):
+        raise SearchError(f"{path} is no recall file: it needs [[query]] tables, each with a text and expected ids")
+    return out
+
+
+def recall(pool, queries, top=RECALL_TOP):
+    """Each query's Recalled over pool. An expected id the pool lacks is a fault of the query file, never a miss:
+    SearchError naming them. Ids compare without the repo key when the repo names none.
+
+    tags: recall, measure, search quality, queries, expected ids, rank, evaluate, top ten, unknown id
+    """
+    keyed = any(f.id for f in pool.items)
+    have = {f.id if keyed else f.place for f in pool.items}
+    names = {i: i if keyed else place_of(i) for q in queries for i in q.expect}
+    if gone := sorted(i for i, name in names.items() if name not in have):
+        raise SearchError(f"{len(gone)} expected ids are not in the index: {', '.join(gone)}")
+    out = []
+    for q in queries:
+        at = {f.id if keyed else f.place: k for k, f in enumerate(_ranked(pool, q.text, top), 1)}
+        out.append(Recalled(q, {i: at.get(names[i]) for i in q.expect}))
+    return out
+
+
+def recall_report(results, top=RECALL_TOP):
+    """The lines --recall prints: each miss, then recall@top of all queries and of the synonym-only ones.
+
+    tags: recall, report, misses, percentage, synonym only, summary, print, search quality, lines
+    """
+    def rate(rows):
+        ranks = [k for r in rows for k in r.ranks.values()]
+        hit = sum(k is not None for k in ranks)
+        return f"{hit}/{len(ranks)} = {hit / len(ranks):.1%}" if ranks else "no query"
+
+    out = [f'MISS "{r.query.text}"{" (synonym only)" if r.query.synonym_only else ""}: {i}'
+           for r in results for i, k in r.ranks.items() if k is None]
+    return [*out, f"recall@{top}: {rate(results)}; synonym only: {rate([r for r in results if r.query.synonym_only])} "
+                  f"({len(results)} queries)"]
 
 
 def base_key_problem(repo, base):
@@ -1488,6 +1799,59 @@ def base_key_problem(repo, base):
     return key_change(old, new)
 
 
+def _search_parser():
+    """The search's options; each filter's come from its Rule."""
+    p = argparse.ArgumentParser(prog="index_api.py [repo]", allow_abbrev=False)
+    what = p.add_mutually_exclusive_group(required=True)
+    what.add_argument("--find", metavar="WORDS", help="print the items most related to these purpose words")
+    what.add_argument("--recall", metavar="FILE", help="print recall@10 and the misses of a file of [[query]] tables")
+    p.add_argument("--top", type=int, default=25, help="how many results (default 25)")
+    p.add_argument("--sort", choices=tuple(SORTS), default="score", help="the order the top results are printed in")
+    p.add_argument("--json", action="store_true", help=f"print a JSON list of {', '.join(JSON_FIELDS)}")
+    for f in fields(Filters):
+        rule = f.metadata["rule"]
+        if rule.flags:
+            group = p.add_mutually_exclusive_group()
+            for value in rule.flags:
+                group.add_argument(f"--{value}", dest=f.name, action="store_const", const=value,
+                                   help=rule.help.format(value))
+        else:
+            many = {"action": "append", "default": []} if f.default == () else {}
+            p.add_argument(f"--{f.name}", help=rule.help, **many)
+    return p
+
+
+def search_main(repo, argv):
+    """The command line of --find and --recall: 0, or 2 for a refused search (the reason printed).
+
+    tags: cli, search, find, recall, options, filters, json, print, exit code, search event
+    """
+    import tracelog  # the CLI only: the search door's SEARCH event (index_api stays a leaf for its importers)
+    args = _search_parser().parse_args(argv)
+    try:
+        if args.recall:
+            print("\n".join(recall_report(recall(load_pool(repo), recall_queries(args.recall)))))
+            return 0
+        lane = tracelog.search_lane()
+        given = {f.name: getattr(args, f.name) for f in fields(Filters)}
+        filters = Filters(**{k: tuple(v) if isinstance(v, list) else v for k, v in given.items()})
+        got = search(repo, args.find, args.top, filters, args.sort)
+    except tracelog.TraceRefused as e:
+        print(f"SEARCH NOT TRACED: {e}")
+        return 2
+    except SearchError as e:
+        print(f"SEARCH REFUSED: {e}")
+        return 2
+    if lane:
+        tracelog.emit_search(lane, "find", args.find, len(got))
+    if args.json:
+        rows = [json.dumps({k: getattr(f, k) for k in JSON_FIELDS}, ensure_ascii=False) for f in got]
+        print("[" + ",\n ".join(rows) + "]")  # one item a line: short, and still one JSON list
+    else:
+        print("\n".join(f.text for f in got) or "no index line shares a word with the search")
+    return 0
+
+
 def main(argv=None):
     """Command-line entry for finding, checking and regenerating the INDEX files.
 
@@ -1495,19 +1859,8 @@ def main(argv=None):
     """
     argv = list(sys.argv[1:] if argv is None else argv)
     repo = argv.pop(0) if argv and not argv[0].startswith("--") else "."
-    if "--find" in argv:
-        import tracelog  # the CLI only: the search door's SEARCH event (index_api stays a leaf for its importers)
-        try:
-            lane = tracelog.search_lane()
-        except tracelog.TraceRefused as e:
-            print(f"SEARCH NOT TRACED: {e}")
-            return 2
-        top, text = int(argv[argv.index("--top") + 1]) if "--top" in argv else 25, argv[argv.index("--find") + 1]
-        lines = find(repo, text, top)
-        if lane:
-            tracelog.emit_search(lane, "find", text, len(lines))
-        print("\n".join(lines) if lines else "no index line shares a word with the search")
-        return 0
+    if {"--find", "--recall"} & {a.split("=", 1)[0] for a in argv}:
+        return search_main(repo, argv)
     import archmap  # the CLI only: the one ARCHITECTURE reader
     apath = os.path.join(repo, "spec", "ARCHITECTURE.md")
     with open(apath, encoding="utf-8") as fh:
