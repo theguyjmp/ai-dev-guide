@@ -267,6 +267,11 @@ class PinTest(Tmp):
         self.assertNotEqual(codewatch.pin(root, ["a", "b"], home), pin)
         self.assertEqual(len([d for d in (home / "state" / "pins").iterdir()]), 2)  # no temp folder left behind
 
+    def test_a_kit_ships_the_texts_its_briefs_point_to(self):
+        kit = codewatch.kit_layout(SCRIPTS.parents[1], ["overhaul-build"], self.dir / "home")
+        for doc in ("search.md", "tags.md"):
+            self.assertTrue(kit[f"overhaul-build/references/{doc}"].is_file())
+
     def test_a_missing_skill_is_a_partial_install(self):
         home = self.dir / "home"
         with self.assertRaisesRegex(FileNotFoundError, "partial install"):

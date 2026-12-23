@@ -29,6 +29,13 @@ helpers included. This file is the one owner of that instruction; briefs point h
 
 ## The check
 
-In an all-at-once run each search records one SEARCH event under your agent key. The driver's `searched` check refuses,
-by name, an agent whose first new public item has no search of its own before it. A search without the brief's
-settings records nothing, so it does not count. In a cloud session, commit the trace folder the brief names.
+Each search run as printed records one SEARCH event under your lane. `searched.py` (beside `index_api.py`) refuses a lane
+whose first new public item has no search of its own before it, naming the item, the commit and the command to run. A
+search without the printed settings records nothing, so it does not count.
+
+- **All-at-once run:** the brief prints the command; the driver judges. In a cloud session, commit the trace folder the
+  brief names.
+- **Any other lane whose brief says to launch:** once on your branch, before the first edit,
+  `py -3 <overhaul-build scripts>/searched.py launch .` prints your command; the land script judges the branch before it
+  rebases.
+- **Refused:** run the printed command, reuse what it finds, then renew your commits: `git rebase -f <base>` (or amend).

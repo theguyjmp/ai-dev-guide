@@ -137,12 +137,14 @@ class Watch:
 
 
 PIN_SKIP = frozenset({"tests", "__pycache__"})  # never part of the code a kit runs
+KIT_DOCS = "references"  # a skill's texts its briefs point to (search.md, tags.md), shipped beside its scripts
 
 
 def kit_layout(skills_root: Path, skills, home: Path) -> dict[str, Path]:
     """The one kit layout (N40): {posix path in the kit: source file} for each named skill's scripts folder as
     `<skill>/scripts/...`, tests and caches left out, and `<home>/state` (pins included) when a home lies inside a
-    scripts folder: state is never code. A named skill with no scripts folder is a partial install.
+    scripts folder: state is never code; and its `<skill>/references/*.md`, which a host with no installed skills has
+    nowhere else. A named skill with no scripts folder is a partial install.
 
     tags: layout, kit, skills, scripts folder, source files, posix path, state, exclude, tests, caches, partial install, walk, map
     """
@@ -157,6 +159,7 @@ def kit_layout(skills_root: Path, skills, home: Path) -> dict[str, Path]:
             for name in sorted(files):
                 f = Path(folder) / name
                 out[f"{skill}/scripts/{f.relative_to(src).as_posix()}"] = f
+        out |= {f"{skill}/{KIT_DOCS}/{f.name}": f for f in sorted((root / skill / KIT_DOCS).glob("*.md"))}
     return out
 
 
