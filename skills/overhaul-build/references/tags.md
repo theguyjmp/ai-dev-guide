@@ -24,12 +24,35 @@ def save_project(project, path):
 ```
 
 - Comma-separated; a tag may be several words ("round corner"). Case and plurals do not matter; repeats count once.
-- 8 to 20 distinct tags. Cover, in this order: what it does (verbs), the domain, the math or algorithm, its inputs
-  and outputs, and the synonyms a searcher would type (rotate: spin, turn, revolve).
-- Take terms from the vocabulary first (`overhaul-build/vocabulary.toml`, plus the project's `spec/vocabulary.toml`
-  if it has one). New terms are allowed: the check lists them, and recurring ones are added to the vocabulary.
+- 8 to 20 distinct tags, chosen by the rules below.
 - The line is search data, not prose: the index keeps it out of the item's doc text and its duplicate scoring.
 - Changing an untagged public item (its doc, signature or body) means tagging it in the same commit.
+
+## Choosing tags
+
+- Cover, in this order: what it does (verbs), the domain, the math or algorithm, its inputs and outputs, and the
+  synonyms a searcher would type (rotate: spin, turn, revolve).
+- Search already reads the item's name and doc text. Tags earn their place by adding the words that are NOT there: how
+  someone who has never seen this code would ask for it.
+- Take terms from the vocabulary first (`overhaul-build/vocabulary.toml`, plus the project's `spec/vocabulary.toml`
+  if it has one). New terms are allowed: the check lists them, and recurring ones are added to the vocabulary.
+- Every tag must be true of this item, not only of its file or module. A wrong tag is worse than a missing one.
+- No filler: words that fit any code (function, method, helper, utility, data, value, code, struct, type, object,
+  implementation), the language's name, or the item's own name repeated as a tag.
+
+## Tags written after the fact
+
+An existing item with no `tags:` line can have its tags in `spec/tags/<module>.jsonl` instead, one record per line
+(`tags.py` is the only reader and writer; never edit by hand). `tagger.py` writes them with a model, following
+"Choosing tags" above. An item's own `tags:` line wins over its record.
+
+```
+py -3 <overhaul-build scripts>/tagger.py status [repo]
+py -3 <overhaul-build scripts>/tagger.py fill <repo> [--modules a,b] [--private] [--limit N] [--jobs 6] [--model M]
+```
+
+Run one `fill` per module at a time. It stops at a usage limit with every finished batch saved; run the same command
+again to go on.
 
 ## The check
 

@@ -254,7 +254,9 @@ class TestRecords(unittest.TestCase):
         self.assertEqual(list(tags.read_records(self.repo)), ["demo:src/geo.rs:b"])
         self.assertEqual([p.name for p in self.sidecar().parent.iterdir()], ["geo.jsonl"])
 
-    def test_no_sidecar_folder_is_no_records(self):
+    def test_no_sidecar_folder_or_an_emptied_module_is_no_records(self):
+        self.assertEqual(tags.read_records(self.repo), {})
+        tags.write_records(self.repo, "geo", [])
         self.assertEqual(tags.read_records(self.repo), {})
 
     def test_a_record_out_of_shape_is_refused(self):
