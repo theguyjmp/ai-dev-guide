@@ -7,7 +7,8 @@ private helpers alike, plus spec/index/tests.md for the test files no module cla
 
 the tags part only when a public item's doc comment holds a `tags: a, b` line (concept ids of vocabulary.toml, or
 free words); `--find` reaches a tag through vocab.py's synonym expansion and weighs it above a name or doc word
-(scores). An item with no such line, private ones too, takes the tags of its record in spec/tags/ (tags.py).
+(scores). An item whose line is missing or short, private ones too, also has the tags of its record in
+spec/tags/ (tags.py).
 
 plus spec/INDEX.md, the module -> item count summary. Rust is read with rust_src's lexer, Python with ast, JS/TS with
 regexes; no other dependency. Output is deterministic (sorted by path, then line). The files are generated (S28):
@@ -1566,7 +1567,8 @@ class SearchError(ValueError):
 
 class Found(NamedTuple):
     """One item the search can return. `text` is its INDEX line; `id` is None while the repo names no `[index] repo`
-    key; `tags` are its own `tags:` line's, else its record's (tags.read_records).
+    key; `tags` are its own `tags:` line's, followed by its record's (tags.read_records) when the line holds fewer than
+    tags.MIN_TAGS.
 
     tags: search result, hit, item, candidate, id, path, signature, doc, tags, score, module, named tuple
     """
@@ -1617,9 +1619,11 @@ def candidates(repo):
     for module, text, m in index_rows(repo):
         path, name = m["path"], m["label"]
         place, (signature, _, doc) = f"{path}:{name}", m["rest"].partition("  // ")
+        own = tuple(split_tags(m["tags"]))
+        if len(own) < tags.MIN_TAGS and place in recorded:
+            own = tags.distinct((*own, *recorded[place])) if own else recorded[place]
         out.append(Found(f"{key}:{place}" if key else None, path, int(m["line"]), m["kind"], name + signature, doc,
-                         tuple(split_tags(m["tags"])) or recorded.get(place, ()), 0.0, module, name, bool(m["vis"]),
-                         text))
+                         own, 0.0, module, name, bool(m["vis"]), text))
     return out
 
 

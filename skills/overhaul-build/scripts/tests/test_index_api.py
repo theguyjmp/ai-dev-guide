@@ -1188,11 +1188,27 @@ class TestSearch(Tagged):
                                "signature": "fit_round(points)", "doc": "Best fit through the sample points.",
                                "tags": ["geometry.arc"]})
 
-    def test_a_record_tags_an_item_and_its_own_line_wins_over_a_record(self):
-        self.assertEqual(self.names("--find", "gadget"), ["_hidden"])  # private: only a record can tag it
+    def tags_of(self, name):
+        return next(f.tags for f in index_api.candidates(str(self.repo)) if f.name == name)
+
+    def test_a_record_tags_an_item_with_no_line_of_its_own(self):
+        self.assertEqual(self.tags_of("_hidden"), self.RECORD)  # private: only a record can tag it
+        self.assertEqual(self.names("--find", "gadget")[0], "_hidden")
+
+    def test_a_short_line_of_its_own_is_joined_with_the_record_own_first(self):
+        self.record("tools/shapes.py:label_part", ("Widgets", *self.RECORD))
+        self.assertEqual(self.tags_of("label_part"), ("widget", *self.RECORD))
+        self.assertEqual(self.names("--find", "gadget")[0], "label_part")
+
+    def test_a_full_line_of_its_own_wins_over_the_record(self):
+        own = ("widget", "name", "caption", "mark", "stamp", "title", "badge", "sticker")
+        self.assertEqual(len(own), tags.MIN_TAGS)
+        path = self.repo / "tools/shapes.py"
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            'Name the part.\n\n    tags: widget', f'Name the part.\n\n    tags: {", ".join(own)}'), encoding="utf-8")
+        index_api.write(self.repo, self.mods)
         self.record("tools/shapes.py:label_part", self.RECORD)
-        self.assertEqual(self.names("--find", "gadget"), [])
-        self.assertEqual(self.names("--find", "widget")[0], "label_part")
+        self.assertEqual(self.tags_of("label_part"), own)
 
     def test_a_repo_with_no_key_still_reads_its_records_and_gives_null_ids(self):
         os.remove(self.repo / "overhaul.toml")
