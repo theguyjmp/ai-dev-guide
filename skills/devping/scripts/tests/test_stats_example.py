@@ -43,6 +43,11 @@ def snap(**kw):
     return se.Snapshot(**{**base, **kw})
 
 
+def rows(c):
+    """{row name: value} over the card's blocks."""
+    return {k: v for part in (c["tiles"], *(b["rows"] for b in c["sections"])) for k, v in part}
+
+
 def test_total_counts_whole_platform_once():
     plan = se.plan_index(PLAN)
     assert sorted(plan) == ["C01", "C02", "C03"], plan
@@ -82,15 +87,32 @@ def test_replan_keeps_landed_work():
 
 def test_unmeasured_and_unknown_never_zero():
     c = se.card(snap(problems_base=1200, problems_left=None))
-    problems = next(f["value"] for f in c["fields"] if f["name"] == "Problems")
+    problems = rows(c)["Problems"]
     assert problems.startswith("1,200") and "not measured" in problems, problems
     assert se.gate_count("# header\na.rs 3\nb.rs 4\n") == 7
     assert se.gate_count("") == 0
     unknown = snap(verified_ref="verified", verified_ts=None, unverified=None)
     c = se.card(unknown)
     assert c["health"] == "amber" and c["quiet_ok"] is False, c
-    assert next(f["value"] for f in c["fields"] if f["name"] == "verified") == "unknown"
-    assert se.card(snap(main_ts=None))["fields"][3]["value"] == "unknown"
+    assert "To verify" not in rows(c) and c["lines"][-1] == "-# not measured yet: To verify, Done by", c
+    assert se.card(snap(main_ts=None))["lines"][0] == "-# main moved unknown"
+    assert "To verify" not in str(se.card(snap())), "a project without a verified ref has no such row"
+
+
+def test_bar_is_full_only_when_done():
+    assert se.share(999, 1000) == "\u25a0" * 6 + "\u25a1 99% 999/1,000"
+    assert se.share(3, 3) == "\u25a0" * 7 + " 100% 3/3" and se.share(0, 0).startswith("\u25a1" * 7)
+
+
+def test_finish_date_needs_a_measured_rate():
+    few, enough = (snap(pushes=tuple(NOW - 60 * i for i in range(n))) for n in (se.PACE_MIN - 1, se.PACE_MIN))
+    assert se.finish(few) is None
+    assert se.finish(enough).endswith(", at this pace"), se.finish(enough)
+
+
+def test_every_row_has_a_source():
+    for title, part in se.BLOCKS:
+        assert part and all(isinstance(r, se.Row) and callable(r.source) for r in part), title
 
 
 def test_quiet_ok_only_while_moving():
@@ -126,9 +148,9 @@ def test_end_to_end_on_a_repo():
                        "--problems", "gates/left.txt", "--problems-baseline", "40"])
         assert out["progress"] == [1, 7], out
         assert out["health"] == "green" and out["quiet_ok"] is True, out
-        values = {f["name"]: f["value"] for f in out["fields"]}
-        assert values["Plan"].startswith("**5 of 6**"), values
-        assert values["verified"].endswith("1 commits waiting"), values
+        values = rows(out)
+        assert values["Plan"].endswith("83% 5/6"), values
+        assert values["To verify"] == "1 commits", values
         assert "not measured" in values["Problems"], values
         bad = se.main(["--repo", d, "--functions", "spec/MISSING.md"])
         assert bad["health"] == "red" and "MISSING" in bad["headline"], bad

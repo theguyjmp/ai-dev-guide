@@ -42,7 +42,7 @@ Errors from scheduled runs go to `~/.claude/devping/state/devping.log`.
 - `--webhook` only when the owner wants this project in its own channel.
 - `--stats-cmd` adds the adapter's data (see the adapter section); without it the card shows chat activity and the cycle.
 - `--publish-cmd` (optional) is started, not awaited, after every tick, to refresh the project's own dashboard.
-- Check it: `devping tick <Name> --dry` prints the card as JSON and sends nothing.
+- Check it: `devping tick <Name> --dry` prints the card as JSON, changed or not, and sends nothing.
 
 ## During a cycle
 - `devping start <Name>` when a dev cycle begins; `devping stop <Name>` when it ends (grey card, no alerts).
@@ -148,6 +148,9 @@ ALL PASS). It reads, all from git at `--main`:
 An optional `replaces` column in the plan lists the older ids a row absorbs.
 A roadmap row saying "moved to <plan file stem>" is already in the plan, e.g. "moved to FUNCTIONS" for `spec/FUNCTIONS.md`.
 Any other wording in that cell still counts.
+
+Its card is three blocks, DONE, NOW and LEFT, from one table (`BLOCKS`): a new number is one more `Row` with the function that reads it.
+A row without a value yet is left out and named once in the last line, "not measured yet".
 
 Register it with, for example:
 `devping add MyApp --dir . --stats-cmd "py -3 %USERPROFILE%/.claude/skills/devping/scripts/stats_example.py --roadmap spec/ROADMAP.md --verified verified"`

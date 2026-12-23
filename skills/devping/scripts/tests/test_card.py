@@ -95,4 +95,22 @@ try:
 except TypeError:
     check("an alert without a source is refused", True)
 
+# a card whose text did not change: a dry tick still prints it, a real tick sends nothing
+class Hooked:
+    @staticmethod
+    def hook(_p: devping.Project) -> str:
+        return "hook"
+
+
+sent, real = [], (devping.post, devping.buried, devping.DRY)
+devping.post, devping.buried = (lambda url, body, *a: sent.append(a) or {}), (lambda *a: False)
+payload = devping.card(p, devping.CardState(), devping.Stats(), 0.0, 1000.0)
+for dry in (False, True):
+    devping.DRY = dry
+    same = devping.CardState(dash_id="1", dash_url="hook", dash_sig=devping.signature(payload["embeds"][0]))
+    devping.refresh(Hooked(), p, same, payload, 1000.0)
+    check("an unchanged card: %s" % ("a dry tick shows it" if dry else "a real tick sends nothing"),
+          sent == ([("PATCH", "/messages/1")] if dry else []), sent)
+devping.post, devping.buried, devping.DRY = real
+
 done()

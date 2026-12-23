@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,9 @@ sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "sc
 import fntable  # noqa: E402  overhaul-build's one FUNCTIONS reader and table-row splitter
 
 RATE_H = 3
+PACE_DAYS = 3
+PACE_MIN = 20              # fewer pushes in the window give no finish date
+BAR = 7                    # blocks: a row stays within a phone's width
 STALE_VERIFIED_S = 2 * 3600
 MOVING_S = 30 * 60
 ONCE_MIN = 10 ** 7
@@ -291,29 +295,80 @@ def problems_text(s: Snapshot) -> str:
     return "%s left of %s" % (format(s.problems_left, ","), format(s.problems_base, ","))
 
 
+def share(done: int, total: int) -> str:
+    """A bar, the percent and the count; never full, never 100, before all is done.
+
+    tags: share, bar, progress bar, percent, done of total, row value, phone width, card, render
+    """
+    pct = 100 * done // total if total else 0
+    full = BAR if total and done >= total else min(round(pct * BAR / 100), BAR - 1)
+    return "%s %d%% %s/%s" % ("■" * full + "□" * (BAR - full), pct, format(done, ","), format(total, ","))
+
+
+def finish(s: Snapshot) -> str | None:
+    """The date at the measured pace; None (not measured yet) under PACE_MIN pushes in the window.
+
+    tags: finish, date, forecast, measured rate, window, not measured, pushes, work units left, card
+    """
+    n = s.since(PACE_DAYS * 24)
+    if n < PACE_MIN:
+        return None
+    end = s.now + (s.units_total - s.units_done) * PACE_DAYS * 86400 / n
+    return "%s, at this pace" % time.strftime("%b %d", time.localtime(end))
+
+
+@dataclass(frozen=True)
+class Row:
+    """source: reads the row's value from the snapshot; None: no value yet, the row is only named in the last line.
+
+    tags: row, card row, name, source function, registry, block, value, data model, dataclass
+    """
+    name: str
+    source: Callable[[Snapshot], str | None]
+    has: Callable[[Snapshot], bool] = lambda s: True  # False: this project has no such row
+
+
+# every row of the card and where its number comes from: a new number is one more Row, never a typed line
+BLOCKS = (
+    ("DONE", (Row("Tested", lambda s: share(s.proven, s.total.whole)),
+              Row("Plan", lambda s: share(s.units_done, s.units_total)),
+              Row("24 hours", lambda s: "%d pushes" % s.since(24)))),
+    ("NOW", (Row("Rate", lambda s: "%.1f an hour, last %d h" % (s.since(RATE_H) / RATE_H, RATE_H)),
+             Row("To verify", lambda s: None if s.unverified is None or s.verified_ts is None else
+                 "%d commits" % s.unverified, lambda s: bool(s.verified_ref)))),
+    ("LEFT", (Row("To test", lambda s: "%d rows" % (s.total.whole - s.proven)),
+              Row("To plan", lambda s: "%d roadmap rows" % s.total.roadmap_open),
+              Row("Problems", problems_text, lambda s: s.problems_base is not None or s.problems_left is not None),
+              Row("Done by", finish))),
+)
+
+
+def blocks(s: Snapshot) -> tuple[list[dict], list[str]]:
+    """The blocks as devping sections, and the names of the rows that have no value yet.
+
+    tags: blocks, done, now, left, rows, each from its source, sections, not measured, card, render
+    """
+    out, missing = [], []
+    for title, rows in BLOCKS:
+        got = [(r.name, r.source(s)) for r in rows if r.has(s)]
+        missing += [name for name, value in got if value is None]
+        out.append({"title": title, "rows": [[name, value] for name, value in got if value is not None]})
+    return out, missing
+
+
 def card(s: Snapshot) -> dict:
-    """tags: card, dashboard, build, fields, snapshot, total, plan, health, headline, alerts, render, devping, status"""
+    """tags: card, dashboard, build, blocks, tiles, sections, snapshot, health, headline, alerts, render, devping, status"""
     t = s.total
-    fields = [
-        ("Total", "**%d of %d** rows proven (plan %d, roadmap not planned yet %d, track %d)"
-         % (s.proven, t.whole, t.planned, t.roadmap_open, t.track)),
-        ("Plan", "**%d of %d** work units done" % (s.units_done, s.units_total)),
-        ("Rate", "**%.1f** pushes per hour (last %d h), %d in the last hour" % (s.since(RATE_H) / RATE_H, RATE_H,
-                                                                                  s.since(1))),
-        ("main", "<t:%d:R>" % s.main_ts if s.main_ts is not None else "unknown"),
-    ]
-    if s.verified_ref:
-        fields.append(("verified", "unknown" if s.verified_ts is None or s.unverified is None
-                       else "<t:%d:R>, %d commits waiting" % (s.verified_ts, s.unverified)))
-    if s.problems_base is not None or s.problems_left is not None:
-        fields.append(("Problems", problems_text(s)))
+    (done, *rest), missing = blocks(s)
+    moved = "main moved %s" % ("<t:%d:R>" % s.main_ts if s.main_ts is not None else "unknown")
     alerts = []
     if s.units_total and s.units_done >= s.units_total:
         alerts.append({"key": "plan-done", "text": "every work unit of the plan is done (%d)." % s.units_total,
                        "cooldown_min": ONCE_MIN})
     return {"health": health(s), "headline": headline(s),
             "progress": [s.proven, t.whole] if t.whole else None,
-            "fields": [{"name": k, "value": v, "inline": True} for k, v in fields],
+            "tiles": done["rows"], "sections": [b for b in rest if b["rows"]],
+            "lines": ["-# " + moved] + ["-# not measured yet: " + ", ".join(missing)] * bool(missing),
             "links": [], "alerts": alerts, "quiet_ok": quiet_ok(s)}
 
 
