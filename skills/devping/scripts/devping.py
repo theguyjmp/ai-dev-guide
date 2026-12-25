@@ -22,12 +22,14 @@ Stats adapter contract (optional, per project): CMD prints one JSON object
 Every key is optional and unknown keys are ignored. "fields" render as a compact table plus one line of Discord
 times; "tiles", when given, replace them with one aligned code block; each of "sections" shows under it as a bold
 title over its own aligned code block; "lines" show under those as markdown. "quiet_ok": true lets the chat sit
-idle without the idle alarm; it is ignored while health is red. Output outside the contract shows as a red card.
+idle without the idle alarm; it is ignored while health is red. When CMD fails, is late or prints something outside
+the contract, the card keeps the last stats with the time they were measured (kept()); with none yet it is red.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import dataclasses
 import enum
 import json
@@ -35,6 +37,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -44,6 +47,9 @@ from typing import ClassVar
 
 import pace
 from chat_activity import chat_activity
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "overhaul-build" / "scripts"))  # skills' shared code
+import drivelock  # noqa: E402  overhaul-build's one process-tree killer
 
 SCRIPT = Path(__file__).resolve()
 CLAUDE_HOME = Path.home() / ".claude"
@@ -58,6 +64,7 @@ MAX_TILES = 23               # tiles shown on the card, at most
 MAX_SECTIONS = 4             # an adapter's titled code blocks under the tiles, at most
 MAX_LINES = 12               # an adapter's lines shown under the tiles, at most
 ADAPTER_TIMEOUT_S = 180
+OLD_STATS_S = 30 * 60        # kept stats older than this turn a green card amber
 STALE_LOCK_S = 300
 LOCK_WAIT_S = 240
 LOG_MAX_BYTES = 256 * 1024
@@ -232,6 +239,7 @@ class Stats:
     quiet_ok: bool = False
     pace: pace.Pace | None = None
     read: bool = True  # False when no adapter output was read (it failed, or the cycle is stopped): nothing clears
+    measured: float = 0.0  # when kept stats were read (kept()); 0: this tick
 
     @classmethod
     def parse(cls, d: object) -> Stats:
@@ -359,6 +367,7 @@ class CardState:
     suppressed: int = 0
     note: str = ""
     pace: dict = field(default_factory=dict)
+    last: dict = field(default_factory=dict)    # {"at", "stats"}: the adapter's last good output and when it was read
     raw: dict = field(default_factory=dict)
 
     @staticmethod
@@ -613,33 +622,73 @@ def send_alert(st: CardState, al: Alert, now: float) -> bool:
 
 
 # ---------------------------------------------------------------- one tick
-def collect(p: Project) -> Stats:
-    """tags: collect, stats, adapter, subprocess, command, run, parse, json, timeout, failure, project, read, shell"""
+def adapter_output(p: Project) -> dict:
+    """The JSON object the stats adapter prints. Past ADAPTER_TIMEOUT_S its whole process tree is ended. Its output goes
+    to files, not pipes: a child that holds a pipe open would keep the tick waiting.
+
+    tags: adapter, stats command, subprocess, run, stdout, json, timeout, kill tree, child processes, late, shell, temp file
+    """
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(p.stats_cmd, shell=True, cwd=p.dir, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                creationflags=NO_WINDOW, start_new_session=os.name != "nt")
+        try:
+            code = proc.wait(timeout=ADAPTER_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            drivelock.kill_tree(proc)
+            raise TimeoutError("no answer in %d s" % ADAPTER_TIMEOUT_S) from None
+        said, why = (f.seek(0) or f.read().decode("utf-8", "replace") for f in (out, err))
+    start = said.find("{")
+    if start < 0:
+        raise ContractError("no JSON on stdout (exit %d) %s" % (code, why.strip()[-60:]))
+    return json.JSONDecoder().raw_decode(said[start:])[0]
+
+
+def collect(p: Project, st: CardState, now: float) -> Stats:
+    """This tick's stats, recorded in `st`; when the adapter fails or is late, the last ones (kept()).
+
+    tags: collect, stats, adapter, read, record, last good, failure, late, fallback, project, tick, state
+    """
     if not p.stats_cmd:
         return Stats()
     try:
-        r = subprocess.run(p.stats_cmd, shell=True, cwd=p.dir, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=ADAPTER_TIMEOUT_S, stdin=subprocess.DEVNULL,
-                           creationflags=NO_WINDOW)
-        start = r.stdout.find("{")
-        if start < 0:
-            raise ContractError("no JSON on stdout (exit %d) %s" % (r.returncode, r.stderr.strip()[-60:]))
-        return Stats.parse(json.JSONDecoder().raw_decode(r.stdout[start:])[0])
-    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-        return Stats.failed(str(e))
+        said = adapter_output(p)
+        stats = Stats.parse(said)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        log("%s: stats not read: %s" % (p.name, e))
+        return kept(st.last, now) or Stats.failed(str(e))
+    st.last = {"at": now, "stats": said}
+    return stats
+
+
+def kept(last: dict, now: float) -> Stats | None:
+    """The last good stats, with their time in the headline; amber once older than OLD_STATS_S. They raise no alert again
+    and clear none. None when there are none this version can read.
+
+    tags: kept, last stats, measured, time, stale, amber, old, adapter failed, headline, fallback, no alert, never empty
+    """
+    try:
+        s = Stats.parse(last["stats"])
+    except (KeyError, ValueError):
+        return None
+    at = last["at"]
+    old = now - at > OLD_STATS_S
+    return dataclasses.replace(
+        s, health="amber" if old and s.health == "green" else s.health, alerts=(), quiet_ok=s.quiet_ok and not old,
+        headline=" · ".join(filter(None, ("measured " + pace.clock(at, now), s.headline))), read=False, measured=at)
 
 
 def with_pace(s: Stats, st: CardState, now: float) -> Stats:
-    """The stats plus pace tiles, the low-pace alert and amber health.
+    """The stats plus pace tiles, the low-pace alert and amber health. Stats not read this tick are no sample: kept ones
+    show the pace of their own time and alert nobody.
 
     tags: pace, stats, tiles, alert, amber, health, evaluate, low pace, merge, state, progress rate, add
     """
     if s.pace is None:
-        st.pace = {}
+        st.pace = st.pace if not s.read else {}
         return s
-    v = pace.evaluate(s.pace, st.pace, now)
+    v = pace.evaluate(s.pace, st.pace, now) if s.read else pace.evaluate(s.pace, copy.deepcopy(st.pace), s.measured)
     health = "amber" if v.amber and s.health == "green" else s.health
-    return dataclasses.replace(s, health=health, alerts=s.alerts + ((Alert("pace-low", v.alert, source=Source.DEVPING),) if v.alert else ()),
+    return dataclasses.replace(s, health=health, alerts=s.alerts + ((Alert("pace-low", v.alert, source=Source.DEVPING),) if v.alert and s.read else ()),
                                **v.shown(s.tiles, s.lines))
 
 
@@ -660,7 +709,7 @@ def with_idle(s: Stats, p: Project, chat_ts: float, now: float) -> Stats:
 def tick(cfg: Config, p: Project, st: CardState, now: float) -> None:
     """tags: tick, update, cycle, card, refresh, alerts, stats, chat activity, grace, idle, schedule, step, devping"""
     chat_ts = chat_activity(p.chat_dir)
-    s = with_idle(with_pace(collect(p), st, now), p, chat_ts, now) if p.active else Stats(read=False)
+    s = with_idle(with_pace(collect(p, st, now), st, now), p, chat_ts, now) if p.active else Stats(read=False)
     if p.active and now - p.cycle_ts > GRACE_S:
         for al in s.alerts:
             if send_alert(st, al, now) and al.urgent:

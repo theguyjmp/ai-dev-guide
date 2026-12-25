@@ -8,7 +8,7 @@ description: Put a project on the owner's Discord dashboard (one card per projec
 
 **First step, every time:** run `python3 ~/.claude/skills/dev-setup/scripts/check_skills.py` (Windows: `py -3 %USERPROFILE%/.claude/skills/dev-setup/scripts/check_skills.py`).
 What it does and what to do with its line: `~/.claude/skills/fleet-train/CYCLE.md`, "Hooks and always-current skills".
-Requires: the overhaul-build skill installed beside this one; scripts/stats_example.py import its `fntable.py` (the one FUNCTIONS reader) and its tests `testcheck.py`.
+Requires: the overhaul-build skill installed beside this one; scripts import its `fntable.py` (the one FUNCTIONS reader) and `drivelock.py` (the one process-tree killer), its tests `testcheck.py`.
 
 One Discord card per project, edited in place, shows how the project is doing.
 Alerts are lines on that card ("last alert ..."), only for what the owner must act on soon.
@@ -68,7 +68,7 @@ Other commands: `devping list`, `devping remove <Name>` (the Discord card stays)
 `--dry` (or `--dry-run`) on `start`, `stop`, `alert`, `note` and `tick` prints each Discord payload as JSON and saves nothing.
 
 ## Stats adapter (--stats-cmd)
-A small read-only command in the project that prints ONE JSON object to stdout, run by `tick` in `--dir`. Keep it fast (under 60 s; killed at 180 s) and windowless. Every key is optional; unknown keys are ignored:
+A small read-only command in the project that prints ONE JSON object to stdout, run by `tick` in `--dir`. Keep it fast (under 60 s; ended with its child processes at 180 s) and windowless. Every key is optional; unknown keys are ignored:
 
 ```json
 {"health": "green|amber|red", "headline": "...", "progress": [done, total],
@@ -85,7 +85,7 @@ A small read-only command in the project that prints ONE JSON object to stdout, 
 - `alerts`: what the adapter sees as owner-important, recorded with the same dedup, cooldown and cap as `devping alert`.
 - `quiet_ok`: true lets the chat sit idle without the alarm; devping ignores it while health is red.
 - `pace`: feeds the pace check below; devping adds its tiles, its alert and amber health.
-- Output that breaks the contract, a crash or a timeout shows as a red card with the reason.
+- When it crashes, is late or breaks the contract, the card keeps the last stats, headed "measured 8:40 PM"; a green card turns amber after 30 minutes. With no stats yet it is red with the reason. Each reason is in `devping.log`.
 
 A `fields` value holding a Discord time like `<t:1700000000:R>` goes on the card's time line instead.
 A tiles block holds up to 23 rows; names are cut at 14 characters; bold and backticks are stripped.
