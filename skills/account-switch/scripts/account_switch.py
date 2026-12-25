@@ -16,7 +16,7 @@ and the account its cloud runs on in Pool.cloud.
 """
 from __future__ import annotations
 
-import argparse, json, os, re, shutil, subprocess, sys, time, uuid
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
@@ -374,12 +374,23 @@ class Session:
 
 
 def argv_for(cfg: Config, s: Session, marker: Path, headless: bool) -> list:
-    """tags: argv, command line, claude args, resume, session id, settings, print mode, output format"""
+    """A headless prompt is not here: it goes in on stdin (prompt_file).
+    tags: argv, command line, claude args, resume, session id, settings, print mode, output format"""
     a = [claude_bin(), "--settings", hook_settings(marker), "--resume" if s.started else "--session-id", s.id,
          *cfg.claude_args]
     if headless:
-        return a + ["-p", s.prompt, "--output-format", "json"]
+        return a + ["-p", "--output-format", "json"]
     return a + ([s.prompt] if s.prompt else [])
+
+
+def prompt_file(text: str):
+    """An open temporary file holding `text`, for a headless child's stdin. On Windows `claude` may be npm's .cmd
+    wrapper, and cmd ends the command line at an argument's first newline. A file, not a pipe: nothing has to feed it.
+    tags: prompt file, stdin, headless prompt, multi line, newline, cmd wrapper, temporary file, utf-8"""
+    f = tempfile.TemporaryFile()
+    f.write(text.encode("utf-8"))
+    f.seek(0)
+    return f
 
 
 def run_session(cfg: Config, s: Session, headless: bool, lock_path: Path, popen=subprocess.Popen, now=time.time,
@@ -402,9 +413,9 @@ def run_session(cfg: Config, s: Session, headless: bool, lock_path: Path, popen=
         marker.unlink(missing_ok=True)
         out_file = cfg.state_dir() / "last-tick.json"
         log(f"RUN {acc.label} session {s.id}{' (resumed)' if s.started else ''}")
-        with open(out_file, "w", encoding="utf-8") as out:
+        with open(out_file, "w", encoding="utf-8") as out, prompt_file(s.prompt) as said:
             child = popen(argv_for(cfg, s, marker, headless), cwd=str(cfg.cwd), env=acc.env(),
-                          stdout=out if headless else None, stdin=subprocess.DEVNULL if headless else None)
+                          stdout=out if headless else None, stdin=said if headless else None)
             until = None
             while child.poll() is None:
                 if marker.exists() and (until := hook_limit(json.loads(marker.read_text(encoding="utf-8")), now())):

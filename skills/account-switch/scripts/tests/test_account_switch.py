@@ -138,11 +138,15 @@ with tempfile.TemporaryDirectory() as d:
     check("no transcript yet: nothing", A.carry("missing", src, dst) is None)
 
 # ---------------------------------------------------------------- switch with a fake child
+TICK = "conductor tick\nits second line \u00b7 and \"quotes\"\n"  # cmd ends an argument at its first newline
+
+
 class Child:
     """A fake claude process: headless writes its reply; headed stays up until ended, its hook marker written."""
 
-    def __init__(self, argv, env, stdout, script):
+    def __init__(self, argv, env, stdout, stdin, script):
         self.argv, self.label, self.rc, self.pid = argv, env["ACCOUNT_SWITCH_LABEL"], None, 1
+        self.said = stdin.read().decode("utf-8") if hasattr(stdin, "read") else ""
         reply, hook = KINDS.get(script[self.label], (REPLY_OK, None))
         sid = argv[argv.index("--resume" if "--resume" in argv else "--session-id") + 1]
         marker = Path(json.loads(argv[argv.index("--settings") + 1])["hooks"]["StopFailure"][0]["hooks"][0]["command"]
@@ -167,7 +171,7 @@ class Child:
 
 def world(d: str, script: dict, headless: bool):
     cfg = A.Config(Path(d) / "st" / "pool.json", Path(d), Path(d) / "tick.md")
-    cfg.tick_prompt.write_text("conductor tick")
+    cfg.tick_prompt.write_text(TICK, encoding="utf-8")
     pool = A.Pool([A.Account(lb, str(Path(d) / lb)) for lb in script])
     pool.save(cfg.pool)
     for lb in script:  # each account's folder holds what its session wrote
@@ -175,7 +179,7 @@ def world(d: str, script: dict, headless: bool):
     calls = []
 
     def popen(argv, cwd, env, stdout, stdin):
-        c = Child(argv, env, stdout, script)
+        c = Child(argv, env, stdout, stdin, script)
         calls.append(c)
         src = Path(d) / c.label / "projects" / "D--w" / f"{c.sid}.jsonl"
         src.write_text(src.read_text() + c.label + "\n" if src.exists() else c.label + "\n")
@@ -193,7 +197,9 @@ with tempfile.TemporaryDirectory() as d:
     check("headless: limit on a, finished on b", rc == 0 and [c.label for c in calls] == ["a", "b"], rc, [c.label for c in calls])
     check("headless: a marked until its reset", A.limited(pool, "a", NOW) and pool.current == "b")
     check("headless: b resumed the same session", "--resume" in calls[1].argv and calls[1].sid == calls[0].sid
-          and A.CONTINUE in calls[1].argv)
+          and calls[1].said == A.CONTINUE)
+    check("headless: the whole prompt goes in on stdin, none of it on the command line", calls[0].said == TICK
+          and not any("\n" in a or "conductor" in a for a in calls[0].argv), calls[0].said, calls[0].argv)
     t = (Path(d) / "b" / "projects" / "D--w" / f"{calls[0].sid}.jsonl").read_text()
     check("headless: a's transcript carried to b before resuming", t.startswith("a\n") and t.endswith("b\n"), t)
     with A.lock(cfg.state_dir() / "manager.lock") as held:
