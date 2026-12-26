@@ -192,6 +192,8 @@ with tempfile.TemporaryDirectory() as d:
     pool = A.Pool.load(cfg.pool)
     check("headless: limit on a, finished on b", rc == 0 and [c.label for c in calls] == ["a", "b"], rc, [c.label for c in calls])
     check("headless: a marked until its reset", A.limited(pool, "a", NOW) and pool.current == "b")
+    check("headless: only the carried session names the account switch",
+          "--allow-account-switch" in calls[1].argv and "--allow-account-switch" not in calls[0].argv)
     check("headless: b resumed the same session", "--resume" in calls[1].argv and calls[1].sid == calls[0].sid
           and A.CONTINUE in calls[1].argv)
     t = (Path(d) / "b" / "projects" / "D--w" / f"{calls[0].sid}.jsonl").read_text()

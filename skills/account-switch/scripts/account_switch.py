@@ -373,9 +373,16 @@ class Session:
     prompt: str = ""
 
 
+def resume_args(session: str) -> list:
+    """Continue `session` on whichever account runs it: Claude Code refuses a session another account started unless
+    --allow-account-switch says the switch is meant.
+    tags: resume, session id, allow account switch, another account, carried session, claude args, command line"""
+    return ["--resume", session, "--allow-account-switch"]
+
+
 def argv_for(cfg: Config, s: Session, marker: Path, headless: bool) -> list:
     """tags: argv, command line, claude args, resume, session id, settings, print mode, output format"""
-    a = [claude_bin(), "--settings", hook_settings(marker), "--resume" if s.started else "--session-id", s.id,
+    a = [claude_bin(), "--settings", hook_settings(marker), *(resume_args(s.id) if s.started else ["--session-id", s.id]),
          *cfg.claude_args]
     if headless:
         return a + ["-p", s.prompt, "--output-format", "json"]
@@ -563,7 +570,7 @@ def carry_test(cfg: Config, frm: str, to: str, run=subprocess.run, log=print) ->
     if carry(sid, a.path(), b.path()) is None:
         log(f"CARRY FAIL no transcript of {sid} in {a.config_dir}")
         return 1
-    r = run(base + ["What word did I ask you to remember? Reply with it only.", "--resume", sid], cwd=str(cfg.cwd),
+    r = run(base + ["What word did I ask you to remember? Reply with it only.", *resume_args(sid)], cwd=str(cfg.cwd),
             env=b.env(), capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
     ok = CARRY_WORD in (r.stdout or "")
     log(f"CARRY {'PASS' if ok else 'FAIL'} {frm} -> {to} session {sid}: {(r.stdout or r.stderr or '')[-200:]}")
